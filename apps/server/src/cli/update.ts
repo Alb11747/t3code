@@ -1,3 +1,4 @@
+import { forkLineageRefusal } from "../cloud/selfUpdate.fork.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CLI_RELEASE_BASE_URL_ENV,
@@ -35,6 +36,7 @@ import {
   pinnedRuntimeVersionsDir,
   prunePinnedRuntimes,
   recordPinnedRuntimeLauncher,
+  readPosixLauncherTarget,
   resolveLauncherPath,
   windowsShimTarget,
   writePosixLauncher,
@@ -148,6 +150,7 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
       ),
     );
     const version = newestCliReleaseVersion(releases, channel, {
+      currentVersion: packageJson.version,
       includeDrafts: channel === "preview" && githubToken !== undefined,
     });
     if (version !== undefined) return version;
@@ -219,6 +222,12 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
   const platform = yield* HostProcess.Platform;
   if (input.launchedAs === undefined) return Option.none<string>();
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+  const checkSelection = (executable: string) => {
+    const current = path.basename(path.dirname(executable));
+    const target = path.basename(path.dirname(input.targetEntryPath));
+    const reason = forkLineageRefusal(current, target);
+    return reason === null ? Effect.void : Effect.fail(new CliUpdateError({ reason }));
+  };
   const remember = (launcher: string) =>
     recordPinnedRuntimeLauncher({ baseDir: input.baseDir, launcher }).pipe(
       Effect.mapError(
@@ -247,6 +256,7 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
       // Only a shim exactly as written; an edited one is the user's own wrapper.
       const quoted = Option.isSome(current) ? generatedWindowsShimTarget(current.value) : undefined;
       if (quoted === undefined || !(yield* ownsTarget(quoted))) continue;
+      yield* checkSelection(quoted);
       yield* remember(shimPath);
       yield* fs.writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`).pipe(
         Effect.mapError(
@@ -265,6 +275,12 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
   // argv0 names the runtime, not the script that ran it, so repoint every one that runs it.
   const launchers = yield* findPosixLaunchers({ launchedAs: input.launchedAs, versionsDir });
   for (const launcher of launchers) {
+    const selected = yield* fs
+      .readLink(launcher)
+      .pipe(Effect.catch(() => readPosixLauncherTarget(launcher)));
+    if (selected === undefined)
+      return yield* new CliUpdateError({ reason: "Cannot verify the selected launcher." });
+    yield* checkSelection(selected);
     yield* remember(launcher);
     yield* writePosixLauncher({
       launcher,
@@ -492,6 +508,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         ? resolveNewestVersion(channel, githubToken, retryCommand)
         : resolveMirrorVersion(mirror, channel)
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
+  const refusalReason = forkLineageRefusal(currentVersion, targetVersion);
+  if (refusalReason !== null) return yield* new CliUpdateError({ reason: refusalReason });
   const targetChannel = cliReleaseChannelOf(targetVersion);
 
   const currentChannel = cliReleaseChannelOf(currentVersion);
@@ -521,6 +539,13 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
 
   const status = yield* service.status;
   // Service names are per user, so another home's unit belongs to a different install.
+  if (
+    status.installed &&
+    status.installedBaseDir === undefined &&
+    status.otherBaseDir === undefined
+  ) {
+    return yield* new CliUpdateError({ reason: "Cannot verify the installed service home." });
+  }
   const servesThisHome = status.installedBaseDir !== undefined && status.otherBaseDir === undefined;
   const serviceInstalled = status.supported && status.installed && servesThisHome;
   const foreground = yield* findForegroundServer({
@@ -528,6 +553,13 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     serviceInstalled,
   });
   const serviceVersion = serviceInstalled ? status.installedVersion : undefined;
+  if (serviceInstalled && serviceVersion === undefined) {
+    return yield* new CliUpdateError({ reason: "Cannot verify the installed service version." });
+  }
+  if (serviceVersion !== undefined) {
+    const reason = forkLineageRefusal(serviceVersion, targetVersion);
+    if (reason !== null) return yield* new CliUpdateError({ reason });
+  }
   const executableCurrent = targetVersion === currentVersion;
   const restartPending = status.problems?.includes("restart-pending") === true;
   const serviceCurrent =

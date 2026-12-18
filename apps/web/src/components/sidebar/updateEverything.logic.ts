@@ -20,7 +20,7 @@ import {
   cliReleaseChannelOf,
   desktopUpdateChannelOf,
   isForkCliReleaseVersion,
-  leavesForkImplicitly,
+  leavesFork,
 } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { msg, plural, part } from "gt-react";
@@ -148,7 +148,7 @@ export function collectServerUpdateTargets(
     // The host refuses this too, but an older fork host does not.
     if (
       selfUpdate !== "desktop-managed" &&
-      leavesForkImplicitly(config.environment.serverVersion, serverTargetVersion)
+      leavesFork(config.environment.serverVersion, serverTargetVersion)
     ) {
       skip(resolve(msg("runs a fork build")));
       continue;
@@ -312,6 +312,7 @@ export function localSwitchBlockReason(
   localEnvironmentEnabled: boolean,
   resolve: MessageResolver = m,
 ): string | null {
+  if (leavesFork(appVersion, release.version)) return resolve(msg("runs a fork build"));
   if (!localEnvironmentEnabled || !crossesTrack(appVersion, release)) return null;
   if (
     hosted.length === 0 ||
@@ -415,12 +416,17 @@ export function collectChannelSwitchTargets(
       skip(move.skip);
       continue;
     }
-    // The host refuses this too, but an older fork host does not; desktop-managed hosts install
-    // from their own app's feed.
+    // A track request carries an explicit target even for desktop-managed hosts.
     if (
-      move.selfUpdate !== "desktop-managed" &&
-      leavesForkImplicitly(serverVersion, release.version)
+      move.selfUpdate === "boot-service" &&
+      serverUpdateTargetVersion(release.version, move.selfUpdate, serverVersion) !== release.version
     ) {
+      skip(
+        resolve(msg("This server changed since the update was offered. Check it and try again.")),
+      );
+      continue;
+    }
+    if (leavesFork(serverVersion, release.version)) {
       skip(resolve(msg("runs a fork build")));
       continue;
     }

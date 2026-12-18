@@ -10,12 +10,96 @@ const { version } = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"),
 );
 
+// Published standalone, without workspace dependencies. Only the active selection owns the home.
+const forkRelease = /^\d+\.\d+\.\d+-(?:nightly|preview)\.\d{8}\.\d+\.fork(?:\.\d+)?$/;
+function readOptional(file) {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+function checkServiceHome(home) {
+  if (forkRelease.test(version)) return;
+  const runtime = path.join(home, "runtime");
+  let known = false;
+  const check = (selected) => {
+    known = true;
+    if (typeof selected !== "string" || !/^\d+\.\d+\.\d+([-+][\w.+-]+)?$/.test(selected)) {
+      throw new Error("Cannot verify the installed t3 version.");
+    }
+    if (forkRelease.test(selected)) {
+      throw new Error("Use a separate T3CODE_HOME to run upstream alongside the fork.");
+    }
+  };
+  const state = readOptional(path.join(runtime, "service-state.json"));
+  if (state !== undefined) check(JSON.parse(state)?.activeVersion);
+
+  // Check only launchers still pointing into this home. Never execute a user's wrapper.
+  const bin = process.env.T3CODE_INSTALL_BIN_DIR || path.join(os.homedir(), ".local", "bin");
+  const recorded = readOptional(path.join(runtime, "launchers")) ?? "";
+  const launchers = new Set([
+    path.join(bin, "t3"),
+    path.join(bin, "t3.cmd"),
+    ...recorded.split(/\r?\n/),
+  ]);
+  for (const launcher of launchers) {
+    if (!launcher || !["t3", "t3.cmd"].includes(path.basename(launcher))) continue;
+    const info = fs.lstatSync(launcher, { throwIfNoEntry: false });
+    if (!info) continue;
+    let target;
+    if (info.isSymbolicLink()) {
+      target = path.resolve(path.dirname(launcher), fs.readlinkSync(launcher));
+    } else if (info.isFile() && info.size <= 4096) {
+      const text = readOptional(launcher) ?? "";
+      target =
+        /^@echo off\r?\n"([^"]+)" %\*\s*$/.exec(text)?.[1] ??
+        /^#!\/bin\/sh\nexec '(.*)' "\$@"\n?$/.exec(text)?.[1]?.replaceAll("'\\''", "'");
+    }
+    if (!target) continue;
+    const directory = path.dirname(target);
+    const versions = path.join(runtime, "versions");
+    const parent = path.dirname(directory);
+    if (
+      parent === versions ||
+      (fs.existsSync(parent) &&
+        fs.existsSync(versions) &&
+        fs.realpathSync(parent) === fs.realpathSync(versions))
+    ) {
+      check(path.basename(directory));
+    }
+  }
+  // A failed trial can leave both builds in the cache. Only consult it without a selection.
+  const versions = path.join(runtime, "versions");
+  if (!known && fs.existsSync(versions)) {
+    for (const candidate of fs.readdirSync(versions)) {
+      const dir = path.join(versions, candidate);
+      if (
+        forkRelease.test(candidate) &&
+        readOptional(path.join(dir, ".install-complete"))?.trim() === candidate &&
+        fs.existsSync(path.join(dir, process.platform === "win32" ? "t3.exe" : "t3"))
+      )
+        check(candidate);
+    }
+  }
+}
+
 const SUPPORTED = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"];
 // Well inside launchd's 20 s ExitTimeOut, which SIGKILLs only the launcher and orphans the runtime.
 const TERMINATE_GRACE_MS = 5_000;
 
 function t3Home() {
-  const raw = (process.env.T3CODE_HOME || "").trim();
+  const args = process.argv.slice(2);
+  const flag = args.findIndex((arg) => arg === "--base-dir" || arg.startsWith("--base-dir="));
+  const explicit =
+    flag < 0
+      ? undefined
+      : args[flag] === "--base-dir"
+        ? args[flag + 1]
+        : args[flag].slice("--base-dir=".length);
+  const raw = (explicit ?? process.env.T3CODE_HOME ?? "").trim();
   if (raw === "") return path.join(os.homedir(), ".t3");
   if (raw === "~") return os.homedir();
   if (raw.startsWith("~/") || raw.startsWith("~\\")) return path.join(os.homedir(), raw.slice(2));
@@ -78,7 +162,10 @@ async function download(url, file) {
 async function install(dir, key) {
   const archive = `t3-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
   const base = (
-    process.env.T3CODE_RELEASE_BASE_URL || "https://github.com/pingdotgg/t3code/releases/download"
+    process.env.T3CODE_RELEASE_BASE_URL ||
+    (forkRelease.test(version)
+      ? "https://github.com/Alb11747/t3code/releases/download"
+      : "https://github.com/pingdotgg/t3code/releases/download")
   ).replace(/\/+$/, "");
   const sums = await (await get(`${base}/v${version}/SHA256SUMS`)).text();
   const expected = /^([0-9a-f]{64})\s+\*?(.+)$/im;
@@ -108,7 +195,7 @@ async function install(dir, key) {
       path.join(staging, process.platform === "win32" ? "t3.exe" : "t3"),
       ["--version"],
       {
-        stdio: ["ignore", "ignore", "pipe"],
+        stdio: ["ignore", "pipe", "pipe"],
         encoding: "utf8",
         timeout: 30_000,
         killSignal: "SIGKILL",
@@ -121,6 +208,9 @@ async function install(dir, key) {
           validate.stderr?.trim() ||
           `--version exited with ${validate.signal || validate.status}`,
       );
+    }
+    if (![version, `t3 v${version}`].includes(validate.stdout.trim())) {
+      throw executableError(key, "downloaded executable version mismatch");
     }
     fs.writeFileSync(path.join(staging, ".install-complete"), `${version}\n`);
     publish(staging, dir);
@@ -182,7 +272,9 @@ async function main() {
         "The desktop app is at https://github.com/pingdotgg/t3code/releases",
     );
   }
-  const dir = path.join(t3Home(), "runtime", "versions", version);
+  const home = t3Home();
+  checkServiceHome(home);
+  const dir = path.join(home, "runtime", "versions", version);
   if (!isComplete(dir)) await install(dir, key);
 
   // Service IPC and signals must reach the child; terminal Ctrl-C already does, so do not forward SIGINT twice.

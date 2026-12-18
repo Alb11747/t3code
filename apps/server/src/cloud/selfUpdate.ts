@@ -180,6 +180,11 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     if (policyRefusal !== undefined) {
       return yield* failWith(policyRefusal);
     }
+    // A desktop check without a channel ignores the nominal target and checks its own feed.
+    if (capability === "boot-service" || input.channel !== undefined) {
+      const refusal = forkLineageRefusal(packageJson.version, input.targetVersion.trim());
+      if (refusal !== null) return yield* failWith(refusal);
+    }
     if (capability === "desktop-managed") {
       const unsafeCrossing = input.channel === undefined ? null : crossesTrackUnsafely(input);
       if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
@@ -203,8 +208,6 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       );
     }
 
-    const forkRefusal = forkLineageRefusal(packageJson.version, input.targetVersion.trim());
-    if (forkRefusal !== null) return yield* failWith(forkRefusal);
     const unsafeCrossing = crossesTrackUnsafely(input);
     if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
     const targetVersion = input.targetVersion.trim();

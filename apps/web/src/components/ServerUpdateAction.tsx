@@ -150,7 +150,7 @@ export function useServerUpdate() {
     )
       return { status: "skipped" };
     const requested = plannedServerUpdate(
-      { selfUpdate, targetVersion },
+      target,
       appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
     );
     if ("refusal" in requested) {

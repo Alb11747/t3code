@@ -13,12 +13,12 @@ describe("forkLineageRefusal", () => {
     expect(forkLineageRefusal(fork, "0.1.17-preview.20261217.6360")).not.toBeNull();
   });
 
-  it("allows fork targets, upstream hosts and the Stable track switch", () => {
+  it("allows fork targets and upstream hosts but refuses the Stable track switch", () => {
     expect(forkLineageRefusal(fork, "0.1.17-nightly.20261217.6360.fork")).toBeNull();
     expect(
       forkLineageRefusal("0.1.17-nightly.20261214.6183", "0.1.17-nightly.20261217.6360"),
     ).toBeNull();
-    // The crossing still has to pass trackSwitchBlockReason's database check.
-    expect(forkLineageRefusal(fork, "0.1.18")).toBeNull();
+    expect(forkLineageRefusal(fork, "0.1.18")).not.toBeNull();
+    expect(forkLineageRefusal("0.1.16", fork)).toBeNull();
   });
 });

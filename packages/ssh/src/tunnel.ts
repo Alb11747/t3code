@@ -8,7 +8,7 @@ import type {
   DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
-import { cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
+import { cliReleaseDownloadBaseUrl, isForkCliReleaseVersion } from "@t3tools/shared/cliRelease";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
@@ -497,23 +497,70 @@ if [ -z "$T3_ARCHIVE_VERSION" ]; then
   printf 'No t3 release version was provided for the remote runtime.\\n' >&2
   exit 1
 fi
+T3_FORK_TARGET=@@T3_FORK_TARGET@@
+T3_ACTIVE=""
+T3_STATE="\${T3CODE_HOME:-$HOME/.t3}/runtime/service-state.json"
+if ! "$T3_FORK_TARGET" && { [ -e "$T3_STATE" ] || [ -L "$T3_STATE" ]; }; then
+  T3_ACTIVE="$(sed -n 's/.*"activeVersion"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "$T3_STATE")"
+  case "$T3_ACTIVE" in
+    *.fork|*.fork.*) echo "Cannot select an upstream runtime for this T3 home." >&2; exit 1 ;;
+    [0-9]*.[0-9]*.[0-9]*) ;;
+    *) echo "Cannot verify the installed service version." >&2; exit 1 ;;
+  esac
+fi
+# A selected CLI may be off PATH or dangling. Inspect its destination without running it.
+t3_check_launcher() {
+  case "$1" in */t3|*/t3.cmd) ;; *) return 0 ;; esac
+  if [ -L "$1" ]; then
+    selected="$(readlink "$1")"
+    case "$selected" in /*) ;; *) selected="$(dirname "$1")/$selected" ;; esac
+  elif [ -f "$1" ] && [ "$(wc -c < "$1")" -le 4096 ]; then
+    selected="$(sed -n "2s/^exec '\\(.*\\)' .*$/\\1/p" "$1")"
+  else
+    return 0
+  fi
+  case "$selected" in
+    "\${T3CODE_HOME:-$HOME/.t3}"/runtime/versions/*.fork*/t3) echo "Cannot replace a fork launcher with upstream." >&2; exit 1 ;;
+    "\${T3CODE_HOME:-$HOME/.t3}"/runtime/versions/[0-9]*.[0-9]*.[0-9]*/t3) T3_ACTIVE="$selected" ;;
+  esac
+}
+if ! "$T3_FORK_TARGET"; then
+  t3_check_launcher "\${T3CODE_INSTALL_BIN_DIR:-$HOME/.local/bin}/t3"
+  records="\${T3CODE_HOME:-$HOME/.t3}/runtime/launchers"
+  if [ -f "$records" ]; then
+    while IFS= read -r launcher; do t3_check_launcher "$launcher"; done < "$records"
+  fi
+fi
+if ! "$T3_FORK_TARGET" && [ -z "$T3_ACTIVE" ]; then
+  for cached in "\${T3CODE_HOME:-$HOME/.t3}"/runtime/versions/*.fork*; do
+    if [ -x "$cached/t3" ] && [ "$(cat "$cached/.install-complete" 2>/dev/null)" = "\${cached##*/}" ]; then
+      echo "Cannot verify the active version alongside a cached fork." >&2; exit 1
+    fi
+  done
+fi
 T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
-if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
+T3_SYSTEM_VERSION=""
+if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "\${T3_SYSTEM_VERSION#t3 v}" = "$T3_ARCHIVE_VERSION" ]; then
   # A matching host-provided runtime supports platforms such as musl Linux,
   # where the portable release archive cannot run.
   exec "$T3_SYSTEM_EXECUTABLE" "$@"
+fi
+if ! "$T3_FORK_TARGET"; then
+  case "$T3_SYSTEM_VERSION" in
+    *.fork|*.fork.*) echo "Cannot replace a fork runtime with upstream." >&2; exit 1 ;;
+  esac
 fi
 # Self-contained release archive: no Node, npm, or compiler on the remote.
 # Unpacked into the pinned-runtime layout so \`t3 service install\` reuses it.
 T3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@
 T3_RELEASE_BASE_URL_SHOWN=@@T3_RELEASE_BASE_URL_SHOWN@@
-T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
+T3_RUNTIME_DIR="\${T3CODE_HOME:-$HOME/.t3}/runtime/versions/$T3_ARCHIVE_VERSION"
 t3_runtime_ready() {
   [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
 }
 if ! t3_runtime_ready; then
-  mkdir -p "$HOME/.t3/runtime/versions"
-  T3_LOCK="$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
+  mkdir -p "\${T3CODE_HOME:-$HOME/.t3}/runtime/versions"
+  T3_LOCK="\${T3CODE_HOME:-$HOME/.t3}/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
   # uutils mkdir can report success on EEXIST, so use shell noclobber.
   # An empty lock gets a short grace period for its owner to publish a PID.
   T3_LOCK_WAITED=0
@@ -555,7 +602,7 @@ if ! t3_runtime_ready; then
     printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$T3_ARCHIVE" >&2
     exit 1
   fi
-  T3_STAGING="$(mktemp -d "$HOME/.t3/runtime/versions/.staging-XXXXXX")"
+  T3_STAGING="$(mktemp -d "\${T3CODE_HOME:-$HOME/.t3}/runtime/versions/.staging-XXXXXX")"
   trap 'rm -rf "$T3_STAGING" "$T3_LOCK"' EXIT
   t3_fetch() {
     if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
@@ -587,7 +634,7 @@ if ! t3_runtime_ready; then
   rm -f "$T3_STAGING/$T3_ARCHIVE" "$T3_STAGING/SHA256SUMS"
   # Prove the binary runs here (libc, arch) before marking it ready, or every
   # later launch would exec a broken install instead of retrying.
-  if ! "$T3_STAGING/t3" --version >/dev/null 2>&1; then
+  if ! T3_REPORTED="$("$T3_STAGING/t3" --version 2>/dev/null)" || [ "\${T3_REPORTED#t3 v}" != "$T3_ARCHIVE_VERSION" ]; then
     printf 'The t3 %s executable does not run on this host.\\n' "$T3_ARCHIVE_VERSION" >&2; exit 1
   fi
   printf '%s\\n' "$T3_ARCHIVE_VERSION" > "$T3_STAGING/.install-complete"
@@ -597,6 +644,9 @@ fi
 if [ -n "\${T3_LOCK:-}" ]; then
   rm -rf "$T3_LOCK"
   trap - EXIT
+fi
+if "$T3_FORK_TARGET" && { ! T3_REPORTED="$("$T3_RUNTIME_DIR/t3" --version)" || [ "\${T3_REPORTED#t3 v}" != "$T3_ARCHIVE_VERSION" ]; }; then
+  echo "The cached runtime does not match the fork release." >&2; exit 1
 fi
 exec "$T3_RUNTIME_DIR/t3" "$@"
 `;
@@ -639,7 +689,7 @@ managed_server_running() {
 
 // NFS-shared homes can link ~/.t3 to a directory that does not exist yet, and
 // mkdir -p fails with EEXIST on a dangling symlink, so create its target first.
-const REMOTE_ENSURE_T3_HOME_SCRIPT = `if [ -L "$HOME/.t3" ] && [ ! -e "$HOME/.t3" ]; then
+const REMOTE_ENSURE_T3_HOME_SCRIPT = `if [ -z "\${T3CODE_HOME:-}" ] && [ -L "$HOME/.t3" ] && [ ! -e "$HOME/.t3" ]; then
   (cd "$HOME" && mkdir -p "$(readlink .t3)")
 fi`;
 
@@ -648,8 +698,8 @@ const REMOTE_LAUNCH_SCRIPT = `set -eu
 @@T3_NODE_ENV_SCRIPT@@
 STATE_KEY="$1"
 LAUNCHER_ID="\${2:-}"
-STATE_DIR="$HOME/.t3/ssh-launch/$STATE_KEY"
-DEFAULT_SERVER_HOME="$HOME/.t3"
+STATE_DIR="\${T3CODE_HOME:-$HOME/.t3}/ssh-launch/$STATE_KEY"
+DEFAULT_SERVER_HOME="\${T3CODE_HOME:-$HOME/.t3}"
 DEFAULT_RUNTIME_FILE="$DEFAULT_SERVER_HOME/userdata/server-runtime.json"
 PORT_FILE="$STATE_DIR/port"
 PID_FILE="$STATE_DIR/pid"
@@ -1176,8 +1226,8 @@ printf '{"remotePort":%s,%s"serverKind":"%s"}\\n' "$REMOTE_PORT" "$REMOTE_HOST_F
 `;
 
 const REMOTE_PAIRING_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
-DEFAULT_SERVER_HOME="$HOME/.t3"
+STATE_DIR="\${T3CODE_HOME:-$HOME/.t3}/ssh-launch/@@T3_STATE_KEY@@"
+DEFAULT_SERVER_HOME="\${T3CODE_HOME:-$HOME/.t3}"
 RUNNER_FILE="$STATE_DIR/run-t3.sh"
 @@T3_ENSURE_T3_HOME_SCRIPT@@
 mkdir -p "$STATE_DIR"
@@ -1190,7 +1240,7 @@ PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"
 `;
 
 const REMOTE_STOP_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
+STATE_DIR="\${T3CODE_HOME:-$HOME/.t3}/ssh-launch/@@T3_STATE_KEY@@"
 PID_FILE="$STATE_DIR/pid"
 PORT_FILE="$STATE_DIR/port"
 MANAGED_FILE="$STATE_DIR/managed"
@@ -1222,7 +1272,7 @@ printf '{"stopped":true}\\n'
 `;
 
 const REMOTE_LOG_TAIL_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
+STATE_DIR="\${T3CODE_HOME:-$HOME/.t3}/ssh-launch/@@T3_STATE_KEY@@"
 LOG_FILE="$STATE_DIR/server.log"
 if [ -f "$LOG_FILE" ]; then
   tail -n 80 "$LOG_FILE" 2>/dev/null || true
@@ -1272,6 +1322,7 @@ export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
       T3_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
       T3_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
+      T3_FORK_TARGET: String(isForkCliReleaseVersion(archiveVersion)),
       T3_RELEASE_BASE_URL: shellSingleQuote(releaseBaseUrl),
       // The download error reaches the desktop's error and trace, so it names the mirror
       // without its credentials.

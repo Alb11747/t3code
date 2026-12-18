@@ -1,17 +1,16 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { leavesFork, upstreamCliReleaseVersion } from "./releaseLineage.fork.ts";
+export {
+  leavesFork,
+  upstreamCliReleaseVersion,
+  isForkCliReleaseVersion,
+} from "./releaseLineage.fork.ts";
 import { compareSemverVersions } from "./semver.ts";
 
 const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
 const FORK_RELEASE_REPOSITORY = "Alb11747/t3code";
-const FORK_VERSION_PATTERN = /^(\d+\.\d+\.\d+-(?:nightly|preview)\.\d{8}\.\d+)\.fork(?:\.\d+)?$/;
-
-/** The npm/upstream version corresponding to a fork release. */
-export function upstreamCliReleaseVersion(version: string): string {
-  return version.replace(FORK_VERSION_PATTERN, "$1");
-}
-
 function cliReleaseRepository(version: string): string {
   return upstreamCliReleaseVersion(version) === version
     ? CLI_RELEASE_REPOSITORY
@@ -108,20 +107,6 @@ export function crossesReleaseTrack(fromVersion: string, toVersion: string): boo
   return from !== to && from !== "preview" && to !== "preview";
 }
 
-export function isForkCliReleaseVersion(version: string): boolean {
-  return upstreamCliReleaseVersion(version) !== version;
-}
-
-/** Fork builds leave the fork only by switching tracks, which checks the database first; any other
- * move to an upstream build would silently swap fork and upstream (fork rule release-continuity). */
-export function leavesForkImplicitly(fromVersion: string, toVersion: string): boolean {
-  return (
-    isForkCliReleaseVersion(fromVersion) &&
-    !isForkCliReleaseVersion(toVersion) &&
-    !crossesReleaseTrack(fromVersion, toVersion)
-  );
-}
-
 /** The desktop update track a build belongs to. Preview builds have no feed and read as Stable. */
 export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
   return cliReleaseChannelOf(version) === "nightly" ? "nightly" : "latest";
@@ -176,12 +161,12 @@ export function newestCliReleaseVersion(
     readonly draft?: boolean | undefined;
   }>,
   channel: CliReleaseChannel,
-  options?: { readonly includeDrafts?: boolean },
+  options?: { readonly includeDrafts?: boolean; readonly currentVersion?: string },
 ): string | undefined {
   for (const release of releases) {
     if (release.draft && options?.includeDrafts !== true) continue;
     const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(release.tag_name)?.[1];
-    if (version === undefined) continue;
+    if (version === undefined || leavesFork(options?.currentVersion ?? "", version)) continue;
     if (cliReleaseChannelOf(version) === channel) return version;
   }
   return undefined;

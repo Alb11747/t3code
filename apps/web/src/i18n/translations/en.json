@@ -23833,10 +23833,10 @@
   "49414ffb9aed57ab": "Remove from queue",
   "2e068503e7e08484": "runs a fork build",
   "fcbd31c6dddf507c": "Reconnect to this server so its version is known, then update it.",
-  "a5ec011ed6da96d8": [
+  "42e0aebc77221a06": [
     "This server runs a fork build and ",
     ["version"],
-    " is an upstream build. To leave the fork, switch it to the Stable track."
+    " is an upstream build. Install upstream separately."
   ],
   "42cf3668319a412e": "This server changed since the update was offered. Check it and try again."
 }

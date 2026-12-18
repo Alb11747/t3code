@@ -1052,8 +1052,9 @@ Follow the [release and install rules](AGENTS.md#syncs-and-releases).
   `v0.0.46-nightly.20261014.3132` merged into the fork with nothing new; `.fork.1`,
   `.fork.2`, ... are the releases with new or updated fork patches on that
   nightly. Installs follow the **Nightly** update channel (the fork patches
-  upstream's channel checks to accept the suffix); a copy switched to the
-  **Stable** track in settings won't see fork updates.
+  upstream's channel checks to accept the suffix); an in-place switch to upstream **Stable** is refused.
+  Use a separate home and command directory for an independent upstream CLI.
+  External installers can still overwrite an app with the same ID.
 - The Nightly updater installs the newest release in the feed even when its
   version is lower, so a release built on an older upstream nightly than the
   newest fork release would roll every install back. The release workflow

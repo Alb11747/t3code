@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the launcher must survive unloadable server versions, so it uses Node built-ins without Effect
 // oxlint-disable effecttsgo/global-timers -- the launcher has no Effect runtime; its kill grace, lock retries and polls are plain timers
 // The launcher must survive unloadable server versions; use Node built-ins without Effect.
+import { forkLineageRefusal } from "./cloud/selfUpdate.fork.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -272,7 +273,10 @@ function repointServiceUnit(contents: string, version: string): string {
     const match = program.exec(contents);
     if (match === null) continue;
     const [, prefix = "", current = "", suffix = ""] = match;
-    if (isExactServiceVersion(current) && compareExactServiceVersions(current, version) >= 0) {
+    if (
+      forkLineageRefusal(current, version) !== null ||
+      (isExactServiceVersion(current) && compareExactServiceVersions(current, version) >= 0)
+    ) {
       return contents;
     }
     return contents.replace(program, () => `${prefix}${version}${suffix}`);
@@ -783,25 +787,26 @@ async function installedRuntimeVersion(
       : SERVICE_UNIT_PROGRAMS.map((program) => program.exec(unit)?.[2]).find(
           (version) => version !== undefined,
         );
-  if (
-    unitVersion !== undefined &&
-    isExactServiceVersion(unitVersion) &&
-    (await runtimeExists(baseDir, unitVersion))
-  ) {
-    return unitVersion;
-  }
+  const selected =
+    unitVersion !== undefined && isExactServiceVersion(unitVersion) ? unitVersion : undefined;
+  if (selected !== undefined && (await runtimeExists(baseDir, selected))) return selected;
   const entries = await NodeFSP.readdir(NodePath.join(baseDir, "runtime", "versions")).catch(
     () => [],
   );
   let newest: string | undefined;
   for (const version of entries) {
+    if (!isExactServiceVersion(version) || !(await runtimeExists(baseDir, version))) continue;
+    if (selected !== undefined && forkLineageRefusal(selected, version) !== null) continue;
     if (
-      isExactServiceVersion(version) &&
-      (newest === undefined || compareExactServiceVersions(version, newest) > 0) &&
-      (await runtimeExists(baseDir, version))
+      selected === undefined &&
+      newest !== undefined &&
+      (forkLineageRefusal(newest, version) !== null || forkLineageRefusal(version, newest) !== null)
     ) {
-      newest = version;
+      throw new Error(
+        "Service state is missing and multiple runtimes span both fork and upstream. Cannot verify the active version.",
+      );
     }
+    if (newest === undefined || compareExactServiceVersions(version, newest) > 0) newest = version;
   }
   return newest;
 }
@@ -1270,6 +1275,10 @@ export class Launcher {
       await this.#returnToPrevious(update, "failed", "rollback-interrupted");
       return;
     }
+    if (forkLineageRefusal(update.fromVersion, update.targetVersion) !== null) {
+      await this.#returnToPrevious(update, "failed", "upstream-target-refused");
+      return;
+    }
     if (!(await runtimeExists(this.#baseDir, update.targetVersion))) {
       await this.#returnToPrevious(update, "failed", "target-runtime-missing");
       return;
@@ -1392,6 +1401,11 @@ export class Launcher {
     }
     if (!isExactServiceVersion(message.targetVersion)) {
       await reject("The requested target is not an exact version.");
+      return;
+    }
+    const refusal = forkLineageRefusal(child.version, message.targetVersion);
+    if (refusal !== null) {
+      await reject(refusal);
       return;
     }
     if (compareExactServiceVersions(message.targetVersion, child.version) <= 0) {

@@ -1,5 +1,5 @@
 import type { ServerConfig, ServerSelfUpdateCapability } from "@t3tools/contracts";
-import { leavesForkImplicitly } from "@t3tools/shared/cliRelease";
+import { leavesFork } from "@t3tools/shared/cliRelease";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "./i18n/messages";
@@ -25,9 +25,7 @@ export function requestedServerUpdate(
   const targetVersion = serverUpdateTargetVersion(version, capability, serverVersion);
   if (capability === "desktop-managed") return { targetVersion };
   if (serverVersion === undefined) return { refusal: "unknown-version" };
-  return leavesForkImplicitly(serverVersion, targetVersion)
-    ? { refusal: "leaves-fork" }
-    : { targetVersion };
+  return leavesFork(serverVersion, targetVersion) ? { refusal: "leaves-fork" } : { targetVersion };
 }
 
 /**
@@ -38,13 +36,33 @@ export function plannedServerUpdate(
   planned: {
     readonly selfUpdate: ServerSelfUpdateCapability | null;
     readonly targetVersion: string;
+    readonly channel?: string | undefined;
+    readonly targetDatabaseMigration?: number | undefined;
   },
   config: Pick<ServerConfig, "environment"> | null | undefined,
 ): RequestedServerUpdate {
   if (config === null || config === undefined) return { refusal: "unknown-version" };
   const selfUpdate = resolveServerSelfUpdateCapability(config);
   if (selfUpdate !== planned.selfUpdate) return { refusal: "changed" };
-  return requestedServerUpdate(planned.targetVersion, selfUpdate, config.environment.serverVersion);
+  if (
+    planned.channel !== undefined &&
+    leavesFork(config.environment.serverVersion, planned.targetVersion)
+  ) {
+    return { refusal: "leaves-fork" };
+  }
+  const request = requestedServerUpdate(
+    planned.targetVersion,
+    selfUpdate,
+    config.environment.serverVersion,
+  );
+  // A migration check belongs to the exact release, never its upstream base.
+  if (
+    planned.targetDatabaseMigration !== undefined &&
+    "targetVersion" in request &&
+    request.targetVersion !== planned.targetVersion
+  )
+    return { refusal: "changed" };
+  return request;
 }
 
 export function requestedServerUpdateRefusal(
@@ -57,6 +75,6 @@ export function requestedServerUpdateRefusal(
     : refusal === "changed"
       ? resolve(msg("This server changed since the update was offered. Check it and try again."))
       : resolve(
-          msg`This server runs a fork build and ${{ version }} is an upstream build. To leave the fork, switch it to the Stable track.`,
+          msg`This server runs a fork build and ${{ version }} is an upstream build. Install upstream separately.`,
         );
 }

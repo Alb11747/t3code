@@ -71,9 +71,9 @@ export function runVersionSkewForkSuite({ branding }: { branding: { APP_VERSION:
     });
     expect(requestedServerUpdate(fork, null, undefined)).toEqual({ refusal: "unknown-version" });
     expect(requestedServerUpdate(fork, "boot-service", forkHost)).toEqual({ targetVersion: fork });
-    // The Stable switch keeps its database check on the host.
+    // Even a migration-compatible Stable switch would replace the fork.
     expect(requestedServerUpdate("0.1.18", "boot-service", forkHost)).toEqual({
-      targetVersion: "0.1.18",
+      refusal: "leaves-fork",
     });
     // Upstream hosts keep the upstream mapping; desktop-managed hosts use their own feed.
     expect(requestedServerUpdate(fork, "boot-service", "0.1.17-nightly.20261210.6100")).toEqual({
@@ -109,6 +109,15 @@ export function runVersionSkewForkSuite({ branding }: { branding: { APP_VERSION:
     expect(plannedServerUpdate(planned, config(forkHost, "desktop-managed"))).toEqual({
       targetVersion: upstream,
     });
+    expect(
+      plannedServerUpdate({ ...planned, channel: "nightly" }, config(forkHost, "desktop-managed")),
+    ).toEqual({ refusal: "leaves-fork" });
+    expect(
+      plannedServerUpdate(
+        { selfUpdate: "boot-service", targetVersion: forkHost, targetDatabaseMigration: 151 },
+        config(upstream, "boot-service"),
+      ),
+    ).toEqual({ refusal: "changed" });
     // An older fork service reconnected where a desktop app was.
     expect(plannedServerUpdate(planned, config(forkHost, "boot-service"))).toEqual({
       refusal: "changed",

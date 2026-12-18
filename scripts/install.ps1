@@ -176,14 +176,58 @@ if ($version -match '-preview\.') {
   }
 }
 
+$forkPattern = '^\d+\.\d+\.\d+-(nightly|preview)\.\d{8}\.\d+\.fork(\.\d+)?$'
+$exactPattern = '^\d+\.\d+\.\d+([-+][0-9A-Za-z.+-]+)?$'
+if ($version -notmatch $exactPattern) { Fail "invalid release version" }
+if ($version -cmatch $forkPattern -and -not $env:T3CODE_RELEASE_BASE_URL) {
+  $baseUrl = "https://github.com/Alb11747/t3code/releases/download"
+}
+function Assert-InstalledVersion($installed) {
+  if ($installed -notmatch $exactPattern) { Fail "cannot verify the installed t3 version" }
+  if ($installed -cmatch $forkPattern -and $version -cnotmatch $forkPattern) {
+    Fail "cannot replace a fork installation with upstream; choose a separate T3CODE_HOME and T3CODE_INSTALL_BIN_DIR"
+  }
+}
+function Assert-Release($exe) {
+  $reported = & $exe --version
+  if ($LASTEXITCODE -ne 0 -or ("$reported" -cne "t3 v$version" -and "$reported" -cne $version)) { Fail "the executable does not match t3 $version" }
+}
 $stem = "t3-$version-win32-$arch"
 $archive = "$stem.zip"
 $versionsDir = Join-Path $t3Home "runtime\versions"
 $targetDir = Join-Path $versionsDir $version
 $marker = Join-Path $targetDir ".install-complete"
 
+$shim = Join-Path $binDir "t3.cmd"
+function Assert-InstallTarget {
+  $stateFile = Join-Path $t3Home "runtime\service-state.json"
+  if (Test-Path -LiteralPath $stateFile) {
+    $state = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
+    Assert-InstalledVersion ([string]$state.activeVersion)
+  }
+  # Replace only a shim that runs a version in this home; never the desktop app's or another t3.
+  if (Test-Path -LiteralPath $shim) {
+    $existingTarget = ""
+    # The shim is UTF-8 without a BOM; Windows PowerShell 5.1 reads files as ANSI by default.
+    # Only a shim exactly as written here counts; a user's wrapper that also runs t3.exe does not.
+    $existing = [System.IO.File]::ReadAllText($shim, [System.Text.Encoding]::UTF8)
+    if ($existing -match '^@echo off\r?\n"([^"]+)" %\*\s*$') { $existingTarget = $Matches[1] }
+    # Full paths, so a target like versions\..\other cannot pass as ours.
+    $ownedPrefix = [System.IO.Path]::GetFullPath($versionsDir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    if ($existingTarget) { $existingTarget = [System.IO.Path]::GetFullPath($existingTarget) }
+    # Exactly <version>\t3.exe, never another program inside a version.
+    $owned = $existingTarget.StartsWith($ownedPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
+      ($existingTarget.Substring($ownedPrefix.Length) -match '^[^\\/]+\\t3\.exe$')
+    if (-not $owned) {
+      Fail "another t3 is already at $shim. Remove it and run this again, or run $(Join-Path $targetDir 't3.exe') directly."
+    }
+    Assert-InstalledVersion (Split-Path (Split-Path $existingTarget -Parent) -Leaf)
+  }
+}
+Assert-InstallTarget
 if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
   Step "Version $version is already downloaded."
+  if ($version -cmatch $forkPattern) { Assert-Release (Join-Path $targetDir "t3.exe") }
 } else {
   New-Item -ItemType Directory -Force -Path $versionsDir | Out-Null
   $staging = Join-Path $versionsDir (".staging-" + [System.IO.Path]::GetRandomFileName())
@@ -221,8 +265,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
     Get-ChildItem (Join-Path $staging $stem) | Move-Item -Destination $staging
     Remove-Item (Join-Path $staging $stem), (Join-Path $staging $archive), (Join-Path $staging "SHA256SUMS") -Recurse -Force
 
-    & (Join-Path $staging "t3.exe") --version | Out-Null
-    if ($LASTEXITCODE -ne 0) { Fail "the downloaded executable does not run" }
+    Assert-Release (Join-Path $staging "t3.exe")
     Set-Content -Path (Join-Path $staging ".install-complete") -Value $version -NoNewline
 
     if (Test-Path $targetDir) { Remove-Item $targetDir -Recurse -Force }
@@ -235,24 +278,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
 
 Step "Setting up the t3 command..."
 New-Item -ItemType Directory -Force -Path $binDir | Out-Null
-$shim = Join-Path $binDir "t3.cmd"
-# Replace only a shim that runs a version in this home; never the desktop app's or another t3.
-if (Test-Path -LiteralPath $shim) {
-  $existingTarget = ""
-  # The shim is UTF-8 without a BOM; Windows PowerShell 5.1 reads files as ANSI by default.
-  # Only a shim exactly as written here counts; a user's wrapper that also runs t3.exe does not.
-  $existing = [System.IO.File]::ReadAllText($shim, [System.Text.Encoding]::UTF8)
-  if ($existing -match '^@echo off\r?\n"([^"]+)" %\*\s*$') { $existingTarget = $Matches[1] }
-  # Full paths, so a target like versions\..\other cannot pass as ours.
-  $ownedPrefix = [System.IO.Path]::GetFullPath($versionsDir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
-  if ($existingTarget) { $existingTarget = [System.IO.Path]::GetFullPath($existingTarget) }
-  # Exactly <version>\t3.exe, never another program inside a version.
-  $owned = $existingTarget.StartsWith($ownedPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
-    ($existingTarget.Substring($ownedPrefix.Length) -match '^[^\\/]+\\t3\.exe$')
-  if (-not $owned) {
-    Fail "another t3 is already at $shim. Remove it and run this again, or run $(Join-Path $targetDir 't3.exe') directly."
-  }
-}
+Assert-InstallTarget
 # UTF-8 without a BOM: cmd.exe reads the shim as-is, and ASCII would corrupt
 # non-ASCII characters in the user's home path.
 [System.IO.File]::WriteAllText($shim, "@echo off`r`n`"$(Join-Path $targetDir 't3.exe')`" %*", (New-Object System.Text.UTF8Encoding $false))

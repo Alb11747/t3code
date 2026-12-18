@@ -1,3 +1,10 @@
+import { isForkCliReleaseVersion } from "@t3tools/shared/cliRelease";
+import {
+  SERVICE_STATE_FILE,
+  serviceStateActiveVersion,
+  isExactServiceVersion,
+} from "../cloud/serviceProtocol.ts";
+import { forkLineageRefusal } from "../cloud/selfUpdate.fork.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { pathSetupCommand, resolveCommandPath } from "@t3tools/shared/shell";
 import * as Console from "effect/Console";
@@ -131,6 +138,37 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
     return yield* new CliInstallError({
       reason: `Another t3 is already at ${link}. Remove it, then run this again.`,
     });
+  }
+
+  if (!isForkCliReleaseVersion(packageJson.version)) {
+    const state = path.join(runtimeDir, SERVICE_STATE_FILE);
+    const active = (yield* fs
+      .exists(state)
+      .pipe(Effect.mapError(failed("Cannot inspect the service state."))))
+      ? serviceStateActiveVersion(
+          yield* fs
+            .readFileString(state)
+            .pipe(Effect.mapError(failed("Cannot read the service state."))),
+        )
+      : null;
+    const target = Option.getOrUndefined(current);
+    const desktop = path.join(path.dirname(runtimeDir), "bin", name);
+    const selected =
+      target === undefined ||
+      (target === desktop &&
+        !(yield* fs
+          .exists(target)
+          .pipe(Effect.mapError(failed("Cannot inspect the desktop launcher.")))))
+        ? null
+        : path.basename(path.dirname(target));
+    for (const version of [active, selected]) {
+      if (version === null) continue;
+      if (version === undefined || !isExactServiceVersion(version)) {
+        return yield* new CliInstallError({ reason: "Cannot verify the installed t3 version." });
+      }
+      const reason = forkLineageRefusal(version, packageJson.version);
+      if (reason !== null) return yield* new CliInstallError({ reason });
+    }
   }
 
   yield* fs

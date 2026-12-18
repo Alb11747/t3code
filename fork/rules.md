@@ -158,4 +158,4 @@ The desktop app and server each retain their own privilege level across updates.
 
 ### release-continuity
 
-Updates never roll back the feed or silently exchange fork and upstream builds. A fork service host moves to an upstream build only through a Stable/Nightly track switch whose release knows every migration in its database; it refuses other upstream targets, including preview builds, before staging. Upstream over-the-air updates never replace the Android fork.
+Updates never roll back the feed or silently exchange fork and upstream builds. Fork-controlled installers and updaters refuse every in-place move from a fork build to upstream, including explicit versions, track switches, mirrors and downgrade overrides. Separate clean upstream installs, compatible forward recovery to the fork and rollback of a failed trial remain possible. Upstream over-the-air updates never replace the Android fork.

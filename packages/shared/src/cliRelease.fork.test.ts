@@ -3,7 +3,8 @@ import {
   cliReleaseAssetUrl,
   cliReleaseChannelOf,
   cliReleaseIndexPageUrl,
-  leavesForkImplicitly,
+  leavesFork,
+  newestCliReleaseVersion,
 } from "./cliRelease.ts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -39,15 +40,21 @@ describe("cliRelease", () => {
   });
 
   // On Dec 17, 2026 a fork desktop sent upstream npm's newer nightly to a fork service host.
-  it("lets fork builds leave the fork only by switching tracks", () => {
+  it("keeps fork builds on fork releases across tracks", () => {
     const fork = "0.1.17-nightly.20261214.6183.fork.1";
-    expect(leavesForkImplicitly(fork, "0.1.17-nightly.20261217.6360")).toBe(true);
-    expect(leavesForkImplicitly(fork, "0.1.17-preview.20261217.6360")).toBe(true);
-    expect(leavesForkImplicitly("0.1.17-preview.20261214.6183.fork", "0.1.17")).toBe(true);
-    expect(leavesForkImplicitly(fork, "0.1.16")).toBe(false);
-    expect(leavesForkImplicitly(fork, "0.1.17-nightly.20261217.6360.fork")).toBe(false);
+    expect(leavesFork(fork, "0.1.17-nightly.20261217.6360")).toBe(true);
+    expect(leavesFork(fork, "0.1.17-preview.20261217.6360")).toBe(true);
+    expect(leavesFork("0.1.17-preview.20261214.6183.fork", "0.1.17")).toBe(true);
+    expect(leavesFork(fork, "0.1.16")).toBe(true);
+    expect(leavesFork("0.1.16", fork)).toBe(false);
     expect(
-      leavesForkImplicitly("0.1.17-nightly.20261214.6183", "0.1.17-nightly.20261217.6360"),
-    ).toBe(false);
+      newestCliReleaseVersion(
+        [{ tag_name: "v0.1.17-nightly.20261217.6360" }, { tag_name: "v" + fork }],
+        "nightly",
+        { currentVersion: fork },
+      ),
+    ).toBe(fork);
+    expect(leavesFork(fork, "0.1.17-nightly.20261217.6360.fork")).toBe(false);
+    expect(leavesFork("0.1.17-nightly.20261214.6183", "0.1.17-nightly.20261217.6360")).toBe(false);
   });
 });

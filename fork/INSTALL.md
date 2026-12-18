@@ -93,7 +93,7 @@ one copy at a time.
    agents and terminal commands.
 
 Updates come from `Alb11747/t3code`, including its upstream changes and fork
-patches. **Stable** does not receive these fork nightlies. The watchdog batches upstream nightlies weekly. Once the oldest missing nightly is 168 hours old, it targets the newest available nightly. Checks, builds and conflict resolution can delay publication.
+patches. The fork refuses in-place updates to upstream, including **Stable**. Keep independent upstream CLI installs in a separate `T3CODE_HOME` and `T3CODE_INSTALL_BIN_DIR`. External installers can overwrite the desktop app because the app ID is shared. The watchdog batches upstream nightlies weekly. Once the oldest missing nightly is 168 hours old, it targets the newest available nightly. Checks, builds and conflict resolution can delay publication.
 
 If an update fails, download the newest installer or AppImage from the same
 releases page and install it manually. Check that you launched the fork copy and

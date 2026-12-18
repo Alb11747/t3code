@@ -110,7 +110,16 @@ describe("fork fleets and npm releases", () => {
     ]);
   });
 
-  it("moves fork service hosts to upstream only by switching to Stable", () => {
+  it("never pairs a custom fork release migration with its upstream base", () => {
+    const result = collectChannelSwitchTargets(
+      [machine("upstream-service", "0.1.17-nightly.20261210.6100", "boot-service")],
+      { channel: "nightly", version: forkApp, databaseMigration: 151 },
+    );
+    expect(result.targets).toEqual([]);
+    expect(result.skipped.map((entry) => entry.label)).toEqual(["upstream-service"]);
+  });
+
+  it("refuses upstream even when Stable supports the fork database", () => {
     const nightly = { channel: "nightly" as const, version: npmNightly, databaseMigration: 151 };
     const switched = collectChannelSwitchTargets(
       [
@@ -137,7 +146,10 @@ describe("fork fleets and npm releases", () => {
       ],
       { channel: "latest", version: "0.1.18", databaseMigration: 151 },
     );
-    expect(stable.targets.map((target) => target.targetVersion)).toEqual(["0.1.18"]);
+    expect(stable.targets).toEqual([]);
+    expect(stable.skipped).toEqual([
+      expect.objectContaining({ label: "fork-service", reason: "runs a fork build" }),
+    ]);
   });
 });
 describe("countRestartingThreads", () => {

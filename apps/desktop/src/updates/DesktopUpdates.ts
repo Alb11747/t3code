@@ -49,7 +49,11 @@ import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import {
+  desktopUpdateChannelOf,
+  isForkCliReleaseVersion,
+  leavesFork,
+} from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
@@ -540,16 +544,24 @@ export const make = Effect.gen(function* () {
   // Without nightly, an install on that channel stays put until its user picks stable: moving it
   // silently would be a downgrade nobody asked for, and checking nightly would break the policy.
   const channelBlockedReason = (channel: DesktopUpdateChannel): Option.Option<string> =>
-    channel === "nightly" && !policy.allowNightly
-      ? Option.some(
-          `${policy.message ?? "Nightly updates are turned off on this machine."} Switch to the stable channel to keep getting updates.`,
-        )
-      : Option.none();
+    channel === "latest" && isForkCliReleaseVersion(environment.appVersion)
+      ? Option.some("Fork installations require fork releases. Keep Nightly selected.")
+      : channel === "nightly" && !policy.allowNightly
+        ? Option.some(
+            isForkCliReleaseVersion(environment.appVersion)
+              ? (policy.message ?? "Nightly updates are turned off on this machine.")
+              : `${policy.message ?? "Nightly updates are turned off on this machine."} Switch to the stable channel to keep getting updates.`,
+          )
+        : Option.none();
 
   const offerable = (version: string, state: DesktopUpdateState) =>
     Ref.get(releaseFloorRef).pipe(
       Effect.map((floor) => {
-        if (desktopUpdateChannelOf(version) !== state.channel) return false;
+        if (
+          leavesFork(environment.appVersion, version) ||
+          desktopUpdateChannelOf(version) !== state.channel
+        )
+          return false;
         if (Option.isSome(floor) && compareSemverVersions(version, floor.value) < 0) return false;
         // Manual checks follow the saved track without a reinstall or a downgrade.
         if (manualInstall) return compareSemverVersions(version, environment.appVersion) > 0;
@@ -1020,6 +1032,7 @@ export const make = Effect.gen(function* () {
             const activeAction = yield* Ref.get(activeUpdateActionRef);
             const hasExpectedDownload =
               state.downloadedVersion !== null &&
+              !leavesFork(environment.appVersion, state.downloadedVersion) &&
               (expectedVersion === undefined || state.downloadedVersion === expectedVersion);
             if (
               (yield* Ref.get(desktopState.quitting)) ||
@@ -1504,6 +1517,10 @@ export const make = Effect.gen(function* () {
       }
 
       const settings = yield* desktopSettings.get;
+      // Older fork builds allowed saving Stable. Never point a fork back at that feed on startup.
+      const channel = isForkCliReleaseVersion(environment.appVersion)
+        ? "nightly"
+        : settings.updateChannel;
       const disabledReason = yield* resolveDisabledReason;
       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
       yield* Ref.set(
@@ -1512,8 +1529,8 @@ export const make = Effect.gen(function* () {
       );
       yield* setState(
         yield* baseUpdateState(
-          settings.updateChannel,
-          Option.orElse(disabledReason, () => channelBlockedReason(settings.updateChannel)),
+          channel,
+          Option.orElse(disabledReason, () => channelBlockedReason(channel)),
         ),
       );
       if (Option.isSome(disabledReason)) {
@@ -1533,7 +1550,7 @@ export const make = Effect.gen(function* () {
 
       yield* electronUpdater.setAutoDownload(false);
       yield* electronUpdater.setAutoInstallOnAppQuit(false);
-      yield* applyAutoUpdaterChannel(settings.updateChannel);
+      yield* applyAutoUpdaterChannel(channel);
       yield* electronUpdater.setDisableDifferentialDownload(
         isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
@@ -1575,10 +1592,18 @@ export const make = Effect.gen(function* () {
       options?: { readonly minimumVersion?: string | undefined },
     ) {
       yield* Effect.annotateCurrentSpan({ channel: nextChannel });
-      if (Option.isSome(channelBlockedReason(nextChannel))) {
+      const blocked = channelBlockedReason(nextChannel);
+      if (
+        Option.isSome(blocked) ||
+        (options?.minimumVersion !== undefined &&
+          leavesFork(environment.appVersion, options.minimumVersion))
+      ) {
         return yield* new DesktopUpdateChannelManagedError({
           channel: nextChannel,
-          policyMessage: policy.message ?? "Your administrator manages T3 Code updates.",
+          policyMessage: Option.getOrElse(
+            blocked,
+            () => "Fork installations require fork releases.",
+          ),
         });
       }
       // A background check holds the updater only briefly, so wait it out instead of refusing.

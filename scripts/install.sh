@@ -226,49 +226,6 @@ archive="${stem}.tar.gz"
 versions_dir="${t3_home}/runtime/versions"
 target_dir="${versions_dir}/${version}"
 
-if [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ]; then
-  step "Version ${version} is already downloaded."
-else
-  mkdir -p "$versions_dir"
-  staging="$(mktemp -d "${versions_dir}/.staging-XXXXXX")"
-  download_pid=
-  trap '[ -z "$download_pid" ] || { kill "$download_pid" 2>/dev/null || true; wait "$download_pid" 2>/dev/null || true; }; rm -rf "$staging"' EXIT
-  trap 'printf "\n" >&2; exit 130' INT
-  trap 'printf "\n" >&2; exit 143' TERM
-
-  if "$interactive"; then printf '\r\033[2K' >&2; fi
-  printf '  %sInstalling%s T3 Code %s%s%s\n\n' "$muted" "$reset" "$bold" "$version" "$reset" >&2
-  step "Downloading..."
-  fetch_status=0
-  fetch "${base_url}/v${version}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
-  if [ "$fetch_status" -eq 44 ]; then
-    fail "t3 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g t3@${version}\`"
-  elif [ "$fetch_status" -ne 0 ]; then
-    fail "could not download the release checksums"
-  fi
-  expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1)"
-  [ -n "$expected" ] || fail "t3 ${version} has no release archive for ${platform}-${arch}"
-  download "${base_url}/v${version}/${archive}" "${staging}/${archive}" || fail "could not download ${archive}"
-
-  step "Verifying the download..."
-  actual="$(checksum "${staging}/${archive}")"
-  [ "$actual" = "$expected" ] || fail "checksum mismatch for ${archive}"
-
-  step "Extracting T3 Code..."
-  tar -xzf "${staging}/${archive}" -C "$staging" --strip-components=1
-  rm -f "${staging}/${archive}" "${staging}/SHA256SUMS"
-  "${staging}/t3" --version >/dev/null || fail "the downloaded executable does not run"
-  printf '%s\n' "$version" > "${staging}/.install-complete"
-
-  rm -rf "$target_dir"
-  mv "$staging" "$target_dir"
-  # When a concurrent install published first, mv moved this copy inside it; keep only theirs.
-  rm -rf "${target_dir}/${staging##*/}"
-  trap - EXIT
-fi
-
-step "Setting up the t3 command..."
-mkdir -p "$bin_dir"
 # Exec by absolute path: through a symlink, argv0 is the link, and the Cursor SDK looks for its
 # helpers beside it. t3 update and t3 install write the same script.
 nl='
@@ -299,34 +256,111 @@ version_t3() {
   case "$1" in "$2"/*) ;; *) return 1 ;; esac
   case "${1#"$2"/}" in */*/*) return 1 ;; */t3) return 0 ;; *) return 1 ;; esac
 }
-slot_empty=true
-if [ -e "${bin_dir}/t3" ] || [ -L "${bin_dir}/t3" ]; then
-  slot_empty=false
-  owned=false
-  real_versions_dir="$(CDPATH='' cd -P -- "$versions_dir" && pwd)"
-  if [ -L "${bin_dir}/t3" ]; then
-    existing="$(readlink "${bin_dir}/t3" 2>/dev/null || true)"
-    case "$existing" in /*) ;; *) existing="${bin_dir}/${existing}" ;; esac
-  else
-    existing="$(script_t3 "${bin_dir}/t3")"
+# The selected launcher and service own this home. Old cached downloads do not.
+fork_version() {
+  printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-(nightly|preview)\.[0-9]{8}\.[0-9]+\.fork(\.[0-9]+)?$'
+}
+check_version() {
+  printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$' || fail "cannot verify the installed t3 version"
+  if fork_version "$1" && ! fork_version "$version"; then
+    fail "cannot replace a fork installation with upstream; choose a separate T3CODE_HOME and T3CODE_INSTALL_BIN_DIR"
   fi
-  if [ -n "$existing" ]; then
-    # Through a symlinked T3 home the path names the alias; resolve its folder to compare.
-    existing_dir="$(CDPATH='' cd -P -- "$(dirname -- "$existing")" 2>/dev/null && pwd || true)"
-    # The text alone counts only without . or .. segments (a pruned version leaves a dangling path).
-    case "$existing" in
-      */./* | */../* | */. | */..) ;;
-      *)
-        if version_t3 "$existing" "$versions_dir" || version_t3 "$existing" "$real_versions_dir" ||
-          [ "$existing" = "${t3_home}/bin/t3" ]; then owned=true; fi
-        ;;
-    esac
-    if [ -n "$existing_dir" ] && version_t3 "${existing_dir}/${existing##*/}" "$real_versions_dir"; then
-      owned=true
+}
+check_install() {
+  state_file="${t3_home}/runtime/service-state.json"
+  if [ -e "$state_file" ] || [ -L "$state_file" ]; then
+    active="$(sed -n 's/.*"activeVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$state_file")"
+    check_version "$active"
+  fi
+  slot_empty=true
+  if [ -e "${bin_dir}/t3" ] || [ -L "${bin_dir}/t3" ]; then
+    slot_empty=false
+    owned=false
+    real_versions_dir="$(CDPATH='' cd -P -- "$versions_dir" 2>/dev/null && pwd || printf %s "$versions_dir")"
+    if [ -L "${bin_dir}/t3" ]; then
+      existing="$(readlink "${bin_dir}/t3" 2>/dev/null || true)"
+      case "$existing" in /*) ;; *) existing="${bin_dir}/${existing}" ;; esac
+    else
+      existing="$(script_t3 "${bin_dir}/t3")"
+    fi
+    if [ -n "$existing" ]; then
+      # Through a symlinked T3 home the path names the alias; resolve its folder to compare.
+      existing_dir="$(CDPATH='' cd -P -- "$(dirname -- "$existing")" 2>/dev/null && pwd || true)"
+      # The text alone counts only without . or .. segments (a pruned version leaves a dangling path).
+      case "$existing" in
+        */./* | */../* | */. | */..) ;;
+        *)
+          if version_t3 "$existing" "$versions_dir" || version_t3 "$existing" "$real_versions_dir" ||
+            [ "$existing" = "${t3_home}/bin/t3" ]; then owned=true; fi
+          ;;
+      esac
+      if [ -n "$existing_dir" ] && version_t3 "${existing_dir}/${existing##*/}" "$real_versions_dir"; then
+        owned=true
+      fi
+    fi
+    "$owned" || fail "another t3 is already at ${bin_dir}/t3. Remove it and run this again, or run ${target_dir}/t3 directly."
+    if [ "$existing" = "${t3_home}/bin/t3" ]; then
+      if [ -e "$existing" ] && ! fork_version "$version"; then fail "cannot verify desktop launcher version"; fi
+    else
+      check_version "$(basename "${existing_dir:-$(dirname "$existing")}")"
     fi
   fi
-  "$owned" || fail "another t3 is already at ${bin_dir}/t3. Remove it and run this again, or run ${target_dir}/t3 directly."
+}
+case "$version" in *[!0-9A-Za-z.+-]* | .* | *..) fail "invalid release version" ;; esac
+check_version "$version"
+check_install
+if fork_version "$version"; then
+  base_url="${T3CODE_RELEASE_BASE_URL:-https://github.com/Alb11747/t3code/releases/download}"
 fi
+verify_release() {
+  reported="$("$1" --version)" || fail "the downloaded executable does not run"
+  [ "$reported" = "$version" ] || [ "$reported" = "t3 v$version" ] || fail "the executable does not match t3 $version"
+}
+if [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ]; then
+  step "Version ${version} is already downloaded."
+  if fork_version "$version"; then verify_release "${target_dir}/t3"; fi
+else
+  mkdir -p "$versions_dir"
+  staging="$(mktemp -d "${versions_dir}/.staging-XXXXXX")"
+  download_pid=
+  trap '[ -z "$download_pid" ] || { kill "$download_pid" 2>/dev/null || true; wait "$download_pid" 2>/dev/null || true; }; rm -rf "$staging"' EXIT
+  trap 'printf "\n" >&2; exit 130' INT
+  trap 'printf "\n" >&2; exit 143' TERM
+
+  if "$interactive"; then printf '\r\033[2K' >&2; fi
+  printf '  %sInstalling%s T3 Code %s%s%s\n\n' "$muted" "$reset" "$bold" "$version" "$reset" >&2
+  step "Downloading..."
+  fetch_status=0
+  fetch "${base_url}/v${version}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
+  if [ "$fetch_status" -eq 44 ]; then
+    fail "t3 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g t3@${version}\`"
+  elif [ "$fetch_status" -ne 0 ]; then
+    fail "could not download the release checksums"
+  fi
+  expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1)"
+  [ -n "$expected" ] || fail "t3 ${version} has no release archive for ${platform}-${arch}"
+  download "${base_url}/v${version}/${archive}" "${staging}/${archive}" || fail "could not download ${archive}"
+
+  step "Verifying the download..."
+  actual="$(checksum "${staging}/${archive}")"
+  [ "$actual" = "$expected" ] || fail "checksum mismatch for ${archive}"
+
+  step "Extracting T3 Code..."
+  tar -xzf "${staging}/${archive}" -C "$staging" --strip-components=1
+  rm -f "${staging}/${archive}" "${staging}/SHA256SUMS"
+  verify_release "${staging}/t3"
+  printf '%s\n' "$version" > "${staging}/.install-complete"
+
+  rm -rf "$target_dir"
+  mv "$staging" "$target_dir"
+  # When a concurrent install published first, mv moved this copy inside it; keep only theirs.
+  rm -rf "${target_dir}/${staging##*/}"
+  trap - EXIT
+fi
+
+step "Setting up the t3 command..."
+mkdir -p "$bin_dir"
+check_install
 launcher_tmp="$(mktemp "${bin_dir}/.t3.XXXXXX")"
 trap 'rm -f "$launcher_tmp"' EXIT
 trap 'exit 130' INT

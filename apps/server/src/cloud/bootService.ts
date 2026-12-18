@@ -1,4 +1,5 @@
 import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts";
+import { forkLineageRefusal } from "./selfUpdate.fork.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -653,10 +654,10 @@ export class BootServiceCommandError extends Schema.TaggedError<BootServiceComma
 
 export class BootServiceInstallError extends Schema.TaggedError<BootServiceInstallError>()(
   "BootServiceInstallError",
-  { cause: Schema.Defect() },
+  { cause: Schema.Defect(), reason: Schema.optionalKey(Schema.String) },
 ) {
   override get message(): string {
-    return "Could not set up the T3 Code background service.";
+    return this.reason ?? "Could not set up the T3 Code background service.";
   }
 }
 
@@ -1341,7 +1342,26 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         });
       }
     });
+    const checkInstalled = Effect.fn("cloud.boot_service.check_installed")(function* (
+      installed: boolean,
+      state: Option.Option<string>,
+    ) {
+      if (!installed) return;
+      const version = Option.isSome(state) ? serviceStateActiveVersion(state.value) : undefined;
+      const reason =
+        version === undefined
+          ? "Cannot verify the installed service version."
+          : forkLineageRefusal(version, input.cliVersion);
+      if (reason !== null)
+        return yield* new BootServiceInstallError({ reason, cause: new Error(reason) });
+    });
     yield* refuseOtherBaseDir;
+    yield* checkInstalled(
+      yield* fs
+        .exists(unitPath)
+        .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause }))),
+      yield* fs.readFileString(statePath).pipe(Effect.option),
+    );
     yield* fs
       .makeDirectory(input.logsDir, { recursive: true })
       .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
@@ -1437,6 +1457,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         Effect.gen(function* () {
           const currentlyInstalled = yield* fs.exists(unitPath);
           const previousStateText = yield* fs.readFileString(statePath).pipe(Effect.option);
+          yield* checkInstalled(currentlyInstalled, previousStateText);
           if (Option.isSome(previousStateText)) {
             const installedVersion = serviceStateActiveVersion(previousStateText.value);
             if (serviceStateHasPendingUpdate(previousStateText.value)) {
