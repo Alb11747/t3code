@@ -115,7 +115,10 @@ it.layer(NodeServices.layer)("fork service recovery", (it) => {
             path.join(root, "runtime", "versions", forkVersion, "t3"),
             path.join(launcherDir, "t3"),
           );
-          yield* fs.writeFileString(path.join(launcherDir, ".install-complete"), `${forkVersion}\n`);
+          yield* fs.writeFileString(
+            path.join(launcherDir, ".install-complete"),
+            `${forkVersion}\n`,
+          );
         }
         const render = (program: string) =>
           renderBootServicePlist(
@@ -162,7 +165,10 @@ it.layer(NodeServices.layer)("fork service recovery", (it) => {
         if (refused) {
           assert.equal(yield* fs.readFileString(unitPath), original);
           if (launcherCopy) {
-            assert.equal(yield* fs.readFileString(path.join(launcherDir, "t3")), yield* runtime(forkVersion));
+            assert.equal(
+              yield* fs.readFileString(path.join(launcherDir, "t3")),
+              yield* runtime(forkVersion),
+            );
             assert.equal(
               yield* fs.readFileString(path.join(launcherDir, ".install-complete")),
               `${forkVersion}\n`,
@@ -173,7 +179,10 @@ it.layer(NodeServices.layer)("fork service recovery", (it) => {
           return;
         }
         assert.equal(yield* fs.readFileString(unitPath), render(`${launcherDir}/t3`));
-        assert.equal(yield* fs.readFileString(path.join(launcherDir, "t3")), yield* runtime(target));
+        assert.equal(
+          yield* fs.readFileString(path.join(launcherDir, "t3")),
+          yield* runtime(target),
+        );
         assert.equal(
           yield* fs.readFileString(path.join(launcherDir, ".install-complete")),
           `${target}\n`,

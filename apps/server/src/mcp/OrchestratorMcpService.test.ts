@@ -1250,7 +1250,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                 ThreadManagementService.ThreadManagementService.of({
                   ...real,
                   getThreadRecords: (threadId) =>
-                    Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
+                    Effect.succeed(
+                      threadId === parentThreadId ? parentProjection : childProjection,
+                    ),
                   delegatedTaskResultPending: () => Effect.succeed(false),
                   dispatch: () =>
                     Ref.update(dispatched, (count) => count + 1).pipe(
@@ -1638,7 +1640,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                 ThreadManagementService.ThreadManagementService.of({
                   ...real,
                   getThreadRecords: (threadId) =>
-                    Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
+                    Effect.succeed(
+                      threadId === parentThreadId ? parentProjection : childProjection,
+                    ),
                   getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
                   listAppOwnedChildThreadIds: () => Effect.succeed([]),
                   stopDelegatedTasks: () => Effect.void,
@@ -3717,7 +3721,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
-
   it.effect.each([false, true])(
     "replays an accepted driver-only delegation after settings change (cross-project: %s)",
     (crossProject) =>
@@ -3915,7 +3918,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
-
   it.effect.each([
     { name: "the thinking owner", stored: true, owned: true },
     { name: "the parent pin", stored: true, owned: false },
@@ -4097,7 +4099,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }).pipe(Effect.provide(toolkit));
     }),
   );
-
 
   it.effect.each([
     { name: "parent instance", parentEnabled: true, model: "gpt-5.4" },
@@ -4316,7 +4317,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         }).pipe(Effect.provide(layerTest));
       }),
   );
-
 
   it.effect.each([
     { name: "a local wait cancelled mid-call wakes its parent", placement: "local" },

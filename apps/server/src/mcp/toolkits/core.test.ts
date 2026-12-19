@@ -1206,8 +1206,7 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
     Effect.provide(
       layerThreadServer({
         wrapScheduledTasks: () => ({
-          list: () =>
-            Effect.succeed({ tasks: [scheduledTask("task-full-access", "full-access")] }),
+          list: () => Effect.succeed({ tasks: [scheduledTask("task-full-access", "full-access")] }),
           runNow: () =>
             Effect.succeed({
               threadId: null,

@@ -1995,7 +1995,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-
   it.effect("samples a next-prompt suggestion only when enabled for the turn", () =>
     Effect.gen(function* () {
       const enabled = yield* Ref.make(true);
@@ -7436,10 +7435,8 @@ describe("CodexAdapter post-settle continuation", () => {
         events.filter(
           (
             event,
-          ): event is Extract<
-            ProviderAdapter.ProviderAdapterEvent,
-            { type: "subagent.updated" }
-          > => event.type === "subagent.updated",
+          ): event is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "subagent.updated" }> =>
+            event.type === "subagent.updated",
         );
       return {
         runtime,

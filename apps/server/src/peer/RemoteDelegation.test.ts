@@ -440,10 +440,7 @@ const boxToolkitLayer = (
           const restarted = (yield* Ref.get(thread.restart))?.of === boxQueuedRunId;
           return {
             threadId: input.threadId,
-            run: runOf(
-              "completed",
-              restarted ? continuationOf(boxQueuedRunId) : boxQueuedRunId,
-            ),
+            run: runOf("completed", restarted ? continuationOf(boxQueuedRunId) : boxQueuedRunId),
             timedOut: false,
           };
         }

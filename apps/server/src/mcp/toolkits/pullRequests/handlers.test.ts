@@ -1573,58 +1573,60 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         }),
       );
 
-      it.effect("leaves the branch and hooks it names with the thread's session until answered", () =>
-        Effect.gen(function* () {
-          const sessions = yield* McpProviderSessions.McpProviderSessions;
-          const git: Pick<GitManager.GitManager["Service"], "createPullRequest"> = {
-            createPullRequest: (input) =>
-              input.pushHooks !== undefined &&
-              input.pushHooks !== "off" &&
-              input.pushHooks.approvedDigest === "digest-1"
-                ? Effect.succeed(opened(input.title))
-                : Effect.fail(
-                    unapproved(
-                      "digest-1",
-                      ["/workspace/worktree/.husky/pre-push", "/home/dev/.githooks/pre-push"],
-                      [{ name: "checks", command: "pnpm run checks" }],
+      it.effect(
+        "leaves the branch and hooks it names with the thread's session until answered",
+        () =>
+          Effect.gen(function* () {
+            const sessions = yield* McpProviderSessions.McpProviderSessions;
+            const git: Pick<GitManager.GitManager["Service"], "createPullRequest"> = {
+              createPullRequest: (input) =>
+                input.pushHooks !== undefined &&
+                input.pushHooks !== "off" &&
+                input.pushHooks.approvedDigest === "digest-1"
+                  ? Effect.succeed(opened(input.title))
+                  : Effect.fail(
+                      unapproved(
+                        "digest-1",
+                        ["/workspace/worktree/.husky/pre-push", "/home/dev/.githooks/pre-push"],
+                        [{ name: "checks", command: "pnpm run checks" }],
+                      ),
                     ),
-                  ),
-          };
-          const harness = yield* makeHarness({ thread: lowerThread(), git });
-          const message =
-            'Push tools and run this repository\'s hook files .husky/pre-push and /home/dev/.githooks/pre-push and its configured hook checks ("pnpm run checks") (contents digest-1)?';
-          const withSessions = (client: ReturnType<typeof asClient>) =>
-            Effect.provideService(McpClientInput.McpClientInput, {
-              request: client.request,
-              sessions,
+            };
+            const harness = yield* makeHarness({ thread: lowerThread(), git });
+            const message =
+              'Push tools and run this repository\'s hook files .husky/pre-push and /home/dev/.githooks/pre-push and its configured hook checks ("pnpm run checks") (contents digest-1)?';
+            const withSessions = (client: ReturnType<typeof asClient>) =>
+              Effect.provideService(McpClientInput.McpClientInput, {
+                request: client.request,
+                sessions,
+              });
+
+            const asking = asClient(true);
+            yield* harness
+              .call("pull_request_create", args)
+              .pipe(withSessions(asking), asking.provide, Effect.flip);
+            expect(
+              yield* sessions.findApprovalRequest(THREAD_ID, message, MCP_SESSION_ID),
+            ).toMatchObject({
+              message,
+              pushHooks: {
+                branch: "tools",
+                files: [".husky/pre-push", "/home/dev/.githooks/pre-push"],
+                commands: [{ name: "checks", command: "pnpm run checks" }],
+              },
             });
 
-          const asking = asClient(true);
-          yield* harness
-            .call("pull_request_create", args)
-            .pipe(withSessions(asking), asking.provide, Effect.flip);
-          expect(
-            yield* sessions.findApprovalRequest(THREAD_ID, message, MCP_SESSION_ID),
-          ).toMatchObject({
-            message,
-            pushHooks: {
-              branch: "tools",
-              files: [".husky/pre-push", "/home/dev/.githooks/pre-push"],
-              commands: [{ name: "checks", command: "pnpm run checks" }],
-            },
-          });
-
-          const answering = asClient(true, {
-            action: "accept",
-            state: Ref.getUnsafe(asking.request)!.requestState!,
-          });
-          yield* harness
-            .call("pull_request_create", args)
-            .pipe(withSessions(answering), answering.provide);
-          expect(
-            yield* sessions.findApprovalRequest(THREAD_ID, message, MCP_SESSION_ID),
-          ).toBeUndefined();
-        }).pipe(Effect.provide(McpProviderSessions.layer)),
+            const answering = asClient(true, {
+              action: "accept",
+              state: Ref.getUnsafe(asking.request)!.requestState!,
+            });
+            yield* harness
+              .call("pull_request_create", args)
+              .pipe(withSessions(answering), answering.provide);
+            expect(
+              yield* sessions.findApprovalRequest(THREAD_ID, message, MCP_SESSION_ID),
+            ).toBeUndefined();
+          }).pipe(Effect.provide(McpProviderSessions.layer)),
       );
 
       it.effect("an answer ends its own request and leaves another call's waiting", () =>

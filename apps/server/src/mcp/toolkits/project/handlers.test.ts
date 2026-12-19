@@ -727,7 +727,11 @@ it.effect("a retried launch keeps the launched thread's modelSelection", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-      const { projectId, modelSelection: projectModel, call } = yield* clientLaunchHarness({
+      const {
+        projectId,
+        modelSelection: projectModel,
+        call,
+      } = yield* clientLaunchHarness({
         runtimeModeCeiling: "auto",
         launched,
       });

@@ -605,7 +605,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           'if (process.argv.includes("--version")) { process.stdout.write("claude 2.1.219\\n"); process.exit(0); }',
           `const planPath = ${JSON.stringify(planPath)};`,
           "const lines = readline.createInterface({ input: process.stdin });",
-          "const reply = (message, response) => process.stdout.write(JSON.stringify({ type: \"control_response\", response: { subtype: \"success\", request_id: message.request_id, response } }) + \"\\n\");",
+          'const reply = (message, response) => process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response } }) + "\\n");',
           'lines.on("line", (line) => {',
           "  const message = JSON.parse(line);",
           '  if (message.type !== "control_request") return;',

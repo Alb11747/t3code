@@ -1164,9 +1164,7 @@ export function ThreadRelationshipsPanel(props: {
         providers={providers}
         driver={providerDriver}
         elapsed={<AgentElapsed agent={agent} />}
-        status={
-          rowStatus === "running" || stalled ? "running" : parked ? "waiting" : agent.status
-        }
+        status={rowStatus === "running" || stalled ? "running" : parked ? "waiting" : agent.status}
         stalled={stalled}
         stalledLabel={stalled ? subagentWaitDetail(wait, m) : undefined}
         result={agent.result}

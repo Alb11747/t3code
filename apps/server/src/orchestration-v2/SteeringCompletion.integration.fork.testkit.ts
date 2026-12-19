@@ -124,9 +124,7 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
   const steeredSelections: Array<ModelSelection | undefined> = [];
   const interrupted: ProviderTurnId[] = [];
   const backgrounded: Array<
-    Parameters<
-      NonNullable<ProviderAdapter.ProviderAdapterSessionRuntime["backgroundSubagents"]>
-    >[0]
+    Parameters<NonNullable<ProviderAdapter.ProviderAdapterSessionRuntime["backgroundSubagents"]>>[0]
   > = [];
   const capabilities = {
     ...CodexProviderCapabilities,

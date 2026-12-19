@@ -938,25 +938,25 @@ describe("VcsStatusBroadcaster", () => {
           Layer.succeed(
             GitWorkflowService.GitWorkflowService,
             makeTestWorkflowService({
-            localStatus: () =>
-              Effect.sync(() => {
-                localReads += 1;
-                return local;
-              }),
-            readStatusRefreshRefs: () => Effect.succeed(null),
-            readStatusPoll: () => Effect.succeed(null),
-            readRefSnapshot: () => Effect.succeed(null),
-            currentBranch: () => Effect.sync(() => local.refName),
-            remoteStatus: () => Effect.succeed({ ...baseRemoteStatus, behindCount: 2 }),
-            invalidateLocalStatus: () => Effect.void,
-            invalidateRemoteStatus: () => Effect.void,
-            invalidateStatus: () => Effect.void,
-            autoPullDefaultBranch: () =>
-              Effect.sync(() => {
-                pullCalls += 1;
-                return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
-              }),
-          }),
+              localStatus: () =>
+                Effect.sync(() => {
+                  localReads += 1;
+                  return local;
+                }),
+              readStatusRefreshRefs: () => Effect.succeed(null),
+              readStatusPoll: () => Effect.succeed(null),
+              readRefSnapshot: () => Effect.succeed(null),
+              currentBranch: () => Effect.sync(() => local.refName),
+              remoteStatus: () => Effect.succeed({ ...baseRemoteStatus, behindCount: 2 }),
+              invalidateLocalStatus: () => Effect.void,
+              invalidateRemoteStatus: () => Effect.void,
+              invalidateStatus: () => Effect.void,
+              autoPullDefaultBranch: () =>
+                Effect.sync(() => {
+                  pullCalls += 1;
+                  return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
+                }),
+            }),
           ),
         ),
       );
@@ -1018,31 +1018,31 @@ describe("VcsStatusBroadcaster", () => {
           Layer.succeed(
             GitWorkflowService.GitWorkflowService,
             makeTestWorkflowService({
-            localStatus: () =>
-              Effect.suspend(() =>
-                guardScanFails
-                  ? Effect.fail(
-                      new GitManagerError({
-                        operation: "test",
-                        cwd: "/repo",
-                        detail: "guard scan failed",
-                      }),
-                    )
-                  : Effect.succeed({ ...baseLocalStatus, isDefaultRef: true, refName: "main" }),
-              ),
-            currentBranch: () => Effect.succeed("main"),
-            readStatusRefreshRefs: () => Effect.succeed("refs"),
-            readStatusPoll: () => Effect.succeed(null),
-            readRefSnapshot: () => Effect.succeed("refs"),
-            remoteStatus: () => Effect.sync(() => remote),
-            invalidateLocalStatus: () => Effect.void,
-            invalidateRemoteStatus: () => Effect.void,
-            autoPullDefaultBranch: () =>
-              Effect.sync(() => {
-                pullCalls += 1;
-                return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
-              }),
-          }),
+              localStatus: () =>
+                Effect.suspend(() =>
+                  guardScanFails
+                    ? Effect.fail(
+                        new GitManagerError({
+                          operation: "test",
+                          cwd: "/repo",
+                          detail: "guard scan failed",
+                        }),
+                      )
+                    : Effect.succeed({ ...baseLocalStatus, isDefaultRef: true, refName: "main" }),
+                ),
+              currentBranch: () => Effect.succeed("main"),
+              readStatusRefreshRefs: () => Effect.succeed("refs"),
+              readStatusPoll: () => Effect.succeed(null),
+              readRefSnapshot: () => Effect.succeed("refs"),
+              remoteStatus: () => Effect.sync(() => remote),
+              invalidateLocalStatus: () => Effect.void,
+              invalidateRemoteStatus: () => Effect.void,
+              autoPullDefaultBranch: () =>
+                Effect.sync(() => {
+                  pullCalls += 1;
+                  return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
+                }),
+            }),
           ),
         ),
       );

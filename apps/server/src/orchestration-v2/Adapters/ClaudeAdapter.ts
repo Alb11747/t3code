@@ -7402,14 +7402,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     const { readEnv } = yield* readSettingsSnapshot(cwd, launchArgSettings);
     return readEnv(name);
   });
-  const resolveToolSearchOverride = Effect.fn("ClaudeAdapter.resolveToolSearchOverride")(
-    function* (cwd: string | null, launchArgSettings: ClaudeSdkSettings | undefined) {
-      const launchValue = launchArgSettings?.env?.ENABLE_TOOL_SEARCH;
-      if (typeof launchValue === "string") return claudeToolSearchOverride(launchValue);
-      const { readEnv } = yield* readSettingsSnapshot(cwd, launchArgSettings);
-      return claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH"));
-    },
-  );
+  const resolveToolSearchOverride = Effect.fn("ClaudeAdapter.resolveToolSearchOverride")(function* (
+    cwd: string | null,
+    launchArgSettings: ClaudeSdkSettings | undefined,
+  ) {
+    const launchValue = launchArgSettings?.env?.ENABLE_TOOL_SEARCH;
+    if (typeof launchValue === "string") return claudeToolSearchOverride(launchValue);
+    const { readEnv } = yield* readSettingsSnapshot(cwd, launchArgSettings);
+    return claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH"));
+  });
   // Claude Code connects Chrome in SDK sessions only when asked at startup. With browser access on
   // and no explicit choice, offer CLAUDE_CODE_ENABLE_CFC=1 as a process default when the machine
   // running Claude has the extension. User and managed settings env still win over it in Claude.

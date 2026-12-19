@@ -121,27 +121,30 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
   // Fork (rules.md#restart-delivery): only startup losses within five minutes of each other
   // count together, so upstream's 8-minute gaps would keep continuing. The cap is proven with
   // gaps under five minutes; the next case covers spaced losses.
-  it.effect("stops auto-continuing after 3 consecutive process losses even across 12+ minutes", () => {
-    const t1 = Thread.ref("restart-process-loss-cap");
-    return autoContinueStory(
-      Story.runningTurn(t1, "long running job"),
+  it.effect(
+    "stops auto-continuing after 3 consecutive process losses even across 12+ minutes",
+    () => {
+      const t1 = Thread.ref("restart-process-loss-cap");
+      return autoContinueStory(
+        Story.runningTurn(t1, "long running job"),
 
-      Story.advance("4 minutes"),
-      Story.reconcile("startup"),
-      Story.turnStarts(t1),
-      Story.advance("4 minutes"),
-      Story.reconcile("startup"),
-      Story.turnStarts(t1),
-      Story.advance("4 minutes"),
-      Story.reconcile("startup"),
-      Story.turnStarts(t1),
+        Story.advance("4 minutes"),
+        Story.reconcile("startup"),
+        Story.turnStarts(t1),
+        Story.advance("4 minutes"),
+        Story.reconcile("startup"),
+        Story.turnStarts(t1),
+        Story.advance("4 minutes"),
+        Story.reconcile("startup"),
+        Story.turnStarts(t1),
 
-      // The 4th process loss exceeds the continuation cap.
-      Story.advance("4 minutes"),
-      Story.reconcile("startup"),
-      Story.runs(t1, ["cancelled", "cancelled", "cancelled", "cancelled"]),
-    );
-  });
+        // The 4th process loss exceeds the continuation cap.
+        Story.advance("4 minutes"),
+        Story.reconcile("startup"),
+        Story.runs(t1, ["cancelled", "cancelled", "cancelled", "cancelled"]),
+      );
+    },
+  );
 
   // Fork (rules.md#restart-delivery): losses more than five minutes apart are separate crashes,
   // so none of them spends the allowance of the next.

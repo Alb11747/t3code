@@ -698,7 +698,9 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           // The test turn asks for gpt-5.4 on the default instance.
           Layer.succeed(HubModelAliases.HubModelAliases, {
             current: Effect.succeed(
-              new Map([[CodexAdapterSupport.CODEX_DEFAULT_INSTANCE_ID, { "gpt-5.4": "gpt-6.1-sol" }]]),
+              new Map([
+                [CodexAdapterSupport.CODEX_DEFAULT_INSTANCE_ID, { "gpt-5.4": "gpt-6.1-sol" }],
+              ]),
             ),
             changes: Stream.empty,
             set: () => Effect.void,

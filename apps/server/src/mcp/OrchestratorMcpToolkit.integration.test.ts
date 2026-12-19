@@ -468,7 +468,6 @@ describe("orchestrator MCP toolkit", () => {
     }).pipe(Effect.provide(testLayer));
   });
 
-
   it.live.each([
     { label: "distinct", result: queuedFollowupResult, latestSummary: queuedFollowupResult },
     { label: "long", result: longFollowupResult, latestSummary: longFollowupResult },

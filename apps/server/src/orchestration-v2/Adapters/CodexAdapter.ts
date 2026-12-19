@@ -4027,7 +4027,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const syncBackgroundWait = (providerThread: OrchestrationV2ProviderThread) =>
           backgroundRosterPermit.withPermits(1)(publishBackgroundWait(providerThread));
 
-
         interface ToolCompletion {
           readonly node: OrchestrationV2ExecutionNode;
           readonly turnItem: OrchestrationV2TurnItem;
@@ -10859,179 +10858,174 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Fork: a fresh load plus one `thread/sample`, which answers on an ephemeral copy without
         // running tools or compacting, show whether the next real request is back to normal
         // (rules.md#compaction-loop). Every doubt fails closed and leaves the thread held.
-        const runCompactionLoopCheck = Effect.fn("CodexAdapter.runCompactionLoopCheck")(
-          function* (
-            nativeThreadId: string,
-            input: Parameters<
-              NonNullable<
-                ProviderAdapter.ProviderAdapterSessionRuntime["checkCompactionLoopRecovery"]
-              >
-            >[0],
+        const runCompactionLoopCheck = Effect.fn("CodexAdapter.runCompactionLoopCheck")(function* (
+          nativeThreadId: string,
+          input: Parameters<
+            NonNullable<
+              ProviderAdapter.ProviderAdapterSessionRuntime["checkCompactionLoopRecovery"]
+            >
+          >[0],
+        ) {
+          const fail = (reason: string): ProviderAdapter.CompactionLoopRecoveryCheck => ({
+            ok: false,
+            reason,
+          });
+          if (yield* codexPaused) return fail("Codex is paused.");
+          // The loop's own stop fails the run before Codex confirms the interrupted turn ended.
+          const stopping = orphanTurns.get(nativeThreadId);
+          if (
+            stopping !== undefined &&
+            (yield* Deferred.await(stopping.ended).pipe(Effect.timeoutOption("2 minutes")))._tag ===
+              "None"
           ) {
-            const fail = (reason: string): ProviderAdapter.CompactionLoopRecoveryCheck => ({
-              ok: false,
-              reason,
-            });
-            if (yield* codexPaused) return fail("Codex is paused.");
-            // The loop's own stop fails the run before Codex confirms the interrupted turn ended.
-            const stopping = orphanTurns.get(nativeThreadId);
-            if (
-              stopping !== undefined &&
-              (yield* Deferred.await(stopping.ended).pipe(Effect.timeoutOption("2 minutes")))
-                ._tag === "None"
-            ) {
-              return fail("Codex has not confirmed the stopped turn ended.");
-            }
-            if (
-              nativeTurnAcceptances.has(nativeThreadId) ||
-              orphanTurns.has(nativeThreadId) ||
-              threadClosings.has(nativeThreadId) ||
-              (yield* nativeThreadBusy(nativeThreadId))
-            ) {
-              return fail("The thread has other Codex work.");
-            }
-            yield* ensureInitialized;
-            const { data: latest } = yield* client
-              .request("thread/turns/list", {
-                threadId: nativeThreadId,
-                limit: 1,
-                sortDirection: "desc",
-                itemsView: "notLoaded",
-              })
-              .pipe(withAppServerDeadline("thread/turns/list"));
-            if (latest[0]?.id !== input.expectedNativeTurnId) {
-              return fail("A newer Codex turn exists on this thread.");
-            }
-            // Only a turn Codex confirms it interrupted; one that completed or failed on its own
-            // proves nothing about the loop's stop.
-            if (latest[0].status !== "interrupted") {
-              return fail(`The stopped Codex turn ended ${latest[0].status}, not interrupted.`);
-            }
-            const config = yield* workspaceConfig(
-              input.runtimePolicy.cwd,
-              input.runtimePolicy.codexAdmission,
-            ).pipe(withAppServerDeadline("config/read"));
-            const catalogPath =
-              typeof config.model_catalog_json === "string"
-                ? config.model_catalog_json
-                : initializedCodexHome === undefined
-                  ? undefined
-                  : `${initializedCodexHome.replace(/[\\/]+$/u, "")}/models_cache.json`;
-            if (catalogPath === undefined)
-              return fail("Codex's model catalog location is unknown.");
-            const catalog = yield* fileSystem.readFileString(catalogPath).pipe(
-              Effect.flatMap(decodeCodexCatalogJson),
-              Effect.orElseSucceed((): unknown => undefined),
-            );
-            // The cache Codex fetched for another version is not the catalog this one uses.
-            const cacheVersion =
-              catalog !== null && typeof catalog === "object"
-                ? Reflect.get(catalog, "client_version")
-                : undefined;
-            if (
-              typeof config.model_catalog_json !== "string" &&
-              (initializedVersion === undefined || cacheVersion !== initializedVersion)
-            ) {
-              return fail("Codex's cached model catalog does not match the running Codex version.");
-            }
-            const model = input.modelSelection.model;
-            const entry = CompactionLoop.codexCatalogModel(
-              catalog,
-              model,
-              config.model_context_window,
-            );
-            if (entry === undefined) {
-              return fail(`${model} is missing from Codex's model catalog, so Codex would guess.`);
-            }
-            const tools = `tool mode ${entry.toolMode ?? "unknown"}, search tool ${entry.supportsSearchTool ?? "unknown"}, Responses Lite ${entry.useResponsesLite ?? "unknown"}`;
-            const invalidTools = CompactionLoop.codexCatalogToolsInvalid(model, entry);
-            if (invalidTools !== undefined) return fail(`${invalidTools} (${tools}).`);
-            if (entry.effectiveWindow !== input.recordedWindow) {
-              return fail(
-                `The catalog window for ${model} (${entry.effectiveWindow}) does not match the ${input.recordedWindow} Codex reported (${tools}).`,
-              );
-            }
-            // A goal Codex would continue on load must already read inactive.
-            const goal = yield* client
-              .request("thread/goal/get", { threadId: nativeThreadId })
-              .pipe(
-                withAppServerDeadline("thread/goal/get"),
-                Effect.catchIf(isCodexGoalsUnsupportedError, () => Effect.succeed({ goal: null })),
-              );
-            if (goal.goal?.status === "active") return fail("The Codex goal is still active.");
-            // Reload: drop the loaded thread, wait for Codex to confirm it closed, then resume
-            // the saved conversation. Once the unsubscribe is sent this runs to the end, so a turn
-            // start that preempts the check finds the thread loaded again; an unload or archive
-            // that preempts it skips the resume.
-            const reload = Effect.gen(function* () {
-              const closing = yield* unsubscribeNativeThread(nativeThreadId, true);
-              const status = unsubscribeStatuses.get(closing);
-              if (status !== "unsubscribed" && status !== "notLoaded") {
-                return `Codex did not unload the thread (${status ?? "no answer"}).`;
-              }
-              // A failed resume must not read as loaded from the entry the old load left.
-              loadedConfig.delete(nativeThreadId);
-              const closed = yield* Deferred.await(closing).pipe(Effect.timeoutOption("2 minutes"));
-              if (closed._tag === "None") return "Codex did not confirm the thread closed.";
-              if (compactionLoopUnloads.has(nativeThreadId)) return "The thread is being unloaded.";
-              const resumed = yield* resumeSavedThread(input.providerThread, nativeThreadId, {
-                modelSelection: input.modelSelection,
-                runtimePolicy: input.runtimePolicy,
-                keepArchived: true,
-              }).pipe(
-                withAppServerDeadline("thread/resume"),
-                Effect.as(true),
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("orchestration-v2.codex-compaction-loop-resume-failed", {
-                    nativeThreadId,
-                    cause,
-                  }).pipe(Effect.as(false)),
-                ),
-              );
-              return resumed && loadedConfig.has(nativeThreadId)
+            return fail("Codex has not confirmed the stopped turn ended.");
+          }
+          if (
+            nativeTurnAcceptances.has(nativeThreadId) ||
+            orphanTurns.has(nativeThreadId) ||
+            threadClosings.has(nativeThreadId) ||
+            (yield* nativeThreadBusy(nativeThreadId))
+          ) {
+            return fail("The thread has other Codex work.");
+          }
+          yield* ensureInitialized;
+          const { data: latest } = yield* client
+            .request("thread/turns/list", {
+              threadId: nativeThreadId,
+              limit: 1,
+              sortDirection: "desc",
+              itemsView: "notLoaded",
+            })
+            .pipe(withAppServerDeadline("thread/turns/list"));
+          if (latest[0]?.id !== input.expectedNativeTurnId) {
+            return fail("A newer Codex turn exists on this thread.");
+          }
+          // Only a turn Codex confirms it interrupted; one that completed or failed on its own
+          // proves nothing about the loop's stop.
+          if (latest[0].status !== "interrupted") {
+            return fail(`The stopped Codex turn ended ${latest[0].status}, not interrupted.`);
+          }
+          const config = yield* workspaceConfig(
+            input.runtimePolicy.cwd,
+            input.runtimePolicy.codexAdmission,
+          ).pipe(withAppServerDeadline("config/read"));
+          const catalogPath =
+            typeof config.model_catalog_json === "string"
+              ? config.model_catalog_json
+              : initializedCodexHome === undefined
                 ? undefined
-                : "Codex did not reload the thread.";
-            }).pipe(Effect.uninterruptible);
-            const reloadFailure = yield* reload;
-            if (reloadFailure !== undefined) return fail(reloadFailure);
-            compactionLoops.forget(nativeThreadId);
-            const changed = yield* input.beforeSample ?? Effect.undefined;
-            if (changed !== undefined) return fail(changed);
-            // Last, right before spending: the recheck above is itself asynchronous.
-            if (yield* codexPaused) return fail("Codex is paused.");
-            const sample = yield* client.raw
-              .request("thread/sample", {
-                threadId: nativeThreadId,
-                expectedTurnId: input.expectedNativeTurnId,
-                prompt: CompactionLoop.COMPACTION_LOOP_SAMPLE_PROMPT,
-                effort: "low",
-              })
-              .pipe(
-                Effect.flatMap(decodeCodexCompactionLoopSample),
-                Effect.timeoutOption("45 seconds"),
-              );
-            if (sample._tag === "None") return fail("Codex did not answer the size check in time.");
-            const { sourceTurnId, inputTokens } = sample.value;
-            if (sourceTurnId !== input.expectedNativeTurnId) {
-              return fail("Codex measured a different turn.");
+                : `${initializedCodexHome.replace(/[\\/]+$/u, "")}/models_cache.json`;
+          if (catalogPath === undefined) return fail("Codex's model catalog location is unknown.");
+          const catalog = yield* fileSystem.readFileString(catalogPath).pipe(
+            Effect.flatMap(decodeCodexCatalogJson),
+            Effect.orElseSucceed((): unknown => undefined),
+          );
+          // The cache Codex fetched for another version is not the catalog this one uses.
+          const cacheVersion =
+            catalog !== null && typeof catalog === "object"
+              ? Reflect.get(catalog, "client_version")
+              : undefined;
+          if (
+            typeof config.model_catalog_json !== "string" &&
+            (initializedVersion === undefined || cacheVersion !== initializedVersion)
+          ) {
+            return fail("Codex's cached model catalog does not match the running Codex version.");
+          }
+          const model = input.modelSelection.model;
+          const entry = CompactionLoop.codexCatalogModel(
+            catalog,
+            model,
+            config.model_context_window,
+          );
+          if (entry === undefined) {
+            return fail(`${model} is missing from Codex's model catalog, so Codex would guess.`);
+          }
+          const tools = `tool mode ${entry.toolMode ?? "unknown"}, search tool ${entry.supportsSearchTool ?? "unknown"}, Responses Lite ${entry.useResponsesLite ?? "unknown"}`;
+          const invalidTools = CompactionLoop.codexCatalogToolsInvalid(model, entry);
+          if (invalidTools !== undefined) return fail(`${invalidTools} (${tools}).`);
+          if (entry.effectiveWindow !== input.recordedWindow) {
+            return fail(
+              `The catalog window for ${model} (${entry.effectiveWindow}) does not match the ${input.recordedWindow} Codex reported (${tools}).`,
+            );
+          }
+          // A goal Codex would continue on load must already read inactive.
+          const goal = yield* client.request("thread/goal/get", { threadId: nativeThreadId }).pipe(
+            withAppServerDeadline("thread/goal/get"),
+            Effect.catchIf(isCodexGoalsUnsupportedError, () => Effect.succeed({ goal: null })),
+          );
+          if (goal.goal?.status === "active") return fail("The Codex goal is still active.");
+          // Reload: drop the loaded thread, wait for Codex to confirm it closed, then resume
+          // the saved conversation. Once the unsubscribe is sent this runs to the end, so a turn
+          // start that preempts the check finds the thread loaded again; an unload or archive
+          // that preempts it skips the resume.
+          const reload = Effect.gen(function* () {
+            const closing = yield* unsubscribeNativeThread(nativeThreadId, true);
+            const status = unsubscribeStatuses.get(closing);
+            if (status !== "unsubscribed" && status !== "notLoaded") {
+              return `Codex did not unload the thread (${status ?? "no answer"}).`;
             }
-            if (inputTokens == null || !(inputTokens > 0)) {
-              return fail("Codex did not report the request size.");
-            }
-            const limit = CompactionLoop.COMPACTION_LOOP_WINDOW_SHARE * input.recordedWindow;
-            if (inputTokens > limit) {
-              return fail(
-                `The reloaded context still needs ${inputTokens} of ${input.recordedWindow} tokens (${tools}).`,
-              );
-            }
-            return {
-              ok: true,
-              inputTokens,
-              window: input.recordedWindow,
-              detail: `The reloaded context needs ${inputTokens} of ${input.recordedWindow} tokens (${tools}).`,
-            } satisfies ProviderAdapter.CompactionLoopRecoveryCheck;
-          },
-        );
+            // A failed resume must not read as loaded from the entry the old load left.
+            loadedConfig.delete(nativeThreadId);
+            const closed = yield* Deferred.await(closing).pipe(Effect.timeoutOption("2 minutes"));
+            if (closed._tag === "None") return "Codex did not confirm the thread closed.";
+            if (compactionLoopUnloads.has(nativeThreadId)) return "The thread is being unloaded.";
+            const resumed = yield* resumeSavedThread(input.providerThread, nativeThreadId, {
+              modelSelection: input.modelSelection,
+              runtimePolicy: input.runtimePolicy,
+              keepArchived: true,
+            }).pipe(
+              withAppServerDeadline("thread/resume"),
+              Effect.as(true),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("orchestration-v2.codex-compaction-loop-resume-failed", {
+                  nativeThreadId,
+                  cause,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+            return resumed && loadedConfig.has(nativeThreadId)
+              ? undefined
+              : "Codex did not reload the thread.";
+          }).pipe(Effect.uninterruptible);
+          const reloadFailure = yield* reload;
+          if (reloadFailure !== undefined) return fail(reloadFailure);
+          compactionLoops.forget(nativeThreadId);
+          const changed = yield* input.beforeSample ?? Effect.undefined;
+          if (changed !== undefined) return fail(changed);
+          // Last, right before spending: the recheck above is itself asynchronous.
+          if (yield* codexPaused) return fail("Codex is paused.");
+          const sample = yield* client.raw
+            .request("thread/sample", {
+              threadId: nativeThreadId,
+              expectedTurnId: input.expectedNativeTurnId,
+              prompt: CompactionLoop.COMPACTION_LOOP_SAMPLE_PROMPT,
+              effort: "low",
+            })
+            .pipe(
+              Effect.flatMap(decodeCodexCompactionLoopSample),
+              Effect.timeoutOption("45 seconds"),
+            );
+          if (sample._tag === "None") return fail("Codex did not answer the size check in time.");
+          const { sourceTurnId, inputTokens } = sample.value;
+          if (sourceTurnId !== input.expectedNativeTurnId) {
+            return fail("Codex measured a different turn.");
+          }
+          if (inputTokens == null || !(inputTokens > 0)) {
+            return fail("Codex did not report the request size.");
+          }
+          const limit = CompactionLoop.COMPACTION_LOOP_WINDOW_SHARE * input.recordedWindow;
+          if (inputTokens > limit) {
+            return fail(
+              `The reloaded context still needs ${inputTokens} of ${input.recordedWindow} tokens (${tools}).`,
+            );
+          }
+          return {
+            ok: true,
+            inputTokens,
+            window: input.recordedWindow,
+            detail: `The reloaded context needs ${inputTokens} of ${input.recordedWindow} tokens (${tools}).`,
+          } satisfies ProviderAdapter.CompactionLoopRecoveryCheck;
+        });
 
         const withLoadedThread = <A, E, R>(
           providerThread: OrchestrationV2ProviderThread,

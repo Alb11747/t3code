@@ -7,6 +7,8 @@ import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionMana
  * Fork: the environment descriptor route also reports whether provider starts are degraded,
  * which a served peer answers from this one field of the provider session manager.
  */
-export const layerProviderStartsHealthy = Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+export const layerProviderStartsHealthy = Layer.mock(
+  ProviderSessionManager.ProviderSessionManagerV2,
+)({
   providerStartDegraded: Effect.succeed(false),
 });

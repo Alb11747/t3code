@@ -3475,7 +3475,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 codexFunding: providerDriver === "codex" ? thread.source.codexFunding : undefined,
                 codexDefaultPlanOnly: serverConfigs.get(thread.environmentId)?.settings
                   .codexPlanUsageOnly,
-                codexQuotaWait: providerDriver === "codex" ? thread.source.codexQuotaWait : undefined,
+                codexQuotaWait:
+                  providerDriver === "codex" ? thread.source.codexQuotaWait : undefined,
                 planUsageOnly:
                   providerDriver === "claudeAgent" ||
                   (providerDriver === "codex" && thread.source.codexFunding === undefined)

@@ -35,7 +35,6 @@ const layerHost = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
 );
 
-
 it.effect(
   "estimates how long reclaiming takes, warns the app is unavailable, and reports each step with its elapsed time",
   () =>

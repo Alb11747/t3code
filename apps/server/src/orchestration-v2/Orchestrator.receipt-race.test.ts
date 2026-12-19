@@ -64,9 +64,7 @@ const adapter = {
   driver: ProviderDriverKind.make("codex"),
   getCapabilities: () => (capabilityGate ?? Effect.void).pipe(Effect.as(CodexProviderCapabilities)),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-  openSession: (
-    input: Parameters<ProviderAdapter.ProviderAdapter["Service"]["openSession"]>[0],
-  ) =>
+  openSession: (input: Parameters<ProviderAdapter.ProviderAdapter["Service"]["openSession"]>[0]) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
       const driver = ProviderDriverKind.make("codex");
