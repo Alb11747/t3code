@@ -38,7 +38,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ReportToNotice } from "../peer/reportToNotice.fork.ts";
+import { HOLD_CONFIRMATION_PREFIX, ReportToNotice } from "../peer/reportToNotice.fork.ts";
 import { forkParked } from "../serverActivation.ts";
 
 export const peerReportEffectPrefix = (
@@ -490,6 +490,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 active.status = 'pending'
                 AND active.rowid < candidate.rowid
                 AND active.effect_type <> 'provider-turn.admit'
+                -- A delayed hold confirmation must not hold back its cancellation or other reports.
+                AND ${peerReportOnly ? sql`active.effect_id NOT GLOB ${HOLD_CONFIRMATION_PREFIX + "*"}` : sql`1 = 1`}
                 AND ${
                   excludeRestartContinuations
                     ? sql`active.effect_type != 'provider-runtime.continue'`

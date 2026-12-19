@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import { isReportToRecipient } from "../../../orchestration-v2/DispatchModeLimit.ts";
 import { REPORT_TO_NOTICE_MESSAGE_PREFIX } from "../../../orchestration-v2/ReportToDeliveryFailure.fork.ts";
 import { PeerReportersTool, PeerReportToTool } from "../../../peer/reportToProtocol.fork.ts";
+import { expirePeerHoldCommandId, PENDING_HOLD_PREFIX } from "../../../peer/reportToNotice.fork.ts";
 import { McpInvocationContext } from "../../McpInvocationContext.ts";
 import { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -78,30 +79,42 @@ export const peerReportTo = McpToolAccess.writesThreads(
       };
     }
 
-    if (input.cancel !== undefined) {
+    const pendingId = MessageId.make(`${PENDING_HOLD_PREFIX}${key}`);
+    const notice = input.notice;
+    // The original notice and its confirmation share the sender's key. Retire only that
+    // reservation when the confirmation wins the race with the receiver's expiry timer.
+    if (input.cancel !== undefined || notice?.holdPhase === "confirmed") {
       const { runs } = yield* threads
         .getThreadRecords(owner.id, ["runs"], { runStatuses: ["queued"] })
         .pipe(Effect.mapError(unavailable));
-      const queued = runs.find((run) => run.userMessageId === messageId);
-      if (queued !== undefined) {
+      for (const queued of runs) {
+        const pending = queued.userMessageId === pendingId;
+        if (!pending && (input.cancel === undefined || queued.userMessageId !== messageId))
+          continue;
         yield* threads
           .dispatch({
             type: "queued-run.cancel",
-            commandId: CommandId.make(`server:peer-report-to-cancel:${key}`),
+            commandId: pending
+              ? expirePeerHoldCommandId(queued.id)
+              : CommandId.make(`server:peer-report-to-cancel:${key}`),
             threadId: owner.id,
             runId: queued.id,
           })
           .pipe(Effect.mapError(unavailable));
       }
-      return {};
+      if (input.cancel !== undefined) return {};
     }
 
-    const notice = input.notice;
     if (notice === undefined) return {};
+    const pending =
+      notice.holdPhase === "pending" &&
+      notice.inboxOnly !== true &&
+      notice.outcome === "updated" &&
+      (notice.flushAfterMs ?? 0) > 0;
     // Replay an accepted notice even if the owner became unavailable after accepting it.
     const messages = yield* threads
       .getThreadRecords(owner.id, ["messages"], {
-        messageIds: [messageId],
+        messageIds: pending ? [messageId, pendingId] : [messageId],
       })
       .pipe(Effect.mapError(unavailable));
     if (messages.messages.length > 0) return {};
@@ -139,8 +152,10 @@ export const peerReportTo = McpToolAccess.writesThreads(
     yield* threads
       .dispatch({
         type: "message.dispatch",
-        commandId: CommandId.make(`server:peer-report-to:${key}`),
-        messageId,
+        commandId: CommandId.make(
+          pending ? `server:peer-hold-pending:${key}` : `server:peer-report-to:${key}`,
+        ),
+        messageId: pending ? pendingId : messageId,
         threadId: owner.id,
         text: notice.text,
         ...(notice.inboxOnly === true || timed ? { inboxOnly: true as const } : {}),

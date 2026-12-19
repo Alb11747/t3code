@@ -38,6 +38,8 @@ A thread can bind, change or clear one authorized local or linked owner. Default
 
 Notifying owners receive actionable questions, approvals and sign-in requests immediately. Failures use a timed FYI (default one minute) or the next tool boundary for a busy local owner. An authorized owner may answer questions.
 
+A linked owner receives a delayed Codex hold or Claude wait notice only after the reporter confirms the wait. A restart preserves the original deadline. If the link is down at the deadline, a continuing hold is reported once the link recovers. [Wait reports](rules.md#wait-reports)
+
 ### Delegation
 
 Authorized hooks, scripts and CLI callers can delegate under a named parent within their permission ceiling without starting a parent turn. The parent owns the result. A child can start from a native fork of the parent’s conversation. Cross-project children belong to the selected project. Shared work uses its root and isolated work defaults to its repositories' default branches. Numeric Tailscale addresses remain usable for linking without treating arbitrary LAN addresses as trusted.

@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -38,6 +39,7 @@ import { forkParked } from "../serverActivation.ts";
 import { PeerLinks } from "./PeerLinks.ts";
 import { PeerMcpClient, transportFailure, unconfirmedReplyDetail } from "./PeerMcpClient.ts";
 import { PeerReportToTool } from "./reportToProtocol.fork.ts";
+import { HOLD_CONFIRMATION_PREFIX } from "./reportToNotice.fork.ts";
 
 type Delivery = Extract<OrchestrationEffectRequestV2, { type: "peer-report-to.deliver" }>;
 
@@ -100,8 +102,9 @@ export const layer = Layer.effect(
           )
             return;
           // A wait that ended while the peer was unreachable must not reach it after its cancel.
-          if ("send" in notice && (yield* claudeHoldNoticeIsStale(projections, messageId)) === true)
-            return;
+          const staleClaudeHold =
+            "send" in notice ? yield* claudeHoldNoticeIsStale(projections, messageId) : undefined;
+          if (staleClaudeHold === true) return;
           const active = "send" in notice ? notice.active : undefined;
           if (active !== undefined) {
             if ("requestId" in active) {
@@ -145,6 +148,38 @@ export const layer = Layer.effect(
             yield* failed("The owner's environment is no longer linked.");
             return;
           }
+          // The wait can outlive the process that queued it. Keep its original deadline and
+          // recheck the same wait on every confirmation attempt, even after a restart.
+          let remainingMs: number | undefined;
+          if (
+            "send" in notice &&
+            (codexHold || staleClaudeHold === false) &&
+            notice.send.flushAfterMs !== undefined &&
+            notice.send.flushAfterMs > 0
+          ) {
+            const id = HOLD_CONFIRMATION_PREFIX + job.id;
+            const deadline = DateTime.add(DateTime.makeUnsafe(job.createdAt), {
+              milliseconds: notice.send.flushAfterMs,
+            });
+            yield* outbox.enqueue([
+              {
+                id,
+                commandId: CommandId.make(id),
+                threadId: job.threadId,
+                availableAt: deadline,
+                request: {
+                  ...request,
+                  notice: {
+                    ...notice,
+                    send: { ...notice.send, flushAfterMs: 0, holdPhase: "confirmed" },
+                  },
+                },
+              },
+            ]);
+            remainingMs =
+              DateTime.toEpochMillis(deadline) - DateTime.toEpochMillis(yield* DateTime.now);
+            if (remainingMs <= 0) return;
+          }
           yield* peers
             .call({
               environmentId: request.environmentId,
@@ -156,6 +191,9 @@ export const layer = Layer.effect(
                   ? {
                       notice: {
                         ...notice.send,
+                        ...(remainingMs === undefined
+                          ? {}
+                          : { holdPhase: "pending", flushAfterMs: remainingMs }),
                         text: `${notice.send.text}\n\nReporting thread ${formatThreadLink({ environmentId, threadId: reporter.id }, reporter.title)}`,
                       },
                     }
@@ -203,7 +241,11 @@ export const layer = Layer.effect(
     const worker = layerWithOptions({
       workerId: `peer-report-to:${process.pid}`,
       maxAttempts: 30,
-      peerReports: { awaitWork: Queue.take(wake) },
+      peerReports: {
+        awaitWork: Queue.take(wake),
+        // Confirmations revalidate the hold before every call. An expired wait ends the retry.
+        retryWhileActive: (id) => id.startsWith(HOLD_CONFIRMATION_PREFIX),
+      },
     }).pipe(
       Layer.provide(Layer.succeed(OrchestrationEffectExecutorV2, deliveryExecutor)),
       Layer.provide(Layer.succeed(EffectOutboxV2, outbox)),

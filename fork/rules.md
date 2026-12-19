@@ -134,7 +134,7 @@ Warm turns can move or stall, never enter a cold hold. Stalls retain cache with 
 
 ### wait-reports
 
-A parent or reporting owner receives one notice per wait start or change of account or wait kind only if the wait persists for the hold delay (default 15 minutes), regardless of notification mode. Ending a wait cancels undelivered notices even across linked environments. Unchanged checks, release-time changes, reset jitter under a minute and reason or flag changes stay silent.
+A parent or reporting owner receives one notice per wait start or change of account or wait kind only if the wait persists for the hold delay (default 15 minutes), regardless of notification mode. Ending a wait cancels undelivered notices even across linked environments. For linked Codex holds and Claude waits, the delay begins when the reporter queues the notice and survives restarts. A pending notice cannot join a prompt or wake its owner without confirmation at or after the deadline. While disconnected, defer the alert until the reporter can confirm the same hold. Unchanged checks, release-time changes, reset jitter under a minute and reason or flag changes stay silent.
 
 ## Permissions and data
 

@@ -8,6 +8,7 @@ import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.t
 import { coalesceInboxReports, compareInboxArrival } from "./ReportInboxBatch.fork.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import { isDelegatedUsageNoticeId } from "./HoldNotice.fork.ts";
+import { PENDING_HOLD_PREFIX } from "../peer/reportToNotice.fork.ts";
 
 // Commands and skills need their own prompt. Attachments and composer context belong only to
 // their original message. QueuedRunOrder checks constraints that belong to the run.
@@ -45,6 +46,7 @@ export function isBatchableAgentMessage(message: OrchestrationV2ConversationMess
   const notification = message.notification;
   return (
     message.createdBy === "agent" &&
+    !message.id.startsWith(PENDING_HOLD_PREFIX) &&
     (message.creationSource === "mcp" ||
       notification?.source.kind === "reporting_thread" ||
       notification?.source.kind === "background_task" ||

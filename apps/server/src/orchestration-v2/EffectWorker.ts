@@ -924,7 +924,10 @@ export class OrchestrationEffectWorkerV2 extends Context.Service<
 export interface OrchestrationEffectWorkerOptions {
   readonly workerId?: string;
   readonly maxAttempts?: number;
-  readonly peerReports?: { readonly awaitWork: Effect.Effect<void> };
+  readonly peerReports?: {
+    readonly awaitWork: Effect.Effect<void>;
+    readonly retryWhileActive: (effectId: string) => boolean;
+  };
 }
 
 export const layerWithOptions = (
@@ -1086,8 +1089,11 @@ export const layerWithOptions = (
           if (cancelledBeforeExecution) return true;
 
           const codexWakeRevision = yield* outbox.codexWakeRevision;
+          const willRetry =
+            effect.attemptCount < maxAttempts ||
+            options.peerReports?.retryWhileActive(effect.id) === true;
           const execution = executor
-            .execute(effect, { willRetry: effect.attemptCount < maxAttempts, codexWakeRevision })
+            .execute(effect, { willRetry, codexWakeRevision })
             .pipe(boundExecution(effect));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
             Effect.ensuring(outbox.clearCancellation(effect.id)),
@@ -1134,8 +1140,7 @@ export const layerWithOptions = (
             ? yield* outbox
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : effect.attemptCount >= maxAttempts &&
-                (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
+            : !willRetry && (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
