@@ -1114,7 +1114,7 @@ const make = Effect.gen(function* () {
     const { thread, task } = yield* readTask(parentThreadId, taskId);
     if (task?.remoteChild === undefined) return true;
     const remote = task.remoteChild;
-    return yield* followObservedTask(parentThreadId, task, remote, thread, sequence).pipe(
+    return yield* followObservedTask(parentThreadId, task, remote, thread, sequence, questions).pipe(
       Effect.catchTags({
         OrchestratorMcpFailure: Effect.fn("RemoteDelegation.followFailed")(function* (error) {
           const reason = yield* finalReason(parentThreadId, taskId, error);
@@ -1136,6 +1136,7 @@ const make = Effect.gen(function* () {
     remote: OrchestrationV2RemoteTaskChild,
     thread: Effect.Success<ReturnType<typeof readTask>>["thread"],
     sequence: number,
+    questions: Set<RuntimeRequestId>,
   ) {
     const taskId = task.id;
     const scope = followScope(

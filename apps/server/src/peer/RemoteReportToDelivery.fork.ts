@@ -232,8 +232,19 @@ export const layer = Layer.effect(
         ]);
         yield* Queue.offer(wake, undefined);
       }),
+      // This worker claims peer reports whichever lane polls, so one lane with two workers
+      // keeps the old two-at-a-time delivery; the others run no workers.
       start: Effect.fn("RemoteReportToDelivery.start")(() =>
-        forkParked(runDaemonWithOptions({ concurrency: 2 }).pipe(Effect.provide(worker))),
+        forkParked(
+          runDaemonWithOptions({
+            lanes: {
+              control: { concurrency: 0 },
+              turns: { concurrency: 0 },
+              titles: { concurrency: 0 },
+              housekeeping: { concurrency: 2, hardCap: 2 },
+            },
+          }).pipe(Effect.provide(worker)),
+        ),
       ),
     });
   }),

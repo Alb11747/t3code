@@ -474,8 +474,8 @@ export const make = Effect.gen(function* () {
   let refreshedAt = yield* Clock.currentTimeMillis;
   // Fork: consecutive failed reads per source; a failing source shortens the idle wait.
   let failedReads: ReadonlyMap<string, number> = new Map();
-  const refreshSources = (automatic: boolean) =>
-    Effect.gen(function* () {
+  const refreshSources = Effect.fn("UsageLimitSources.refreshSources")(
+    function* (automatic: boolean) {
       const settings = yield* settingsService.getSettings.pipe(
         Effect.orElseSucceed((): ServerSettings | null => null),
       );
@@ -499,11 +499,11 @@ export const make = Effect.gen(function* () {
       yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
       refreshedAt = yield* Clock.currentTimeMillis;
       failedReads = nextFailedReads(failedReads, snapshots);
-    }).pipe(
-      Effect.timeout(REFRESH_TIMEOUT),
-      refreshLock.withPermits(1),
-      Effect.ignoreCause({ log: "Warn", message: "Could not refresh usage limit sources." }),
-    );
+    },
+    Effect.timeout(REFRESH_TIMEOUT),
+    refreshLock.withPermits(1),
+    Effect.ignoreCause({ log: "Warn", message: "Could not refresh usage limit sources." }),
+  );
   const refresh = refreshSources(false);
   const automaticRefresh = refreshSources(true);
 

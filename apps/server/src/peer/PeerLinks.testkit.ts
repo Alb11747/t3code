@@ -27,10 +27,10 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ServerHttp from "../http.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
+import * as PeerLinksForkTestkit from "./PeerLinks.fork.testkit.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as PeerHttp from "./http.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
@@ -128,11 +128,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
         Layer.provide(PeerHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
         Layer.provide(
           ServerHttp.layerServerEnvironmentHttpApi.pipe(
-            Layer.provide(
-              Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-                providerStartDegraded: Effect.succeed(false),
-              }),
-            ),
+            Layer.provide(PeerLinksForkTestkit.layerProviderStartsHealthy),
           ),
         ),
         Layer.provide(AuthHttp.layerAuthenticatedAuth),

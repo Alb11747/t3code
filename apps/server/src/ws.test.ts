@@ -116,6 +116,7 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
+import * as UsageLimitSourcesForkTestkit from "./usage/UsageLimitSources.fork.testkit.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
@@ -456,6 +457,7 @@ const makeLayerConfigSources = () => {
     Layer.succeed(
       UsageLimitSources.UsageLimitSources,
       UsageLimitSources.UsageLimitSources.of({
+        ...UsageLimitSourcesForkTestkit.noHubForkMethods,
         current: Effect.succeed([]),
         streamChanges: Stream.make([]),
         refresh: Effect.void,
@@ -2301,6 +2303,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       Layer.succeed(
         UsageLimitSources.UsageLimitSources,
         UsageLimitSources.UsageLimitSources.of({
+          ...UsageLimitSourcesForkTestkit.noHubForkMethods,
           current: Effect.succeed([]),
           streamChanges: Stream.make([]),
           refresh: Effect.void,
@@ -2714,6 +2717,7 @@ it.effect(
         Layer.succeed(
           UsageLimitSources.UsageLimitSources,
           UsageLimitSources.UsageLimitSources.of({
+            ...UsageLimitSourcesForkTestkit.noHubForkMethods,
             current: Effect.succeed([initialSource]),
             streamChanges: Stream.unwrap(
               Effect.map(PubSub.subscribe(sourceChanges), (subscription) =>

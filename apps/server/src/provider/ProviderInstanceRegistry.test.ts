@@ -589,44 +589,44 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* TestClock.setTime(Date.parse("2026-12-02T00:00:00.000Z"));
       const fs = yield* FileSystem.FileSystem;
       const homePath = yield* fs.makeTempDirectoryScoped();
+      if (yield* HostProcess.isWindows) return;
       const instanceId = ProviderInstanceId.make("claude_usage_plan");
-      let subscriptionType = "pro";
-      const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
-        () =>
-          ({
-            initializationResult: async (): Promise<ClaudeSdk.SDKControlInitializeResponse> => ({
-              account: { email: "account@example.com", subscriptionType, tokenSource: "oauth" },
-              commands: [],
-              agents: [],
-              output_style: "default",
-              available_output_styles: ["default"],
-              models: [],
-            }),
-            usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET:
-              async (): Promise<ClaudeSdk.SDKControlGetUsageResponse> => ({
-                session: {
-                  total_cost_usd: 0,
-                  total_api_duration_ms: 0,
-                  total_duration_ms: 0,
-                  total_lines_added: 0,
-                  total_lines_removed: 0,
-                  model_usage: {},
-                },
-                subscription_type: subscriptionType,
-                rate_limits_available: true,
-                rate_limits: { five_hour: { utilization: 12, resets_at: null } },
-                behaviors: null,
-              }),
-          }) as ReturnType<typeof ClaudeSdk.query>,
+      // A fake Claude CLI reports whichever plan the state file names, like a plan change.
+      const path = yield* Path.Path;
+      const planPath = path.join(homePath, "plan");
+      const fakeClaudePath = path.join(homePath, "claude-plan.mjs");
+      yield* fs.writeFileString(planPath, "pro");
+      yield* fs.writeFileString(
+        fakeClaudePath,
+        [
+          "#!/usr/bin/env node",
+          'import * as fs from "node:fs";',
+          'import * as readline from "node:readline";',
+          'if (process.argv.includes("--version")) { process.stdout.write("claude 2.1.219\\n"); process.exit(0); }',
+          `const planPath = ${JSON.stringify(planPath)};`,
+          "const lines = readline.createInterface({ input: process.stdin });",
+          "const reply = (message, response) => process.stdout.write(JSON.stringify({ type: \"control_response\", response: { subtype: \"success\", request_id: message.request_id, response } }) + \"\\n\");",
+          'lines.on("line", (line) => {',
+          "  const message = JSON.parse(line);",
+          '  if (message.type !== "control_request") return;',
+          "  const subtype = message.request?.subtype;",
+          '  const plan = fs.readFileSync(planPath, "utf8").trim();',
+          '  if (subtype === "initialize") reply(message, { commands: [], agents: [], models: [], output_style: "default", available_output_styles: ["default"], account: { email: "account@example.com", subscriptionType: plan, tokenSource: "oauth" } });',
+          '  else if (subtype === "get_usage") reply(message, { session: { total_cost_usd: 0, total_api_duration_ms: 0, total_duration_ms: 0, total_lines_added: 0, total_lines_removed: 0, model_usage: {} }, subscription_type: plan, rate_limits_available: true, rate_limits: { five_hour: { utilization: 12, resets_at: null } }, behaviors: null });',
+          '  else if (subtype === "get_settings") reply(message, { effective: {}, sources: [] });',
+          "});",
+          "const keepAlive = setInterval(() => {}, 1_000);",
+          'lines.on("close", () => { clearInterval(keepAlive); process.exit(0); });',
+        ].join("\n"),
       );
-      yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+      yield* fs.chmod(fakeClaudePath, 0o755);
       const { registry } = yield* makeProviderInstanceRegistry({
         drivers: [ClaudeDriver],
         configMap: {
           [instanceId]: {
             driver: ProviderDriverKind.make("claudeAgent"),
             enabled: true,
-            config: makeClaudeConfig({ enabled: true, binaryPath: process.execPath, homePath }),
+            config: makeClaudeConfig({ enabled: true, binaryPath: fakeClaudePath, homePath }),
           },
         },
       });
@@ -635,7 +635,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(before.auth).toMatchObject({ type: "pro", label: "Claude Pro Subscription" });
       expect(before.auth.planObservedAt).toBeDefined();
 
-      subscriptionType = "max";
+      yield* fs.writeFileString(planPath, "max");
       const planObservedAt = "2026-12-02T00:00:01.000Z";
       yield* TestClock.adjust("1 second");
       yield* instance!.snapshot.refreshUsage!();

@@ -147,6 +147,7 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   agentFeedback: "user",
   // Silences provider update notices the user would see.
   enableProviderUpdateChecks: "user",
+  autoUpdateProviders: "user",
   claudeIdleCloseMinutes: "agent",
   claudeIdleCloseMemoryThresholdPercent: "agent",
   continueThreadsAfterServerUpdate: "agent",
@@ -227,6 +228,9 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   defaultThemeSetAt: "theme",
   defaultAppearance: "theme",
   defaultAppearanceSetAt: "theme",
+  // Pushed to every client like the default theme, but t3_theme_set does not validate it.
+  defaultSidebarRowLayout: "user",
+  defaultSidebarRowLayoutSetAt: "user",
   environmentIcon: "agent",
   environmentName: "agent",
   defaultThreadEnvMode: "agent",
@@ -268,6 +272,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   usageModelAliases: "agent",
   usageModelFilter: "agent",
   mcpServers: "user",
+  // Standing approvals for T3 MCP tool calls: granting them widens agent access.
+  codexMcpToolApprovals: "user",
   // Re-enabling a skill undoes the user's choice; projects inherit this owner.
   disabledSkills: "user",
   // When timed FYIs (failure, hold and usage notices) wake an owner; questions stay immediate.

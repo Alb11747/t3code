@@ -88,8 +88,8 @@ import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { IssueWatchService } from "../issueWatch/IssueWatchService.fork.ts";
-import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
+import * as IssueWatchTestkit from "../issueWatch/IssueWatchService.fork.testkit.ts";
+import * as UsageLimitSourcesForkTestkit from "../usage/UsageLimitSources.fork.testkit.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
@@ -190,8 +190,8 @@ const layerBase = Layer.mergeAll(
   SecretResolverCore.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-agent-context-budget-" }),
   // Fork toolkits only resolve these services; measuring their text never calls them.
-  Layer.mock(IssueWatchService)({}),
-  Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+  IssueWatchTestkit.layerUnused,
+  UsageLimitSourcesForkTestkit.layerNoSources,
 ).pipe(Layer.provideMerge(layerRoot));
 
 const layerSecrets = Layer.mergeAll(

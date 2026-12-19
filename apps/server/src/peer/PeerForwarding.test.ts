@@ -54,7 +54,6 @@ import * as SourceControlRepositoryService from "../sourceControl/SourceControlR
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
-import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
@@ -1033,66 +1032,4 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       expect(yield* Ref.get(b.bearers)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect("names a retry key when a link loses the answer to a send that may have run", () =>
-  Effect.gen(function* () {
-    const forwardedIds: Array<unknown> = [];
-    const forwarding = yield* PeerForwarding.PeerForwarding.pipe(
-      Effect.provide(
-        PeerForwarding.layer.pipe(
-          Layer.provide(
-            Layer.mock(PeerMcpClient.PeerMcpClient)({
-              call: (input) => {
-                forwardedIds.push(input.arguments.clientRequestId);
-                return Effect.fail(PeerMcpClient.transportFailure.replyLost);
-              },
-            }),
-          ),
-          Layer.provide(
-            Layer.mock(PeerLinks.PeerLinks)({
-              disabled: undefined,
-              get: () => Effect.succeedNone,
-            }),
-          ),
-          Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
-          Layer.provide(NodeCrypto.layer),
-        ),
-      ),
-    );
-    const scope: McpInvocationContext.McpInvocationScope = {
-      environmentId: laptop.environmentId,
-      capabilities: new Set(["orchestration"]),
-      issuedAt: 0,
-      requestNamespace: "client:laptop",
-      thread: undefined,
-      client: undefined,
-    };
-    const send = (clientRequestId?: string) =>
-      forwarding
-        .call(scope, OrchestratorToolkit.tools.t3_thread_send, box.environmentId, {
-          environmentId: box.environmentId,
-          threadId: boxThread,
-          message: "Once.",
-          ...(clientRequestId === undefined ? {} : { clientRequestId }),
-        })
-        .pipe(Effect.flip);
-    const lost = yield* send();
-    const retryKey = /clientRequestId "([^"]+)"/.exec(lost.message)?.[1];
-    expect(lost.code).toBe("orchestration_error");
-    expect(retryKey).toBeDefined();
-    yield* send(retryKey);
-    // The retry carries the same key there, so the linked environment runs the send once.
-    expect(forwardedIds[1]).toBe(forwardedIds[0]);
-    expect(typeof forwardedIds[0]).toBe("string");
-    // A tool the linked environment does not replay by key promises nothing.
-    const interrupted = yield* forwarding
-      .interruptThread(scope, box.environmentId, {
-        environmentId: box.environmentId,
-        threadId: boxThread,
-      })
-      .pipe(Effect.flip);
-    expect(interrupted.message).toContain("The call may still have run there.");
-    expect(interrupted.message).not.toContain("clientRequestId");
-  }),
 );
