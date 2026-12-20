@@ -171,11 +171,16 @@ function stubRow(row, archiveId) {
 }
 
 function scanBlocks(value, state) {
+  if (state.skip) return;
   if (Array.isArray(value)) {
     for (const entry of value) scanBlocks(entry, state);
     return;
   }
   if (value === null || typeof value !== "object") return;
+  if ("structuredContent" in value || "structured_content" in value) {
+    state.skip = "structured result";
+    return;
+  }
   const block = binaryBlock(value);
   if (block) {
     if (block.kind === "image" && block.data.length > MIN_LEAF) state.bigImage = true;

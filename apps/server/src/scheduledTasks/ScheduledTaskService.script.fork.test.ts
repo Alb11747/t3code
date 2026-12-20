@@ -187,6 +187,7 @@ const harness = Effect.gen(function* () {
     ),
   );
   return {
+    sql,
     aliasTarget,
     launches,
     models,
@@ -305,6 +306,63 @@ it.effect("a script test rejects an alias that moved to another project", () =>
       expect(yield* Ref.get(seen)).toEqual([]);
     }),
   ),
+);
+
+it.effect.each(["run", "skip", "error", "settled during check"] as const)(
+  "keeps checking a pending Auto delivery without replacing its outcome (%s)",
+  (outcome) =>
+    run((service, test) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
+          yield* decodeInput({ ...input, threadId: "thread-bound", delivery: "auto" }),
+        );
+        // Model the saved dispatch while its receiving turn is still queued.
+        yield* test.sql`UPDATE scheduled_tasks SET last_run_status = 'running',
+          last_run_at = ${task.createdAt}, last_run_queued = 1,
+          pending_outcome_thread_id = 'thread-bound', pending_outcome_message_id = 'pending'
+          WHERE task_id = ${task.id}`;
+        const later = NOW + 3 * 3_600_000;
+        yield* Ref.set(
+          test.next,
+          evaluation(
+            outcome === "error"
+              ? { error: "boom" }
+              : { run: outcome === "run", stateJson: '{"n":1}', nextRunAtMs: later },
+          ),
+        );
+        if (outcome === "settled during check") {
+          yield* Ref.set(
+            test.during,
+            `UPDATE scheduled_tasks SET last_run_status = 'succeeded', run_count = 1,
+              last_run_queued = 0, pending_outcome_thread_id = NULL, pending_outcome_message_id = NULL,
+              next_run_at = '2026-11-13T14:00:00.000Z'`,
+          );
+        }
+        yield* TestClock.adjust("1 hour");
+        yield* Effect.flatten(Ref.get(test.runDueWork));
+        expect(yield* Ref.get(test.seen)).toHaveLength(1);
+        expect(yield* Ref.get(test.sends)).toEqual([]);
+        if (outcome === "settled during check") {
+          expect((yield* service.list()).tasks[0]).toMatchObject({
+            lastRunStatus: "succeeded",
+            runCount: 1,
+            nextRunAt: "2026-11-13T14:00:00.000Z",
+          });
+          return;
+        }
+        expect((yield* service.list()).tasks[0]).toMatchObject({
+          lastRunStatus: "running",
+          lastRunAt: task.createdAt,
+          lastRunQueued: true,
+          lastRunInProgress: true,
+          runCount: 0,
+          nextRunAt: DateTime.formatIso(
+            DateTime.makeUnsafe(outcome === "error" ? NOW + 2 * 3_600_000 : later),
+          ),
+          script: { state: outcome === "error" ? null : '{"n":1}', lastCheck: { outcome } },
+        });
+      }),
+    ),
 );
 
 it.effect.each(["unchanged", "edited during lookup"] as const)(

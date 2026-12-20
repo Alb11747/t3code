@@ -542,6 +542,15 @@ export const readScheduledTaskTitle = Effect.fn("ScheduledTaskService.readTitle"
   return task?.title;
 });
 
+// A pending Auto delivery owns the run result, but recurring scripts still own their check cadence.
+const eligibleForCheck = (sql: SqlClient.SqlClient) => sql`(
+  last_run_status <> 'running' OR (
+    pending_outcome_message_id IS NOT NULL
+    AND CASE WHEN json_valid(schedule_json) THEN json_extract(schedule_json, '$.type') END IN ('interval', 'fixed_time')
+    AND EXISTS (SELECT 1 FROM fork_scheduled_task_scripts s WHERE s.task_id = scheduled_tasks.task_id)
+  )
+)`;
+
 export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(function* (
   now: DateTime.DateTime,
 ) {
@@ -549,7 +558,7 @@ export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(funct
   const rows = yield* sql<ScheduledTaskRow>`
     SELECT * FROM scheduled_tasks
     WHERE enabled = 1 AND next_run_at IS NOT NULL
-      AND next_run_at <= ${iso(now)} AND last_run_status <> 'running'
+      AND next_run_at <= ${iso(now)} AND ${eligibleForCheck(sql)}
     ORDER BY next_run_at ASC, task_id ASC
   `.pipe(NodeSqliteClient.readOnly);
   const tasks: ScheduledTask[] = [];
@@ -1234,7 +1243,7 @@ export const layerWithOutbox = Layer.effect(
           }
           let nextRunAtIso = row.next_run_at;
           const now = yield* localNow;
-          // No interval was eligible while this Auto occurrence was running.
+          // Roll overdue intervals forward without disturbing a future slot chosen by a script.
           if (
             row.enabled === 1 &&
             nextRunAtIso !== null &&
@@ -1581,6 +1590,17 @@ export const layerWithOutbox = Layer.effect(
           return { task, threadId: null, dispatchFailed: false };
         }
         const { task: active, pendingMessageId } = found;
+        const checkOnly = trigger === "scheduled" && active.lastRunStatus === "running";
+        // A script or its schedule may have changed since the due query.
+        if (
+          checkOnly &&
+          (active.script === undefined ||
+            pendingMessageId === null ||
+            active.schedule.type === "once" ||
+            active.schedule.type === "webhook")
+        ) {
+          return { task: active, threadId: null, dispatchFailed: false };
+        }
         if (
           webhook !== undefined &&
           (yield* sql`SELECT 1 FROM scheduled_task_webhook_pending WHERE delivery_id = ${webhook.deliveryId} AND state = 'completed'`.pipe(
@@ -1737,7 +1757,7 @@ export const layerWithOutbox = Layer.effect(
                 }),
               ),
             );
-          if (evaluation.outcome === "skip") {
+          if (checkOnly || evaluation.outcome === "skip") {
             if (webhook !== undefined) {
               yield* notifyChanged;
               return yield* new WebhookDeliverySkipped({
@@ -1747,15 +1767,22 @@ export const layerWithOutbox = Layer.effect(
             const next = !active.enabled
               ? active.nextRunAt
               : (scriptNextRunAt ??
-                (trigger === "scheduled" ? nextRunAt(active, startedAt) : active.nextRunAt));
-            // An edit since this run read the task wins; the next poll checks the edited task.
+                (trigger === "scheduled"
+                  ? nextRunAt(active, startedAt, checkOnly ? active.nextRunAt : null)
+                  : active.nextRunAt));
+            // Settlement can move the slot without changing updated_at. A late check must
+            // leave both the receiving turn's outcome and its new slot intact.
+            const guard = checkOnly
+              ? sql`last_run_status = 'running' AND pending_outcome_message_id = ${pendingMessageId}
+                  AND next_run_at IS ${active.nextRunAt}`
+              : sql`last_run_status <> 'running'`;
             yield* sql`
               UPDATE scheduled_tasks SET next_run_at = ${next}, updated_at = ${checkedAt}
               WHERE task_id = ${active.id} AND updated_at = ${active.updatedAt}
-                AND last_run_status <> 'running'
+                AND ${guard}
             `.pipe(
               Effect.mapError((cause) =>
-                taskError("Could not reschedule the skipped run.", { taskId: task.id, cause }),
+                taskError("Could not reschedule the task check.", { taskId: task.id, cause }),
               ),
             );
             yield* notifyChanged;
@@ -1765,6 +1792,9 @@ export const layerWithOutbox = Layer.effect(
               dispatchFailed: false,
             };
           }
+        } else if (checkOnly) {
+          // The script was removed between reading the task and loading its state.
+          return { task: active, threadId: null, dispatchFailed: false };
         }
         // The script can take seconds; a pause, edit or deletion meanwhile wins over this run.
         if (evaluation !== null) {
@@ -2232,7 +2262,7 @@ export const layerWithOutbox = Layer.effect(
         SET next_run_at = ${next},
             updated_at = ${iso(now)}
             ${
-              runError === undefined
+              runError === undefined || task.lastRunStatus === "running"
                 ? sql``
                 : sql`, last_run_status = CASE
                     WHEN last_run_status IS ${task.lastRunStatus} AND last_run_error IS ${task.lastRunError}
@@ -2262,7 +2292,7 @@ export const layerWithOutbox = Layer.effect(
         const readVersion = yield* dueTasks.version;
         const [next] = yield* sql<{ next_run_at: string | null }>`
         SELECT MIN(next_run_at) AS next_run_at FROM scheduled_tasks
-        WHERE enabled = 1 AND next_run_at IS NOT NULL AND last_run_status <> 'running'
+        WHERE enabled = 1 AND next_run_at IS NOT NULL AND ${eligibleForCheck(sql)}
       `.pipe(
           NodeSqliteClient.readOnly,
           Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),

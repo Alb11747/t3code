@@ -125,6 +125,10 @@ test("leaves recent, live, small, T3, inline, JSON and exit-code-less items alon
     toolName: "x.y",
     output: [{ type: "text", text: JSON.stringify({ a: output }) }],
   });
+  f.add("structured", "idle", "dynamic_tool", {
+    toolName: "x.y",
+    output: { content: [{ type: "text", text: output }], structuredContent: { document: output } },
+  });
   f.add("app", "idle", "dynamic_tool", {
     toolName: "x.y",
     output: { t3McpApp: {}, result: { text: output } },
@@ -141,6 +145,7 @@ test("leaves recent, live, small, T3, inline, JSON and exit-code-less items alon
       "t3",
       "inline",
       "json-text",
+      "structured",
       "app",
       "busy-item",
       "gone-item",
