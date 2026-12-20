@@ -69,6 +69,8 @@ import {
 import { McpModelSelection, ModelSelection } from "./modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
+export { PendingDeliveryPage } from "./pendingDelivery.fork.ts";
+
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
 const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
 export const OrchestratorMcpClientRequestId = TrimmedNonEmptyString.check(Schema.isMaxLength(256))
@@ -296,7 +298,7 @@ export const OrchestratorMcpTarget = Schema.Struct({
   options: Schema.optional(
     OrchestratorMcpTargetOptions.annotate({
       description:
-        "Ids vary by provider; see `orchestrator_capabilities`. Given values override inherited. [] or {} clears.",
+        "Use exact IDs from orchestrator_capabilities (Codex reasoningEffort, Claude effort). Overrides inherited values. [] or {} clears.",
     }),
   ),
   environmentId: Schema.optional(
@@ -1025,7 +1027,8 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   message: OrchestratorMcpPrompt,
   priority: Schema.optional(
     Schema.Literal("fyi").annotate({
-      description: "Save a plain-text FYI in the inbox without steering or waking the thread.",
+      description:
+        "Passive inbox message. Omit mode and turn options. For immediate steering omit priority and deliverWithinMinutes.",
     }),
   ),
   expireAfterMinutes: Schema.optional(

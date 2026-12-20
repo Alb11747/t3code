@@ -1,3 +1,4 @@
+import { effortHint, sendOptionProblem } from "./dispatchOptions.fork.ts";
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
@@ -70,4 +71,35 @@ it("advertises an optional instanceId where agents may name a model family", () 
       model: "gpt-6-astra",
     });
   }
+});
+
+it("explains passive inbox delivery and model-specific effort before dispatch", () => {
+  expect(advertisedOptions(OrchestratorToolkit.tools.t3_thread_send, ["priority"])).toMatchObject({
+    description: expect.stringContaining("Omit mode"),
+  });
+  expect(
+    advertisedOptions(OrchestratorToolkit.tools.delegate_task, ["target", "options"]),
+  ).toMatchObject({
+    description: expect.stringContaining("reasoningEffort"),
+  });
+  for (const mode of ["steer", "restart"] as const) {
+    expect(sendOptionProblem({ mode, priority: "fyi", deliverWithinMinutes: 5 })).toContain(
+      "omit mode",
+    );
+  }
+  for (const mode of ["auto", "queue"] as const) {
+    expect(sendOptionProblem({ mode, priority: "fyi", deliverWithinMinutes: 0 })).toBeUndefined();
+  }
+  expect(sendOptionProblem({ priority: "fyi", deliverWithinMinutes: 5 })).toBeUndefined();
+  expect(sendOptionProblem({ mode: "steer" })).toBeUndefined();
+  expect(sendOptionProblem({ deliverWithinMinutes: 0 })).toContain("priority");
+  expect(
+    sendOptionProblem({ priority: "fyi", expireAfterMinutes: 1, deliverWithinMinutes: 1 }),
+  ).toContain("expireAfterMinutes");
+  const claude = { id: "effort" };
+  const codex = { id: "reasoningEffort" };
+  expect(effortHint("reasoning_effort", [codex])).toContain("options.reasoningEffort");
+  expect(effortHint("reasoningEffort", [claude])).toContain("options.effort");
+  expect(effortHint("reasoning_effort", [claude, codex])).toBe("");
+  expect(effortHint("unrelated", [codex])).toBe("");
 });

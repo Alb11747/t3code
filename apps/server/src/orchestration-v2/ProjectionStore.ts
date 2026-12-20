@@ -653,6 +653,8 @@ export interface ProjectionRecordFilter {
   readonly scheduledRunMessageId?: MessageId;
   /** Reads through a status index and sorts the matches, so keep it to statuses few runs hold. */
   readonly runStatuses?: ReadonlyArray<OrchestrationV2Run["status"]>;
+  /** Fork: keyset page across both queued lanes, with one lookahead for the next cursor. */
+  readonly pendingDeliveryPage?: { readonly fromOrdinal: number; readonly limit: number };
   readonly inboxRuns?: "pending" | "hide";
   /**
    * Keeps the thread's highest-ordinal run even when `runStatuses` excludes it, and its latest
@@ -6030,7 +6032,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     : filter.includeLatestRun !== true && filter.includeLatestExecutedRun !== true
                       ? // `+ordinal` stops SQLite from walking every run in the (thread_id, ordinal)
                         // index to skip a sort; a status index reads only matching runs.
-                        sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.runStatuses)}))
+                        filter.pendingDeliveryPage !== undefined
+                        ? sql`AND status = 'queued' AND +ordinal >= ${filter.pendingDeliveryPage.fromOrdinal}
+                            ORDER BY +ordinal ASC LIMIT ${filter.pendingDeliveryPage.limit + 1}`
+                        : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.runStatuses)}))
                     ORDER BY +ordinal ASC`
                       : filter.includeLatestExecutedRun === true
                         ? sql`AND run_id IN (

@@ -216,6 +216,26 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
           })),
         ],
       });
+      const page = yield* threads.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["queued"],
+        pendingDeliveryPage: { fromOrdinal: queued.ordinal, limit: 1 },
+      });
+      expect(page.runs.map((run) => run.id)).toEqual([queued.id]);
+      const pending = resultOf(yield* call("t3_queue", { action: "pending" }));
+      expect(pending.isError).toBe(false);
+      expect(pending.value).toMatchObject({
+        threadId,
+        pending: [compacting, queued].map((run) => ({
+          messageId: run.userMessageId,
+          runId: run.id,
+          state: "held",
+          lane: "queue",
+        })),
+        nextCursor: null,
+      });
+      expect(pending.value.pending).not.toContainEqual(
+        expect.objectContaining({ text: expect.anything() }),
+      );
       // A start the orchestrator accepts but a hold keeps queued says so, with the reason.
       const held = resultOf(
         yield* call("t3_queue", { action: "start", queuedRunId: compacting.id }),

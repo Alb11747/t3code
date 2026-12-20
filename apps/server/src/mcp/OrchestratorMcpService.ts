@@ -85,6 +85,7 @@ import {
   threadAccountChoiceStalls,
   isUnfinishedIdleCompactionRun,
 } from "@t3tools/contracts";
+import { effortHint, sendOptionProblem } from "./dispatchOptions.fork.ts";
 import { unreadFyiCountField } from "../orchestration-v2/FyiInbox.fork.ts";
 import { ATTACHED_FYI_TITLE } from "../orchestration-v2/FyiTimeline.fork.ts";
 import {
@@ -766,7 +767,9 @@ function invalidOptionSelections(
     const descriptor = descriptors.find((candidate) => candidate.id === selection.id);
     if (descriptor === undefined) {
       const known = descriptors.map((candidate) => candidate.id).join(", ");
-      problems.push(`Unknown option ${selection.id}; supported options: ${known || "none"}.`);
+      problems.push(
+        `Unknown option ${selection.id}; supported options: ${known || "none"}.${effortHint(selection.id, descriptors)}`,
+      );
       continue;
     }
     if (descriptor.type === "boolean" && typeof selection.value !== "boolean") {
@@ -5740,21 +5743,8 @@ const make = Effect.gen(function* () {
       );
       yield* assertSendableThread(target.thread, parent?.thread.id);
 
-      if (
-        input.expireAfterMinutes !== undefined &&
-        (input.priority !== "fyi" || input.deliverWithinMinutes !== undefined)
-      ) {
-        return yield* failure(
-          "invalid_request",
-          "expireAfterMinutes requires priority:'fyi' without deliverWithinMinutes.",
-        );
-      }
-      if (input.deliverWithinMinutes !== undefined && input.priority !== "fyi") {
-        return yield* failure(
-          "invalid_request",
-          "deliverWithinMinutes applies only to priority:'fyi'.",
-        );
-      }
+      const problem = sendOptionProblem(input);
+      if (problem) return yield* failure("invalid_request", problem);
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
       const operation = threadSendOperation(input.alias);
