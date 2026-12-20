@@ -377,7 +377,7 @@ export function materializeReplayTranscriptRuntimeInstructions(
             // Preserve the recorded model identity while refreshing shared runtime guidance.
             const text =
               lastText.slice(0, lastText.indexOf(guidanceStart)) +
-              instructions.slice(instructions.indexOf(guidanceStart));
+              expected.slice(expected.indexOf(guidanceStart));
             return {
               ...entry,
               frame: {

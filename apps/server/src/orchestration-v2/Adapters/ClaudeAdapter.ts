@@ -18614,8 +18614,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             .join("\n\n");
           const promptText = applyClaudePromptEffortPrefix(
             interrupt ? formatClaudeSteerText(steerText) : steerText,
-            (selection ?? compileClaudeModelSelection(context.input.modelSelection, context.modelCatalog))
-              .promptEffort,
+            (
+              selection ??
+              compileClaudeModelSelection(context.input.modelSelection, context.modelCatalog)
+            ).promptEffort,
           );
           const prompt = yield* makeClaudeUserMessageWithAttachments({
             text: promptText,

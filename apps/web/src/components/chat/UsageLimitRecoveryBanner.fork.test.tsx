@@ -29,6 +29,7 @@ describe("useUsageLimitRecoveryBannerItem", () => {
       errorCode: null,
       resetAt: new Date(2026, 9, 20, 17).toISOString(),
       stoppedAt: stoppedAt.toISOString(),
+      isRetry: false,
       settled: false,
       requestPending: false,
       snoozedUntil: null,

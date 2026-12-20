@@ -48,6 +48,7 @@ import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -134,6 +135,7 @@ const layerRuntimeLeaves = Layer.mergeAll(
   ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
   layerContinuationRequestsWithoutWorker,
   RuntimePolicy.layerFromProjectStore.pipe(
+    Layer.provide(AgentSourceControlEnvironment.layerNone),
     Layer.provide(
       WorkspaceFolders.layer.pipe(
         Layer.provide(

@@ -200,6 +200,7 @@ function setup(
     resetCursorState: () => {},
   };
   const input: SendInput = {
+    onForkLatest: undefined,
     environmentId,
     routeThreadKey: key,
     currentRouteThreadKeyRef,

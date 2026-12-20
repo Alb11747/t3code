@@ -15,6 +15,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 
 const projectId = ProjectId.make("project:compact-default");
@@ -23,6 +24,7 @@ const claude = ProviderInstanceId.make("claudeWork");
 const codex = ProviderInstanceId.make("codex");
 
 const layer = RuntimePolicy.layerFromProjectStore.pipe(
+  Layer.provide(AgentSourceControlEnvironment.layerNone),
   Layer.provide(
     ServerSettings.layerTest({
       // The environment-wide copy must not outrank an instance's per-model map.

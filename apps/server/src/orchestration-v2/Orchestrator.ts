@@ -5427,7 +5427,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Stop drops user steers. An unread launch result joins the held queue instead.
       if (
         item.type === "user_message" &&
-        (run.status === "cancelled" || (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)))
+        (run.status === "cancelled" ||
+          (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)))
       ) {
         const now = yield* DateTime.now;
         yield* writeSystemEvents([
@@ -9441,7 +9442,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       yield* appendSteeringMessage({
         runId: targetRun.id,
-        reportsSteerAcceptance: session.reportsSteerAcceptance,
+        reportsSteerAcceptance: session.reportsSteerAcceptance === true,
         nodeId: rootNodeId,
         providerTurnId: providerTurn.id,
         providerThreadId: providerThread.id,
@@ -24921,7 +24922,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
       const pending =
-        resultRun !== undefined && (yield* childAwaitsFollowUp(child, runs, resultRun, undefined, onPendingContinuation));
+        resultRun !== undefined &&
+        (yield* childAwaitsFollowUp(child, runs, resultRun, undefined, onPendingContinuation));
       return { messages: child.messages, pending };
     },
     (effect, childThreadId, _taskId?, _onPendingContinuation?) =>
@@ -24932,8 +24934,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
   );
 
-  const delegatedTaskResultPending: OrchestratorV2Shape["delegatedTaskResultPending"] = (childThreadId, taskId, onPendingContinuation) =>
-    readDelegatedTaskResult(childThreadId, taskId, onPendingContinuation).pipe(Effect.map(({ pending }) => pending));
+  const delegatedTaskResultPending: OrchestratorV2Shape["delegatedTaskResultPending"] = (
+    childThreadId,
+    taskId,
+    onPendingContinuation,
+  ) =>
+    readDelegatedTaskResult(childThreadId, taskId, onPendingContinuation).pipe(
+      Effect.map(({ pending }) => pending),
+    );
 
   const recoverDelegatedTask = Effect.fn("Orchestrator.recoverDelegatedTask")(
     function* (
@@ -25121,11 +25129,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           let command = {
             type: "thread.metadata.update",
             ...update,
-            limitRecovery:
-              keepsSnooze
-                ? { ...update.limitRecovery, snooze: false }
-                : expectedRequestId === undefined
-                  ? update.limitRecovery
+            limitRecovery: keepsSnooze
+              ? { ...update.limitRecovery, snooze: false }
+              : expectedRequestId === undefined
+                ? update.limitRecovery
                 : { ...update.limitRecovery, snooze: thread.limitRecovery?.snooze ?? false },
           } as const;
           const receipt = yield* commandReceipts

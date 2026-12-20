@@ -1,11 +1,10 @@
-import { mSource } from "gt-react";
 import { TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { deriveTimelineEntriesFromVisibleTurnItems } from "../../session-logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
 import { describe, expect, it } from "vite-plus/test";
 import { workEntryDisplayLabel } from "./MessagesTimeline.logic";
-import { workEntryIconName } from "./TimelineWorkEntryRow.logic";
+import { workEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
 
 describe("deriveMessagesTimelineRows", () => {
   it("words a router account switch notice from its accounts", () => {
@@ -41,7 +40,7 @@ describe("deriveMessagesTimelineRows", () => {
       optimisticMessages: [],
     });
     if (notice?.kind !== "work") throw new Error("Expected a notice work entry");
-    expect(workEntryIconName(notice.entry, mSource)).toBe("zap");
+    expect(workEntryIconName(notice.entry)).toBe("zap");
     expect(workEntryDisplayLabel(notice.entry, undefined)).toBe(
       "Switched from work@example.com to spare@example.com (Pro): work@example.com ran out of usage.",
     );

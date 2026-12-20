@@ -13734,14 +13734,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       FROM orchestration_v2_projection_subagents
         INDEXED BY orchestration_v2_projection_subagents_remote_idx
       WHERE ${sql.literal(REMOTE_DELEGATED_TASK_CONDITION)}
-        AND (
-          ${sql.literal(OPEN_REMOTE_DELEGATED_TASK)} = 1
-          -- Fork: a completed remote result can still own unfinished background work.
-          OR (
-            json_array_length(payload_json, '$.backgroundWork') > 0
-            AND json_type(payload_json, '$.remoteChild.stoppedThere') IS NOT 'true'
-          )
-        )
+        AND ${sql.literal(OPEN_REMOTE_DELEGATED_TASK)} = 1
+      UNION ALL
+      -- Completed results with background work omit stoppedThere until settled. That makes
+      -- the indexed expression NULL, disjoint from open tasks and seekable without a scan.
+      SELECT thread_id, subagent_id, 0 AS superseded
+      FROM orchestration_v2_projection_subagents
+        INDEXED BY orchestration_v2_projection_subagents_remote_idx
+      WHERE ${sql.literal(REMOTE_DELEGATED_TASK_CONDITION)}
+        AND ${sql.literal(OPEN_REMOTE_DELEGATED_TASK)} IS NULL
+        AND json_array_length(payload_json, '$.backgroundWork') > 0
     `.pipe(
       Effect.map((rows) =>
         rows.map((row) => ({

@@ -289,6 +289,7 @@ export const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (
     updateSettings,
     updateProviderInstance: () => Effect.die("Unexpected provider mutation"),
     getDisabledSkills: () => Effect.die("Unexpected disabled-skill read"),
+    updateProjectSettingsOverrides: () => Effect.die("Unexpected project settings update"),
     updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
     updateSettingsWith: () => Effect.die("Unexpected settings update"),
     withSettingsSnapshot: (use) => Ref.get(settings).pipe(Effect.flatMap(use)),
@@ -367,6 +368,7 @@ export const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (
       invalidateStatus: (cwd) => Ref.update(invalidatedCwds, (cwds) => [...cwds, cwd]),
     }),
     Layer.mock(PullRequestService.PullRequestService)({
+      pollsChecks: () => false,
       summary: pullRequestSummary,
       subscribeMerges: PubSub.subscribe(mergedPullRequests).pipe(
         Effect.map((subscription) => Stream.fromSubscription(subscription)),
