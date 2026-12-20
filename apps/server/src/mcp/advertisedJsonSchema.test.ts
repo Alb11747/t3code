@@ -91,7 +91,7 @@ it("advertises target.options and modelSelection.options as an object map, not a
   ]);
   expect(delegate).toEqual({
     description:
-      "Ids vary by provider; see `orchestrator_capabilities`. Given values override inherited. [] or {} clears.",
+      "Use exact IDs from orchestrator_capabilities (Codex reasoningEffort, Claude effort). Overrides inherited values. [] or {} clears.",
     ...optionObjectMap,
   });
   expect(delegate).not.toHaveProperty("anyOf");
