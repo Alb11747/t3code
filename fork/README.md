@@ -489,6 +489,14 @@ upstream change in one file and a fork change in another.
 
 ### Labs checks: Lazarus, then Blacksmith
 
+Run hosted checks on the fork's own GitHub Actions first. Keep a release
+reserve of 30 jobs free in the rolling 24-hour count from
+`fork/scripts/job-budget.sh`: a Fork release run is 8 jobs (December 2026),
+and the reserve also covers one rerun and a pending sync's promotion checks
+(about 11 jobs). Once that count plus the planned jobs would pass 120, run
+further checks on Labs with `-f runner=blacksmith-8vcpu-ubuntu-2404`.
+Blacksmith is the fallback because its usage is limited.
+
 `Alb11747-Labs/t3code` runs the same checks without the fork's job budget.
 Agents normally use local validation; this is an optional hosted fallback,
 not a required step when the fork's budget is exhausted. By
@@ -514,7 +522,8 @@ run URL as evidence. A passing Labs run does not override the `FORK_JOB_BUDGET` 
 When the budget blocks a release, use the reviewed release fallback below or
 wait for the fork's budget to recover.
 
-Blacksmith is the second choice, since its usage is limited. Use it when Lazarus
+For other Labs runs (coverage the fork's checks lack), Lazarus comes first and
+Blacksmith second, since its usage is limited. Use Blacksmith there when Lazarus
 is down or its queue is too long for the task: jobs stay queued and
 `gh api repos/Alb11747-Labs/t3code/actions/runners --jq '.runners[] | "\(.name) \(.status) busy=\(.busy)"'`
 shows no online `lazarus-*` runner, or one busy with other runs. Cancel the run
