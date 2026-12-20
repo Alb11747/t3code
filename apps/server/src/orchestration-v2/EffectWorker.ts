@@ -369,6 +369,7 @@ export const layerExecutor: Layer.Layer<
             const request = effect.request;
             return providerTurnControl
               .interrupt({
+                ...(request.exactRun ? { exactRun: true } : {}),
                 threadId: effect.threadId,
                 providerSessionId: request.providerSessionId,
                 providerThreadId: request.providerThreadId,

@@ -42,6 +42,8 @@ Notifying owners receive actionable questions, approvals and sign-in requests im
 
 Authorized hooks, scripts and CLI callers can delegate under a named parent within their permission ceiling without starting a parent turn. The parent owns the result. A child can start from a native fork of the parent’s conversation. Cross-project children belong to the selected project. Shared work uses its root and isolated work defaults to its repositories' default branches. Numeric Tailscale addresses remain usable for linking without treating arbitrary LAN addresses as trusted.
 
+To cancel one delegated run, an active owner passes its exact `taskId` and `expectedRunId` to `task_cancel`. Check that the server advertises `expectedRunId` first. Retry with the same pair, including after a lost response. The receipt names the run and distinguishes a cancellation request from a terminal outcome. An unavailable or incompatible linked environment cannot confirm cancellation. Omitting `expectedRunId` deliberately stops the whole child, including later work.
+
 ### Parent notifications
 
 Local `every_turn` reports finished turns except while explicitly awaited work runs. Inherited `settled` combines successful follow-ups into one wake after descendants and background work finish. Interim results remain readable. Failures, questions and direct messages need not wait for settlement. Linked children do not inherit this policy. Awaited Codex commands cease to count on completion, unmark or session cleanup.

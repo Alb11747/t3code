@@ -235,6 +235,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
   // Fork: peer-link calls between environments for reportTo; agents do not call these.
   t3_peer_report_to: tool(["Deliver", "Delivering", "Delivered", "a linked report"], "thread-send"),
   t3_peer_reporters: tool(["List", "Listing", "Listed", "linked reporters"], "thread-list"),
+  t3_peer_interrupt_run: tool(
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "a linked run"],
+    "thread-interrupt",
+  ),
   // Fork: delegate_task on behalf of another thread.
   t3_thread_delegate: tool(
     ["Delegate", "Delegating", "Delegated", "a child task for a thread"],

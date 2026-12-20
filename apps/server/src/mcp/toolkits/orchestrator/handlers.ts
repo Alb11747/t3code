@@ -328,6 +328,15 @@ const handlers = {
       return { environmentId, ...result };
     }),
   ),
+  t3_peer_interrupt_run: McpToolAccess.writesThreads(
+    (input) => [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service.interruptThread(scope, { ...input, exactRun: true });
+      }),
+  ),
   t3_thread_interrupt: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     (input) =>

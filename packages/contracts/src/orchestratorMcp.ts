@@ -602,6 +602,12 @@ export const OrchestratorMcpTaskStatusInput = Schema.Struct({
 export type OrchestratorMcpTaskStatusInput = typeof OrchestratorMcpTaskStatusInput.Type;
 
 export const OrchestratorMcpTaskCancelInput = Schema.Struct({
+  expectedRunId: Schema.optional(
+    RunId.annotate({
+      description:
+        "Only interrupt this exact run of the owned task. Use the full taskId. Retry with the same pair. Never omit this field on retry.",
+    }),
+  ),
   taskId: NodeId,
   reason: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
@@ -609,6 +615,7 @@ export const OrchestratorMcpTaskCancelInput = Schema.Struct({
 export type OrchestratorMcpTaskCancelInput = typeof OrchestratorMcpTaskCancelInput.Type;
 
 export const OrchestratorMcpTaskCancelResult = Schema.Struct({
+  runId: Schema.optional(RunId),
   taskId: NodeId,
   status: Schema.Literals(["cancel_requested", "completed", "failed", "cancelled", "interrupted"]),
 });

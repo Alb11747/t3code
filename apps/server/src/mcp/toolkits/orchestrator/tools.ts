@@ -42,6 +42,7 @@ import {
   OrchestratorMcpThreadWaitResult,
   ThreadMetadataMcpUpdateInput,
   ThreadMetadataMcpUpdateResult,
+  RunId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -144,7 +145,7 @@ const TaskStatusTool = Tool.make("task_status", {
 
 const TaskCancelTool = Tool.make("task_cancel", {
   description:
-    "Stop one delegated task by taskId or its child thread's address. Use the exact taskId if the child has several tasks. Stops its running and queued turns, its delegates, and its PR watches, including later runs in its child thread. A finished task keeps its result.",
+    "Stop one delegated task by taskId or its child thread's address. Use the exact taskId if the child has several tasks. With expectedRunId and full taskId, interrupt only that run. Retry with both IDs. Otherwise stop the whole child including later runs, queued turns, delegates and PR watches. A finished task keeps its result.",
   parameters: OrchestratorMcpTaskCancelInput,
   success: OrchestratorMcpTaskCancelResult,
   failure: OrchestratorMcpFailure,
@@ -437,6 +438,18 @@ export const OrchestratorToolkit = Toolkit.make(
   ThreadSendTool,
   ThreadWaitTool,
   ThreadInterruptTool,
+  Tool.make("t3_peer_interrupt_run", {
+    description: "Interrupt only the named run without following a restart.",
+    parameters: Schema.Struct({
+      ...OrchestratorMcpThreadInterruptInput.fields,
+      runId: RunId,
+      stop: Schema.optional(Schema.Literal(false)),
+    }),
+    success: OrchestratorMcpThreadInterruptResult,
+    failure: OrchestratorMcpFailure,
+    failureMode: "return",
+    dependencies,
+  }).annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly),
   ThreadForceStopTool,
   EnvironmentLinksTool,
   EnvironmentLinkTool,

@@ -9887,7 +9887,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           turnInput: ProviderAdapter.ProviderAdapterInterruptInput,
         ) {
           const goalThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
-          if (goalThreadId == null) {
+          // Exact cancellation must not pause a successor goal or retarget its latest turn.
+          if (goalThreadId == null || turnInput.requestRuntimeRestart === false) {
             return { turnInput, goalTurns: [] as ReadonlyArray<ActiveCodexTurnContext> };
           }
           goalStops.set(goalThreadId, (goalStops.get(goalThreadId) ?? 0) + 1);

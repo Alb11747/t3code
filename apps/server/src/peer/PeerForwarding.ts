@@ -73,6 +73,7 @@ export class PeerForwarding extends Context.Service<
       scope: Scope,
       environmentId: EnvironmentId,
       input: OrchestratorMcpThreadInterruptInput,
+      exactRun?: true,
     ) => Effect.Effect<OrchestratorMcpThreadInterruptResult, OrchestratorMcpFailure>;
     /** `t3_thread_wait` there, bounded like a local wait. */
     readonly waitForThread: (
@@ -270,10 +271,12 @@ const make = Effect.gen(function* () {
     scope,
     environmentId,
     input,
+    exactRun,
   ) =>
     forward<OrchestratorMcpThreadInterruptResult>(
       scope,
-      "t3_thread_interrupt",
+      // A distinct method fails closed even if the peer downgraded after discovery.
+      exactRun ? "t3_peer_interrupt_run" : "t3_thread_interrupt",
       OrchestratorMcpThreadInterruptInput,
       OrchestratorMcpThreadInterruptResult,
       environmentId,

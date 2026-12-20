@@ -1582,6 +1582,44 @@ describe("orchestrator MCP toolkit", () => {
               queuedFollowupCall.structuredContent,
             ).pipe(Effect.orDie);
             expect(queuedFollowup).toMatchObject({ status: "queued", taskId: expect.any(String) });
+            // A stale run-bound request cannot reach either successor. The deliberate
+            // unscoped Stop below still owns the entire child thread.
+            for (const threadId of [delegated.childThreadId, ThreadId.make("missing-owner")]) {
+              const denied = yield* invokeAs(
+                {
+                  ...invocation,
+                  thread: { ...invocation.thread!, threadId },
+                },
+                "task_cancel",
+                {
+                  taskId: activeChildFollowup.taskId,
+                  expectedRunId: activeChildFollowup.runId,
+                },
+              );
+              expect(denied.isError).toBe(true);
+            }
+            for (const expectedRunId of [activeChildFollowup.runId, queuedFollowup.runId]) {
+              expect(
+                (yield* invoke("task_cancel", { taskId: delegated.taskId, expectedRunId })).isError,
+              ).toBe(true);
+            }
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const stale = yield* invoke("task_cancel", {
+                taskId: delegated.taskId,
+                expectedRunId: delegated.childRunId,
+              });
+              expect(stale.structuredContent, JSON.stringify(stale.content)).toEqual({
+                taskId: delegated.taskId,
+                runId: delegated.childRunId,
+                status: "completed",
+              });
+            }
+            const survivors = (yield* orchestrator.getThreadProjection(delegated.childThreadId))
+              .runs;
+            expect(survivors.find((run) => run.id === activeChildFollowup.runId)?.status).toBe(
+              "running",
+            );
+            expect(survivors.find((run) => run.id === queuedFollowup.runId)?.status).toBe("queued");
             const completedTaskCancelCall = yield* invoke("task_cancel", {
               taskId: delegated.taskId,
               reason: "Stop the child's later work too.",
@@ -1810,6 +1848,63 @@ describe("orchestrator MCP toolkit", () => {
             yield* invoke("task_status", { taskId: steeredSend.child.taskId });
             yield* invoke("task_status", { taskId: restarted.child.taskId });
             yield* invoke("task_status", { taskId: restartedTaskId });
+            const exactChild = yield* decodeDelegateTaskResult(
+              (yield* invoke("delegate_task", {
+                task: cancellationPrompt,
+                target: { providerInstanceId: codexInstanceId, model: codexModel },
+                mode: "async",
+                clientRequestId: "exact-cancel",
+              })).structuredContent,
+            ).pipe(Effect.orDie);
+            yield* waitForProjection(orchestrator, exactChild.childThreadId, (projection) =>
+              projection.providerTurns.some((turn) => turn.status === "running"),
+            );
+            const activeCancel = {
+              taskId: exactChild.taskId,
+              expectedRunId: exactChild.childRunId,
+            };
+            expect((yield* invoke("task_cancel", activeCancel)).structuredContent).toMatchObject({
+              runId: exactChild.childRunId,
+              status: "cancel_requested",
+            });
+            yield* waitForProjection(orchestrator, exactChild.childThreadId, (projection) =>
+              projection.runs.some(
+                (run) => run.id === exactChild.childRunId && run.status === "interrupted",
+              ),
+            );
+            expect((yield* invoke("task_cancel", activeCancel)).structuredContent).toMatchObject({
+              runId: exactChild.childRunId,
+              status: "interrupted",
+            });
+            yield* invoke("task_status", { taskId: exactChild.taskId });
+            const next = yield* decodeThreadSendResult(
+              (yield* invoke("t3_thread_send", {
+                threadId: exactChild.childThreadId,
+                message: cancellationPrompt,
+              })).structuredContent,
+            ).pipe(Effect.orDie);
+            yield* waitForProjection(orchestrator, exactChild.childThreadId, (projection) =>
+              projection.runs.some((run) => run.id === next.runId && run.status === "running"),
+            );
+            const queued = yield* decodeThreadSendResult(
+              (yield* invoke("t3_thread_send", {
+                threadId: exactChild.childThreadId,
+                message: "Queued run to cancel",
+                mode: "queue",
+              })).structuredContent,
+            ).pipe(Effect.orDie);
+            const queuedCancel = { taskId: queued.taskId, expectedRunId: queued.runId };
+            expect((yield* invoke("task_cancel", queuedCancel)).structuredContent).toMatchObject({
+              runId: queued.runId,
+              status: "cancel_requested",
+            });
+            expect((yield* invoke("task_cancel", queuedCancel)).structuredContent).toMatchObject({
+              runId: queued.runId,
+              status: "cancelled",
+            });
+            yield* invoke("task_status", { taskId: queued.taskId });
+            yield* invoke("task_cancel", { taskId: next.taskId });
+            yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
             yield* Ref.set(continuationOffers, []);
 
             const repeatedDelegatedCall = yield* invoke("delegate_task", {

@@ -589,6 +589,7 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
+  readonly exactRun?: true;
 };
 type DispatchCommand =
   | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
@@ -637,7 +638,7 @@ export interface OrchestratorV2Shape {
     OrchestratorProjectionError
   >;
   readonly interruptRunFollowingRestart: (
-    command: Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }>,
+    command: RunInterruptCommand,
   ) => Effect.Effect<
     { readonly run: OrchestrationV2Run; readonly dispatch?: OrchestratorV2DispatchResult },
     OrchestratorV2Error
@@ -19632,6 +19633,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ],
     });
     const hasBackgroundWork =
+      command.exactRun !== true &&
       run?.id === projection.runs.findLast((candidate) => candidate.status !== "queued")?.id &&
       derivePendingBackgroundWork({
         latestRun: run,
@@ -20058,6 +20060,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
         request: {
           type: "provider-turn.interrupt",
+          ...(command.exactRun ? { exactRun: true as const } : {}),
           providerSessionId,
           providerThreadId: providerThread.id,
           providerTurnId: providerTurn.id,
@@ -24215,7 +24218,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* threadDispatch.withLock(
         command.threadId,
         Effect.gen(function* () {
-          const projection = yield* loadProjectionForCommand(command, ["runs"]);
+          // Decide queued vs active under the same lock as dispatch. A tracker retry
+          // must never follow a restart or consume a pending continuation.
+          const projection = yield* loadProjectionForCommand(
+            command,
+            ["runs"],
+            command.exactRun ? { stopRunIds: [command.runId] } : undefined,
+          );
           const source = projection.runs.find((run) => run.id === command.runId);
           if (source === undefined) {
             return yield* new OrchestratorDispatchError({
@@ -24224,7 +24233,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause: `Run ${command.runId} no longer exists.`,
             });
           }
-          const run = latestRestartContinuation(projection.runs, source);
+          const run = command.exactRun
+            ? source
+            : latestRestartContinuation(projection.runs, source);
           const target = { ...command, runId: run.id };
           if (run.status === "queued") {
             const dispatch = yield* dispatchWithReceiptEffect({
@@ -24244,6 +24255,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const dispatch = yield* dispatchWithReceiptEffect(target);
             return { run, dispatch };
           }
+          if (command.exactRun) return { run };
           const continuation = yield* getRestartContinuation(run).pipe(mapDispatchError(command));
           // The failure reactor may not have acquired this lock to queue its retry yet.
           const owesContinuation = Option.isSome(continuation)

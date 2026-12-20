@@ -563,6 +563,7 @@ export interface ProjectionProviderControlContext {
 }
 
 export interface ProjectionProviderControlTarget {
+  readonly exactRun?: true;
   readonly providerThreadId: ProviderThreadId;
   readonly providerTurnId: ProviderTurnId;
   readonly attemptId?: RunAttemptId;
@@ -9284,7 +9285,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : yield* decodeMessagePayload(messageRows[0].payload_json);
             let run: OrchestrationV2Run | undefined;
             if (
-              target.messageId !== undefined &&
+              (target.messageId !== undefined || target.exactRun) &&
               providerTurn !== undefined &&
               providerTurn.runAttemptId !== null
             ) {

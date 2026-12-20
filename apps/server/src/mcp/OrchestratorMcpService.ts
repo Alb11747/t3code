@@ -2,6 +2,7 @@ import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import {
   claudeWaitOf,
+  canonicalJsonDigest,
   CommandId,
   ProviderDriverKind,
   type RunId,
@@ -189,6 +190,7 @@ import {
   requireThreadScope,
   threadLinkFor,
 } from "./McpInvocationContext.ts";
+import { cancelRunKey, cancelRunReceipt, unboundRun } from "./taskRunCancel.fork.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
@@ -333,7 +335,7 @@ export interface OrchestratorMcpServiceShape {
   ) => Effect.Effect<OrchestratorMcpThreadWaitResult, OrchestratorMcpFailure>;
   readonly interruptThread: (
     scope: McpInvocationScope,
-    input: OrchestratorMcpThreadInterruptInput,
+    input: OrchestratorMcpThreadInterruptInput & { readonly exactRun?: true },
   ) => Effect.Effect<OrchestratorMcpThreadInterruptResult, OrchestratorMcpFailure>;
   readonly forceStopThread: (
     scope: McpInvocationScope,
@@ -3957,7 +3959,7 @@ const make = Effect.gen(function* () {
     return choice;
   });
 
-  const service = OrchestratorMcpService.of({
+  const service: OrchestratorMcpServiceShape = OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
       const projectId = yield* resolveProjectTarget(parent, input.projectId);
@@ -4824,6 +4826,58 @@ const make = Effect.gen(function* () {
     }),
     cancelTask: Effect.fn("OrchestratorMcpService.cancelTask")(function* (callerScope, request) {
       const scope = yield* requireThreadScope(callerScope, "task_cancel");
+      const runId = request.expectedRunId;
+      if (runId !== undefined) {
+        const { parent } = yield* loadThreadCaller(scope, "task_cancel");
+        yield* assertLiveCaller(scope, parent);
+        const owner = scope.thread.threadId;
+        const [task] = yield* loadTasks(owner, [request.taskId]);
+        if (
+          !task ||
+          task.id !== request.taskId ||
+          task.threadId !== owner ||
+          task.origin !== "app_owned"
+        )
+          return yield* unboundRun();
+        const threadId = task.childThreadId;
+        if (threadId === null) return yield* remoteDelegation.cancel(scope, task, request);
+        const {
+          runs: [run],
+          contextTransfers,
+        } = yield* loadThreadRecords(threadId, ["runs", "contextTransfers"], { runIds: [runId] });
+        if (run?.id !== runId) return yield* unboundRun();
+        // Original spawns link to the parent's task item. Only follow-ups carry delegatedTaskId.
+        if (run.delegatedTaskId !== task.id) {
+          const spawn = contextTransfers.find(
+            (transfer) =>
+              transfer.type === "subagent_spawn" &&
+              transfer.sourceThreadId === owner &&
+              transfer.targetThreadId === threadId &&
+              transfer.targetRunId === runId,
+          );
+          if (!spawn || run.delegatedTaskId !== undefined) return yield* unboundRun();
+          const { turnItems } = yield* loadThreadRecords(owner, ["turnItems"], {
+            turnItemNodeIds: [task.id],
+          });
+          if (
+            !turnItems.some(
+              (item) =>
+                item.type === "subagent" &&
+                item.subagentId === task.id &&
+                item.id === spawn.sourcePoint.turnItemId,
+            )
+          )
+            return yield* unboundRun();
+        }
+        const result = yield* service.interruptThread(scope, {
+          threadId,
+          runId,
+          exactRun: true,
+          clientRequestId: cancelRunKey(task, runId),
+          ...(request.reason === undefined ? {} : { reason: request.reason }),
+        });
+        return yield* cancelRunReceipt(task, threadId, runId, result);
+      }
       const current = yield* readTask(scope, request.taskId);
       const input = { ...request, taskId: current.taskId };
       const childThreadId = current.childThreadId;
@@ -5974,6 +6028,9 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadWaitResult;
     }),
     interruptThread: Effect.fn("OrchestratorMcpService.interruptThread")(function* (scope, input) {
+      const { exactRun } = input;
+      if (exactRun && (input.stop || input.runId === undefined || !input.clientRequestId))
+        return yield* unboundRun();
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
@@ -6050,15 +6107,19 @@ const make = Effect.gen(function* () {
         .interruptThread({
           projectId: target.thread.projectId,
           commandId: stableCommandId({
-            scope,
+            scope: exactRun ? { ...scope, requestNamespace: "task-run-cancel" } : scope,
             requestKey: key,
-            operation: "thread-interrupt",
+            operation: exactRun
+              ? canonicalJsonDigest(["task-run-interrupt", input.threadId, input.runId])
+              : "thread-interrupt",
           }),
           threadId: input.threadId,
+          ...(exactRun ? { exactRun } : {}),
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           reason: agentStopReason(input.reason),
         })
         .pipe(
+          Effect.provideService(DispatchModeLimit, limits),
           Effect.mapError((error) =>
             isThreadManagementError(error)
               ? threadManagementFailure(error)

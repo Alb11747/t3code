@@ -269,6 +269,7 @@ export interface ThreadManagementInterruptInput {
   readonly runId?: RunId;
   /** Target the current restart continuation of the named run. */
   readonly followRestart?: boolean;
+  readonly exactRun?: true;
   readonly reason?: string;
 }
 
@@ -2128,7 +2129,13 @@ const make = Effect.gen(function* () {
   const interruptThread: ThreadManagementServiceShape["interruptThread"] = Effect.fn(
     "ThreadManagementService.interruptThread",
   )(function* (input) {
-    const target = yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
+    const target = yield* getProjectThreadRecords(
+      input,
+      ["runs", "providerTurns"],
+      input.exactRun && input.runId !== undefined
+        ? { runIds: [input.runId], runningProviderTurnsOnly: true }
+        : undefined,
+    );
     const explicitRun =
       input.runId === undefined
         ? undefined
@@ -2139,12 +2146,13 @@ const make = Effect.gen(function* () {
         runId: input.runId,
       });
     }
-    if (input.followRestart === true && explicitRun !== undefined) {
+    if ((input.followRestart === true || input.exactRun) && explicitRun !== undefined) {
       const result = yield* orchestrator.interruptRunFollowingRestart({
         type: "run.interrupt",
         threadId: input.threadId,
         commandId: input.commandId,
         runId: explicitRun.id,
+        ...(input.exactRun ? { exactRun: true, preserveDelegatedTasks: true } : {}),
         ...(input.reason === undefined ? {} : { reason: input.reason }),
       });
       if (result.dispatch !== undefined) {

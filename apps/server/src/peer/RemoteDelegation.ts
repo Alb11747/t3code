@@ -1,3 +1,4 @@
+import { cancelRunKey, cancelRunReceipt, unboundRun } from "../mcp/taskRunCancel.fork.ts";
 import {
   canonicalJsonDigest,
   CommandId,
@@ -159,6 +160,7 @@ export class RemoteDelegation extends Context.Service<
       scope: ThreadScope,
       task: OrchestrationV2Subagent,
       input: {
+        readonly expectedRunId?: RunId | undefined;
         readonly reason?: string | undefined;
         readonly clientRequestId?: string | undefined;
       },
@@ -1504,6 +1506,23 @@ const make = Effect.gen(function* () {
         });
       }
       const { reason } = input;
+      if (input.expectedRunId !== undefined) {
+        if (remote.runId !== input.expectedRunId) return yield* unboundRun();
+        // Let the ordinary follower record the result. Marking a cancellation here
+        // could leave a durable whole-thread stop owed after a lost peer response.
+        const result = yield* forwarding.interruptThread(
+          { ...scope, requestNamespace: "task-run-cancel" },
+          remote.environmentId,
+          {
+            threadId: remote.threadId,
+            runId: remote.runId,
+            clientRequestId: cancelRunKey(task, remote.runId),
+            ...(reason === undefined ? {} : { reason }),
+          },
+          true,
+        );
+        return yield* cancelRunReceipt(task, remote.threadId, remote.runId, result);
+      }
       const there = followScope(scope.thread, remote);
       // A later cancel stops what started there since; a retry of this one, nothing new.
       const key = `cancel:${encodeURIComponent(scope.requestNamespace)}:${

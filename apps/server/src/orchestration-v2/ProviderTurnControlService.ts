@@ -47,6 +47,7 @@ const isProviderTurnControlError = Schema.is(ProviderTurnControlError);
 
 export interface ProviderTurnControlServiceV2Shape {
   readonly interrupt: (input: {
+    readonly exactRun?: true;
     readonly subagent?: {
       readonly id: NodeId;
       readonly nativeTaskId: string;
@@ -131,6 +132,7 @@ export const layer: Layer.Layer<
       readonly providerThreadId: ProviderThreadId;
       readonly providerTurnId: ProviderTurnId;
       readonly operation: "interrupt" | "restart" | "steer";
+      readonly exactRun?: true;
       readonly messageId?: MessageId;
     }) {
       const context = yield* projections.getProviderControlContext(input.threadId, input);
@@ -280,6 +282,15 @@ export const layer: Layer.Layer<
       interrupt: Effect.fn("ProviderTurnControlService.interrupt")(
         function* (input) {
           const loaded = yield* load({ ...input, operation: "interrupt" });
+          // A delayed outbox effect must not acquire a replacement session or stop background work.
+          if (
+            input.exactRun &&
+            (loaded.providerTurn.status !== "running" ||
+              loaded.context.run?.status !== "running" ||
+              loaded.context.run.activeAttemptId !== loaded.providerTurn.runAttemptId ||
+              Option.isNone(loaded.session))
+          )
+            return;
           const session = Option.isSome(loaded.session)
             ? loaded.session
             : yield* sessions.get(input.providerSessionId);
@@ -316,7 +327,7 @@ export const layer: Layer.Layer<
             .interruptTurn({
               providerThread: loaded.providerThread,
               providerTurnId: loaded.providerTurn.id,
-              requestRuntimeRestart: true,
+              requestRuntimeRestart: !input.exactRun,
             })
             .pipe(
               Effect.catchTags({

@@ -1,6 +1,6 @@
 import type { RemoteDelegationFixtures } from "./RemoteDelegation.test.ts";
 import { NodeHttpServer } from "@effect/platform-node";
-import { CommandId, EventId, NodeId } from "@t3tools/contracts";
+import { CommandId, EventId, NodeId, RunId } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -29,6 +29,38 @@ export function runRemoteDelegationForkSuite({
   boxQueuedRunId,
   laptop,
 }: RemoteDelegationFixtures) {
+  it.effect("pins cancellation to one remote run across retries and link loss", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        const boxRunId = RunId.make("run:box");
+        const { taskId } = yield* delegateToBox(a);
+        const cancel = (expectedRunId: RunId) => a.call("task_cancel", { taskId, expectedRunId });
+        expect((yield* cancel(boxLaterRunId)).isError).toBe(true);
+        for (let i = 0; i < 2; i++) {
+          const result = yield* cancel(boxRunId);
+          expect(result.isError).toBe(false);
+          expect(result.structuredContent).toEqual({
+            taskId,
+            runId: boxRunId,
+            status: "cancel_requested",
+          });
+        }
+        yield* a.links.unlink(box.environmentId);
+        expect((yield* cancel(boxRunId)).isError).toBe(true);
+        expect(yield* Ref.get(thread.stops)).toEqual(["interrupt"]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("a task whose thread there still runs background work reports its later turn", () =>
     Effect.scoped(
       Effect.gen(function* () {
