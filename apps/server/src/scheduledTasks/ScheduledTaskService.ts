@@ -1770,11 +1770,12 @@ export const layerWithOutbox = Layer.effect(
                 (trigger === "scheduled"
                   ? nextRunAt(active, startedAt, checkOnly ? active.nextRunAt : null)
                   : active.nextRunAt));
-            // Settlement can move the slot without changing updated_at. A late check must
-            // leave both the receiving turn's outcome and its new slot intact.
+            // Settlement advances overdue intervals but leaves fixed-time slots due.
+            // Consume the checked slot only if the same occurrence still owns it.
             const guard = checkOnly
-              ? sql`last_run_status = 'running' AND pending_outcome_message_id = ${pendingMessageId}
-                  AND next_run_at IS ${active.nextRunAt}`
+              ? sql`last_run_at IS ${active.lastRunAt} AND next_run_at IS ${active.nextRunAt}
+                  AND (pending_outcome_message_id = ${pendingMessageId}
+                    OR (pending_outcome_message_id IS NULL AND last_run_status IN ('succeeded', 'failed')))`
               : sql`last_run_status <> 'running'`;
             yield* sql`
               UPDATE scheduled_tasks SET next_run_at = ${next}, updated_at = ${checkedAt}

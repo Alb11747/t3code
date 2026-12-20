@@ -308,13 +308,21 @@ it.effect("a script test rejects an alias that moved to another project", () =>
   ),
 );
 
-it.effect.each(["run", "skip", "error", "settled during check"] as const)(
+it.effect.each(["run", "skip", "error", "settled during check", "fixed time settled"] as const)(
   "keeps checking a pending Auto delivery without replacing its outcome (%s)",
   (outcome) =>
     run((service, test) =>
       Effect.gen(function* () {
         const { task } = yield* service.upsert(
-          yield* decodeInput({ ...input, threadId: "thread-bound", delivery: "auto" }),
+          yield* decodeInput({
+            ...input,
+            threadId: "thread-bound",
+            delivery: "auto",
+            schedule:
+              outcome === "fixed time settled"
+                ? { type: "fixed_time", timeOfDay: "13:00", timeZone: "UTC" }
+                : input.schedule,
+          }),
         );
         // Model the saved dispatch while its receiving turn is still queued.
         yield* test.sql`UPDATE scheduled_tasks SET last_run_status = 'running',
@@ -330,18 +338,29 @@ it.effect.each(["run", "skip", "error", "settled during check"] as const)(
               : { run: outcome === "run", stateJson: '{"n":1}', nextRunAtMs: later },
           ),
         );
-        if (outcome === "settled during check") {
+        if (outcome === "settled during check" || outcome === "fixed time settled") {
           yield* Ref.set(
             test.during,
             `UPDATE scheduled_tasks SET last_run_status = 'succeeded', run_count = 1,
               last_run_queued = 0, pending_outcome_thread_id = NULL, pending_outcome_message_id = NULL,
-              next_run_at = '2026-11-13T14:00:00.000Z'`,
+              next_run_at = ${outcome === "fixed time settled" ? "next_run_at" : "'2026-11-13T14:00:00.000Z'"}`,
           );
         }
         yield* TestClock.adjust("1 hour");
         yield* Effect.flatten(Ref.get(test.runDueWork));
         expect(yield* Ref.get(test.seen)).toHaveLength(1);
         expect(yield* Ref.get(test.sends)).toEqual([]);
+        if (outcome === "fixed time settled") {
+          // Settlement leaves fixed-time slots in place. A second poll must not repeat the check.
+          yield* Effect.flatten(Ref.get(test.runDueWork));
+          expect(yield* Ref.get(test.seen)).toHaveLength(1);
+          expect((yield* service.list()).tasks[0]).toMatchObject({
+            lastRunStatus: "succeeded",
+            runCount: 1,
+            nextRunAt: DateTime.formatIso(DateTime.makeUnsafe(later)),
+          });
+          return;
+        }
         if (outcome === "settled during check") {
           expect((yield* service.list()).tasks[0]).toMatchObject({
             lastRunStatus: "succeeded",
