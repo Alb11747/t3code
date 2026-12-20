@@ -22,6 +22,57 @@ describe("quota-router next-pick preview", () => {
       Effect.provide(NodeCrypto.layer),
     );
 
+  it.effect("requires both fresh windows on the protected router decision", () =>
+    Effect.gen(function* () {
+      const requests: string[] = [];
+      const observation = "1969-12-31T23:59:59Z";
+      let windows: unknown = { "5h": observation, "7d": observation };
+      const quota = {
+        protected: true,
+        state: "available",
+        account: "selected",
+        hold_for_expectation: false,
+        revision: "1",
+      };
+      let blocked = false;
+      const api = yield* hubAnswering((url) => {
+        requests.push(url.pathname.split("/").at(-1) ?? "");
+        return Response.json({
+          blocked,
+          account: null,
+          codex_quota: { ...quota, fresh_windows: windows },
+        });
+      });
+      const request = {
+        provider: "codex",
+        session: "session",
+        model: "model",
+        recoverAfter: -2000,
+        codexAdmission: {
+          planOnly: true,
+          allowCredits: false,
+          defaultProtection: true,
+          retry: false,
+        },
+      } as const;
+      expect((yield* api.nextPick(config, request))?.recovered).toBe("selected");
+      expect(requests).toEqual(["next"]);
+      for (const incomplete of [undefined, { "7d": observation }, { "5h": observation }]) {
+        windows = incomplete;
+        expect((yield* api.nextPick(config, request))?.recovered).toBeUndefined();
+      }
+      windows = { "5h": observation, "7d": observation };
+      expect(
+        (yield* api.nextPick(config, { ...request, account: "other" }))?.recovered,
+      ).toBeUndefined();
+      blocked = true;
+      expect((yield* api.nextPick(config, request))?.recovered).toBeUndefined();
+      blocked = false;
+      quota.protected = false;
+      expect((yield* api.nextPick(config, request))?.recovered).toBeUndefined();
+    }),
+  );
+
   it.effect("asks for the session's pick and returns that account's reset", () =>
     Effect.gen(function* () {
       const seen: URL[] = [];

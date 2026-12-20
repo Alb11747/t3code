@@ -13,7 +13,11 @@ import {
   usageReports,
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
-import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import {
+  CODEX_USAGE_RECHECK_MS,
+  exhaustedUsageWindow,
+  windowLimitsModel,
+} from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -146,7 +150,11 @@ export interface LaunchSlot {
   readonly setResendWaiting?: (waiting: boolean) => Effect.Effect<void, EffectOutboxError>;
 }
 
+type VerifyHub = (identity: string, after: number) => Effect.Effect<string | undefined>;
 interface Job {
+  proof?: { hold: QuotaHold; route: string };
+  checks?: Queue.Queue<QuotaHold>;
+  lastCheck?: { hold: QuotaHold; nextAt: number };
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
@@ -160,6 +168,7 @@ interface Job {
   ready: Deferred.Deferred<void>;
 }
 interface QuotaHold {
+  readonly delegateHubIdentity?: string;
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
@@ -332,6 +341,7 @@ function nextJob(account: Account, waiting: ReadonlySet<string>) {
   const heads = new Map<ThreadId, Job>();
   let retry: Job | undefined;
   for (const job of account.pending) {
+    if (account.quota?.reset && job.proof?.hold !== account.quota) continue;
     if (job.checkout && waiting.has(job.checkout)) continue;
     if (modelBlocked(account, job.model)) continue;
     if (job.grantOrder !== undefined) {
@@ -360,6 +370,7 @@ export class DelegateLaunches extends Context.Service<
       slot: LaunchSlot,
       model?: string,
       checkout?: string,
+      verifyHub?: VerifyHub,
     ) => Effect.Effect<
       { valid: Effect.Effect<boolean>; retry: Effect.Effect<void, EffectOutboxError> },
       EffectOutboxError,
@@ -370,6 +381,7 @@ export class DelegateLaunches extends Context.Service<
       instanceId: ProviderInstanceId,
       item: LimitSignal,
       context?: {
+        readonly delegateHubIdentity?: string;
         readonly timedRetries: Map<string, number>;
         readonly isUsageLoginCurrent?:
           | ((retryLogin?: ServerProvider["auth"]) => boolean)
@@ -386,7 +398,11 @@ export class DelegateLaunches extends Context.Service<
           | undefined;
       },
     ) => Effect.Effect<void>;
-    readonly finish: (attemptId: RunAttemptId, succeeded: boolean) => Effect.Effect<void>;
+    readonly finish: (
+      attemptId: RunAttemptId,
+      succeeded: boolean,
+      hubIdentity?: string | undefined,
+    ) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/DelegateLaunches") {}
 
@@ -681,9 +697,20 @@ const make = Effect.gen(function* () {
       const blockedUntil = quotaDeadline(account.quota);
       if (blockedUntil > now) {
         deadline = Math.min(deadline, blockedUntil);
-        continue;
+        if (!account.quota?.delegateHubIdentity || !pending.size) continue;
+        // Only notify the waiting acquisition. Router I/O must never block the scheduler.
+        for (const job of pending) {
+          if (!job.checks || job.proof?.hold === account.quota) continue;
+          // Quota can refill without a local completion. Use the existing Codex
+          // recheck cadence and coalesce each pending attempt's wakeups.
+          if (job.lastCheck?.hold !== account.quota || job.lastCheck.nextAt <= now) {
+            job.lastCheck = { hold: account.quota, nextAt: now + CODEX_USAGE_RECHECK_MS };
+            yield* Queue.offer(job.checks, account.quota);
+          }
+          deadline = Math.min(deadline, job.lastCheck.nextAt);
+        }
       }
-      if (account.quota?.reset) {
+      if (blockedUntil <= now && account.quota?.reset) {
         delete account.quota;
         account.pressure = transition(account.pressure, now, { type: "quota-opened" });
       }
@@ -769,15 +796,17 @@ const make = Effect.gen(function* () {
       return blocked;
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
-      function* (instanceId, parent, attemptId, slot, model, checkout) {
+      function* (instanceId, parent, attemptId, slot, model, checkout, verifyHub) {
         const ready = yield* Deferred.make<void>();
         const { key, provider } = yield* accountKey(instanceId);
+        const checks = verifyHub ? yield* Queue.sliding<QuotaHold>(1) : undefined;
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
             movePending((id) => (id === instanceId ? key : undefined));
             const account = accountFor(launchKey(key, model));
             if (provider) updateLogin(account, provider);
             const queued: Job = {
+              ...(checks ? { checks } : {}),
               parent,
               arrival: ++sequence,
               parentTurn: sequence,
@@ -808,7 +837,18 @@ const make = Effect.gen(function* () {
           if (slot.setResendWaiting) yield* slot.setResendWaiting(true);
           yield* slot.release;
           yield* signal;
-          yield* Deferred.await(job.ready);
+          if (verifyHub && checks) {
+            const check = Effect.gen(function* () {
+              const hold = yield* Queue.take(checks);
+              if (!hold.delegateHubIdentity || job.account.quota !== hold) return;
+              const route = yield* verifyHub(hold.delegateHubIdentity, hold.at);
+              if (route && job.account.quota === hold && job.account.pending.has(job)) {
+                job.proof = { hold, route };
+                yield* signal;
+              }
+            });
+            yield* Effect.raceFirst(Deferred.await(job.ready), check.pipe(Effect.forever));
+          } else yield* Deferred.await(job.ready);
           if (slot.setResendWaiting) yield* slot.setResendWaiting(false);
         });
         yield* wait;
@@ -818,6 +858,8 @@ const make = Effect.gen(function* () {
           job.account.launches.delete(attemptId);
           movePending((id) => (id === instanceId ? current.key : undefined));
           job.account = accountFor(launchKey(current.key, model));
+          delete job.proof;
+          delete job.lastCheck;
           job.ready = Deferred.makeUnsafe<void>();
           job.account.pending.add(job);
           yield* wait;
@@ -827,11 +869,17 @@ const make = Effect.gen(function* () {
           const { account } = job;
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
           if (current.provider) updateLogin(account, current.provider);
+          const hold = account.quota;
+          const verified =
+            hold?.delegateHubIdentity &&
+            job.proof?.hold === hold &&
+            verifyHub &&
+            (yield* verifyHub(hold.delegateHubIdentity, hold.at)) === job.proof.route;
           const launch = account.launches.get(attemptId);
           if (
             !launch ||
             launch.phase === "stale" ||
-            account.quota?.reset ||
+            (account.quota?.reset && (!verified || account.quota !== hold)) ||
             modelBlocked(account, model)
           )
             return false;
@@ -921,6 +969,10 @@ const make = Effect.gen(function* () {
       const awaitingProbe =
         restoring && (yield* instance?.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false));
       const hold: QuotaHold = {
+        ...(!restoring &&
+          !modelCooldown &&
+          item.failure.class === "usage_limit" &&
+          context?.delegateHubIdentity && { delegateHubIdentity: context.delegateHubIdentity }),
         ...(restoring && { candidateUntil: reset }),
         ...(awaitingProbe && { probeUntil: Math.min(reset || Infinity, now + OBSERVATION_MS) }),
         auth: restoring ? undefined : auth,
@@ -939,7 +991,24 @@ const make = Effect.gen(function* () {
       const quota = current ? reconcileQuota(hold, current, now) : hold;
       if (quota) {
         const previous = account.quota;
-        if (!previous || quota.reset > previous.reset) account.quota = quota;
+        // Only a live refusal from this same pooled route can be rechecked. A new
+        // refusal invalidates pending proofs even when the reset did not move.
+        if (
+          previous?.reset &&
+          quota.reset &&
+          (previous.delegateHubIdentity || quota.delegateHubIdentity)
+        ) {
+          const same =
+            previous.delegateHubIdentity === quota.delegateHubIdentity
+              ? previous.delegateHubIdentity
+              : undefined;
+          account.quota = {
+            auth: quota.auth,
+            at: Math.max(previous.at, quota.at),
+            reset: Math.max(previous.reset, quota.reset),
+            ...(same && { delegateHubIdentity: same }),
+          };
+        } else if (!previous || quota.reset > previous.reset) account.quota = quota;
         else if (!previous.reset && !quota.reset) {
           account.quota = {
             ...(previous.at > quota.at ? previous : quota),
@@ -955,7 +1024,16 @@ const make = Effect.gen(function* () {
       else if (quota) account.pressure = transition(account.pressure, now, { type: "probe" });
       yield* signal;
     }),
-    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded) {
+    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded, hubIdentity) {
+      // A successful foreground request prompts a fresh check. Its success alone
+      // says nothing about a different model, pin, or funding policy.
+      if (succeeded && hubIdentity) {
+        for (const account of accounts.values()) {
+          if (account.quota?.delegateHubIdentity !== hubIdentity) continue;
+          for (const job of account.pending) delete job.lastCheck;
+          yield* signal;
+        }
+      }
       for (const account of accounts.values()) {
         const launch = account.launches.get(attemptId);
         if (!launch) continue;

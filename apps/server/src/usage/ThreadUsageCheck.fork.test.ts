@@ -186,6 +186,7 @@ it.effect(
         let switchingRoute: string | null = null;
         const auth = codexProvider().auth;
         let workspaceRoute: string | undefined = endpoint;
+        let recovered: string | undefined;
         let accountEmail = "first@example.test";
         const snapshot = (): UsageLimitSourceSnapshot => ({
           id: sourceId,
@@ -196,6 +197,7 @@ it.effect(
           accounts: [
             {
               id: "same-file.json",
+              routerAlias: "account-1111111111111111",
               driver: ProviderDriverKind.make("codex"),
               email: accountEmail,
               workspaceId: "same-workspace",
@@ -285,6 +287,7 @@ it.effect(
                             },
                           };
                     return Effect.succeed({
+                      ...(request.recoverAfter !== undefined && recovered ? { recovered } : {}),
                       account: "first",
                       owner: null,
                       resetsAt: null,
@@ -310,6 +313,15 @@ it.effect(
             nativeSession: "session",
           };
           expect(yield* usage.check(planOnly)).toMatchObject({ status: "unknown" });
+          recovered = "account-2222222222222222";
+          expect(
+            (yield* usage.check({ ...planOnly, recoverAfter: NOW - 1 })).recovered,
+          ).toBeUndefined();
+          recovered = "account-1111111111111111";
+          expect((yield* usage.check({ ...planOnly, recoverAfter: NOW - 1 })).recovered).toBe(
+            recovered,
+          );
+          recovered = undefined;
           state = "limited";
           expect(yield* usage.check(planOnly)).toMatchObject({
             status: "limited",

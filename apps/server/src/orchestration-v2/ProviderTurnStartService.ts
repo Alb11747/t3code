@@ -150,6 +150,7 @@ import {
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
 
+const encodeDelegateRoute = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const nativeThreadRefsEqual = Schema.toEquivalence(Schema.NullOr(OrchestrationV2ProviderRef));
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
@@ -593,6 +594,7 @@ export const layer: Layer.Layer<
         readonly refresh?: boolean | undefined;
         readonly cwd?: string | undefined;
         readonly retry?: boolean | undefined;
+        readonly recoverAfter?: number;
         readonly prior?: OrchestrationV2Run["codexUsageHold"];
       }) {
         const preferences = yield* settings.getSettings;
@@ -608,6 +610,7 @@ export const layer: Layer.Layer<
           ? { status: "unknown" }
           : yield* threadUsage.check({
               modelSelection: input.modelSelection,
+              ...(input.recoverAfter === undefined ? {} : { recoverAfter: input.recoverAfter }),
               accountChoice: input.thread.accountChoice,
               planUsageOnly,
               allowCodexCredits,
@@ -648,6 +651,7 @@ export const layer: Layer.Layer<
               : { config: reading.config ?? undefined, nativeRoute: reading.nativeRoute === true },
           admittedRoute: reading.config ? codexRouteKey(reading.config) : undefined,
           admittedCredential: reading.credential,
+          recovered: reading.recovered,
           admittedContext: reading.context,
           admission: codexUsageAdmission({
             now,
@@ -4482,6 +4486,9 @@ export const layer: Layer.Layer<
           ? {
               beforeCodexSubmission,
               parkCodexSubmission,
+              ...(admittedCodexContext?.route === "hub" && admittedCodexContext.sourceIdentity
+                ? { delegateHubIdentity: admittedCodexContext.sourceIdentity }
+                : {}),
               isCodexSubmissionHeld: () => submissionHeld,
             }
           : {}),
@@ -4650,6 +4657,65 @@ export const layer: Layer.Layer<
                 input.launchSlot,
                 run.modelSelection.model,
                 thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
+                (identity, after) =>
+                  Effect.gen(function* () {
+                    const projection = yield* projectionStore.getTurnStartContext(
+                      input.threadId,
+                      input.runId,
+                    );
+                    const current = projection.runs.find((r) => r.id === run.id);
+                    if (
+                      !current ||
+                      current.status !== "starting" ||
+                      current.activeAttemptId !== run.activeAttemptId
+                    )
+                      return;
+                    const provider = projection.providerThreads.find(
+                      (t) => t.id === current.providerThreadId,
+                    );
+                    if (provider?.driver !== "codex") return;
+                    const policy = yield* runtimePolicy.resolve({
+                      thread: projection.thread,
+                      modelSelection: current.modelSelection,
+                    });
+                    const unmarked = { ...projection.thread, routerCoordinator: false };
+                    const delegate = yield* isRouterDelegateRun(projectionStore, unmarked, current);
+                    const worker =
+                      !projection.thread.routerCoordinator &&
+                      (yield* isRouterWorkerRun(
+                        (messageIds) =>
+                          projectionStore
+                            .getThreadRecords(input.threadId, ["messages"], { messageIds })
+                            .pipe(Effect.map((records) => records.messages)),
+                        unmarked,
+                        projection.runs,
+                        current,
+                        delegate,
+                      ));
+                    const checked = yield* checkCodexUsage({
+                      thread: projection.thread,
+                      modelSelection: current.modelSelection,
+                      allowCredits: current.allowCodexCredits,
+                      nativeSession: provider.nativeThreadRef?.nativeId ?? undefined,
+                      worker,
+                      cwd: policy.cwd ?? undefined,
+                      refresh: true,
+                      prior: current.codexUsageHold,
+                      recoverAfter: after,
+                    });
+                    if (
+                      checked.admission.kind !== "allow" ||
+                      !checked.recovered ||
+                      checked.admittedContext?.sourceIdentity !== identity
+                    )
+                      return;
+                    return yield* encodeDelegateRoute([
+                      checked.admittedContext,
+                      checked.recovered,
+                      worker,
+                      projection.thread.routerCoordinator,
+                    ]);
+                  }).pipe(Effect.orElseSucceed(() => undefined)),
               );
             }
           }

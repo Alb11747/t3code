@@ -8,6 +8,7 @@ import {
   type UsageLimitSourceAccount,
   type UsageLimitSourceConfig,
 } from "@t3tools/contracts";
+import { freshDelegateWindows } from "./DelegateQuota.fork.ts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
@@ -252,6 +253,7 @@ const Control = Schema.Struct({
 export type RouterListing = (typeof Control.Type)["accounts"];
 
 const CodexQuotaPreview = Schema.Struct({
+  fresh_windows: Schema.optional(Schema.Unknown),
   protected: Schema.Boolean,
   state: Schema.Literals(["unknown", "available", "limited"]),
   account: Schema.optional(Schema.String),
@@ -274,6 +276,7 @@ const decodeCodexAdmissionPreview = Schema.decodeUnknownOption(CodexAdmissionPre
 
 // Fork: quota-router 0.22 previews the account its next pick for a session would use.
 const NextPick = Schema.Struct({
+  blocked: Schema.optional(Schema.Boolean),
   codex_quota: Schema.optional(Schema.Unknown),
   codex_admission: Schema.optional(Schema.Unknown),
   account: Schema.optional(Schema.NullOr(Schema.String)),
@@ -1234,6 +1237,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       readonly worker?: boolean;
       /** Fork: preview for a coordinator thread (`X-T3-Router-Coordinator`), the top tier. */
       readonly coordinator?: boolean;
+      readonly recoverAfter?: number;
       readonly codexAdmission?: {
         readonly planOnly: boolean;
         readonly allowCredits: boolean;
@@ -1270,7 +1274,29 @@ export const makeCliproxyApi = Effect.gen(function* () {
       : null;
     const codexQuota = decodeCodexQuotaPreview(pick.value.codex_quota);
     const codexAdmission = decodeCodexAdmissionPreview(pick.value.codex_admission);
+    const quota = Option.getOrUndefined(codexQuota);
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const recovered =
+      input.recoverAfter !== undefined &&
+      input.provider === "codex" &&
+      pick.value.blocked === false &&
+      quota?.state === "available" &&
+      quota.protected &&
+      !quota.hold_for_expectation &&
+      (quota.expires_at === undefined || Date.parse(quota.expires_at) > now) &&
+      quota.account &&
+      (!input.account || input.account === quota.account) &&
+      (!pick.value.account || pick.value.account === quota.account) &&
+      (pick.value.codex_admission === undefined ||
+        (codexAdmission._tag === "Some" &&
+          codexAdmission.value.state === "available" &&
+          (!codexAdmission.value.expires_at ||
+            Date.parse(codexAdmission.value.expires_at) > now))) &&
+      freshDelegateWindows(quota.fresh_windows, input.recoverAfter, now)
+        ? quota.account
+        : undefined;
     return {
+      ...(recovered ? { recovered } : {}),
       account: pick.value.account ?? null,
       ...(Option.isSome(codexAdmission) ? { codexAdmission: codexAdmission.value } : {}),
       ...(Option.isSome(codexQuota) ? { codexQuota: codexQuota.value } : {}),

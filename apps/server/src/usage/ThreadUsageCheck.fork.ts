@@ -30,6 +30,7 @@ import * as UsageLimitSources from "./UsageLimitSources.ts";
 import { accountResetAtMs } from "./usageResetSnooze.fork.ts";
 
 export type UsageVerdict = {
+  readonly recovered?: string;
   /**
    * Codex: the workspace config admission read with the session's launch inputs; null when that
    * read failed, absent when the instance has no launch read (managed Codex) or no cwd was given.
@@ -92,6 +93,7 @@ export class ThreadUsageCheck extends Context.Reference<{
     readonly worker?: boolean | undefined;
     /** Fork: a coordinator thread's run, previewed in the router's top tier. */
     readonly coordinator?: boolean | undefined;
+    readonly recoverAfter?: number;
     readonly after?: number | undefined;
     readonly refresh?: boolean | undefined;
     readonly retry?: boolean | undefined;
@@ -231,6 +233,9 @@ export const layer = Layer.effect(
                 : yield* sources
                     .nextPick(hub, {
                       provider: "codex",
+                      ...(input.recoverAfter === undefined
+                        ? {}
+                        : { recoverAfter: input.recoverAfter }),
                       model,
                       ...(pin ? { account: pin } : {}),
                       ...(input.nativeSession ? { session: input.nativeSession } : {}),
@@ -262,6 +267,19 @@ export const layer = Layer.effect(
               ...(defaultProtection !== undefined ? { defaultProtection } : {}),
             };
             const routed = { config, route: "hub" as const, nativeRoute: false, context };
+            const eligible = pick?.recovered && hubRoutes([source], provider.driver, model);
+            if (
+              eligible &&
+              pick?.recovered &&
+              sourceIdentity &&
+              source.accounts.some(
+                (account) =>
+                  account.driver === "codex" &&
+                  account.routerAlias === pick.recovered &&
+                  eligible(account),
+              )
+            )
+              return { ...routed, status: "available", recovered: pick.recovered } as const;
             const now = yield* Clock.currentTimeMillis;
             const expiresAt = preview?.expires_at;
             const expired = expiresAt !== undefined && now >= Date.parse(expiresAt);
