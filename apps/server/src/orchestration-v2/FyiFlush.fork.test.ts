@@ -157,7 +157,11 @@ const setup = Effect.gen(function* () {
 const sendTo = (
   threadId: ThreadId,
   id: string,
-  options: { readonly inbox?: boolean; readonly flushInMs?: number } = {},
+  options: {
+    readonly inbox?: boolean;
+    readonly flushInMs?: number;
+    readonly expireInMs?: number;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -173,6 +177,9 @@ const sendTo = (
       createdBy: options.inbox === true ? "agent" : "user",
       creationSource: options.inbox === true ? "mcp" : "web",
       ...(options.inbox === true ? { inboxOnly: true as const } : {}),
+      ...(options.expireInMs === undefined
+        ? {}
+        : { inboxExpiresAt: DateTime.add(now, { milliseconds: options.expireInMs }) }),
       ...(options.flushInMs === undefined
         ? {}
         : { inboxFlushAt: DateTime.add(now, { milliseconds: options.flushInMs }) }),
@@ -185,6 +192,32 @@ const runsOf = (threadId: ThreadId) =>
   );
 const runFor = (runs: ReadonlyArray<OrchestrationV2Run>, id: string) =>
   runs.find((run) => run.userMessageId === MessageId.make(id));
+
+it.effect(
+  "expires idle and overdue FYIs across restart without waking or losing a later flush",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* setup;
+        yield* sendTo(ownerId, "stale", { inbox: true, expireInMs: MINUTE_MS });
+        yield* TestClock.adjust(MINUTE_MS);
+        yield* (yield* FyiFlush.FyiFlush).start();
+        yield* sendTo(ownerId, "short", { inbox: true, expireInMs: MINUTE_MS });
+        yield* sendTo(ownerId, "valid", { inbox: true });
+        yield* sendTo(ownerId, "wake", { inbox: true, flushInMs: 2 * MINUTE_MS });
+        yield* TestClock.adjust(MINUTE_MS);
+        const { runs } = yield* runsOf(ownerId);
+        for (const id of ["stale", "short"])
+          expect(runFor(runs, id)).toMatchObject({ status: "cancelled", startedAt: null });
+        for (const id of ["valid", "wake"]) expect(runFor(runs, id)?.status).toBe("queued");
+        yield* TestClock.adjust(MINUTE_MS);
+        expect(runFor((yield* runsOf(ownerId)).runs, "wake")?.status).toBe("starting");
+        yield* sendTo(ownerId, "busy", { inbox: true, expireInMs: MINUTE_MS });
+        yield* TestClock.adjust(MINUTE_MS);
+        expect(runFor((yield* runsOf(ownerId)).runs, "busy")?.status).toBe("cancelled");
+      }),
+    ).pipe(Effect.provide(layerFor())),
+);
 
 it.effect("starts one turn of every pending FYI at the earliest deadline", () =>
   Effect.scoped(

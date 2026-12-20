@@ -10,6 +10,10 @@ FYI arrival never starts, steers or interrupts a turn. Only an expired explicit 
 
 Due FYIs take priority over idle compaction before a warm Claude cache expires. A timed flush to an idle cold Claude conversation at or above 200k tokens compacts first unless idle compaction is disabled for that provider or thread. Each lead FYI permits one attempt at most. Settled owners stay settled.
 
+### fyi-expiry
+
+Expiry silently cancels a pending FYI without waking the thread, even during a hold or after restart. Prompts and tool hooks skip expired FYIs. An unconfirmed handoff stays available for inspection.
+
 ### fyi-completion
 
 Unread FYIs alone never keep a child working, a parent waiting or a settlement report pending. The parent receives one completion with the unread count when nonzero. The messages remain unread in the child's inbox without a separate reporting wake.

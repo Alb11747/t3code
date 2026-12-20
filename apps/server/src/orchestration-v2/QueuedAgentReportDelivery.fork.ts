@@ -19,6 +19,7 @@ import {
   findLocalHoldRecipient,
   isLiveReportToRecipient,
 } from "./DispatchModeLimit.ts";
+import { isExpiredFyi } from "./FyiInbox.fork.ts";
 import { coalesceInboxReports, inboxTextPreview } from "./ReportInboxBatch.fork.ts";
 import {
   isReportToHoldNotice,
@@ -113,8 +114,9 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
       messageIds: runs.map(({ userMessageId }) => userMessageId),
     });
     const leadPrefix = input.includeQueuedReports ? batchLeadPrefix(message) : "";
+    const selectedAt = yield* DateTime.now;
     let batch = queuedAgentReportBatch(
-      { runs, messages },
+      { runs: runs.filter((candidate) => !isExpiredFyi(candidate, selectedAt)), messages },
       input.includeQueuedReports ? run : { ...run, batchQueuedReports: undefined },
       message,
       undefined,
@@ -212,6 +214,8 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
       },
     );
     const now = yield* DateTime.now;
+    batch = batch.filter(({ run }) => !isExpiredFyi(run, now));
+    if (batch.length === 0) return undefined;
     const receivingRun: OrchestrationV2Run = {
       ...run,
       batchQueuedReports: undefined,

@@ -7753,7 +7753,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 SELECT DISTINCT thread_id FROM orchestration_v2_projection_runs
                 WHERE status = 'queued'
                   AND json_extract(payload_json, '$.inboxOnly') IS 1
-                  AND json_extract(payload_json, '$.inboxFlushAt') IS NOT NULL
+                  AND (json_extract(payload_json, '$.inboxFlushAt') IS NOT NULL
+                    OR json_extract(payload_json, '$.inboxExpiresAt') IS NOT NULL)
               `;
             case "boundary-offers":
               return sql`

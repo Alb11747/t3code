@@ -5740,6 +5740,15 @@ const make = Effect.gen(function* () {
       );
       yield* assertSendableThread(target.thread, parent?.thread.id);
 
+      if (
+        input.expireAfterMinutes !== undefined &&
+        (input.priority !== "fyi" || input.deliverWithinMinutes !== undefined)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "expireAfterMinutes requires priority:'fyi' without deliverWithinMinutes.",
+        );
+      }
       if (input.deliverWithinMinutes !== undefined && input.priority !== "fyi") {
         return yield* failure(
           "invalid_request",
@@ -5774,6 +5783,13 @@ const make = Effect.gen(function* () {
             : { maxPendingMessages: input.maxPendingMessages }),
           mode,
           ...(input.priority === "fyi" ? { inboxOnly: true } : {}),
+          ...(input.expireAfterMinutes === undefined
+            ? {}
+            : {
+                inboxExpiresAt: DateTime.add(yield* DateTime.now, {
+                  milliseconds: Math.ceil(input.expireAfterMinutes * 60_000),
+                }),
+              }),
           ...(input.priority === "fyi" && input.deliverWithinMinutes !== undefined
             ? {
                 inboxFlushAt: DateTime.add(yield* DateTime.now, {
@@ -5961,6 +5977,7 @@ const make = Effect.gen(function* () {
               (yield* threadManagement
                 .getThreadRecords(input.threadId, ["runs"], { inboxRuns: "pending" })
                 .pipe(Effect.mapError(threadManagementFailure))).runs,
+              yield* DateTime.now,
             )
           : {}),
         ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),

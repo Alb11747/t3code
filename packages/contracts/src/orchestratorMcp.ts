@@ -1028,6 +1028,16 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
       description: "Save a plain-text FYI in the inbox without steering or waking the thread.",
     }),
   ),
+  expireAfterMinutes: Schema.optional(
+    Schema.Number.check(
+      Schema.isFinite(),
+      Schema.isGreaterThan(0),
+      Schema.isLessThanOrEqualTo(1440),
+    ).annotate({
+      description:
+        "With priority:'fyi' only, silently discard the pending FYI after this many minutes without waking the thread. Cannot combine with deliverWithinMinutes.",
+    }),
+  ),
   deliverWithinMinutes: Schema.optional(
     Schema.Number.check(
       Schema.isFinite(),

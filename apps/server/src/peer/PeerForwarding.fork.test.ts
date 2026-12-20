@@ -25,6 +25,8 @@ it.effect("names a retry key when a link loses the answer to a send that may hav
           Layer.provide(
             Layer.mock(PeerMcpClient.PeerMcpClient)({
               call: (input) => {
+                if (input.arguments.message === "Once.")
+                  expect(input.arguments).toMatchObject({ priority: "fyi", expireAfterMinutes: 3 });
                 forwardedIds.push(input.arguments.clientRequestId);
                 return Effect.fail(PeerMcpClient.transportFailure.replyLost);
               },
@@ -55,6 +57,8 @@ it.effect("names a retry key when a link loses the answer to a send that may hav
           environmentId: box.environmentId,
           threadId: boxThread,
           message: "Once.",
+          priority: "fyi",
+          expireAfterMinutes: 3,
           ...(clientRequestId === undefined ? {} : { clientRequestId }),
         })
         .pipe(Effect.flip);
