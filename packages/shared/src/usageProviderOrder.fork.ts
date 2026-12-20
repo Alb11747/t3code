@@ -9,9 +9,9 @@ import type { LimitPool, LimitPresentations } from "./usageLimits.ts";
 
 type Driver = ServerProvider["driver"];
 
-export const USAGE_DRIVER_PRIORITY: readonly string[] = ["codex", "claudeAgent", "antigravity"];
+const USAGE_DRIVER_PRIORITY: readonly string[] = ["codex", "claudeAgent", "antigravity"];
 
-export function usageDriverRank(driver: string): number {
+function usageDriverRank(driver: string): number {
   const rank = USAGE_DRIVER_PRIORITY.indexOf(driver);
   return rank < 0 ? USAGE_DRIVER_PRIORITY.length : rank;
 }
@@ -45,10 +45,7 @@ type QuotaSource = {
 };
 
 /** The driver an HTTP quota source reports for, from its accounts' provider instance. */
-export function quotaSourceDriver(
-  source: QuotaSource,
-  presentations: LimitPresentations,
-): Driver | null {
+function quotaSourceDriver(source: QuotaSource, presentations: LimitPresentations): Driver | null {
   const providers = presentations.get(source.environmentId)?.serverConfig?.providers ?? [];
   const drivers = new Set(
     (source.quotaAccounts ?? []).map(({ providerInstanceId }) => {

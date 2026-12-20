@@ -636,7 +636,7 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
-  it.effect("[#58176] agent auto sends stop overtaking a turn queued for too long", () => {
+  it.effect("[#58176] a late auto send waits for the next turn and precedes queued work", () => {
     const target = Thread.ref("queued-turn-fairness");
     const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;
     const from = (sender: string) => ({ ...agent, senderThreadId: Thread.ref(sender) });

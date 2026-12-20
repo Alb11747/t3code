@@ -20,7 +20,7 @@ import * as ServerConfig from "../config.ts";
  * 256 MiB holds about a day of sampled Debug traces and about an hour of an unsampled flood
  * (December 2026 desktop PC replay; figures in fork/CHANGES.md).
  */
-export const DEFAULT_TRACE_ARCHIVE_MAX_BYTES = 256 * 1024 * 1024;
+const DEFAULT_TRACE_ARCHIVE_MAX_BYTES = 256 * 1024 * 1024;
 const CHECK_INTERVAL = "1 minute";
 const ARCHIVE_SUFFIX = ".ndjson.gz";
 

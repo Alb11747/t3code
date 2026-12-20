@@ -11,10 +11,10 @@ import type * as Scope from "effect/Scope";
  */
 
 // How long the move may take; a move still unanswered then is only logged.
-export const FOREGROUND_MOVE_BUDGET_MS = 30_000;
+const FOREGROUND_MOVE_BUDGET_MS = 30_000;
 
 /** 5 minutes before a 1-hour cache expires, 2 minutes before a 5-minute one. */
-export function foregroundMoveAt(expiresAtMs: number, ttlMs: number | undefined): number {
+function foregroundMoveAt(expiresAtMs: number, ttlMs: number | undefined): number {
   return expiresAtMs - (ttlMs !== undefined && ttlMs <= 5 * 60_000 ? 2 * 60_000 : 5 * 60_000);
 }
 

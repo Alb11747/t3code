@@ -24084,5 +24084,11 @@
     ["version"],
     " is an upstream build. Install upstream separately."
   ],
-  "42cf3668319a412e": "This server changed since the update was offered. Check it and try again."
+  "42cf3668319a412e": "This server changed since the update was offered. Check it and try again.",
+  "41f3328940bf1211": [
+    "Account ",
+    [
+      "initials"
+    ]
+  ]
 }

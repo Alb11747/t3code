@@ -158,7 +158,7 @@ const ENVIRONMENT_RESOLVE_ONLY_TOOLS = new Set(["t3_environment_unlink", "t3_thr
 const RUN_ID_PARAMETERS = ["runId", "queuedRunId", "beforeRunId", "targetRunId"] as const;
 const RUN_ORDINAL = /^(?:ordinal:)?(\d+)$/;
 
-export const runIdForOrdinal = (threadId: string, ordinal: string) =>
+const runIdForOrdinal = (threadId: string, ordinal: string) =>
   `run:thread:${encodeURIComponent(threadId)}:ordinal:${encodeURIComponent(ordinal)}`;
 
 const withField = (

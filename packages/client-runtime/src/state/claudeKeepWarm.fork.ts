@@ -250,7 +250,7 @@ export const waitKindLabel = (kind: ClaudeWaitKind, resolve: M = mSource): strin
   kind === "held" ? resolve(msg("Held")) : resolve(msg("Stalled"));
 
 /** A router reason in words; a reason this client doesn't know shows as the router wrote it. */
-export function routerReasonLabel(reason: string, resolve: M = mSource): string {
+function routerReasonLabel(reason: string, resolve: M = mSource): string {
   switch (reason) {
     case "protected_reserve":
       return resolve(msg("usage reserve"));

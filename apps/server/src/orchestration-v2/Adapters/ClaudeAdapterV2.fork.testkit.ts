@@ -6436,7 +6436,7 @@ export const CLAUDE_TEST_MODEL_SELECTION = {
   options: [{ id: "effort", value: "ultrathink" }],
 } satisfies ModelSelection;
 
-export function makeClaudeTestAppThread(input: {
+function makeClaudeTestAppThread(input: {
   readonly threadId: ThreadId;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly now: DateTime.Utc;
@@ -6600,13 +6600,13 @@ export const WAKE_TASK_ID = "bdqirlcyw";
 
 export const WAKE_TOOL_USE_ID = "toolu_01Rs6JNNf5SqHRxpq5DeJHrW";
 
-export const WAKE_TASK_DESCRIPTION = "Background sleep test";
+const WAKE_TASK_DESCRIPTION = "Background sleep test";
 
-export const WAKE_SUMMARY = 'Background command "Background sleep test" completed (exit code 0)';
+const WAKE_SUMMARY = 'Background command "Background sleep test" completed (exit code 0)';
 
-export const WAKE_ASSISTANT_TEXT = "WAKE_DONE";
+const WAKE_ASSISTANT_TEXT = "WAKE_DONE";
 
-export const WAKE_RESULT_TEXT = "WAKE_DONE";
+const WAKE_RESULT_TEXT = "WAKE_DONE";
 
 export function claudeSdkFrame(frame: unknown): SDKMessage {
   if (
@@ -6779,7 +6779,7 @@ export const wakeResult = makeResultFrame({
 // Harnesses notify after every recorded event, continuation, or prompt, so a
 // wait re-checks exactly when the state it reads changes. Subscribing before
 // the first check means a change that lands in between is not lost.
-export const makeChangeSignal = Effect.gen(function* () {
+const makeChangeSignal = Effect.gen(function* () {
   const changes = yield* PubSub.unbounded<void>();
   const until = (predicate: () => boolean): Effect.Effect<void> =>
     Effect.scoped(

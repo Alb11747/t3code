@@ -9,10 +9,10 @@ import * as Option from "effect/Option";
 import { SqlClient } from "effect/sql/SqlClient";
 
 /** A thread updated this recently keeps its project's background pull running. */
-export const WATCHED_AUTO_PULL_RECENT_HOURS = 24;
+const WATCHED_AUTO_PULL_RECENT_HOURS = 24;
 
 /** On unless `autoPullWatchedOnly: false`, which pulls every auto-pull project as upstream does. */
-export const autoPullWatchedOnlyOf = (settings: Pick<ServerSettings, "autoPullWatchedOnly">) =>
+const autoPullWatchedOnlyOf = (settings: Pick<ServerSettings, "autoPullWatchedOnly">) =>
   settings.autoPullWatchedOnly ?? true;
 
 /**

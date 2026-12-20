@@ -9,9 +9,7 @@ import * as Effect from "effect/Effect";
 import * as LogLevel from "effect/LogLevel";
 
 /** WebSocket RPC methods whose spans (and their descendants) count as routine. */
-export const ROUTINE_RPC_METHODS: ReadonlySet<string> = new Set([
-  ORCHESTRATION_V2_WS_METHODS.getTurnItem,
-]);
+const ROUTINE_RPC_METHODS: ReadonlySet<string> = new Set([ORCHESTRATION_V2_WS_METHODS.getTurnItem]);
 
 /**
  * Marks a bulk method's RPC span and every span under it routine, forked fibers included; wrap

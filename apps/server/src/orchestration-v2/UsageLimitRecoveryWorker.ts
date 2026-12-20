@@ -20,7 +20,7 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
-export { MAX_OVERDUE_ARM_MS, limitRecoveryCommand } from "./usageLimitRecovery.ts";
+export { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 // Events that can make a thread a candidate or change its command; streaming items cannot.

@@ -537,7 +537,7 @@ function formatWait(ms: number): string {
 }
 
 /** "stalled (usage reserve)": the router's kind, with its reason when it gave one. */
-export function describeClaudeWait(hold: ClaudeKeepWarmHold): string {
+function describeClaudeWait(hold: ClaudeKeepWarmHold): string {
   const wait = claudeWaitOf(hold);
   return wait.reason === null ? wait.kind : `${wait.kind} (${routerReasonText(wait.reason)})`;
 }

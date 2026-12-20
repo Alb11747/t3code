@@ -5,9 +5,9 @@
  */
 
 /** Fewer hex digits would make collisions between a busy machine's IDs common. */
-export const SHORT_ID_MIN_HEX = 8;
+const SHORT_ID_MIN_HEX = 8;
 /** Enough to list an ambiguous short ID's candidates; a longer prefix narrows the rest. */
-export const CANDIDATE_LIMIT = 10;
+const CANDIDATE_LIMIT = 10;
 /** The largest edit distance a near-miss may have. Shorter inputs get less; see `nearMissLimit`. */
 const NEAR_MISS_MAX_DISTANCE = 3;
 

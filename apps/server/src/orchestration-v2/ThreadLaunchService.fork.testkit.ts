@@ -458,7 +458,7 @@ export const modelSelection = {
   model: "gpt-5.1-codex",
 } as const;
 
-export const project = {
+const project = {
   id: projectId,
   title: "Project",
   workspaceRoot: "/repo",
