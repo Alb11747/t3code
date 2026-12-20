@@ -61,6 +61,8 @@ import { PullRequestsToolkit } from "./tools.ts";
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
 const MCP_SESSION_ID = "provider-session-1";
+// The suite harness also builds this layer. Pending questions belong to one test only.
+const layerApprovalSessions = Layer.fresh(McpProviderSessions.layer);
 
 const invocation = (
   capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
@@ -1626,7 +1628,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             expect(
               yield* sessions.findApprovalRequest(THREAD_ID, message, MCP_SESSION_ID),
             ).toBeUndefined();
-          }).pipe(Effect.provide(McpProviderSessions.layer)),
+          }).pipe(Effect.provide(layerApprovalSessions)),
       );
 
       it.effect("an answer ends its own request and leaves another call's waiting", () =>
@@ -1685,7 +1687,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           ).toMatchObject({
             pushHooks: { branch: "tools" },
           });
-        }).pipe(Effect.provide(McpProviderSessions.layer)),
+        }).pipe(Effect.provide(layerApprovalSessions)),
       );
 
       it.effect("pushes with the hooks a person approved", () =>
@@ -1857,7 +1859,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             // The attempt that asked, and none after the reply.
             expect(git.attempts).toEqual([{ approvedDigest: null }]);
             expect(yield* Ref.get(harness.commands)).toEqual([]);
-          }).pipe(Effect.provide(McpProviderSessions.layer)),
+          }).pipe(Effect.provide(layerApprovalSessions)),
         );
 
         it.effect("pushes once the person approved the request in the app", () =>
@@ -1882,7 +1884,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
               .pipe(provide(asClient(true, { action: "accept", state })), Effect.flip);
             expect(again).toMatchObject({ message: UNCONFIRMED });
             expect(git.attempts).toHaveLength(2);
-          }).pipe(Effect.provide(McpProviderSessions.layer)),
+          }).pipe(Effect.provide(layerApprovalSessions)),
         );
 
         it.effect("a reply that accepts pushes nothing when the person declined in the app", () =>
@@ -1900,7 +1902,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
               .pipe(provide(asClient(true, { action: "accept", state })), Effect.flip);
             expect(error).toMatchObject({ message: UNCONFIRMED });
             expect(git.attempts).toEqual([{ approvedDigest: null }]);
-          }).pipe(Effect.provide(McpProviderSessions.layer)),
+          }).pipe(Effect.provide(layerApprovalSessions)),
         );
 
         it.effect.each(["decline", "cancel"])(
@@ -1924,7 +1926,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
               expect(
                 yield* sessions.findApprovalRequest(THREAD_ID, question(), MCP_SESSION_ID),
               ).toBeUndefined();
-            }).pipe(Effect.provide(McpProviderSessions.layer)),
+            }).pipe(Effect.provide(layerApprovalSessions)),
         );
 
         it.effect("an approval of one request does not let another through", () =>
@@ -1979,7 +1981,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             );
             expect(mixed).toMatchObject({ message: UNCONFIRMED });
             expect(attempts).toEqual([{ approvedDigest: null }, { approvedDigest: null }]);
-          }).pipe(Effect.provide(McpProviderSessions.layer)),
+          }).pipe(Effect.provide(layerApprovalSessions)),
         );
 
         it.effect("an approval given before the thread's session was replaced is not kept", () =>
@@ -1999,7 +2001,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             expect(git.attempts).toEqual([{ approvedDigest: null }]);
             // Calling again, without the reply, asks the person again.
             expect(yield* ask(harness, provide)).toMatch(/^digest-1 1 request=/);
-          }).pipe(Effect.provide(McpProviderSessions.layer)),
+          }).pipe(Effect.provide(layerApprovalSessions)),
         );
 
         it.effect("over a session, a reply that accepts pushes nothing without the person", () =>
@@ -2020,7 +2022,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             expect(
               yield* sessions.findApprovalRequest(THREAD_ID, question(), MCP_SESSION_ID),
             ).toBeUndefined();
-          }).pipe(Effect.provide(McpProviderSessions.layer)),
+          }).pipe(Effect.provide(layerApprovalSessions)),
         );
 
         it.effect("over a session, pushes once the person approved the request in the app", () =>
@@ -2042,7 +2044,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
               { approvedDigest: null },
               { approvedDigest: "digest-1" },
             ]);
-          }).pipe(Effect.provide(McpProviderSessions.layer)),
+          }).pipe(Effect.provide(layerApprovalSessions)),
         );
       });
 

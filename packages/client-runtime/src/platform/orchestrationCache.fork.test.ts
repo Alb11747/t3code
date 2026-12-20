@@ -64,6 +64,7 @@ describe("orchestration cache envelopes", () => {
       environmentId,
       snapshot: v2ShellSnapshot,
     });
-    expect(decodeStoredShellSnapshotSync(shell).schemaVersion).toBe(3);
+    // Fork: upstream moved shells to 4 for its own `group` fix; the history bump must not touch them.
+    expect(decodeStoredShellSnapshotSync(shell).schemaVersion).toBe(4);
   });
 });

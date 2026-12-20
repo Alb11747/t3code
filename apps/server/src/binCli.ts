@@ -230,7 +230,8 @@ function makeSubcommandEntries(
     },
     {
       name: "thread",
-      description: "Start, message, and read threads on the running server.",
+      // Fork: matches cli/thread.ts, which also starts subagents under a thread.
+      description: "Start, message, delegate under, and read threads on the running server.",
       load: () => import("./cli/thread.ts").then((m) => m.threadCommand),
     },
     {

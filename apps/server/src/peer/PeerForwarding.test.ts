@@ -1,3 +1,4 @@
+import { withWorkerlessReceipts } from "../mcp/workerlessReceipt.fork.testkit.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -470,7 +471,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(layerBoxCore),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
-    return yield* servePeer(box, tools);
+    return yield* withWorkerlessReceipts(servePeer(box, tools));
   });
 
 const mcpClient = McpSchema.McpServerClient.of({

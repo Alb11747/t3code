@@ -574,7 +574,7 @@ it.effect("parks automatic pull until activation without delaying command readin
     const dependencies = layerStartupDependencies({
       cwd,
       config: { mode: "desktop" },
-      settings: { defaultAutoPull: true },
+      settings: { defaultAutoPull: true, autoPullWatchedOnly: false },
       git: {
         statusDetailsRemote: (root) =>
           Effect.gen(function* () {

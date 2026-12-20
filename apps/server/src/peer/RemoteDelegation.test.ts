@@ -1,3 +1,4 @@
+import { withWorkerlessReceipts } from "../mcp/workerlessReceipt.fork.testkit.ts";
 import { runRemoteDelegationForkSuite } from "./RemoteDelegation.fork.testkit.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { NodeHttpServer } from "@effect/platform-node";
@@ -259,7 +260,7 @@ const serveBox = (
   providers: ReadonlyArray<ServerProvider> = [boxClaude],
   settings?: Parameters<typeof ServerSettings.layerTest>[0],
   options?: { readonly capabilitiesFail?: boolean },
-) => servePeer(box, boxToolkitLayer(thread, providers, settings, options));
+) => withWorkerlessReceipts(servePeer(box, boxToolkitLayer(thread, providers, settings, options)));
 
 const boxRunId = RunId.make("run:box");
 const boxLaterRunId = RunId.make("run:box-later");
@@ -299,7 +300,7 @@ const boxToolkitLayer = (
     modelSelection,
     providerThreadId: null,
     userMessageId,
-    rootNodeId: null,
+    rootNodeId: NodeId.make("node:box"),
     activeAttemptId: RunAttemptId.make("attempt:box"),
     status,
     requestedAt: DateTime.makeUnsafe(0),
@@ -308,7 +309,7 @@ const boxToolkitLayer = (
     checkpointId: null,
     contextHandoffId: null,
   });
-  const providerTurnOf = (model: string): OrchestrationV2ProviderTurn => ({
+  const providerTurnOf = (model: string | null): OrchestrationV2ProviderTurn => ({
     id: ProviderTurnId.make("turn:box"),
     providerThreadId: ProviderThreadId.make("provider-thread:box"),
     nodeId: NodeId.make("node:box"),
@@ -318,7 +319,7 @@ const boxToolkitLayer = (
     status: "completed",
     startedAt: DateTime.makeUnsafe(0),
     completedAt: DateTime.makeUnsafe(0),
-    model,
+    ...(model === null ? {} : { model }),
   });
   const projectionOf = (threadId: ThreadId) =>
     Effect.gen(function* () {
@@ -359,7 +360,8 @@ const boxToolkitLayer = (
                   ]
                 : []),
             ],
-        providerTurns: model === null ? [] : [providerTurnOf(model)],
+        // A running task has an accepted root turn even before the provider reports its model.
+        providerTurns: runless ? [] : [providerTurnOf(model)],
       };
     });
   const requireThreadRecords = (threadId: ThreadId) =>

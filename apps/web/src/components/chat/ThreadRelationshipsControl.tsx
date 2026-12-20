@@ -89,7 +89,7 @@ import {
 import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
 import { descendantRunStatus, useNestedSubagentTree } from "../../state/nestedSubagents.fork";
 import { useSubagentWaits } from "../../state/subagentWaits.fork";
-import { sortLineageSectionRows } from "./lineageRowOrder.fork";
+import { currentLinkedTasks, sortLineageSectionRows } from "./lineageRowOrder.fork";
 import { serverEnvironment } from "../../state/server";
 import {
   applyProviderInstanceSettings,
@@ -841,16 +841,17 @@ export function ThreadRelationshipsPanel(props: {
   const reopened = useReopenedRemoteTasks(ref);
   // Each follow-up sent to a linked thread is its own task; the thread gets one row, like local ones.
   const remoteByChild = new Map<string, RemoteSubagent>();
-  for (const agent of (projection?.subagents ?? []).filter(
+  const linkedTasks = (projection?.subagents ?? []).filter(
     (agent): agent is RemoteSubagent => agent.remoteChild !== undefined,
-  )) {
+  );
+  const linkedKey = ({ remoteChild }: RemoteSubagent) =>
+    scopedThreadKey(scopeThreadRef(remoteChild.environmentId, remoteChild.threadId));
+  for (const agent of currentLinkedTasks(linkedTasks, reopened, linkedKey)) {
     // A reopened task runs again; its recorded times belong to the earlier run.
     const remote = reopened.has(agent.id)
       ? { ...agent, status: "running" as const, startedAt: null }
       : agent;
-    const key = scopedThreadKey(
-      scopeThreadRef(remote.remoteChild.environmentId, remote.remoteChild.threadId),
-    );
+    const key = linkedKey(remote);
     const current = remoteByChild.get(key);
     if (current === undefined || isPreferredRemoteSubagent(remote, current)) {
       remoteByChild.set(key, remote);

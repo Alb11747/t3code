@@ -3,8 +3,30 @@ import {
   type ThreadRelationshipGraph,
   type ThreadRelationshipWalkRow,
 } from "@t3tools/client-runtime/state/thread-relationships";
-import type { OrchestrationV2Subagent, ThreadId } from "@t3tools/contracts";
+import type { NodeId, OrchestrationV2Subagent, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+
+// A completed follow-up supersedes stale running rows on the same linked thread.
+// Filter before ranking so a later queued follow-up can still surface, while a
+// running task after the cutoff keeps precedence over a pending one.
+export function currentLinkedTasks<T extends OrchestrationV2Subagent>(
+  tasks: readonly T[],
+  reopened: ReadonlySet<NodeId>,
+  keyOf: (task: T) => string,
+): readonly T[] {
+  const completed = new Map<string, number>();
+  for (const task of tasks) {
+    if (task.status !== "completed" || !task.startedAt || reopened.has(task.id)) continue;
+    const key = keyOf(task);
+    const start = DateTime.toEpochMillis(task.startedAt);
+    if (start > (completed.get(key) ?? -Infinity)) completed.set(key, start);
+  }
+  return tasks.filter((task) => {
+    if (reopened.has(task.id) || !task.startedAt) return true;
+    const cutoff = completed.get(keyOf(task));
+    return cutoff === undefined || DateTime.toEpochMillis(task.startedAt) >= cutoff;
+  });
+}
 
 export interface LineageSortableRemoteRow {
   readonly remote: Pick<

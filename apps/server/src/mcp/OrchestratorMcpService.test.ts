@@ -630,11 +630,15 @@ const adapterRegistryLayer = (
 
 // Fork: fork cases and OrchestratorMcpService.fork.testkit.ts compose their own thread, settings
 // and provider layers outside `it.layer`, so these carry the real services they leave alone.
-const layerForkSupport = McpToolkitSupport.makeMcpTestBaseLayer({
-  prefix: "t3-mcp-service-fork-",
-  name: "mcp-service-fork",
-  environmentDescriptor: defaultEnvDescriptor,
-});
+// Fresh: the harness's module-level runtime layers are memoized per build, so a case that also
+// builds its own orchestrator would otherwise get this graph's orchestrator and adapter registry.
+const layerForkSupport = Layer.fresh(
+  McpToolkitSupport.makeMcpTestBaseLayer({
+    prefix: "t3-mcp-service-fork-",
+    name: "mcp-service-fork",
+    environmentDescriptor: defaultEnvDescriptor,
+  }),
+);
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(
@@ -3965,9 +3969,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         status: "running",
       });
       // The served toolkit builds its own service, so it runs over the fork support graph.
+      // Toolkit handlers merge the caller's context over the one they were built with, so the
+      // overrides are also exposed to the call; otherwise this suite's real services shadow them.
       const toolkit = OrchestratorToolkitTestkit.layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(
+        Layer.provideMerge(
           Layer.mergeAll(
             Layer.effect(
               ThreadManagementService.ThreadManagementService,
@@ -4022,7 +4028,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             }),
           ),
         ),
-        Layer.provide(layerForkSupport),
+        Layer.provideMerge(layerForkSupport),
       );
       const client = (access: "read-only" | "auto" | "full-access"): McpInvocationScope => ({
         environmentId: EnvironmentId.make("environment:mcp-providers"),
@@ -5692,6 +5698,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           model: "ant-model",
           status: "running",
         });
+        // A real child thread carries the model it was launched with; the shared fixture is Codex.
+        const antigravityChild = makeThreadProjection(childThreadId, {
+          thread: {
+            title: "Child",
+            modelSelection: { instanceId: antigravityInstanceId, model: "ant-model" },
+          },
+        });
         const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
 
         yield* Effect.gen(function* () {
@@ -5767,7 +5780,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     Effect.succeed(
                       threadId === parentThreadId
                         ? parentProjection(delegated ? [task] : [])
-                        : childProjection,
+                        : antigravityChild,
                     ).pipe(
                       Effect.tap(() =>
                         threadId === childThreadId

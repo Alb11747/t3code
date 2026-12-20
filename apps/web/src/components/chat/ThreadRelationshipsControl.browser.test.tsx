@@ -508,15 +508,29 @@ it("shows a queued follow-up to a linked-environment thread in that thread's one
       task("follow-up-2", "pending", "2026-12-17T13:15:09.000Z", null),
     ],
   };
-  await using screen = await render(
+  const panel = () => (
     <ThreadRelationshipsPanel
       environmentId={environmentId}
       threadId={projection.thread.id}
       showLineage
       showSideChats
-    />,
+    />
   );
+  await using screen = await render(panel());
   await expect.element(screen.getByText("Lineage · 1 running")).toBeVisible();
   // Previous agents stays collapsed, so every visible row is in the active group.
+  expect(screen.getByRole("button", { name: /Remote work/ }).all()).toHaveLength(1);
+
+  // Fork: a completed follow-up supersedes the stale running row, leaving the queued one visible.
+  state.projection = {
+    ...projection,
+    subagents: [
+      task("follow-up-2", "pending", "2026-12-17T13:15:09.000Z", null),
+      task("delegate", "running", "2026-12-17T12:45:00.000Z", null),
+      task("follow-up-1", "completed", "2026-12-17T13:11:37.000Z", null),
+    ],
+  };
+  await screen.rerender(panel());
+  await expect.element(screen.getByText("Lineage · 1 running")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Remote work/ }).all()).toHaveLength(1);
 });

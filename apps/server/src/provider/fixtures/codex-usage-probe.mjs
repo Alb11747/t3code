@@ -50,6 +50,9 @@ for await (const line of input) {
     case "skills/list":
       result = { data: [] };
       break;
+    case "configRequirements/read":
+      result = { requirements: null };
+      break;
     case "config/read":
       result = { config: {}, origins: {}, layers: null };
       break;

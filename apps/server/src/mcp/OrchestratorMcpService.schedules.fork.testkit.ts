@@ -28,6 +28,8 @@ export function runOrchestratorMcpServiceSchedulesForkSuite({
         const destination = ThreadId.make("thread:destination");
         const sent = yield* Deferred.make<ThreadId>();
 
+        // Fresh: `dependencies` builds the same memoized thread and schedule layers, which would
+        // otherwise replace this runtime and the schedule service that sees `sent` and the origin.
         const layerThreads = Layer.effect(
           Threads.ThreadManagementService,
           Effect.gen(function* () {
@@ -57,7 +59,7 @@ export function runOrchestratorMcpServiceSchedulesForkSuite({
                   .pipe(Effect.tap(() => Deferred.succeed(sent, input.threadId))),
             });
           }),
-        ).pipe(Layer.provide(layerRuntime));
+        ).pipe(Layer.provide(Layer.fresh(layerRuntime)));
 
         yield* Effect.gen(function* () {
           const schedules = yield* Schedules.ScheduledTaskService;
@@ -128,7 +130,7 @@ export function runOrchestratorMcpServiceSchedulesForkSuite({
         }).pipe(
           Effect.provide(
             Mcp.layer.pipe(
-              Layer.provideMerge(Schedules.layer),
+              Layer.provideMerge(Layer.fresh(Schedules.layer)),
               Layer.provide(
                 Layer.mergeAll(
                   layerThreads,

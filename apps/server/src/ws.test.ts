@@ -426,7 +426,14 @@ const makeServerConfigRpcLayer = (id: string, scopes: ReadonlyArray<AuthEnvironm
 
 const makeLayerConfigSources = () => {
   const base = ServerEnvironment.layerIdentity.pipe(
-    Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "t3-ws-config-" })),
+    Layer.provideMerge(
+      makeMcpTestBaseLayer({
+        prefix: "t3-ws-config-",
+        // Fork: these tests used the file-backed settings layer, whose load runs the one-time
+        // provider display-name migration; layerTest skips it, so start from a migrated install.
+        settings: { providerDisplayNamesMigrated: true },
+      }),
+    ),
   );
   const platform = Layer.mergeAll(
     FeatureFlags.layer,

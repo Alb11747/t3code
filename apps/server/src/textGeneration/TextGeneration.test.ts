@@ -98,6 +98,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
   "exhausted",
+  "full Codex bar",
   "not installed",
   "disabled",
   "disabled, thread default model cannot generate text",
@@ -106,7 +107,10 @@ const PREFLIGHT_PRIMARY_STATES = [
 
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
   Effect.gen(function* () {
-    const primary = ProviderInstanceId.make("codex");
+    // Fork: codex-credit-limits uses live admission, so exercise snapshot exhaustion
+    // on Claude and verify a full Codex bar alone still admits the selected model.
+    const primaryDriver = primaryState === "exhausted" ? "claudeAgent" : "codex";
+    const primary = ProviderInstanceId.make(primaryDriver);
     const fallback = ProviderInstanceId.make("claude_work");
     const projectId = ProjectId.make("project-a");
     const selection = {
@@ -121,7 +125,9 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     };
     const calls: ModelSelection[] = [];
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
-      const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
+      const driver = ProviderDriverKind.make(
+        instanceId === primary ? primaryDriver : "claudeAgent",
+      );
       const snapshot: ServerProvider = {
         instanceId,
         driver,
@@ -157,7 +163,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState.startsWith("disabled") && instanceId === primary
           ? { enabled: false, status: "disabled" }
           : {}),
-        ...(primaryState === "exhausted" && instanceId === primary
+        ...((primaryState === "exhausted" || primaryState === "full Codex bar") &&
+        instanceId === primary
           ? {
               usageLimits: {
                 checkedAt: "1970-01-01T00:00:00Z",
@@ -234,7 +241,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
     expect(calls).toEqual([
-      primaryState === "ready" || primaryState === "pending"
+      primaryState === "ready" || primaryState === "pending" || primaryState === "full Codex bar"
         ? selection
         : primaryState === "disabled, thread default model cannot generate text"
           ? {
