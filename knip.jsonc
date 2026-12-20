@@ -64,6 +64,8 @@
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
+        // Vite loads this setup file only during sync diagnostics.
+        "src/testUtils/syncDiagnostics.fork.ts",
         // The Codex account probe launches this fixture by file path.
         "src/provider/fixtures/codex-usage-probe.mjs",
         // graphqlgen reads its config.

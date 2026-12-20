@@ -176,6 +176,9 @@ export default mergeConfig(
       setupFiles: [
         "./src/testUtils/gitConfig.setup.ts",
         "./src/testUtils/managedServiceEnv.setup.ts",
+        ...(process.env.T3_SYNC_DIAGNOSTICS === "1"
+          ? ["./src/testUtils/syncDiagnostics.fork.ts"]
+          : []),
       ],
       hookTimeout: 120_000,
       testTimeout: 120_000,

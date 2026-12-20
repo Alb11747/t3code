@@ -143,6 +143,12 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       Layer.provide(layerEnvironment),
       Layer.provide(Layer.succeedContext(authContext)),
     );
+    // Finalizers run in reverse order, bracketing the peer route cleanup.
+    if (PeerLinksForkTestkit.syncDiagnostics) {
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => PeerLinksForkTestkit.peerState("peer routes finalized")),
+      );
+    }
     // Fresh, so the peer never shares a toolkit or MCP server with the
     // environment that links to it in the same test.
     yield* HttpRouter.serve(layerRoutes, { disableListenLog: true, disableLogger: true }).pipe(
@@ -151,7 +157,11 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       Layer.build,
     );
     // An unanswered request would hold the server open past the test.
-    yield* Effect.addFinalizer(() => Deferred.succeed(wake, undefined));
+    yield* Effect.addFinalizer(() => {
+      if (PeerLinksForkTestkit.syncDiagnostics)
+        PeerLinksForkTestkit.peerState("peer routes closing");
+      return Deferred.succeed(wake, undefined);
+    });
     const address = (yield* HttpServer.HttpServer).address;
     if (address._tag === "UnixPathAddress") return yield* Effect.die("expected a TCP address");
     const url = `http://127.0.0.1:${address.port}`;

@@ -72,6 +72,7 @@ else
   if ! git merge-base --is-ancestor "$current" HEAD; then
     git merge --no-edit "$current" || die "Resolve the documentation merge, commit and rerun --continue."
   fi
+  echo "Preview focused checks with node $resolver_home/tools/focus.cjs $current. Add --run in the reviewed candidate checkout once t3ci can fetch its SHA."
   echo "Upstream is merged. Validate and publish with publish-candidate.sh $1 <summary-file>."
 fi
 exit "$code"

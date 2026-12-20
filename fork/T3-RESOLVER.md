@@ -30,7 +30,7 @@ minimal.
    ```bash
    export FORK_RESOLVER_HOME=/root/Local/Agents/Work/t3code-fork-resolver
    mkdir -p "$FORK_RESOLVER_HOME/tools"
-   for script in docs-only.sh common.sh lazarus-gh.sh credential-helper.sh claim-request.sh prepare-sync.sh reuse-resolution.sh publish-candidate.sh settle-candidate.sh fail-request.sh; do
+   for script in focus.cjs docs-only.sh common.sh lazarus-gh.sh credential-helper.sh claim-request.sh prepare-sync.sh reuse-resolution.sh publish-candidate.sh settle-candidate.sh fail-request.sh; do
      git show "origin/main:fork/scripts/t3-resolver/$script" > "$FORK_RESOLVER_HOME/tools/$script"
    done
    ```
@@ -94,7 +94,10 @@ minimal.
    If the merge needed more than conflict edits (code that no longer compiles
    against upstream, say), make those changes as ordinary commits on top, each
    explaining what upstream change it adapts to.
-6. Run focused package typechecks and tests for the files touched. If dependencies
+6. Run focused package typechecks and tests for the files touched.
+   In the committed candidate run `node "$FORK_RESOLVER_HOME/tools/focus.cjs" "$(git rev-parse origin/main)"` and include the selected tests in the local check. When t3ci can fetch the exact SHA, add `--run` to run the selection in a reserved Lazarus slot. Never publish an extra branch to make a SHA available. Reuse an existing focused pass only for the same inputs. A local pass never replaces the hosted candidate gate.
+   For the next three syncs after #186, record candidate SHA, selected files, recurring failures and hosted rerun count in the resolver summary. For a stall, keep the last start, active resource types and peer closing/closed markers in the log. Use `T3_SYNC_DIAGNOSTICS=1` to reproduce the case in isolation and with the same preceding files and shard order. Keep the timeout unchanged.
+   If dependencies
    are needed, try `corepack pnpm install --frozen-lockfile`; an install failure
    may be recorded as a skipped check, with its reason. Do not weaken tests or
    change unrelated code. Run `corepack pnpm exec vp fmt --check`, which CI's

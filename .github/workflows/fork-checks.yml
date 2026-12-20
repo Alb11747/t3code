@@ -266,6 +266,7 @@ jobs:
         shard: ${{ fromJSON(needs.plan.outputs.server_shards || '[1, 2, 3]') }}
     env:
       ARGS: ${{ needs.plan.outputs.server_args }}
+      T3_SYNC_DIAGNOSTICS: ${{ github.workflow == 'Fork sync' && '1' || '0' }}
     steps:
       # A selected run checks out the planned commit with its history, which
       # vitest's --changed needs to diff against the base (blobs load lazily).
