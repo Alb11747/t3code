@@ -165,20 +165,34 @@ function backstopDecision({ unchanged, ageDays, jobsLast24h }) {
     : { skip: true, reason: `busy day (${jobs} jobs in 24 hours)` };
 }
 
-module.exports = { acceptedBase, backstopDecision, outputs, planSelection };
+// A large sync can overflow either path list, the lockfile diff or a manifest.
+// Never select tests using partial output, even for optional package lookups.
+function readGit(args, onOverflow, optional = false) {
+  try {
+    return execFileSync("git", args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  } catch (error) {
+    if (error.code === "ENOBUFS") return onOverflow();
+    if (optional) return undefined;
+    throw error;
+  }
+}
+
+module.exports = { acceptedBase, backstopDecision, outputs, planSelection, readGit };
 
 if (require.main === module) {
   // Runs in a blobless clone of the checked repository (see fork-checks.yml).
   const { REF, GITHUB_REPOSITORY: repository, GITHUB_SHA: workflowSha } = process.env;
-  const git = (...args) =>
-    execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  const tryGit = (...args) => {
-    try {
-      return git(...args);
-    } catch {
-      return undefined;
-    }
+  let sha;
+  const onOverflow = () => {
+    if (!sha) throw new Error("Git output overflowed while resolving the check target");
+    write(outputs(sha, undefined, { full: "Git output too large for selected checks" }));
+    process.exit(0);
   };
+  const git = (...args) => readGit(args, onOverflow);
+  const tryGit = (...args) => readGit(args, onOverflow, true);
   const lines = (text) => text.split("\n").filter(Boolean);
   const write = (values) => {
     for (const [key, value] of Object.entries(values)) {
@@ -187,7 +201,7 @@ if (require.main === module) {
     }
   };
 
-  const sha =
+  sha =
     tryGit("rev-parse", "--verify", `origin/${REF}^{commit}`) ??
     git("rev-parse", "--verify", `${REF}^{commit}`);
   const currentBlob = tryGit("rev-parse", `${workflowSha}:${WORKFLOW}`);
