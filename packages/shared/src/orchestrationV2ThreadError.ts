@@ -197,7 +197,9 @@ export function usageLimitNoticeResetAt(input: {
 }): string | null {
   const { runId, resetAt, stoppedAtMs, recovery, snoozedUntilMs, nowMs } = input;
   if (resetAt != null && Date.parse(resetAt) > stoppedAtMs) return resetAt;
-  if (runId == null || recovery?.runId !== runId) return resetAt ?? null;
+  // A quota probe is not a provider reset or an actionable retry deadline.
+  if (runId == null || recovery?.runId !== runId || recovery.resetUnknown === true)
+    return resetAt ?? null;
   const retryMs = Date.parse(recovery.resetAt);
   const armed =
     recovery.autoResume ||

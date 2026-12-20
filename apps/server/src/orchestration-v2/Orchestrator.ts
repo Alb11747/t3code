@@ -25123,8 +25123,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return;
           // An automatic arm never shortens a snooze the user chose.
           const keepsSnooze =
+            expectedRequestId === undefined &&
             thread.snoozedUntil != null &&
-            DateTime.toEpochMillis(thread.snoozedUntil) > Date.parse(input.limitRecovery.resetAt);
+            DateTime.toEpochMillis(thread.snoozedUntil) >
+              Date.parse(update.limitRecovery.nextCheckAt ?? update.limitRecovery.resetAt);
           let command = {
             type: "thread.metadata.update",
             ...update,

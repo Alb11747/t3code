@@ -1615,8 +1615,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.equal(Exit.isFailure(steered), scenario.rejected);
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
       // Fork: the turn can end before Codex's rejection settles the steer.
+      const finalStatus = "requeuedIfUnread" in scenario ? "cancelled" : "completed";
       if (scenario.rejected || scenario.recorded) {
-        yield* harness.awaitEventOf("steer.updated", (event) => event.status === "completed");
+        yield* harness.awaitEventOf("steer.updated", (event) => event.status === finalStatus);
       }
       assert.deepEqual(
         harness.eventsOf("steer.updated").map((event) => ({
@@ -1630,7 +1631,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             ? [
                 {
                   messageId: steerMessageId,
-                  status: "requeuedIfUnread" in scenario ? "cancelled" : "completed",
+                  status: finalStatus,
                   runId: turn.runId,
                 },
               ]

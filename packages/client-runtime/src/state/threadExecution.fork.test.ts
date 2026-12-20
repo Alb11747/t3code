@@ -1,4 +1,5 @@
 import { MessageId, RunId, ThreadId, type OrchestrationV2RunStatus } from "@t3tools/contracts";
+import { usageLimitNoticeResetAt } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -93,4 +94,24 @@ describe("presentPendingBackgroundWork", () => {
       "Waiting on 2 subagents · 1 stalled or held",
     );
   });
+});
+
+it("does not offer a quota probe as a reset deadline", () => {
+  const runId = RunId.make("limited");
+  expect(
+    usageLimitNoticeResetAt({
+      runId,
+      resetAt: null,
+      stoppedAtMs: DateTime.toEpochMillis(now),
+      recovery: {
+        runId,
+        resetAt: "2026-07-28T10:15:00.000Z",
+        autoResume: true,
+        resetUnknown: true,
+        snooze: false,
+      },
+      snoozedUntilMs: null,
+      nowMs: DateTime.toEpochMillis(now),
+    }),
+  ).toBeNull();
 });
