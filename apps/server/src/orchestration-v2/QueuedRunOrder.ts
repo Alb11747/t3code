@@ -1,4 +1,5 @@
 import {
+  type MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
@@ -137,6 +138,12 @@ export function queuedRunsInDeliveryOrder(
     (run) => run.status === "queued" && !isPassiveInboxRun(run),
   );
   if (queued.length < 2) return queued;
+
+  const queuedIds = new Set(queued.map((run) => run.userMessageId));
+  const laneByMessageId = new Map<MessageId, (typeof LANES)[number]>();
+  for (const message of projection.messages) {
+    if (queuedIds.has(message.id)) laneByMessageId.set(message.id, queueLane(message));
+  }
   queued.sort(
     (left, right) =>
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
@@ -144,11 +151,8 @@ export function queuedRunsInDeliveryOrder(
   );
   const goalMessageIds = new Set(
     projection.messages
-      .filter((message) => parseGoalCommand(message) !== null)
+      .filter((message) => queuedIds.has(message.id) && parseGoalCommand(message) !== null)
       .map((message) => message.id),
-  );
-  const laneByMessageId = new Map(
-    projection.messages.map((message) => [message.id, queueLane(message)]),
   );
   const steeringRunIds = queuedSteeringRunIds(projection.runs);
   const hasNewNow = agentNowArriving || queued.some((run) => run.nowDelivery === true);
@@ -156,8 +160,10 @@ export function queuedRunsInDeliveryOrder(
   const priority = (run: OrchestrationV2Run) =>
     tiers?.priority(run) ??
     Number(run.queuePosition === 1 && goalMessageIds.has(run.userMessageId)) * 2;
+  const laneOf = (run: OrchestrationV2Run) => laneByMessageId.get(run.userMessageId) ?? "message";
+  // A single lane still needs steer, Run now and compaction follow-up ordering.
   const lanes = LANES.map((lane) => ({
-    runs: queued.filter((run) => (laneByMessageId.get(run.userMessageId) ?? "message") === lane),
+    runs: queued.filter((run) => laneOf(run) === lane),
     index: 0,
   }));
   // Each lane keeps its queue order and the lanes interleave by request time, so no kind can

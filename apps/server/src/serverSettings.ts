@@ -344,6 +344,21 @@ function ensureProviderInstanceMutationAllowed(
   return Effect.void;
 }
 
+/** Applies an updater to one project's overrides without replacing concurrent changes. */
+function applyProjectSettingsOverridesUpdate(
+  settings: ServerSettings,
+  projectId: ProjectId,
+  update: (current: ProjectSettingsOverrides | undefined) => ProjectSettingsOverrides,
+): ServerSettings {
+  return {
+    ...settings,
+    projectSettingsOverrides: {
+      ...settings.projectSettingsOverrides,
+      [projectId]: update(settings.projectSettingsOverrides[projectId]),
+    },
+  };
+}
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -381,6 +396,12 @@ export class ServerSettingsService extends Context.Service<
     readonly updateSettingsWith: <E>(
       update: (current: ServerSettings) => Effect.Effect<ServerSettings, E>,
     ) => Effect.Effect<ServerSettings, ServerSettingsError | E>;
+    /** Updates one project's overrides on the latest settings so no other change is lost. */
+    readonly updateProjectSettingsOverrides: (
+      projectId: ProjectId,
+      update: (current: ProjectSettingsOverrides | undefined) => ProjectSettingsOverrides,
+      patch?: ProjectSettingsOverrides,
+    ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
@@ -460,6 +481,10 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
       ),
     updateSettingsWith: (update) => updateTestSettings(update),
+    updateProjectSettingsOverrides: (projectId, update) =>
+      updateTestSettings((currentSettings) =>
+        Effect.succeed(applyProjectSettingsOverridesUpdate(currentSettings, projectId, update)),
+      ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
     get streamChanges() {
@@ -1800,6 +1825,12 @@ const make = Effect.gen(function* () {
       ),
     // Managed-policy vetting compares before and after, so the empty patch still holds locks.
     updateSettingsWith: (update) => updateAndPersistSettings({}, update),
+    updateProjectSettingsOverrides: (projectId, update, patch) =>
+      updateAndPersistSettings(
+        patch === undefined ? {} : { projectSettingsOverrides: { [projectId]: patch } },
+        (current) =>
+          Effect.succeed(applyProjectSettingsOverridesUpdate(current, projectId, update)),
+      ),
     withSettingsSnapshot,
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);

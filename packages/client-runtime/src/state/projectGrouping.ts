@@ -91,6 +91,7 @@ export function selectGroupDefaultProject<
     "workspaceRoot" | "repositoryIdentity" | "id" | "createdAt" | "archivedAt"
   >,
 >(projects: ReadonlyArray<TProject>): TProject | undefined {
+  if (projects.length < 2) return projects[0];
   let selected: TProject | undefined;
   for (const candidate of projects) {
     if (selected === undefined || shouldPreferProjectForNewThread(candidate, selected)) {

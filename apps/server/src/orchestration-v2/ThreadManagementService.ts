@@ -70,6 +70,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -125,11 +126,12 @@ export function withCreationProvenance(
         ? command
         : { ...command, contextNote: { ...command.contextNote, author: { kind: "user" } } };
     case "thread.create": {
-      // Only the server stamps a link's origin or folds in a first message, so a client cannot.
+      // Only the server can supply these fields when launching a thread.
       const {
         linkOrigin: _linkOrigin,
         delegatedFrom: _delegatedFrom,
         initialMessage: _initialMessage,
+        reviewPullRequest: _reviewPullRequest,
         workflowRun: _workflowRun,
         ...rest
       } = command;
@@ -582,6 +584,7 @@ export interface ThreadManagementServiceShape {
   ) => Effect.Effect<PathUses, Orchestrator.OrchestratorV2Error>;
   /** Omit `projectId` to list every project's threads. Side chats are never listed. */
   readonly listProjectThreads: (input: {
+    readonly threadId?: ThreadId | undefined;
     readonly projectId?: ProjectId | undefined;
     readonly includeSubagents: boolean;
     readonly liveCandidatesOnly?: boolean;
@@ -1015,7 +1018,7 @@ const make = Effect.gen(function* () {
     );
 
   const listProjectThreads: ThreadManagementServiceShape["listProjectThreads"] = (input) =>
-    orchestrator.listActiveThreads(input.projectId, input.liveCandidatesOnly).pipe(
+    orchestrator.listActiveThreads(input.projectId, input.liveCandidatesOnly, input.threadId).pipe(
       Effect.mapError(
         (cause) =>
           new ThreadManagementProjectThreadsListError({
@@ -1579,6 +1582,12 @@ const make = Effect.gen(function* () {
     if (selectedRun === undefined) {
       return { threadId: input.threadId, run: null, timedOut: false };
     }
+    // A declined continuation emits no event. When one blocker settles we
+    // recheck all the work and subscribe to the next one.
+    const continuations = yield* Queue.sliding<OrchestrationV2Run>(1);
+    const watchContinuation = (run: OrchestrationV2Run) => {
+      Queue.offerUnsafe(continuations, run);
+    };
     // A restart cuts a run and continues it as a new run. Follow that chain,
     // so a cut run is not the answer while its continuation is pending.
     // Runs per matching event and is already covered by the waitForThread span.
@@ -1668,6 +1677,7 @@ const make = Effect.gen(function* () {
         }
       }
       const pending = terminal && (yield* orchestrator.restartContinuationPending(run));
+      if (pending) watchContinuation(run);
       const owesOutput =
         input.untilOutput === true &&
         run.status === "completed" &&
@@ -1675,7 +1685,6 @@ const make = Effect.gen(function* () {
         run.output === undefined;
       return {
         run,
-        pending,
         settled:
           (terminal && !pending && !steerPending && !owesOutput) ||
           (input.untilStarted === true && run.status !== "queued"),
@@ -1774,16 +1783,20 @@ const make = Effect.gen(function* () {
       const fullResult =
         dropped.size === 0
           ? yield* orchestrator
-              .readDelegatedTaskResult(input.threadId)
+              .readDelegatedTaskResult(input.threadId, undefined, watchContinuation)
               .pipe(Effect.mapError(loadError))
           : undefined;
-      const pending =
-        fullResult?.pending ??
-        (yield* Effect.forEach(
+      if (fullResult?.pending) return { resultRun: undefined, runs: records.runs };
+      if (fullResult === undefined) {
+        const pending = yield* Effect.findFirst(
           records.runs.filter((run) => run.id === resultRun.id || runRanAfter(run, resultRun)),
           orchestrator.restartContinuationPending,
-        )).includes(true);
-      if (pending) return { resultRun: undefined, runs: records.runs };
+        );
+        if (Option.isSome(pending)) {
+          watchContinuation(pending.value);
+          return { resultRun: undefined, runs: records.runs };
+        }
+      }
       const monitorRuns = monitorUpdateRunIds(records.messages, records.runs);
       const earlier = records.runs.filter(
         (run) =>
@@ -1883,8 +1896,6 @@ const make = Effect.gen(function* () {
     const initial = yield* evaluate(runs);
     if (initial.settled) return settledResult(initial);
 
-    // A declined continuation records no event, so its effect settling wakes
-    // the wait too.
     const wait = Stream.merge(
       Stream.mergeAll(
         (
@@ -1929,9 +1940,9 @@ const make = Effect.gen(function* () {
           );
         }),
       ),
-      initial.pending
-        ? Stream.fromEffect(orchestrator.awaitRestartContinuation(initial.run))
-        : Stream.empty,
+      Stream.fromQueue(continuations).pipe(
+        Stream.switchMap((run) => Stream.fromEffect(orchestrator.awaitRestartContinuation(run))),
+      ),
     ).pipe(
       Stream.mapEffect(() => readRuns(targetRunId).pipe(Effect.flatMap(evaluate))),
       Stream.filter((current) => current.settled),
@@ -2057,19 +2068,22 @@ const make = Effect.gen(function* () {
       }
       const latest = latestRun(records);
       if (latest === undefined) return true;
-      return yield* dispatch({
-        type: "thread.settle",
-        commandId: CommandId.make(`server:settle-after-run:${input.runId}:${sequence}`),
-        threadId: input.threadId,
-        expectedLatestRunId: latest.id,
-      }).pipe(
-        Effect.as(true),
-        // A notification can start between the projection read and the guarded dispatch.
-        Effect.catchTags({
-          OrchestratorDispatchError: () => Effect.succeed(false),
-          OrchestratorCommandPreviouslyRejectedError: () => Effect.succeed(false),
-        }),
-      );
+      return yield* orchestrator
+        .settleThreadIfUnchanged({
+          commandId: CommandId.make(`server:settle-after-run:${input.runId}:${sequence}`),
+          threadId: input.threadId,
+          expectedLatestRunId: latest.id,
+          requestedAt,
+          requestedSequence,
+        })
+        .pipe(
+          Effect.as(true),
+          // A notification can start between the projection read and the guarded dispatch.
+          Effect.catchTags({
+            OrchestratorDispatchError: () => Effect.succeed(false),
+            OrchestratorCommandPreviouslyRejectedError: () => Effect.succeed(false),
+          }),
+        );
     });
     yield* Stream.fromEffect(trySettle).pipe(
       Stream.concat(

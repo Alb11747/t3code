@@ -84,6 +84,7 @@ vi.mock(import("../../state/entities"), () => ({
   useProjects: (() => []) as never,
   useHiddenThreadKeys: (() => new Set()) as never,
   useAnyEnvironmentHiding: (() => false) as never,
+  useThreadHasSubagents: (() => false) as never,
 }));
 vi.mock(import("../../state/nestedSubagents.fork"), async (original) => ({
   ...(await original()),
@@ -97,7 +98,7 @@ vi.mock(import("../../state/environments"), () => ({
     id !== null && id === state.connectedEnvironment
       ? { label: "Linked machine", connection: { phase: "connected" } }
       : null) as never,
-  useEnvironmentProviders: () => state.providers,
+  useEnvironmentProvidersIgnoringCheckedAt: () => state.providers,
 }));
 vi.mock(import("../../state/peerLinks"), () => ({
   peerLinkEnvironment: { readThread: {} } as never,

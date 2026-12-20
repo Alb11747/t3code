@@ -44,6 +44,7 @@ import {
 } from "../../../../testkit/PullRequestFixtures.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
@@ -66,14 +67,17 @@ const layerApprovalSessions = Layer.fresh(McpProviderSessions.layer);
 
 const invocation = (
   capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
+  inThread = true,
 ): McpInvocationContext.McpInvocationScope => ({
   environmentId: EnvironmentId.make("environment-1"),
   requestNamespace: MCP_SESSION_ID,
-  thread: {
-    threadId: THREAD_ID,
-    providerSessionId: MCP_SESSION_ID,
-    providerInstanceId: ProviderInstanceId.make("codex"),
-  },
+  thread: inThread
+    ? {
+        threadId: THREAD_ID,
+        providerSessionId: MCP_SESSION_ID,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      }
+    : undefined,
   client: undefined,
   capabilities: new Set(capabilities),
   issuedAt: 1,
@@ -194,6 +198,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const realWorkspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
+  const syncRequests = yield* Ref.make<ReadonlyArray<number>>([]);
   const thread = options.thread ?? makeThread([]);
   const project = options.project ?? makeProject();
   const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
@@ -209,6 +214,14 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
+    Layer.succeed(
+      PullRequestSyncReactor.PullRequestSyncReactor,
+      PullRequestSyncReactor.PullRequestSyncReactor.of({
+        start: () => Effect.die("unused"),
+        drain: Effect.void,
+        requestSync: (key) => Ref.update(syncRequests, (recorded) => [...recorded, key.number]),
+      }),
+    ),
     Layer.succeed(
       PullRequestWatchService.PullRequestWatchService,
       PullRequestWatchService.PullRequestWatchService.of({
@@ -337,6 +350,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     name: Name,
     params: Parameters<typeof toolkit.handle<Name>>[1],
     capabilities: ReadonlyArray<McpInvocationContext.McpCapability> = ["pull-requests"],
+    inThread = true,
   ) =>
     toolkit.handle(name, params).pipe(
       Stream.unwrap,
@@ -344,10 +358,13 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof PullRequestsToolkit.tools)[Name]>,
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+      Effect.provideService(
+        McpInvocationContext.McpInvocationContext,
+        invocation(capabilities, inThread),
+      ),
       Effect.provide(layerDependencies),
     );
-  return { commands, guideRequests, call };
+  return { commands, guideRequests, syncRequests, call };
 });
 
 // Fork: suites in `handlers.fork.testkit.ts` run outside `it.layer`, so they build its services in their own scope.
@@ -374,6 +391,24 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
     runPullRequestLinks({ makeHarness: makeForkHarness, makeThread });
+
+    it.effect("asks a thread-less client for threadId only where the tool takes one", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const direct = yield* harness
+          .call("pull_request_read", {}, ["pull-requests"], false)
+          .pipe(Effect.flip);
+        expect(direct.message).toBe(
+          "This tool requires a T3 thread: this MCP client is not running inside one.",
+        );
+        const threaded = yield* harness
+          .call("list_thread_pull_requests", {}, ["pull-requests"], false)
+          .pipe(Effect.flip);
+        expect(threaded.message).toBe(
+          "Pass threadId: this MCP client is not running inside a T3 thread.",
+        );
+      }),
+    );
 
     it.effect("links by URL with source agent on the token's thread", () =>
       Effect.gen(function* () {
@@ -549,7 +584,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
-    it.effect("treats a duplicate link as alreadyLinked rather than an error", () =>
+    it.effect("treats a duplicate link as alreadyLinked and refreshes its state", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
           thread: makeThread([makeLink(123)]),
@@ -560,6 +595,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           url: "https://github.com/t3tools/t3code/pull/123",
         });
         expect(result.alreadyLinked).toBe(true);
+        // regression: #58810 a settled thread's link kept the state it had at settle time
+        expect(yield* Ref.get(harness.syncRequests)).toEqual([123]);
       }),
     );
 
@@ -628,6 +665,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           { type: "thread.pull-request.link", number: 2, source: "agent" },
           { type: "thread.pull-request.link", number: 3, source: "agent" },
         ]);
+        expect(yield* Ref.get(harness.syncRequests)).toEqual([1]);
       }),
     );
 
@@ -864,6 +902,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           placeholder: true,
         },
         { name: "Docs", status: "skipped", description: null, url: null },
+        { name: "Preview", status: "neutral", description: null, url: null },
       ],
     };
     const reviewThread = (id: string, isResolved: boolean) => ({
@@ -932,7 +971,14 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(compact).toMatchObject({
           visibility: "private",
           headSha: "abc123",
-          checks: { passed: 2, pending: 1, failed: ["Lint", "E2E"], incomplete: true },
+          checks: {
+            passed: 1,
+            skipped: 1,
+            neutral: 1,
+            pending: 1,
+            failed: ["Lint", "E2E"],
+            incomplete: true,
+          },
           unresolvedThreads: 1,
         });
         expect(compact.body).toBeUndefined();

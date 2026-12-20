@@ -44,6 +44,7 @@ const environmentId = EnvironmentId.make("environment");
 
 const clientLaunchDependencies = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
+  readonly pullRequests?: boolean;
   readonly linked?: boolean;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly defaultThreadEnvMode?: "local" | "worktree";
@@ -284,7 +285,10 @@ const clientLaunchDependencies = (input: {
             }
           : undefined,
       issuedAt: 0,
-      capabilities: new Set(["orchestration" as const]),
+      capabilities: new Set([
+        "orchestration" as const,
+        ...(input.pullRequests ? ["pull-requests" as const] : []),
+      ]),
     }),
     Layer.succeed(ThreadAccounts.ThreadAccounts, {
       ...ThreadAccounts.ThreadAccounts.defaultValue(),
@@ -501,6 +505,74 @@ it.effect("a launch steps an inherited mode down to the provider's, and refuses 
 
       const offered = yield* launchPi("approval-required");
       expect(offered.launched[0]?.runtimeMode).toBe("approval-required");
+    }),
+  ),
+);
+
+it.effect("launches a review only with PR access and a recognized URL", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const url = "https://github.com/Acme/App/pull/42";
+      for (const pullRequests of [false, true]) {
+        const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          pullRequests,
+        });
+        const launch = (reviewPullRequest: string) =>
+          call("t3_thread_launch", {
+            projectId,
+            modelSelection,
+            title: "Review",
+            reviewPullRequest,
+          });
+        if (!pullRequests) {
+          expect((yield* launch(url)).at(-1)?.result).toMatchObject({ code: "capability_denied" });
+          continue;
+        }
+        expect(
+          (yield* launch("https://github.com/Acme/App/issues/42")).at(-1)?.result,
+        ).toMatchObject({ code: "invalid_request" });
+        expect(launched).toHaveLength(0);
+        yield* launch(url);
+        expect(launched[0]?.reviewPullRequest).toEqual({
+          host: "github.com",
+          repository: "acme/app",
+          number: 42,
+          url,
+        });
+      }
+    }),
+  ),
+);
+
+it.effect("a worker launched by a thread starts with that thread's tool overrides", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const toolOverrides = { mcpServers: { github: true }, skills: { "grill-me": false } };
+      const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        callerThread: {
+          ...liveThreadShell(ThreadId.make("thread:bot"), {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            activeRunId: RunId.make("run:bot"),
+          }),
+          projectId: ProjectId.make("project:client-target"),
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus",
+          },
+          toolOverrides,
+        },
+      });
+      yield* call("t3_thread_launch", { projectId, title: "Worker", modelSelection });
+
+      expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
     }),
   ),
 );

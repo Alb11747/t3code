@@ -37,7 +37,10 @@ export function limitRecoveryCommand(
   // An already-expired window reported with a fresh failure cannot start a retry loop.
   if (
     (resetAt !== null && !Number.isFinite(resetMs)) ||
-    resetMs <= DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt)
+    resetMs <=
+      DateTime.toEpochMillis(
+        thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
+      )
   )
     return null;
   const identity = `${thread.id}:${thread.latestRunId}:${resetMs}`;
@@ -48,8 +51,13 @@ export function limitRecoveryCommand(
   ) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
     // "Pause until reset" promises a resume, whatever the global setting.
-    autoResume ||= thread.pausedUntilReset === true || thread.routerQuotaPause === true;
-    if (!autoResume && (resetAt === null || !snooze || resetMs <= nowMs)) return null;
+    // A per-thread resume of the run a refused continuation retries still applies.
+    const resumes =
+      autoResume ||
+      thread.pausedUntilReset === true ||
+      thread.routerQuotaPause === true ||
+      (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
+    if (!resumes && (resetAt === null || !snooze || resetMs <= nowMs)) return null;
     return {
       type: "thread.metadata.update",
       commandId: CommandId.make(`limit-arm:${identity}`),
@@ -59,7 +67,7 @@ export function limitRecoveryCommand(
         // Keep the old ISO field decodable. This timestamp is a check, not a reported reset.
         resetAt: resetAt ?? DateTime.formatIso(DateTime.makeUnsafe(nowMs + CODEX_USAGE_RECHECK_MS)),
         ...(resetAt === null ? { resetUnknown: true as const } : {}),
-        autoResume,
+        autoResume: resumes,
         snooze: snooze && resetAt !== null && resetMs > nowMs,
       },
     };

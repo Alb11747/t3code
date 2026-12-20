@@ -285,6 +285,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
             }),
           ),
     readFileString: Effect.fn("readFileString")(function* (path) {
+      const marker = updateMarkerContents.get(path);
+      if (marker !== undefined) return marker;
       const installRecord = isInstallRecord(path)
         ? (installRecords.get(path) ?? previousInstallRecord)
         : undefined;
