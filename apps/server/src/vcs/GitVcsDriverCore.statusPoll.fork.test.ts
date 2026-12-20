@@ -126,7 +126,8 @@ it.effect(
       );
       // The hourly repack after a fetch still counts objects; the fetch itself does not need to.
       assert.isFalse(spawned.slice(0, fetchIndex).some((args) => args.includes("count-objects")));
-      assert.equal(spawned.filter((args) => args.join(" ") === "config --list -z").length, 1);
+      const reads = spawned.filter((args) => args.includes("config") && args.includes("--list"));
+      assert.deepEqual(reads, [["config", "--includes", "--list", "-z"]]);
       assert.equal(poll?.details.upstreamRef, "origin/main");
       assert.equal(poll?.details.behindCount, 1);
       assert.equal(poll?.details.aheadCount, 0);

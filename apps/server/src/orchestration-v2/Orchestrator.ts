@@ -1402,15 +1402,21 @@ function worktreeSetupPending(
   );
 }
 
+function isAvailableQueuedRun(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
+  run: OrchestrationV2Run,
+): boolean {
+  return (
+    run.queueHeld !== true &&
+    run.boundaryOffer === undefined &&
+    !pullRequestWatchWakeAwaitsRead(projection, run)
+  );
+}
+
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
 ): OrchestrationV2Run | undefined {
-  return queuedRunsInDeliveryOrder(projection).find(
-    (run) =>
-      run.queueHeld !== true &&
-      run.boundaryOffer === undefined &&
-      !pullRequestWatchWakeAwaitsRead(projection, run),
-  );
+  return queuedRunsInDeliveryOrder(projection).find((run) => isAvailableQueuedRun(projection, run));
 }
 
 // Delegated completions, monitor notifications and queued messages that name no model never choose a
@@ -3870,8 +3876,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           options?.beforeAgentNow === true ? queuedRunPriorities(projection) : undefined;
         return queue.find(
           (run) =>
-            run.queueHeld !== true &&
-            run.boundaryOffer === undefined &&
+            isAvailableQueuedRun(projection, run) &&
             (tiers === undefined || tiers.priority(run) > 0),
         );
       };
