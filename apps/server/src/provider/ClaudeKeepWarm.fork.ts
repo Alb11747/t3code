@@ -11,6 +11,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -137,7 +138,8 @@ export class ClaudeKeepWarm extends Context.Reference<{
   readonly overrideUsageHold?: (
     turn: ClaudeKeepWarmTurn,
     expiresAt: string | null,
-  ) => Effect.Effect<void, UsageLimitSourceError>;
+    release?: import("@t3tools/contracts").ClaudeKeepWarmActionInput,
+  ) => Effect.Effect<void | string, UsageLimitSourceError>;
   /** Whether the actual inference endpoint advertises warm-only idle compaction. */
   readonly idleCompactionSupport?: (baseUrl: string) => Effect.Effect<"deadline" | "marker" | null>;
   /**
@@ -186,10 +188,11 @@ export const make = Effect.gen(function* () {
   const accountNames = new Map<string, string>();
   type HubTarget = { readonly sourceId: string; readonly url: string };
   const reportedHubs = new WeakMap<ClaudeKeepWarmHold, HubTarget>();
-  const overridden = new Map<string, HubTarget & { readonly expiresAt: string }>();
+  const overridden = new Map<string, HubTarget & { readonly expiresAt: string | null }>();
   const nameKey = (config: { readonly url: string }, alias: string) => `${config.url}\n${alias}`;
   let cached: {
     readonly at: number;
+    readonly reporting: ReadonlyMap<string, string>;
     readonly holds: ReadonlyArray<
       {
         readonly session: string;
@@ -247,7 +250,42 @@ export const make = Effect.gen(function* () {
     readonly url: string;
     readonly managementKey: string;
   }) {
-    const { holds, listing } = yield* api.keepWarmHolds(config);
+    const { holds, listing, releases, reportsReleases } = yield* api.keepWarmHolds(config);
+    const now = yield* DateTime.now;
+    const restored: Array<
+      ClaudeKeepWarmHold & { session: string; hub: HubTarget; rootRequest?: true; since?: string }
+    > = [];
+    for (const release of releases) {
+      if (
+        release.switch ||
+        (!release.permanent &&
+          !(release.expires_at && Date.parse(release.expires_at) > DateTime.toEpochMillis(now)))
+      )
+        continue;
+      // The older wire shape requires both dates even when a permanent release has no reset.
+      const at = release.expires_at ?? DateTime.formatIso(now);
+      restored.push({
+        hub: { sourceId: config.sourceId, url: config.url },
+        session: release.session.replace(/^claude:/, ""),
+        released: true,
+        releaseAt: at,
+        resetAt: at,
+        ...(release.override ? { usageHoldOverride: true } : {}),
+        ...(release.current_reset ? {} : { resetUnknown: true }),
+        ...(release.permanent
+          ? { permanent: true }
+          : release.expires_at
+            ? { overrideUntil: release.expires_at }
+            : {}),
+        ...(release.tier === "priority" || release.tier === "full" ? { tier: release.tier } : {}),
+        ...(release.max_used_percent === undefined
+          ? {}
+          : {
+              maxUsedPercent: release.max_used_percent,
+              scope: release.scope === "overall" ? "overall" : "account",
+            }),
+      });
+    }
     const unnamed = holds.flatMap(({ account }) =>
       account === undefined || accountNames.has(nameKey(config, account)) ? [] : [account],
     );
@@ -258,34 +296,45 @@ export const make = Effect.gen(function* () {
         ),
       );
     }
-    return holds.map(({ account, ...hold }) => ({
-      ...hold,
-      hub: { sourceId: config.sourceId, url: config.url },
-      ...(account === undefined
-        ? {}
-        : { account: accountNames.get(nameKey(config, account)) ?? account }),
-    }));
+    return {
+      reportsReleases,
+      rows: [
+        ...restored,
+        ...holds.map(({ account, ...hold }) => ({
+          ...hold,
+          hub: { sourceId: config.sourceId, url: config.url },
+          ...(account === undefined
+            ? {}
+            : { account: accountNames.get(nameKey(config, account)) ?? account }),
+        })),
+      ],
+    };
   });
 
   const holdChecks = yield* Semaphore.make(1);
   const readHolds = Effect.fnUntraced(function* (maxAgeMs: number) {
     const now = yield* Clock.currentTimeMillis;
     for (const [session, override] of overridden) {
-      if (Date.parse(override.expiresAt) <= now) overridden.delete(session);
+      if (override.expiresAt && Date.parse(override.expiresAt) <= now) overridden.delete(session);
     }
-    if (cached !== null && now - cached.at < maxAgeMs) return cached.holds;
+    if (cached !== null && now - cached.at < maxAgeMs) return cached;
+    const reporting = new Map<string, string>();
     const holds = yield* Effect.forEach(
       yield* sources,
       (config) =>
         readSourceHolds(config).pipe(
+          Effect.map(({ reportsReleases, rows }) => {
+            if (reportsReleases) reporting.set(config.sourceId, config.url);
+            return rows;
+          }),
           Effect.catchCause((cause) =>
             Effect.logDebug("claude keep-warm control read failed", { cause }).pipe(Effect.as([])),
           ),
         ),
       { concurrency: "unbounded" },
     ).pipe(Effect.map((perSource) => perSource.flat()));
-    cached = { at: yield* Clock.currentTimeMillis, holds };
-    return holds;
+    cached = { at: yield* Clock.currentTimeMillis, holds, reporting };
+    return cached;
   });
 
   const check = Effect.fnUntraced(function* (
@@ -301,7 +350,7 @@ export const make = Effect.gen(function* () {
     );
     if (active.length === 0) return;
     // A startup receipt can expire before the next background poll. Share fresh reads across starts.
-    const holds = yield* readHolds(target === undefined ? READ_TTL_MS : 2_000);
+    const { holds, reporting } = yield* readHolds(target === undefined ? READ_TTL_MS : 2_000);
     let ambiguous = false;
     yield* Effect.forEach(
       active,
@@ -311,7 +360,7 @@ export const make = Effect.gen(function* () {
         // stall-or-hold): this turn's rows first, then the router's verified root row, then the
         // newest. A subagent's fresh-prefix row must not relabel a stalled root turn as held.
         const held = holds
-          .filter((candidate) => candidate.session === turn.session)
+          .filter((candidate) => candidate.session === turn.session && !candidate.released)
           .toSorted(
             (left, right) =>
               Number(routerHoldFollowsTurn(right, turn.startedAt)) -
@@ -320,9 +369,21 @@ export const make = Effect.gen(function* () {
               (right.since ?? "").localeCompare(left.since ?? "") ||
               left.releaseAt.localeCompare(right.releaseAt),
           )[0];
-        if (held === undefined) return session.show(turn, null);
+        const previous = overridden.get(turn.session);
+        const owner = held?.hub ?? previous;
+        const releases = holds.filter(
+          (candidate) =>
+            candidate.session === turn.session &&
+            candidate.released &&
+            (!owner ||
+              (candidate.hub.sourceId === owner.sourceId && candidate.hub.url === owner.url)),
+        );
+        if (releases.length > 1) {
+          ambiguous = true;
+          return Effect.void;
+        }
         // Session-level evidence can belong to a prior request that outlived its turn.
-        if (!routerHoldFollowsTurn(held, turn.startedAt)) {
+        if (held && !routerHoldFollowsTurn(held, turn.startedAt)) {
           ambiguous = true;
           if (target !== undefined) return Effect.void;
           if (
@@ -332,9 +393,38 @@ export const make = Effect.gen(function* () {
           )
             return session.show(turn, null);
         }
+        const release = releases[0];
+        const removed =
+          !release &&
+          previous !== undefined &&
+          reporting.get(previous.sourceId) === previous.url &&
+          (!held || (held.hub.sourceId === previous.sourceId && held.hub.url === previous.url));
+        if (release) {
+          overridden.set(turn.session, {
+            ...release.hub,
+            expiresAt: release.overrideUntil ?? null,
+          });
+        } else if (removed) {
+          overridden.delete(turn.session);
+          if (turn.hold?.released && !held) return session.restore(turn);
+        } else if (previous && (turn.hold?.released || turn.hold?.activeRelease)) {
+          // Missing or legacy control data cannot disprove a durable release.
+          return Effect.void;
+        }
+        if (!held) {
+          if (!release) return session.show(turn, null);
+          const { hub: _hub, session: _session, ...hold } = release;
+          return session.show(turn, hold);
+        }
         const { session: _session, hub, rootRequest: _root, since: _since, ...hold } = held;
-        if (hold.usageHoldOverride) reportedHubs.set(hold, hub);
-        return session.show(turn, hold);
+        const wait = release ? { ...hold, activeRelease: true as const } : hold;
+        reportedHubs.set(wait, hub);
+        // An unchanged hold alone may be a stale poll. Only the releasing
+        // hub's current release list can confirm removal before expiry.
+        if (removed && turn.hold?.released) {
+          return session.restore(turn).pipe(Effect.andThen(session.show(turn, wait)));
+        }
+        return session.show(turn, wait);
       },
       { discard: true },
     );
@@ -366,6 +456,7 @@ export const make = Effect.gen(function* () {
   const overrideUsageHold = Effect.fn("ClaudeKeepWarm.overrideUsageHold")(function* (
     turn: ClaudeKeepWarmTurn,
     expiresAt: string | null,
+    release?: import("@t3tools/contracts").ClaudeKeepWarmActionInput,
   ) {
     const { session, hold } = turn;
     const override = overridden.get(session);
@@ -387,11 +478,24 @@ export const make = Effect.gen(function* () {
         detail: "Could not identify the quota router for this usage hold.",
       });
     }
-    yield* api.overrideUsageHold(config, session, expiresAt, turn.threadId);
+    const confirmed = yield* api.overrideUsageHold(
+      config,
+      session,
+      expiresAt,
+      turn.threadId,
+      release,
+      !!hold?.usageHoldOverride,
+    );
     if (expiresAt === null) overridden.delete(session);
-    else overridden.set(session, { sourceId: config.sourceId, url: config.url, expiresAt });
+    else
+      overridden.set(session, {
+        sourceId: config.sourceId,
+        url: config.url,
+        expiresAt: confirmed ?? null,
+      });
     cached = null;
-  });
+    return confirmed;
+  }, holdChecks.withPermit);
 
   // The session's account is unknown here, so each hub records the release.
   const release = Effect.fn("ClaudeKeepWarm.release")(function* (

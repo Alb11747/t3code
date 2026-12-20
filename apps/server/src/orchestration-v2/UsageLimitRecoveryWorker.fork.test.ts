@@ -13,6 +13,7 @@ import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -46,7 +47,8 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   return candidate;
 };
 
-import { CommandId, ProjectId } from "@t3tools/contracts";
+import { makePolicyWake } from "./RouterPolicyWake.fork.ts";
+import { CommandId, ProjectId, UsageLimitSourceId } from "@t3tools/contracts";
 import { layerTest } from "./ThreadStop.fork.testkit.ts";
 describe("limitRecoveryCommand arming", () => {
   it("arms Until Reset without inventing a reset and leaves Return Error disarmed", () => {
@@ -74,6 +76,188 @@ describe("limitRecoveryCommand arming", () => {
   });
 });
 describe("usage recovery checks", () => {
+  it.effect("shares a held hub watch and rechecks once per attempt on change and reconnect", () =>
+    Effect.gen(function* () {
+      const id = UsageLimitSourceId.make("hub");
+      const requests = yield* Queue.unbounded<string | undefined>();
+      const replies = yield* Queue.unbounded<string | null>();
+      const changes = yield* Queue.unbounded<void>();
+      const watch = yield* makePolicyWake(
+        {
+          sources: {
+            hub: () => Effect.succeed({ url: "http://test", managementKey: "key" }),
+            policyGeneration: (_, since) =>
+              Queue.offer(requests, since).pipe(Effect.andThen(Queue.take(replies))),
+          },
+        },
+        Queue.offer(changes, undefined).pipe(Effect.asVoid),
+      );
+      yield* watch.register(id, "a");
+      assert.isUndefined(yield* Queue.take(requests));
+      for (const generation of ["first", "next", "next"]) {
+        yield* Queue.offer(replies, generation);
+        yield* Queue.take(changes);
+        const check = yield* watch.register(id, "a");
+        assert.equal(check?.generation, generation);
+        watch.seen.set("a", check!.revision);
+        assert.isUndefined(yield* watch.register(id, "a"));
+        assert.equal((yield* watch.register(id, "b"))?.revision, check!.revision);
+        watch.finish();
+        assert.equal(yield* Queue.take(requests), generation);
+        if (generation === "next" && check!.revision === 2) {
+          yield* Queue.offer(replies, null);
+          yield* Queue.take(changes);
+          yield* TestClock.adjust("30 seconds");
+          assert.isUndefined(yield* Queue.take(requests));
+        }
+      }
+      watch.finish();
+      yield* Queue.offer(replies, "ignored");
+      yield* TestClock.adjust(1);
+      assert.equal(yield* Queue.size(changes), 0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+  it.effect("a Codex generation change leaves Claude paused until its original deadline", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      const failure = failedThread(HOUR_MS, -30000);
+      const resetAt = failure.usageLimitResetAt!;
+      const instanceId = ProviderInstanceId.make("claude");
+      const candidate = {
+        ...failure,
+        providerInstanceId: instanceId,
+        latestRunModel: "opus",
+        modelSelection: { instanceId, model: "opus" },
+        nativeSession: "original",
+        routerQuotaPause: true as const,
+        limitRecovery: { runId: failure.latestRunId!, resetAt, autoResume: true, snooze: false },
+      };
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const management = yield* ThreadManagement.ThreadManagementService;
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const updates = yield* Queue.unbounded<string>();
+      const commands: OrchestrationV2ServerCommand[] = [];
+      let checks = 0;
+      let rescheduled = false;
+      let queriedEarly = false;
+      const layer = UsageLimitRecoveryWorker.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Scheduler.layer,
+            Layer.succeed(EffectOutbox.EffectOutboxV2, {
+              ...outbox,
+              routerHolds: Effect.succeed([
+                {
+                  effect_id: "codex",
+                  source_id: UsageLimitSourceId.make("hub"),
+                  status: "pending",
+                },
+              ]),
+              recheckRouterHold: () =>
+                Effect.sync(() => {
+                  checks++;
+                  return true;
+                }),
+            }),
+            Layer.succeed(ThreadUsage.ThreadUsageCheck, {
+              refreshCodexCreditPolicies: Effect.void,
+              changes: Stream.never,
+              check: () => Effect.die("unexpected usage check"),
+              routerPolicy: {
+                sources: {
+                  hub: () => Effect.succeed({ url: "http://test", managementKey: "key" }),
+                  policyGeneration: () => Queue.take(updates),
+                },
+              } as unknown as NonNullable<
+                (typeof ThreadUsage.ThreadUsageCheck)["Service"]["routerPolicy"]
+              >,
+            }),
+            Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+              ...store,
+              getLimitRecoveryCandidates: (options) =>
+                Effect.sync(() => {
+                  if ("includeRouterWaiting" in options && options.includeRouterWaiting)
+                    queriedEarly = true;
+                  return [candidate];
+                }),
+              getLimitRecoveryWakeAt: () => Effect.succeed(Date.parse(resetAt)),
+            }),
+            Layer.succeed(ThreadManagement.ThreadManagementService, {
+              ...management,
+              dispatch: (command) =>
+                Effect.sync(() => {
+                  commands.push(command);
+                  return { sequence: 1, storedEvents: [] };
+                }),
+            }),
+            Layer.succeed(Orchestrator.OrchestratorV2, {
+              ...engine,
+              streamDomainEvents: Stream.never,
+              autoArmLimitRecovery: () =>
+                Effect.sync(() => {
+                  rescheduled = true;
+                }),
+            }),
+            ServerSettings.layerTest({ autoResumeLimitedThreads: true }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        yield* Queue.offer(updates, "first");
+        yield* TestClock.adjust("10 seconds");
+        yield* Queue.offer(updates, "changed");
+        yield* TestClock.adjust("19 seconds");
+        assert.equal(checks, 2);
+        assert.isFalse(queriedEarly);
+        assert.isFalse(rescheduled);
+        assert.deepEqual(commands, []);
+        yield* TestClock.adjust("1 second");
+        assert.lengthOf(commands, 1);
+        assert.deepInclude(commands[0], {
+          type: "message.dispatch",
+          threadId: failure.id,
+          usageLimitContinuationOfRunId: candidate.limitRecovery.runId,
+        });
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerTest)),
+  );
+  it.effect("retries a lost claim when the same hold returns before the next tick", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      let checks = 0;
+      const layer = UsageLimitRecoveryWorker.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Scheduler.layer,
+            Layer.succeed(EffectOutbox.EffectOutboxV2, {
+              ...outbox,
+              routerHolds: Effect.succeed([
+                { effect_id: "held", source_id: UsageLimitSourceId.make("hub"), status: "pending" },
+              ]),
+              recheckRouterHold: () => Effect.sync(() => ++checks > 1),
+            }),
+            Layer.succeed(ThreadUsage.ThreadUsageCheck, {
+              refreshCodexCreditPolicies: Effect.void,
+              changes: Stream.never,
+              check: () => Effect.die("unexpected usage check"),
+              routerPolicy: {
+                sources: {
+                  hub: () => Effect.succeed({ url: "http://test", managementKey: "key" }),
+                  policyGeneration: (_: unknown, since?: string) =>
+                    since ? Effect.never : Effect.succeed("generation"),
+                },
+              } as unknown as NonNullable<
+                (typeof ThreadUsage.ThreadUsageCheck)["Service"]["routerPolicy"]
+              >,
+            }),
+          ),
+        ),
+      );
+      yield* TestClock.adjust("20 seconds").pipe(Effect.provide(layer));
+      assert.equal(checks, 2);
+    }).pipe(Effect.provide(layerTest)),
+  );
   it.effect.each([
     { name: "moves a due wait to a new reset", early: false, status: "limited" as const },
     // Regression: a limit with no reset sent "Continue" into a known-limited account.

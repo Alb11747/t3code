@@ -389,6 +389,15 @@ export interface EffectOutboxV2Shape {
     instances?: readonly ProviderInstanceId[],
     options?: { readonly skipHub?: boolean },
   ) => Effect.Effect<void, EffectOutboxError>;
+  readonly routerHolds?: Effect.Effect<
+    readonly {
+      effect_id: string;
+      source_id: import("@t3tools/contracts").UsageLimitSourceId;
+      status: string;
+    }[],
+    EffectOutboxError
+  >;
+  readonly recheckRouterHold?: (id: string) => Effect.Effect<boolean, EffectOutboxError>;
   readonly hasCodexQuotaHolds: Effect.Effect<boolean, EffectOutboxError>;
   readonly codexWakeRevision: Effect.Effect<number>;
   /** Persist rows only. Notify workers after the surrounding transaction commits. */
@@ -692,6 +701,48 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
     let codexWakeRevision = 0;
     const service: EffectOutboxV2Shape = {
       codexWakeRevision: Effect.sync(() => codexWakeRevision),
+      routerHolds: sql<{
+        effect_id: string;
+        source_id: import("@t3tools/contracts").UsageLimitSourceId;
+        status: string;
+      }>`
+        SELECT effect.effect_id, effect.status,
+          json_extract(run.payload_json, '$.codexUsageHold.admissionContext.sourceId') AS source_id
+        FROM orchestration_v2_effect_outbox effect
+        JOIN orchestration_v2_projection_runs run ON run.run_id = json_extract(effect.payload_json, '$.runId')
+        WHERE effect.status IN ('pending','running') AND effect.effect_type = 'provider-turn.admit'
+          AND run.status = 'starting'
+          AND json_extract(run.payload_json, '$.codexUsageHold.reason') = 'usage-limit'
+          AND json_extract(run.payload_json, '$.codexUsageHold.admissionContext.route') = 'hub'
+          AND json_extract(run.payload_json, '$.codexUsageHold.admissionContext.sourceId') IS NOT NULL
+          AND json_extract(run.payload_json, '$.codexUsageHold.token') = json_extract(effect.payload_json, '$.codexHoldToken')
+      `.pipe(
+        Effect.mapError(
+          (cause) => new EffectOutboxError({ operation: "check-codex-holds", cause }),
+        ),
+      ),
+      recheckRouterHold: Effect.fn("EffectOutbox.recheckRouterHold")(
+        function* (id) {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const rows = yield* sql`
+          UPDATE orchestration_v2_effect_outbox SET available_at = ${now}
+          WHERE effect_id = ${id} AND effect_type = 'provider-turn.admit' AND status = 'pending'
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs run
+              WHERE run.run_id = json_extract(orchestration_v2_effect_outbox.payload_json, '$.runId')
+                AND run.status = 'starting'
+                AND json_extract(run.payload_json, '$.codexUsageHold.reason') = 'usage-limit'
+                AND json_extract(run.payload_json, '$.codexUsageHold.admissionContext.route') = 'hub'
+                AND json_extract(run.payload_json, '$.codexUsageHold.token') =
+                  json_extract(orchestration_v2_effect_outbox.payload_json, '$.codexHoldToken')
+            )
+          RETURNING effect_id
+        `;
+          if (rows.length) yield* notifyAvailable();
+          return rows.length > 0;
+        },
+        Effect.mapError((cause) => new EffectOutboxError({ operation: "wake-codex-holds", cause })),
+      ),
       hasCodexQuotaHolds: sql<{ readonly present: number }>`
         SELECT 1 AS present
         FROM orchestration_v2_effect_outbox effect

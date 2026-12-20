@@ -17,6 +17,11 @@ const make = Effect.gen(function* () {
       (input) =>
         Effect.gen(function* () {
           yield* readCaller();
+          if (input.action !== "release" && ClaudeKeepWarmActions.hasReleaseOptions(input))
+            return yield* new ClaudeKeepWarmActionError({
+              threadId: input.threadId,
+              detail: "Release options only apply to release.",
+            });
           if (input.action === "compact" && input.account !== undefined) {
             if (input.forMinutes !== undefined || input.untilReset !== undefined) {
               return yield* new ClaudeKeepWarmActionError({

@@ -13,7 +13,6 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import {
-  DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES,
   type ClaudeKeepWarmAction,
   type ClaudeKeepWarmActionInput,
   type EnvironmentId,
@@ -230,15 +229,9 @@ export function KeepWarmStallCard({
       [
         { text: gt`Cancel`, style: "cancel" },
         {
-          text:
-            runNowOption.kind === "override"
-              ? gt`Run for ${{ minutes: DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES }} minutes`
-              : gt`Run until reset`,
-          onPress: () => void act("release"),
+          text: gt`Run until reset`,
+          onPress: () => void act("release", { untilReset: true }),
         },
-        ...(runNowOption.kind === "override" && runNowOption.untilReset
-          ? [{ text: gt`Until reset`, onPress: () => void act("release", { untilReset: true }) }]
-          : []),
       ],
     );
   };
@@ -250,7 +243,15 @@ export function KeepWarmStallCard({
         <Text className="text-xs text-foreground-muted">{description}</Text>
       </View>
       <View className="flex-row flex-wrap gap-2">
-        {actions.runNow === null ? null : (
+        {hold.activeRelease ? (
+          <Button
+            label={gt`Restore hold`}
+            tone="secondary"
+            disabled={disabled}
+            onPress={() => void act("restore")}
+          />
+        ) : actions.runNow === null ||
+          (actions.runNow.kind === "override" && !actions.runNow.untilReset) ? null : (
           <Button
             label={actions.runNow.kind === "override" ? gt`Run now` : gt`Run until reset`}
             tone="secondary"

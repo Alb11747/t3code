@@ -46,8 +46,16 @@ export const ClaudeKeepWarmHold = Schema.Struct({
   account: Schema.optionalKey(Schema.String),
   /** Set on the ended notice of a hold the user released, while holds stay off (until `resetAt`). */
   released: Schema.optionalKey(Schema.Boolean),
+  /** A release still exists but its tier or usage ceiling permits a live wait. */
+  activeRelease: Schema.optionalKey(Schema.Literal(true)),
   /** Explicit expiration of a usage-policy override. Legacy warm releases expire at resetAt. */
   overrideUntil: Schema.optionalKey(IsoDateTime),
+  permanent: Schema.optionalKey(Schema.Literal(true)),
+  tier: Schema.optionalKey(Schema.Literals(["priority", "full"])),
+  maxUsedPercent: Schema.optionalKey(
+    Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  ),
+  scope: Schema.optionalKey(Schema.Literals(["account", "overall"])),
 });
 export type ClaudeKeepWarmHold = typeof ClaudeKeepWarmHold.Type;
 
@@ -204,13 +212,19 @@ export const ClaudeKeepWarmAction = Schema.Literals([
 ]);
 export type ClaudeKeepWarmAction = typeof ClaudeKeepWarmAction.Type;
 
-export const DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES = 30;
-
 export const ClaudeKeepWarmActionInput = Schema.Struct({
   threadId: ThreadId,
   action: ClaudeKeepWarmAction,
   forMinutes: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10080 }))),
   untilReset: Schema.optional(Schema.Boolean),
+  expiresAt: Schema.optional(IsoDateTime),
+  permanent: Schema.optional(Schema.Boolean),
+  requestId: Schema.optional(Schema.String.check(Schema.isUUID())),
+  tier: Schema.optional(Schema.Literals(["priority", "full"])),
+  maxUsedPercent: Schema.optional(
+    Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  ),
+  scope: Schema.optional(Schema.Literals(["account", "overall"])),
 });
 export type ClaudeKeepWarmActionInput = typeof ClaudeKeepWarmActionInput.Type;
 

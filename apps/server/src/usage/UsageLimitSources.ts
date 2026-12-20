@@ -136,7 +136,8 @@ export class UsageLimitSources extends Context.Service<
   } & Pick<
     CliproxyApi,
     "nextPick" | "pin" | "unpin" | "margin" | "subscriptionEnd" | "accountSwitches"
-  >
+  > &
+    Partial<Pick<CliproxyApi, "policyGeneration">>
 >()("t3/usage/UsageLimitSources") {}
 
 const LISTING_TIMEOUT = "3 seconds";
@@ -854,6 +855,7 @@ export const make = Effect.gen(function* () {
     refreshModelAliases,
     // Fork: the quota router's controls.
     nextPick: api.nextPick,
+    policyGeneration: api.policyGeneration,
     control,
     routerAlias,
     removedEndAlias,

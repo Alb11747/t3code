@@ -23493,8 +23493,6 @@
   "ffb6424259e42249": "Could not pause the thread",
   "6c430206ba8b91fe": "Could not allow fallback",
   "69b2b255571329bf": "Could not wake thread",
-  "d4b9a4fe29b918ac": ["Run for ", ["minutes"], " minutes"],
-  "35e1313561192d07": "Until reset",
   "317d1df45fc8f997": "More stall actions",
   "972334b269bdd611": "Compact",
   "91fbc797703f3c06": "Restore hold",
@@ -24085,5 +24083,16 @@
     " is an upstream build. Install upstream separately."
   ],
   "42cf3668319a412e": "This server changed since the update was offered. Check it and try again.",
-  "41f3328940bf1211": ["Account ", ["initials"]]
+  "41f3328940bf1211": ["Account ", ["initials"]],
+  "c27de5371a0bec9b": "Choose a future expiry.",
+  "f7bbfc99b28181f7": "Requests may run until you restore the hold.",
+  "e7e74a2ad895cd21": "Run until",
+  "6a75c3389f2037ab": "Current reset",
+  "a1be2a40c6e5e7b5": "Specific time",
+  "3c7a3bd29c8fbc30": "Until I restore the hold",
+  "f24cf2e636c39db6": "Use priority instead of a full override",
+  "a3159ed99d8a8b28": "Maximum usage % (optional)",
+  "00fe81892161d2fa": "Use overall Claude capacity instead of this account",
+  "585c207b41f4cfe3": "Reset unknown. Choose an explicit end time or wait for a reset.",
+  "10eda1a133d44dbf": "Provider limits still apply. Normal rules resume above the maximum in either window."
 }

@@ -1,3 +1,4 @@
+import { makePolicyWake, encodePolicyKey } from "./RouterPolicyWake.fork.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as Option from "effect/Option";
 import { CommandId } from "@t3tools/contracts";
@@ -58,6 +59,11 @@ const makeSweep = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const due = DueHint.make();
   const usage = yield* ThreadUsage.ThreadUsageCheck;
+  const outbox = Option.getOrUndefined(yield* Effect.serviceOption(EffectOutbox.EffectOutboxV2));
+  const policy = usage.routerPolicy
+    ? yield* makePolicyWake(usage.routerPolicy, due.invalidate)
+    : undefined;
+  let lastHolds = "";
   let usageChanged = false;
   yield* forkParked(
     Stream.runForEach(usage.changes, () =>
@@ -75,7 +81,9 @@ const makeSweep = Effect.gen(function* () {
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
-    if (yield* due.isIdle(nowMs)) return;
+    const holds = policy && outbox?.routerHolds ? yield* outbox.routerHolds : [];
+    const signature = encodePolicyKey(holds);
+    if (signature === lastHolds && (yield* due.isIdle(nowMs))) return;
     const readVersion = yield* due.version;
     const includeWaiting = usageChanged;
     usageChanged = false;
@@ -211,6 +219,21 @@ const makeSweep = Effect.gen(function* () {
         ),
       );
     }
+    if (policy) {
+      for (const hold of holds) {
+        const check = yield* policy.register(hold.source_id, hold.effect_id);
+        // An admission already claimed remains unobserved until it returns to pending.
+        if (!check || hold.status !== "pending" || !outbox?.recheckRouterHold) continue;
+        if (yield* outbox.recheckRouterHold(hold.effect_id)) {
+          policy.seen.set(hold.effect_id, check.revision);
+        } else {
+          // A claim can return to pending with the same signature between ticks.
+          yield* due.invalidate;
+        }
+      }
+      policy.finish();
+    }
+    lastHolds = signature;
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);

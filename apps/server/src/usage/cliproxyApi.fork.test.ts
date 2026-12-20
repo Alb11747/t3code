@@ -73,6 +73,88 @@ describe("quota-router next-pick preview", () => {
     }),
   );
 
+  it.effect("observes opaque policy changes and requires a positive matching Claude pick", () =>
+    Effect.gen(function* () {
+      const generation = "x&=+/";
+      const seen: URL[] = [];
+      let status = 200;
+      let answer: Record<string, unknown> = {
+        provider: "claude",
+        kind: "next",
+        policy_generation: generation,
+        admissible: true,
+        delegate_recovery: true,
+        recovery_status: "available",
+        blocked: false,
+        account: "a",
+      };
+      const api = yield* hubAnswering((url) => {
+        seen.push(url);
+        return Response.json(answer, { status });
+      });
+      expect(yield* api.policyGeneration(config)).toBe(generation);
+      expect(seen[0]?.search).toBe("");
+      expect(yield* api.policyGeneration(config, generation)).toBe(generation);
+      expect(seen[1]?.searchParams.get("since")).toBe(generation);
+      expect(seen[1]?.searchParams.get("wait_ms")).toBe("15000");
+      const request = {
+        model: "opus",
+        session: "root:child",
+        pin: "a",
+        delegate: true,
+        worker: true,
+        keepWarm: true,
+        generation,
+      };
+      expect(yield* api.previewClaudeWake(config, request)).toBe(true);
+      expect(Object.fromEntries(seen[2]!.searchParams)).toMatchObject({
+        session: "root:child",
+        model: "opus",
+        delegate: "1",
+        worker: "1",
+        kind: "next",
+        keep_warm: "1",
+        account: "a",
+      });
+      status = 201;
+      expect(yield* api.previewClaudeWake(config, request)).toBeNull();
+      status = 200;
+      yield* api.previewClaudeWake(config, {
+        ...request,
+        worker: false,
+        keepWarm: false,
+        delegate: false,
+      });
+      for (const flag of ["worker", "keep_warm", "delegate"])
+        expect(seen.at(-1)?.searchParams.has(flag)).toBe(false);
+      const valid = answer;
+      answer = { ...valid, window: "5h", reset_at: "2026-12-19T18:00:00Z" };
+      expect(yield* api.previewClaudeWake(config, request)).toBe(true);
+      for (const invalid of [
+        { account: "b" },
+        { blocked: true },
+        { admissible: false },
+        { admissible: undefined },
+        { delegate_recovery: false },
+        { recovery_status: "retry" },
+        { blocked: undefined },
+        { retry_at: "later" },
+        { retry_window: "5h" },
+        { retry_account: "a" },
+        { blocked_reason: "quota" },
+        { preference_evidence: "insufficient" },
+        { reset_at: "later" },
+        { policy_generation: "other" },
+        { kind: "compaction" },
+      ]) {
+        answer = { ...valid, ...invalid };
+        expect(yield* api.previewClaudeWake(config, request)).not.toBe(true);
+      }
+      answer = {};
+      expect(yield* api.policyGeneration(config)).toBeNull();
+    }),
+  );
+
   it.effect("asks for the session's pick and returns that account's reset", () =>
     Effect.gen(function* () {
       const seen: URL[] = [];

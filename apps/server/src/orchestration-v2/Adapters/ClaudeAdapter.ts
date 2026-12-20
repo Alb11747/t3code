@@ -7309,7 +7309,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     nowMs: number,
   ) => {
     for (const [id, released] of releasedKeepWarmByConversation) {
-      if (Date.parse(released.overrideUntil ?? released.resetAt) <= nowMs) {
+      if (!released.permanent && Date.parse(released.overrideUntil ?? released.resetAt) <= nowMs) {
         releasedKeepWarmByConversation.delete(id);
       }
     }
@@ -11885,17 +11885,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const message =
             status === "running"
               ? ClaudeKeepWarm.describeKeepWarmHold(notice.hold)
-              : notice.hold.overrideUntil
+              : notice.hold.permanent
                 ? notice.hold.released
-                  ? `Usage hold overridden until ${notice.hold.overrideUntil}.`
-                  : Date.parse(notice.hold.overrideUntil) <= DateTime.toEpochMillis(now)
-                    ? `Usage hold override expired at ${notice.hold.overrideUntil}.`
-                    : `Usage hold restored at ${DateTime.formatIso(now)}.`
-                : ClaudeKeepWarm.describeKeepWarmHoldEnd(
-                    notice.hold,
-                    DateTime.toEpochMillis(notice.startedAt),
-                    DateTime.toEpochMillis(completedAt),
-                  );
+                  ? "Usage hold overridden until restored."
+                  : "Usage hold restored."
+                : notice.hold.overrideUntil
+                  ? notice.hold.released
+                    ? `Usage hold overridden until ${notice.hold.overrideUntil}.`
+                    : Date.parse(notice.hold.overrideUntil) <= DateTime.toEpochMillis(now)
+                      ? `Usage hold override expired at ${notice.hold.overrideUntil}.`
+                      : `Usage hold restored at ${DateTime.formatIso(now)}.`
+                  : ClaudeKeepWarm.describeKeepWarmHoldEnd(
+                      notice.hold,
+                      DateTime.toEpochMillis(notice.startedAt),
+                      DateTime.toEpochMillis(completedAt),
+                    );
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: CLAUDE_PROVIDER,
@@ -11975,7 +11979,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const hold = releasedKeepWarmByConversation.get(context.nativeThreadId);
           if (hold === undefined || context.keepWarm !== undefined) return;
           const now = yield* DateTime.now;
-          if (Date.parse(hold.overrideUntil ?? hold.resetAt) <= DateTime.toEpochMillis(now)) {
+          if (
+            !hold.permanent &&
+            Date.parse(hold.overrideUntil ?? hold.resetAt) <= DateTime.toEpochMillis(now)
+          ) {
             releasedKeepWarmByConversation.delete(context.nativeThreadId);
             return;
           }
@@ -12004,7 +12011,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const nowMs = yield* Clock.currentTimeMillis;
           const released = state.released?.hold;
           const expiresAt = released?.overrideUntil ?? released?.resetAt;
-          if (expiresAt !== undefined && Date.parse(expiresAt) <= nowMs) {
+          if (!released?.permanent && expiresAt !== undefined && Date.parse(expiresAt) <= nowMs) {
             yield* clearKeepWarmRelease(context);
           }
           // The control poll can see an empty list between the old pick and its retry.
@@ -12017,7 +12024,40 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 nowMs + retryGraceMs,
               );
             }
-            if (notice === null) return;
+            if (notice === null) {
+              if (hold?.released && !state.released) {
+                const now = yield* DateTime.now;
+                state.released = {
+                  nativeItemId: yield* allocateKeepWarmNoticeId(context),
+                  startedAt: now,
+                  completedAt: now,
+                  hold,
+                };
+                rememberKeepWarmRelease(context.nativeThreadId, hold, nowMs);
+                yield* emitKeepWarmNotice(context, state.released, "completed", now);
+                return;
+              }
+              // The router fixes the expiry at write time. It can differ from the last poll.
+              if (
+                hold?.released &&
+                state.released &&
+                (hold.overrideUntil !== state.released.hold.overrideUntil ||
+                  hold.permanent !== state.released.hold.permanent ||
+                  hold.tier !== state.released.hold.tier ||
+                  hold.maxUsedPercent !== state.released.hold.maxUsedPercent ||
+                  hold.scope !== state.released.hold.scope)
+              ) {
+                state.released = { ...state.released, hold };
+                rememberKeepWarmRelease(context.nativeThreadId, hold, nowMs);
+                yield* emitKeepWarmNotice(
+                  context,
+                  state.released,
+                  "completed",
+                  state.released.completedAt,
+                );
+              }
+              return;
+            }
             state.notice = null;
             const ended = { ...notice, hold: hold ?? notice.hold };
             const completedAt = yield* emitKeepWarmNotice(context, ended, "completed");
@@ -12030,6 +12070,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // The second case is a poll that read the router before a release took effect.
           const shown = notice?.hold ?? state.released?.hold;
           if (
+            shown?.activeRelease === hold.activeRelease &&
             shown?.releaseAt === hold.releaseAt &&
             shown.resetAt === hold.resetAt &&
             shown.kind === hold.kind &&

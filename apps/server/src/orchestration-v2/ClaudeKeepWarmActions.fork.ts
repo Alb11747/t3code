@@ -1,7 +1,6 @@
 import {
   ClaudeKeepWarmActionError,
   CommandId,
-  DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES,
   IDLE_COMPACTION_TEXT,
   MessageId,
   hasHoldAccountAlternative,
@@ -9,6 +8,7 @@ import {
   threadAccountChoiceStalls,
   type ClaudeKeepWarmActionInput,
 } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,7 +24,15 @@ const releaseExpiry = Effect.fn("ClaudeKeepWarmActions.releaseExpiry")(function*
   hold: NonNullable<ClaudeKeepWarm.ClaudeKeepWarmTurn["hold"]>,
 ) {
   const now = yield* Clock.currentTimeMillis;
-  if (input.untilReset || (!hold.usageHoldOverride && input.forMinutes === undefined)) {
+  if (input.permanent) return hold.resetAt;
+  if (input.expiresAt !== undefined) {
+    if (Date.parse(input.expiresAt) > now) return input.expiresAt;
+    return yield* new ClaudeKeepWarmActionError({
+      threadId: input.threadId,
+      detail: "Choose a future expiry.",
+    });
+  }
+  if (input.forMinutes === undefined) {
     if (hold.resetUnknown || !(Date.parse(hold.resetAt) > now)) {
       return yield* new ClaudeKeepWarmActionError({
         threadId: input.threadId,
@@ -33,7 +41,7 @@ const releaseExpiry = Effect.fn("ClaudeKeepWarmActions.releaseExpiry")(function*
     }
     return hold.resetAt;
   }
-  const minutes = input.forMinutes ?? DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES;
+  const minutes = input.forMinutes;
   return DateTime.formatIso(DateTime.makeUnsafe(now + minutes * 60_000));
 });
 
@@ -41,6 +49,18 @@ const releaseExpiry = Effect.fn("ClaudeKeepWarmActions.releaseExpiry")(function*
  * Fork: the composer actions for a turn the quota router holds, to keep Claude's cache warm,
  * because the thread's pin waits for its account, or because its account hit a short-session cap.
  */
+export const hasReleaseOptions = (input: ClaudeKeepWarmActionInput) =>
+  [
+    input.forMinutes,
+    input.untilReset,
+    input.permanent,
+    input.expiresAt,
+    input.tier,
+    input.maxUsedPercent,
+    input.scope,
+    input.requestId,
+  ].some((value) => value !== undefined);
+
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
@@ -59,18 +79,37 @@ export const make = Effect.gen(function* () {
     const { threadId } = input;
     const failWith = (cause: { readonly message: string }) =>
       new ClaudeKeepWarmActionError({ threadId, detail: cause.message });
-    const timed = input.forMinutes !== undefined || input.untilReset === true;
+    const timed = hasReleaseOptions(input);
+    if (input.requestId && input.forMinutes !== undefined)
+      return yield* failWith({
+        message: "Use an absolute expiresAt instead of forMinutes with a retry request ID.",
+      });
     if (
       (timed && input.action !== "release") ||
-      (input.forMinutes !== undefined && input.untilReset)
-    ) {
-      return yield* failWith({ message: "Use either forMinutes or untilReset on release." });
-    }
+      [
+        input.permanent === true,
+        input.untilReset === true,
+        input.forMinutes !== undefined,
+        input.expiresAt !== undefined,
+      ].filter(Boolean).length > 1 ||
+      (input.scope !== undefined && input.maxUsedPercent === undefined)
+    )
+      return yield* failWith({
+        message: "Choose one release expiry. A usage scope requires a percentage.",
+      });
     const stalled = yield* keepWarm.find(threadId);
     if (
-      stalled?.turn.hold.usageHoldOverride &&
+      stalled &&
+      (stalled.turn.hold.activeRelease ||
+        stalled.turn.hold.usageHoldOverride ||
+        stalled.turn.hold.kind !== "pin") &&
       (input.action === "release" || input.action === "restore")
     ) {
+      if (
+        !stalled.turn.hold.usageHoldOverride &&
+        (input.tier || input.maxUsedPercent !== undefined)
+      )
+        return yield* failWith({ message: "The router does not support usage overrides." });
       const { session, turn } = stalled;
       const restoring = input.action === "restore";
       if (!keepWarm.overrideUsageHold) {
@@ -79,7 +118,7 @@ export const make = Effect.gen(function* () {
           detail: "The router's usage hold override is unavailable.",
         });
       }
-      if ((turn.hold.released === true) !== restoring) {
+      if (!!(turn.hold.released || turn.hold.activeRelease) !== restoring) {
         return yield* new ClaudeKeepWarmActionError({
           threadId,
           detail: restoring
@@ -89,20 +128,50 @@ export const make = Effect.gen(function* () {
       }
       if (restoring) {
         yield* keepWarm.overrideUsageHold(turn, null).pipe(Effect.mapError(failWith));
-        yield* session.restore(turn);
+        if (turn.hold.activeRelease) {
+          const { activeRelease: _active, ...wait } = turn.hold;
+          yield* session.show(turn, wait);
+        } else yield* session.restore(turn);
         return;
       }
       const overrideUntil = yield* releaseExpiry(input, turn.hold);
-      // Mark before the request can wake and finish the turn.
-      yield* session.show(turn, { ...turn.hold, released: true, overrideUntil });
-      yield* keepWarm.overrideUsageHold(turn, overrideUntil).pipe(
-        Effect.tapError(() => session.restore(turn, true)),
-        Effect.mapError(failWith),
-      );
+      // The reply can end the turn before management returns. Roll the mark back on refusal.
+      const mark = {
+        ...turn.hold,
+        released: true,
+        ...(input.permanent ? { permanent: true as const } : { overrideUntil }),
+        ...(turn.hold.usageHoldOverride ? { tier: input.tier ?? "full" } : {}),
+        ...(input.maxUsedPercent === undefined
+          ? {}
+          : { maxUsedPercent: input.maxUsedPercent, scope: input.scope ?? "account" }),
+      };
+      yield* session.show(turn, mark);
+      const confirmed = yield* keepWarm
+        .overrideUsageHold(turn, overrideUntil, {
+          ...input,
+          requestId:
+            input.requestId ??
+            (yield* SecureRandom.SecureRandom.pipe(
+              Effect.flatMap((random) => random.uuidV4()),
+              Effect.provide(SecureRandom.layerWebCrypto),
+              Effect.orDie,
+            )),
+        })
+        .pipe(
+          Effect.tapError(() => session.restore(turn, true)),
+          Effect.mapError(failWith),
+        );
+      if (confirmed && Date.parse(confirmed) !== Date.parse(overrideUntil))
+        yield* session.show(turn, { ...mark, overrideUntil: confirmed });
       return;
     }
     if (stalled?.turn.hold.kind === "pin" && stalled.turn.hold.released !== true) {
-      if (timed)
+      if (
+        timed ||
+        (input.action === "release" &&
+          !stalled.turn.hold.protectedReserve &&
+          !stalled.turn.hold.reason)
+      )
         return yield* failWith({ message: "This router cannot override this usage hold." });
       return yield* runPinHold(input, stalled, failWith);
     }
@@ -127,17 +196,8 @@ export const make = Effect.gen(function* () {
     }
     const { session, turn } = stalled;
     switch (input.action) {
-      case "release": {
-        const until = yield* releaseExpiry(input, turn.hold);
-        // Marked first: the released request's response can end the notice before the router
-        // answers, and an ended notice can no longer take the mark.
-        yield* session.show(turn, { ...turn.hold, released: true, overrideUntil: until });
-        yield* keepWarm.release(turn.session, until).pipe(
-          Effect.tapError(() => session.restore(turn, true)),
-          Effect.mapError(failWith),
-        );
-        return;
-      }
+      case "release":
+        return yield* failWith({ message: "The router does not support reset-scoped releases." });
       case "switch":
         yield* keepWarm
           .release(turn.session, turn.hold.resetAt, true)

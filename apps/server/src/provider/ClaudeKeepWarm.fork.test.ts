@@ -73,15 +73,27 @@ function fixture(
       if (request.method !== "GET") mutations.push(url.origin);
       assert.equal(request.headers.authorization, "Bearer key");
       const accounts = { files: [{ id: "a", auth_index: "7", provider: "claude", email: WARM }] };
-      const overrideResponse = control.usageOverride
-        ? {
-            usage_override: true,
-            keep_warm_releases:
-              body?.override === true && !control.unconfirmed
-                ? [{ session: `claude:${body.sessions[0]}`, override: true }]
-                : [],
-          }
-        : {};
+      const overrideResponse = {
+        usage_override: control.usageOverride === true,
+        reset_release: true,
+        keep_warm_releases:
+          request.method === "POST" && body?.sessions && !control.unconfirmed
+            ? [
+                {
+                  session: `claude:${body.sessions[0]}`,
+                  override: body.override,
+                  tier: body.tier,
+                  max_used_percent: body.max_used_percent,
+                  scope: body.scope,
+                  ...(body.permanent
+                    ? { permanent: true }
+                    : body.expires_at
+                      ? { expires_at: body.expires_at }
+                      : { current_reset: true, expires_at: hold.resetAt }),
+                },
+              ]
+            : [],
+      };
       return HttpClientResponse.fromWeb(
         request,
         request.method === "DELETE" && control.failDelete
@@ -92,7 +104,12 @@ function fixture(
               ? Response.json(accounts)
               : url.hostname === "other.test"
                 ? Response.json(otherHubBody)
-                : Response.json(control.body, { status: control.status }),
+                : Response.json(
+                    typeof control.body === "object" && control.body !== null
+                      ? { reset_release: true, ...control.body }
+                      : control.body,
+                    { status: control.status },
+                  ),
       );
     }),
   );
@@ -586,11 +603,15 @@ it.effect("runs keep-warm actions against the stalled turn", () => {
     // Compaction runs on the still-warm account, so it never releases the conversation.
     assert.isFalse(requests.some((request) => request.method === "POST"));
 
-    yield* actions.run({ threadId: stalledThread, action: "release" });
+    yield* actions.run({
+      threadId: stalledThread,
+      action: "release",
+      requestId: "00000000-0000-4000-8000-000000000001",
+    });
     assert.deepInclude(requests.at(-1), {
       method: "POST",
       path: "/v0/management/control/keep-warm",
-      body: { sessions: ["root"], expires_at: hold.resetAt },
+      body: { sessions: ["root"], request_id: "00000000-0000-4000-8000-000000000001" },
     });
     assert.deepEqual(stalled.shown.at(-1), {
       ...hold,
@@ -691,7 +712,7 @@ it.effect.each([
     set: { account: WARM, stall: false, stallResumesAt: hold.resetAt },
   },
   // What older clients' Back to normal sends; it means the same for a pin hold.
-  { action: "release", set: { account: WARM, stall: false, stallResumesAt: hold.resetAt } },
+  { action: "release", error: "cannot override" },
   {
     action: "stop_waiting",
     resetUnknown: true,
@@ -890,9 +911,21 @@ it.effect.each([
     yield* actions.run({
       threadId: stalledThread,
       action: "release",
+      ...("timing" in row && "forMinutes" in row.timing
+        ? {}
+        : { requestId: "00000000-0000-4000-8000-000000000002" }),
       ...("timing" in row ? row.timing : {}),
     });
-    const expiry = "expiry" in row ? row.expiry : "1970-01-01T00:30:30.000Z";
+    const posted = requests.find((request) => request.method === "POST")?.body as {
+      request_id: string;
+    };
+    assert.match(
+      posted.request_id,
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    if (!("timing" in row && "forMinutes" in row.timing))
+      assert.equal(posted.request_id, "00000000-0000-4000-8000-000000000002");
+    const expiry = "expiry" in row ? row.expiry : hold.resetAt;
     assert.deepInclude(stalled.shown.at(-1), { released: true, overrideUntil: expiry });
     yield* actions.run({ threadId: stalledThread, action: "restore" });
     assert.deepEqual(
@@ -901,7 +934,13 @@ it.effect.each([
         {
           method: "POST",
           path: "/v0/management/control/keep-warm",
-          body: { sessions: ["root"], override: true, expires_at: expiry },
+          body: {
+            sessions: ["root"],
+            override: true,
+            tier: "full",
+            request_id: posted.request_id,
+            ...(expiry === hold.resetAt ? {} : { expires_at: expiry }),
+          },
         },
         {
           method: "DELETE",
@@ -946,13 +985,18 @@ it.effect(
       const actions = yield* ClaudeKeepWarmActions.make;
       const input = { threadId: stalledThread, action: "release", forMinutes: 1 } as const;
       const reads = requests.filter((request) => request.method === "GET").length;
+      const unavailable = yield* Effect.flip(actions.run(input));
+      assert.include(unavailable.detail, "does not support");
+      assert.deepEqual(mutations, []);
+      assert.deepEqual(stalled.shown.at(-1), shown);
+      control.status = 200;
       const refusal = yield* Effect.flip(actions.run(input));
       assert.include(refusal.detail, "did not confirm");
       assert.deepEqual(stalled.shown.at(-1), shown);
       control.unconfirmed = false;
       yield* actions.run(input);
       assert.deepEqual(mutations, ["https://hub.test", "https://hub.test"]);
-      assert.equal(requests.filter((request) => request.method === "GET").length, reads);
+      assert.equal(requests.filter((request) => request.method === "GET").length, reads + 3);
       const active = (yield* keepWarm.find(stalledThread))!.turn;
       yield* TestClock.adjust("1 minute");
       yield* keepWarm.overrideUsageHold!(active, null);
@@ -977,3 +1021,119 @@ it("counts a hold the router stamped slightly before the turn as the turn's own"
     ),
   );
 });
+
+it.effect(
+  "rejects legacy writes, then confirms a permanent priority ceiling and restores it after reconnect",
+  () => {
+    const control = {
+      status: 200,
+      usageOverride: true,
+      body: {
+        usage_override: true,
+        reset_release: false,
+        held: [
+          {
+            session: "root",
+            kind: "keep_warm",
+            release_at: hold.releaseAt,
+            reset_at: hold.resetAt,
+          },
+        ],
+      } as Record<string, unknown>,
+    };
+    const { requests, layer } = fixture(control);
+    const id = "00000000-0000-4000-8000-000000000005";
+    const thread = ThreadId.make(`${threadId}-1`);
+    const run = Effect.gen(function* () {
+      const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+      const stalled = fakeSession("root", 1);
+      yield* keepWarm.register(stalled.session);
+      yield* TestClock.adjust("30 seconds");
+      const actions = yield* ClaudeKeepWarmActions.make;
+      const input = {
+        threadId: thread,
+        action: "release",
+        requestId: id,
+        tier: "priority",
+        scope: "overall",
+        maxUsedPercent: 0,
+        permanent: true,
+      } as const;
+      const retry = yield* Effect.flip(
+        actions.run({ threadId: thread, action: "release", requestId: id, forMinutes: 10 }),
+      );
+      assert.include(retry.detail, "absolute expiresAt");
+      const failure = yield* Effect.flip(actions.run(input));
+      assert.include(failure.detail, "does not support");
+      assert.isFalse(requests.some((r) => r.method === "POST"));
+      control.body.reset_release = true;
+      yield* actions.run(input);
+      assert.deepEqual(requests.at(-1)?.body, {
+        sessions: ["root"],
+        override: true,
+        request_id: id,
+        tier: "priority",
+        permanent: true,
+        max_used_percent: 0,
+        scope: "overall",
+      });
+      assert.deepInclude(stalled.shown.at(-1), {
+        permanent: true,
+        scope: "overall",
+        maxUsedPercent: 0,
+        tier: "priority",
+      });
+    });
+    const restart = Effect.gen(function* () {
+      const waiting = control.body.held;
+      control.body.held = [];
+      control.body.keep_warm_releases = [
+        {
+          session: "claude:root",
+          override: true,
+          permanent: true,
+          tier: "priority",
+          max_used_percent: 0,
+          scope: "overall",
+        },
+      ];
+      const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+      const stalled = fakeSession("root", 1);
+      yield* keepWarm.register(stalled.session);
+      yield* TestClock.adjust("30 seconds");
+      assert.deepInclude(stalled.shown.at(-1), {
+        released: true,
+        permanent: true,
+        tier: "priority",
+        scope: "overall",
+        maxUsedPercent: 0,
+      });
+      const releases = control.body.keep_warm_releases;
+      control.body.keep_warm_releases = [releases, releases].flat();
+      yield* TestClock.adjust("30 seconds");
+      assert.isTrue((yield* stalled.session.turn).hold?.released);
+      control.body.keep_warm_releases = [];
+      control.status = 503;
+      yield* TestClock.adjust("30 seconds");
+      assert.isTrue((yield* stalled.session.turn).hold?.released);
+      control.status = 200;
+      yield* TestClock.adjust("30 seconds");
+      assert.isNull((yield* stalled.session.turn).hold);
+      control.body.keep_warm_releases = releases;
+      control.body.held = waiting;
+      yield* TestClock.adjust("30 seconds");
+      assert.isTrue((yield* stalled.session.turn).hold?.activeRelease);
+      assert.isUndefined((yield* stalled.session.turn).hold?.released);
+      const actions = yield* ClaudeKeepWarmActions.make;
+      yield* actions.run({ threadId: thread, action: "restore" });
+      assert.isUndefined((yield* stalled.session.turn).hold?.activeRelease);
+      assert.equal(requests.at(-1)?.method, "DELETE");
+    });
+    const deps = Layer.merge(layer, Layer.mock(Orchestrator.OrchestratorV2)({}));
+    return run.pipe(
+      Effect.provide(deps),
+      Effect.scoped,
+      Effect.andThen(restart.pipe(Effect.provide(deps), Effect.scoped)),
+    );
+  },
+);

@@ -14273,8 +14273,6 @@
   "5755d661693ddc59": "Could not wake the thread.",
   "10f42c0ab66f92eb": "Could not snooze the thread.",
   "5c0a1d2f85e457c0": "Running now can hit the account’s usage limit.",
-  "d4b9a4fe29b918ac": ["Run for ", ["minutes"], " minutes"],
-  "35e1313561192d07": "Until reset",
   "94289077e97b413c": "Restore hold",
   "8f7729ff072dd2fd": "the chosen account",
   "f6bf19f64237f40f": "This account",
@@ -14665,5 +14663,6 @@
   "a6317d124074f0c0": [["status"], " · ", ["label"]],
   "aee7bdeaf9d03f52": ["Waiting on a subagent · ", ["status"]],
   "25ff812e57026e67": [["title"], " · ", ["stalled"]],
-  "c1899370994a56c8": "Provider"
+  "c1899370994a56c8": "Provider",
+  "f7bbfc99b28181f7": "Requests may run until you restore the hold."
 }

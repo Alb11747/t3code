@@ -1,5 +1,6 @@
 import { mSource as m } from "gt-react";
 import { type MessageResolver } from "~/i18n/messages";
+import { randomUUID } from "~/lib/utils";
 import { msg, useGT, T } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -12,7 +13,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES,
   type ClaudeKeepWarmAction,
   type ClaudeKeepWarmActionInput,
   type ClaudeKeepWarmHold,
@@ -32,6 +32,8 @@ import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
+import { Input } from "../ui/input";
+import { Popover, PopoverTrigger, PopoverPopup } from "../ui/popover";
 import { Button } from "../ui/button";
 import {
   Menu,
@@ -142,7 +144,7 @@ function StallActions({
 
   async function act(
     action: ClaudeKeepWarmAction,
-    timing?: Pick<ClaudeKeepWarmActionInput, "untilReset">,
+    timing?: Omit<ClaudeKeepWarmActionInput, "action" | "threadId">,
   ) {
     setPending(true);
     // Compacting continues the thread on whichever account the router places it.
@@ -156,7 +158,13 @@ function StallActions({
     }
     const result = await runAction({
       environmentId,
-      input: { threadId, action, ...timing, reportPinWarning: true },
+      input: {
+        threadId,
+        action,
+        ...timing,
+        ...(action === "release" ? { requestId: randomUUID() } : {}),
+        reportPinWarning: true,
+      },
     });
     setPending(false);
     if (result._tag === "Failure") {
@@ -255,51 +263,37 @@ function StallActions({
   const pinLike = hold.kind === "pin" || hold.protectedReserve || hold.reason === "short_cap";
   // A pin hold keeps Pause on the banner unless an account switch takes the spot.
   const pauseInMenu = actions.pause && (!pinLike || actions.switchAccount !== null);
-  const runNow =
-    actions.runNow?.kind === "override" ? (
-      <Menu>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <MenuTrigger disabled={disabled} render={<Button size="xs" variant="ghost" />}>
-                <T>Run now</T>
-              </MenuTrigger>
-            }
-          />
-          <TooltipPopup side="top">
-            <T>Running now can hit the account’s usage limit.</T>
-          </TooltipPopup>
-        </Tooltip>
-        <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
-          <MenuItem onClick={() => void act("release")}>
-            {gt`Run for ${{ minutes: DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES }} minutes`}
-          </MenuItem>
-          {actions.runNow.untilReset ? (
-            <MenuItem onClick={() => void act("release", { untilReset: true })}>
-              {gt`Until reset`}
-            </MenuItem>
-          ) : null}
-        </MenuPopup>
-      </Menu>
-    ) : actions.runNow?.kind === "until_reset" ? (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={disabled}
-              onClick={() => void act("release")}
-            >
-              <T>Run until reset</T>
-            </Button>
-          }
+  const runNow = hold.activeRelease ? (
+    <Button size="xs" variant="ghost" disabled={disabled} onClick={() => void act("restore")}>
+      <T>Restore hold</T>
+    </Button>
+  ) : actions.runNow?.kind === "override" ? (
+    <Popover>
+      <PopoverTrigger disabled={disabled} render={<Button size="xs" variant="ghost" />}>
+        <T>Run now</T>
+      </PopoverTrigger>
+      <PopoverPopup side="top" align="end" width="md">
+        <ReleaseForm
+          resetKnown={actions.runNow.untilReset}
+          pending={pending}
+          release={(options) => void act("release", options)}
         />
-        <TooltipPopup side="top">
-          <T>Running now can hit the account’s usage limit.</T>
-        </TooltipPopup>
-      </Tooltip>
-    ) : null;
+      </PopoverPopup>
+    </Popover>
+  ) : actions.runNow?.kind === "until_reset" ? (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button size="xs" variant="ghost" disabled={disabled} onClick={() => void act("release")}>
+            <T>Run until reset</T>
+          </Button>
+        }
+      />
+      <TooltipPopup side="top">
+        <T>Running now can hit the account’s usage limit.</T>
+      </TooltipPopup>
+    </Tooltip>
+  ) : null;
   return (
     <>
       {runNow}
@@ -431,5 +425,120 @@ function StallActions({
         </Menu>
       ) : null}
     </>
+  );
+}
+
+function ReleaseForm({
+  resetKnown,
+  pending,
+  release,
+}: {
+  resetKnown: boolean;
+  pending: boolean;
+  release: (options: Omit<ClaudeKeepWarmActionInput, "threadId" | "action">) => void;
+}) {
+  const gt = useGT();
+  const [expiry, setExpiry] = useState("reset");
+  const [time, setTime] = useState("");
+  const [percent, setPercent] = useState("");
+  const [overall, setOverall] = useState(false);
+  const [priority, setPriority] = useState(false);
+  return (
+    <form
+      className="grid gap-3 text-sm"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const at = new Date(time);
+        if (expiry === "time" && !(at.getTime() > Date.now())) {
+          toastManager.add({ type: "error", title: gt`Choose a future expiry.` });
+          return;
+        }
+        release({
+          ...(expiry === "time"
+            ? { expiresAt: at.toISOString() }
+            : expiry === "permanent"
+              ? { permanent: true }
+              : { untilReset: true }),
+          tier: priority ? "priority" : "full",
+          ...(percent === ""
+            ? {}
+            : { maxUsedPercent: Number(percent), scope: overall ? "overall" : "account" }),
+        });
+      }}
+    >
+      <fieldset className="grid gap-1">
+        <legend className="font-medium">
+          <T>Run until</T>
+        </legend>
+        <label>
+          <input
+            type="radio"
+            name="expiry"
+            checked={expiry === "reset"}
+            onChange={() => setExpiry("reset")}
+          />{" "}
+          <T>Current reset</T>
+        </label>
+        <label>
+          <input
+            type="radio"
+            name="expiry"
+            checked={expiry === "time"}
+            onChange={() => setExpiry("time")}
+          />{" "}
+          <T>Specific time</T>
+        </label>
+        {expiry === "time" ? (
+          <Input
+            type="datetime-local"
+            required
+            value={time}
+            onChange={(e) => setTime(e.target.value)}
+          />
+        ) : null}
+        <label>
+          <input
+            type="radio"
+            name="expiry"
+            checked={expiry === "permanent"}
+            onChange={() => setExpiry("permanent")}
+          />{" "}
+          <T>Until I restore the hold</T>
+        </label>
+      </fieldset>
+      <label>
+        <input type="checkbox" checked={priority} onChange={(e) => setPriority(e.target.checked)} />{" "}
+        <T>Use priority instead of a full override</T>
+      </label>
+      <label>
+        <T>Maximum usage % (optional)</T>
+        <Input
+          type="number"
+          min="0"
+          max="100"
+          step="any"
+          value={percent}
+          onChange={(e) => setPercent(e.target.value)}
+        />
+      </label>
+      {percent !== "" ? (
+        <label>
+          <input type="checkbox" checked={overall} onChange={(e) => setOverall(e.target.checked)} />{" "}
+          <T>Use overall Claude capacity instead of this account</T>
+        </label>
+      ) : null}
+      <p className="text-muted-foreground text-xs">
+        {expiry === "reset" && !resetKnown ? (
+          <T>Reset unknown. Choose an explicit end time or wait for a reset.</T>
+        ) : (
+          <T>
+            Provider limits still apply. Normal rules resume above the maximum in either window.
+          </T>
+        )}
+      </p>
+      <Button type="submit" disabled={pending || (expiry === "reset" && !resetKnown)}>
+        <T>Run now</T>
+      </Button>
+    </form>
   );
 }

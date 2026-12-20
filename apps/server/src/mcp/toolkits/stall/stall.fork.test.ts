@@ -103,7 +103,7 @@ const layer = (held: ClaudeKeepWarmHold | null, released: Array<[string, string 
   );
 
 it.effect.each([
-  { name: "default", args: { action: "release" }, until: "1970-01-01T00:30:00.000Z" },
+  { name: "default", args: { action: "release" }, until: hold.resetAt },
   {
     name: "custom",
     args: { action: "release", forMinutes: 17 },

@@ -88,6 +88,8 @@ Explicit Compact and send links one prerequisite to the immediately following me
 
 ### Compaction settings
 
+The router reminder client remains inactive pending integrated verification across two periods. Its supported path is a warm Claude worker on the main lane with a matching local session, automatic account choice and eligible idle compaction. A queued acknowledgement does not establish completion or release an account binding. A lost response can cause an opportunity to expire safely. Native synchronous routing remains unchanged.
+
 Thread overrides take precedence over project driver defaults, then provider model settings. Unset values follow changes next turn. The compaction threshold only reminds Codex agents, while Claude Code also auto-compacts at it. A separate per-thread Codex native auto-compact limit overrides Codex's own configured limit, has no project or provider default, and returns to Codex's setting when cleared. Codex may cap it. Clients show both as requested values, not exact trigger points. Notices distinguish last measured context from the advisory threshold and refresh after compaction. Idle thresholds reflect model cost and likelihood of reuse. Eligibility respects tier, snooze and provider settings. Never also disables one-off idle compaction. Planned downtime preparation prioritizes eligible caches expiring soonest within its budget, reports unfinished work and preserves normal timers. Threads waiting on a reply, schedule or background work keep their provider loaded for at least an hour, even with idle compaction off. Other idle providers close on their normal timers. [Retention](rules.md#prompt-cache-reuse)
 
 ### Conversation forks
@@ -103,6 +105,8 @@ Threads can use Automatic with no preferred account or select a specific account
 ### Usage and resets
 
 Supported sources offer manual usage refresh. Pooled limits weight accounts by plan for each window and show pace and next refill. Account details retain known Codex credits and valid Claude subscription ends across partial reads. An earlier subscription end caps the displayed reset. Valid read times expose staleness. Shared usage views prioritize Codex, Claude and Antigravity, with one active Antigravity source. Routing changes identify account switches once and show the assigned account's reset.
+
+Claude hold releases last until the current blocking reset by default. An unknown reset requires an explicit end time or permanent release. An optional usage ceiling applies to the account or weighted Claude pool across both windows. Exceeding it restores ordinary policy without stopping running work or changing pins.
 
 ### Provider recovery
 

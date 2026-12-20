@@ -161,6 +161,7 @@ const Control = Schema.Struct({
   codex_credits: Schema.optional(CodexCreditPolicy),
   idle_compaction: Schema.optional(Schema.Boolean),
   idle_compaction_without_deadline: Schema.optional(Schema.Boolean),
+  reset_release: Schema.optional(Schema.Boolean),
   usage_override: Schema.optional(Schema.Boolean),
   keep_warm_releases: Schema.optional(
     Schema.NullOr(
@@ -168,6 +169,13 @@ const Control = Schema.Struct({
         Schema.Struct({
           session: Schema.String,
           override: Schema.optional(Schema.Boolean),
+          tier: Schema.optional(Schema.String),
+          scope: Schema.optional(Schema.String),
+          max_used_percent: Schema.optional(Schema.Number),
+          permanent: Schema.optional(Schema.Boolean),
+          current_reset: Schema.optional(Schema.Boolean),
+          switch: Schema.optional(Schema.Boolean),
+          expires_at: Schema.optional(IsoDateTime),
         }),
       ),
     ),
@@ -761,6 +769,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
     // `threadId` names the T3 thread behind a control write; the router's audit log records it.
     options: {
       readonly method?: "DELETE" | "PUT";
+      readonly policyWait?: boolean;
+      readonly require200?: boolean;
       readonly conflict?: string;
       readonly threadId?: string;
     } = {},
@@ -788,9 +798,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
       .execute(body === undefined ? request : request.pipe(HttpClientRequest.bodyJsonUnsafe(body)))
       .pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap((response) => response.json),
+        Effect.flatMap((response) =>
+          options.require200 && response.status !== 200 ? Effect.succeed(null) : response.json,
+        ),
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-        Effect.timeout("15 seconds"),
+        Effect.timeout(options.policyWait ? "20 seconds" : "15 seconds"),
         Effect.mapError(
           (error) =>
             new UsageLimitSourceError({
@@ -1131,7 +1143,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
         version: control.plugin?.version,
       });
     }
-    return { holds, listing: control.accounts };
+    return {
+      holds,
+      listing: control.accounts,
+      reportsReleases: control.reset_release === true,
+      releases: control.reset_release ? (control.keep_warm_releases ?? []) : [],
+    };
   });
 
   /**
@@ -1167,8 +1184,29 @@ export const makeCliproxyApi = Effect.gen(function* () {
     session: string,
     expiresAt: string | null,
     threadId?: string,
+    release?: import("@t3tools/contracts").ClaudeKeepWarmActionInput,
+    override = true,
   ) {
     const body = { sessions: [session] };
+    const reset =
+      release?.permanent !== true &&
+      release?.expiresAt === undefined &&
+      release?.forMinutes === undefined;
+    if (expiresAt !== null) {
+      const capabilities = yield* management(config, "control").pipe(
+        Effect.flatMap(decodeControl),
+        Effect.orElseSucceed(() => null),
+      );
+      if (
+        !capabilities?.reset_release ||
+        (override && !capabilities.usage_override) ||
+        !release?.requestId
+      )
+        return yield* new UsageLimitSourceError({
+          detail:
+            "The router does not support reset-scoped releases. Update the router and try again.",
+        });
+    }
     const thread = threadId === undefined ? {} : { threadId };
     const control = yield* (
       expiresAt === null
@@ -1176,8 +1214,24 @@ export const makeCliproxyApi = Effect.gen(function* () {
         : management(
             config,
             "control/keep-warm",
-            { ...body, override: true, expires_at: expiresAt },
-            thread,
+            {
+              ...body,
+              request_id: release?.requestId,
+              ...(override ? { override: true, tier: release?.tier ?? "full" } : {}),
+              ...(release?.permanent
+                ? { permanent: true }
+                : reset
+                  ? {}
+                  : { expires_at: expiresAt }),
+              ...(release?.maxUsedPercent === undefined
+                ? {}
+                : { max_used_percent: release.maxUsedPercent, scope: release.scope ?? "account" }),
+            },
+            {
+              ...thread,
+              conflict:
+                "The router could not confirm the blocking reset or release request. Check the hold before trying again.",
+            },
           )
     ).pipe(
       Effect.flatMap(decodeControl),
@@ -1190,14 +1244,31 @@ export const makeCliproxyApi = Effect.gen(function* () {
           ),
       }),
     );
-    const active = control.keep_warm_releases?.some(
-      (entry) => bare(entry.session) === bare(session) && entry.override === true,
+    const active = control.keep_warm_releases?.find(
+      (entry) => bare(entry.session) === bare(session),
     );
-    if (!control.usage_override || Boolean(active) !== (expiresAt !== null)) {
+    if (
+      expiresAt === null
+        ? active !== undefined
+        : !control.reset_release ||
+          !active ||
+          Boolean(active.override) !== override ||
+          (override && (!control.usage_override || active.tier !== (release?.tier ?? "full"))) ||
+          active.max_used_percent !== release?.maxUsedPercent ||
+          (release?.maxUsedPercent !== undefined &&
+            active.scope !== (release.scope ?? "account")) ||
+          Boolean(active.current_reset) !== reset ||
+          Boolean(active.permanent) !== Boolean(release?.permanent) ||
+          (release?.permanent
+            ? active.expires_at !== undefined
+            : !active.expires_at ||
+              (!reset && Date.parse(active.expires_at) !== Date.parse(expiresAt)))
+    ) {
       return yield* new UsageLimitSourceError({
         detail: "The router did not confirm the usage hold override.",
       });
     }
+    return active?.expires_at;
   });
 
   /**
@@ -1542,6 +1613,24 @@ export const makeCliproxyApi = Effect.gen(function* () {
     planReadsSettled: Effect.suspend(() =>
       Effect.forEach([...planReadFibers], Fiber.await, { discard: true }),
     ),
+    reminderEvents: (hub: CliproxyHub, after?: string) =>
+      management(
+        hub,
+        "control/events" +
+          (after === undefined ? "" : "?" + new URLSearchParams({ after, wait_ms: "10000" })),
+      ),
+    reminderWait: (hub: CliproxyHub, id: string) =>
+      management(hub, "control/waits?" + new URLSearchParams({ id })),
+    reminderOutcome: (
+      hub: CliproxyHub,
+      body: {
+        id: string;
+        thread_id: string;
+        lane: string;
+        session: string;
+        outcome: "queued" | "completed" | "ineligible" | "refused";
+      },
+    ) => management(hub, "control/compact-outcome", body, { method: "PUT" }),
     routerAliasOf,
     modelAliases,
     consume,
@@ -1552,6 +1641,78 @@ export const makeCliproxyApi = Effect.gen(function* () {
     restoreKeepWarm,
     nextPickReset,
     nextPick,
+    // Read-only contract probe. A fitting pick cannot prove the native attempt is safe to resume.
+    previewClaudeWake: Effect.fn("CliproxyApi.previewClaudeWake")(function* (
+      hub: CliproxyHub,
+      input: {
+        session: string;
+        model: string;
+        delegate: boolean;
+        worker: boolean;
+        keepWarm: boolean;
+        pin?: string;
+        generation: string;
+      },
+    ) {
+      const query = new URLSearchParams({
+        provider: "claude",
+        session: input.session,
+        model: input.model,
+        kind: "next",
+      });
+      if (input.worker) query.set("worker", "1");
+      if (input.keepWarm) query.set("keep_warm", "1");
+      if (input.delegate) query.set("delegate", "1");
+      if (input.pin) query.set("account", input.pin);
+      const pick = yield* management(hub, "control/next?" + query, undefined, {
+        require200: true,
+      }).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))),
+        Effect.timeout("3 seconds"),
+        Effect.orElseSucceed(() => null),
+      );
+      if (
+        !pick ||
+        pick.provider !== "claude" ||
+        pick.kind !== "next" ||
+        !input.generation ||
+        pick.policy_generation !== input.generation ||
+        typeof pick.blocked !== "boolean"
+      )
+        return null;
+      return (
+        pick.admissible === true &&
+        pick.preference_evidence !== "insufficient" &&
+        !pick.blocked &&
+        (!input.delegate ||
+          (pick.delegate_recovery === true && pick.recovery_status === "available")) &&
+        typeof pick.account === "string" &&
+        pick.account.trim() !== "" &&
+        (!input.pin || pick.account === input.pin) &&
+        !pick.blocked_reason &&
+        // AccountReset returns the nearest refill even for an available pick.
+        ((pick.window == null && pick.reset_at == null) ||
+          ((pick.window === "5h" || pick.window === "7d") &&
+            typeof pick.reset_at === "string" &&
+            Number.isFinite(Date.parse(pick.reset_at)))) &&
+        pick.retry_at == null &&
+        pick.retry_account == null &&
+        pick.retry_window == null
+      );
+    }),
+    policyGeneration: (hub: CliproxyHub, since?: string) => {
+      const query =
+        since === undefined ? "" : "?" + new URLSearchParams({ since, wait_ms: "15000" });
+      return management(hub, "control/policy-generation" + query, undefined, {
+        policyWait: true,
+      }).pipe(
+        Effect.flatMap(
+          Schema.decodeUnknownEffect(Schema.Struct({ policy_generation: Schema.NonEmptyString })),
+        ),
+        Effect.map((reply) => reply.policy_generation),
+        Effect.orElseSucceed(() => null),
+      );
+    },
     codexCreditPolicy,
     accountSwitches,
     cacheExpiry,

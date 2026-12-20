@@ -77,6 +77,9 @@ function isNativeOpenAi(url: string) {
 }
 
 export class ThreadUsageCheck extends Context.Reference<{
+  readonly routerPolicy?: {
+    sources: UsageLimitSources.UsageLimitSources["Service"];
+  };
   readonly changes: Stream.Stream<void>;
   readonly codexChanges?: Stream.Stream<void>;
   readonly codexCredentialChanges?: Stream.Stream<readonly ProviderInstanceId[]>;
@@ -178,6 +181,7 @@ export const layer = Layer.effect(
       Stream.map(() => undefined),
     );
     return {
+      routerPolicy: { sources },
       changes: Stream.merge(changes, admission.changes.pipe(Stream.map(() => undefined))),
       codexChanges,
       codexCredentialChanges: admission.changes,

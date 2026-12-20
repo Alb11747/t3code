@@ -409,9 +409,11 @@ export function keepWarmHoldCopy(
   if (hold.released) {
     return {
       title: resolve(msg("Usage hold overridden")),
-      description: resolve(
-        msg`Requests may run until ${{ time: formatTime(hold.overrideUntil ?? hold.resetAt) }}.`,
-      ),
+      description: hold.permanent
+        ? resolve(msg("Requests may run until you restore the hold."))
+        : resolve(
+            msg`Requests may run until ${{ time: formatTime(hold.overrideUntil ?? hold.resetAt) }}.`,
+          ),
     };
   }
   // Router rule wait-reports: every surface names the router's kind and reason.

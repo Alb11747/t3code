@@ -27,7 +27,11 @@ it.effect("wakes held Codex starts by instance and skips hub holds when asked", 
       const runId = RunId.make(`run:${run.name}`);
       const threadId = ThreadId.make(`thread:${run.name}`);
       const payload = JSON.stringify({
-        codexUsageHold: { token: run.name, admissionContext: { route: run.route } },
+        codexUsageHold: {
+          token: run.name,
+          reason: "usage-limit",
+          admissionContext: { route: run.route, sourceId: "hub1" },
+        },
       });
       yield* sql`
         INSERT INTO orchestration_v2_projection_runs (
@@ -59,6 +63,18 @@ it.effect("wakes held Codex starts by instance and skips hub holds when asked", 
 
     yield* outbox.wakeCodexHolds(undefined, [ProviderInstanceId.make("codex")], { skipHub: true });
     assert.deepStrictEqual(yield* woken, ["native"]);
+    const [hold, ...others] = yield* outbox.routerHolds!;
+    assert.deepStrictEqual(others, []);
+    assert.equal(hold?.source_id, "hub1");
+    const revision = yield* outbox.codexWakeRevision;
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET status='running' WHERE effect_id=${hold!.effect_id}`;
+    assert.isFalse(yield* outbox.recheckRouterHold!(hold!.effect_id));
+    assert.equal((yield* outbox.routerHolds!)[0]?.status, "running");
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET status='pending' WHERE effect_id=${hold!.effect_id}`;
+    assert.isTrue(yield* outbox.recheckRouterHold!(hold!.effect_id));
+    assert.equal(yield* outbox.codexWakeRevision, revision);
+    assert.deepStrictEqual(yield* woken, ["hub", "native"]);
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET available_at=${later} WHERE effect_id=${hold!.effect_id}`;
     yield* outbox.wakeCodexHolds(undefined, [ProviderInstanceId.make("codex")]);
     assert.deepStrictEqual(yield* woken, ["hub", "native"]);
   }).pipe(Effect.provide(layer)),
