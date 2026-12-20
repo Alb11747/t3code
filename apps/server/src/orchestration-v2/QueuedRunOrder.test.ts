@@ -75,8 +75,8 @@ describe("queued run delivery order", () => {
     const projection = {
       messages: [
         { id: "message:delivered-wake", notification },
-        { id: "message:first" },
-        { id: "message:moved" },
+        { id: "message:first", text: "First" },
+        { id: "message:moved", text: "Moved" },
       ],
       runs: [
         {

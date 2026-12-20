@@ -527,7 +527,13 @@ export const make = Effect.gen(function* () {
           )
         )
           continue;
-        // Shutdown reconciliation also saves resends; those stops do not spend the crash allowance.
+        // A first user prompt has a hard cap across planned restarts. Background sends
+        // keep their separate crash-loop window and ignore orderly shutdowns.
+        if (
+          retryableMessageIds.has(run.userMessageId) &&
+          earlierResends.filter((effect) => effect.attemptCount > 0).length >= MAX_RESENDS
+        )
+          continue;
         const recentAttempts = earlierResends.filter((effect) => {
           const elapsed = nowMs - Date.parse(effect.updatedAt);
           return (

@@ -11,6 +11,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
+import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -27,6 +28,17 @@ const state = vi.hoisted(() => ({
   threadTitlesLookup: "settled" as "settled" | "pending" | "failed",
   archivedThreads: [] as unknown[],
 }));
+
+// Identical panel props skip a memoized render. Publish the same projection and shell
+// changes the real entity hooks subscribe to, keeping the expanded group mounted.
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+function publishEntities() {
+  for (const listener of listeners) listener();
+}
 
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
@@ -73,10 +85,14 @@ vi.mock(import("../../state/entities"), () => ({
     select: (shell: { title: string } | null) => unknown,
   ) =>
     select(
-      ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null,
+      useSyncExternalStore(subscribe, () =>
+        ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null,
+      ),
     )) as never,
-  useQuietThreadProjection: ((ref: unknown) =>
-    ref === null ? null : { projection: state.projection }) as never,
+  useQuietThreadProjection: ((ref: unknown) => {
+    const projection = useSyncExternalStore(subscribe, () => state.projection);
+    return ref === null ? null : { projection };
+  }) as never,
   useThreadRelationshipShells: (() =>
     state.projection === null
       ? []
@@ -414,7 +430,7 @@ it("shows a remote subagent's current title and falls back when disconnected", a
   const renamed = "Renamed remote child";
   state.connectedEnvironment = remoteEnvId;
   state.remoteShells.set(`${remoteEnvId}/${remoteThreadId}`, { title: renamed });
-  await screen.rerender(panel());
+  publishEntities();
   const renamedRow = screen.getByRole("button", { name: new RegExp(renamed) });
   await expect.element(renamedRow).toBeVisible();
   await userEvent.hover(screen.getByRole("button", { name: /Previous agents/ }));
@@ -425,7 +441,7 @@ it("shows a remote subagent's current title and falls back when disconnected", a
 
   state.remoteShells.clear();
   state.threadTitles[remoteThreadId] = "Renamed idle remote child";
-  await screen.rerender(panel());
+  publishEntities();
   await expect
     .element(screen.getByRole("button", { name: /Renamed idle remote child/ }))
     .toBeVisible();
@@ -531,7 +547,7 @@ it("shows a queued follow-up to a linked-environment thread in that thread's one
       task("follow-up-1", "completed", "2026-12-17T13:11:37.000Z", null),
     ],
   };
-  await screen.rerender(panel());
+  publishEntities();
   await expect.element(screen.getByText("Lineage · 1 running")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Remote work/ }).all()).toHaveLength(1);
 });

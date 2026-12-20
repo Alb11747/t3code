@@ -2184,10 +2184,14 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
   it.effect("shows a timed usage override in later turns and reports its expiry", () => {
     const sessions: Array<ClaudeKeepWarm.ClaudeKeepWarmSession> = [];
     return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
       let nativeSessions = 0;
       const harness = yield* makeWakeHarnessWithOptions({
         close: Queue.shutdown,
         freshQueueOnReopen: true,
+        environment: { CLAUDE_CONFIG_DIR: home },
         allocateSessionId: Effect.sync(() => `native-keep-warm-carry-${++nativeSessions}`),
       });
       const now = yield* DateTime.now;
@@ -2263,6 +2267,12 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       yield* Queue.take(harness.terminalReceipts);
 
       // An idle close ends the adapter session; the thread resumes its conversation in a new one.
+      const project = path.join(home, "projects", "test");
+      yield* fs.makeDirectory(project, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(project, "native-keep-warm-carry-1.jsonl"),
+        '{"type":"user"}\n',
+      );
       const reopened = yield* harness.adapter.openSession({
         threadId: harness.threadId,
         providerSessionId: ProviderSessionId.make("provider-session-claude-keep-warm-carry-2"),

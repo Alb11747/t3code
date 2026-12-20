@@ -485,10 +485,13 @@ it.effect.each([
       isOpen: () => boolean;
     }>();
     const written: SDKUserMessage[] = [];
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped();
     const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
       instanceId: modelSelection.instanceId,
       settings,
-      environment: {},
+      environment: { CLAUDE_CONFIG_DIR: home },
       attachmentsDir: cwd,
       fileSystem: yield* FileSystem.FileSystem,
       path: yield* Path.Path,
@@ -819,6 +822,10 @@ it.effect.each([
       if (outcome === "Claude cancels it while the thread is archived") {
         const archive = (type: "thread.archive" | "thread.unarchive") =>
           orchestrator.dispatch({ type, commandId: CommandId.make(type), threadId });
+        // The fake SDK does not persist the conversation that unarchive resumes.
+        const project = path.join(home, "projects", "test");
+        yield* fs.makeDirectory(project, { recursive: true });
+        yield* fs.writeFileString(path.join(project, `${sessionId}.jsonl`), '{"type":"user"}\n');
         yield* archive("thread.archive");
         const ended = yield* settled(parent.id);
         yield* answer(offers[0]!);
