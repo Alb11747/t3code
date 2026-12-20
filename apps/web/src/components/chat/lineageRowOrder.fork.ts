@@ -3,8 +3,77 @@ import {
   type ThreadRelationshipGraph,
   type ThreadRelationshipWalkRow,
 } from "@t3tools/client-runtime/state/thread-relationships";
-import type { NodeId, OrchestrationV2Subagent, ThreadId } from "@t3tools/contracts";
+import type {
+  NodeId,
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+
+// Resolve the same tasks for graph edges and timers. A late delivery can leave an older
+// task running in the parent even after a later turn on that child has finished.
+export function reconcileLocalLineageTasks(
+  tasks: readonly OrchestrationV2Subagent[],
+  childShell: (id: ThreadId) => OrchestrationV2ThreadShell | undefined,
+): readonly OrchestrationV2Subagent[] {
+  const completed = new Map<ThreadId, number>();
+  for (const task of tasks) {
+    if (
+      task.origin === "app_owned" &&
+      task.childThreadId !== null &&
+      !task.workflow &&
+      task.status === "completed" &&
+      task.startedAt
+    ) {
+      const start = DateTime.toEpochMillis(task.startedAt);
+      completed.set(
+        task.childThreadId,
+        Math.max(start, completed.get(task.childThreadId) ?? -Infinity),
+      );
+    }
+  }
+  return tasks.flatMap((task) => {
+    const id = task.childThreadId;
+    if (
+      id === null ||
+      task.origin !== "app_owned" ||
+      task.workflow ||
+      task.status !== "running" ||
+      !task.startedAt
+    )
+      return [task];
+    const start = DateTime.toEpochMillis(task.startedAt);
+    if ((completed.get(id) ?? -Infinity) > start) return [];
+    const shell = childShell(id);
+    if (
+      !shell?.latestRunCompletedAt ||
+      shell.activeRunId != null ||
+      shell.activityRunStatus != null ||
+      shell.keepWarmStalled ||
+      shell.codexUsageHold ||
+      shell.pendingBackgroundTasks?.length ||
+      shell.runningSubagentCount ||
+      shell.pendingRuntimeRequest ||
+      shell.handoffBlocked ||
+      (shell.status !== "completed" &&
+        shell.status !== "failed" &&
+        shell.status !== "interrupted" &&
+        shell.status !== "cancelled") ||
+      DateTime.toEpochMillis(shell.latestRunCompletedAt) < start
+    )
+      return [task];
+    return [
+      {
+        ...task,
+        status: shell.status,
+        startedAt: shell.latestRunStartedAt ?? task.startedAt,
+        completedAt: shell.latestRunCompletedAt,
+        updatedAt: shell.latestRunCompletedAt,
+      },
+    ];
+  });
+}
 
 // A completed follow-up supersedes stale running rows on the same linked thread.
 // Filter before ranking so a later queued follow-up can still surface, while a

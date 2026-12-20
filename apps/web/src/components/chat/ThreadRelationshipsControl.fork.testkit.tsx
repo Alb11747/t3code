@@ -1,6 +1,7 @@
 import "~/index.css";
 import {
   EnvironmentId,
+  NodeId,
   ProviderDriverKind,
   ThreadId,
   type ServerProvider,
@@ -19,6 +20,7 @@ export function runThreadRelationshipsControlBrowserForkSuite({
   setup: () => void;
   environmentId: EnvironmentId;
   state: {
+    family: unknown;
     projection: unknown;
     relatedShells: unknown[];
     providers: Map<EnvironmentId, readonly ServerProvider[]>;
@@ -38,6 +40,65 @@ export function runThreadRelationshipsControlBrowserForkSuite({
           }
         : {}),
     }).source;
+
+  it("retires stale local running tasks but keeps a newer active follow-up", async () => {
+    setup();
+    const projection = makeThreadProjectionFixture();
+    const at = (minute: number) => DateTime.makeUnsafe(`2026-12-17T12:${minute}:00Z`);
+    const task = (title: string, minute: number, status = "running") => ({
+      id: NodeId.make(`${title}-${minute}`),
+      threadId: projection.thread.id,
+      childThreadId: ThreadId.make(title),
+      origin: "app_owned",
+      driver: "claudeAgent",
+      title,
+      prompt: title,
+      status,
+      startedAt: at(minute),
+      completedAt: status === "completed" ? at(minute + 1) : null,
+      updatedAt: at(minute),
+      result: null,
+    });
+    state.projection = {
+      ...projection,
+      subagents: [
+        task("Omitted", 10),
+        task("Superseded", 20, "completed"),
+        task("Superseded", 10),
+        task("Followup", 30),
+        task("Waiting", 10, "waiting"),
+        task("Visible", 10),
+      ],
+    };
+    const finished = (title: string) => ({
+      ...shell(ThreadId.make(title), title, projection.thread.id),
+      activeRunId: null,
+      activityRunStatus: null,
+      latestRunStartedAt: at(20),
+      latestRunCompletedAt: at(21),
+      status: "completed",
+    });
+    state.relatedShells = [finished("Visible"), finished("Waiting")];
+    state.family = { threads: [finished("Omitted"), finished("Followup")] };
+    await using screen = await render(
+      <ThreadRelationshipsPanel
+        environmentId={environmentId}
+        threadId={projection.thread.id}
+        showLineage
+        showSideChats={false}
+      />,
+    );
+    expect(screen.getByText("Lineage · 1 running").all()).toHaveLength(1);
+    await expect.element(screen.getByRole("button", { name: /^Followup/ })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /^Waiting/ })).toBeVisible();
+    await screen.getByRole("button", { name: /Previous agents/ }).click();
+    for (const name of [/^Omitted/, /^Visible/]) {
+      const row = screen.getByRole("button", { name });
+      await expect.element(row.getByText("1m")).toBeVisible();
+      expect(row.element().querySelector(".bg-success")).not.toBeNull();
+    }
+    await expect.element(screen.getByRole("button", { name: /^Superseded/ })).toBeVisible();
+  });
 
   it("uses agent icons, timing, and separate status counts for reporting relationships", async () => {
     setup();
