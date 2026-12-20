@@ -5,6 +5,7 @@ const {
   backstopDecision,
   outputs,
   planSelection,
+  readGit,
 } = require("./fork-checks-plan.cjs");
 
 const packages = new Map([
@@ -154,4 +155,26 @@ test("the backstop runs only when main changed, on a quiet day or past the cap",
     decide(false, 4, () => 50),
     true,
   );
+});
+
+test("oversized Git output runs every check instead of selecting from a partial diff", () => {
+  const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "fork-plan-"));
+  try {
+    const file = join(dir, "large");
+    writeFileSync(file, "path\n".repeat(300_000));
+    const args = ["diff", "--no-index", "/dev/null", file];
+    // An overflow in an optional ref lookup must never fall through to a different ref.
+    const unresolved = () => {
+      throw new Error("unresolved target");
+    };
+    assert.throws(() => readGit(args, unresolved, true), /unresolved target/);
+    const result = readGit(args, () => outputs("candidate", undefined, { full: "overflow" }));
+    assert.deepEqual(result, { sha: "candidate", selected: "false", reason: "overflow" });
+    assert.throws(() => readGit(["not-a-git-command"], () => assert.fail()));
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });
