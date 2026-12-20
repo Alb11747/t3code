@@ -6,6 +6,8 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  ProviderTurnId,
+  RunAttemptId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -14,6 +16,7 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "./Orchestrator.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { verifyKeepWarmCompaction } from "./ThreadStop.keepWarm.fork.testkit.ts";
@@ -32,6 +35,70 @@ it.effect("keep-warm compaction preserves a running child and its completion del
     yield* send(parentThreadId, "work", "start_immediately");
     const childThreadId = yield* delegate(parentThreadId, "keep working during compaction");
     yield* verifyKeepWarmCompaction(parentThreadId, childThreadId);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("exact cancellation refuses a pending restart with a superseded live turn", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:pending-restart");
+    yield* createWatchingThread(threadId, 1);
+    yield* send(threadId, "active", "start_immediately");
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    const run = projection.runs[0]!;
+    const attempt = projection.attempts[0]!;
+    const activeAttemptId = RunAttemptId.make("replacement");
+    const occurredAt = yield* DateTime.now;
+    const event = { threadId, runId: run.id, occurredAt };
+    yield* (yield* EventSink.EventSinkV2).write({
+      events: [
+        {
+          ...event,
+          id: EventId.make("live-turn"),
+          type: "provider-turn.updated",
+          payload: {
+            id: ProviderTurnId.make("live-turn"),
+            providerThreadId: run.providerThreadId!,
+            nodeId: run.rootNodeId!,
+            runAttemptId: attempt.id,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "running",
+            startedAt: occurredAt,
+            completedAt: null,
+          },
+        },
+        {
+          ...event,
+          id: EventId.make("replacement-attempt"),
+          type: "run-attempt.updated",
+          payload: { ...attempt, id: activeAttemptId, attemptOrdinal: 2 },
+        },
+        {
+          ...event,
+          id: EventId.make("pending-restart"),
+          type: "run.updated",
+          payload: { ...run, activeAttemptId },
+        },
+      ],
+    });
+    const commandId = CommandId.make("exact-pending-restart");
+    const refused = yield* orchestrator
+      .dispatch({
+        type: "run.interrupt",
+        commandId,
+        threadId,
+        runId: run.id,
+        preserveDelegatedTasks: true,
+        exactRun: true,
+      })
+      .pipe(Effect.flip);
+    assert.match(
+      String(refused._tag === "OrchestratorDispatchError" && refused.cause),
+      /pending restart/,
+    );
+    assert.isEmpty(yield* (yield* EffectOutbox.EffectOutboxV2).listByCommandId(commandId));
+    assert.equal((yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status, run.status);
   }).pipe(Effect.provide(layerTest)),
 );
 
