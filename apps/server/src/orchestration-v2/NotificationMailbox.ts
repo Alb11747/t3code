@@ -48,13 +48,15 @@ function isThreadMessage(message: PromptMessage, opensThread: boolean) {
 
 export function withMessageReferences<Message extends PromptMessage>(
   message: Message,
-  session: ProviderAdapterSessionRuntime,
+  session: Pick<ProviderAdapterSessionRuntime, "prefersMessageReferences">,
   opensThread: boolean,
 ): Message {
   if (session.prefersMessageReferences !== true) return message;
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
     return { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) };
   }
+  // Notification turn items expose only the summary and detail, not the linked report body.
+  if ("notification" in message && message.notification !== undefined) return message;
   if (!isThreadMessage(message, opensThread)) return message;
   const text = threadMessageReference(message);
   return text.length < message.text.length ? { ...message, text } : message;

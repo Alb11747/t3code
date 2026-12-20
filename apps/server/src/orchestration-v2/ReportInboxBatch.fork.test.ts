@@ -10,6 +10,7 @@ import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
+import { withMessageReferences } from "./NotificationMailbox.ts";
 import { groupAgentReportOffers } from "./AgentMessageBatch.fork.ts";
 import {
   capLatestReportResult,
@@ -46,6 +47,21 @@ function report(
     },
   };
 }
+
+it("keeps a linked report body when the receiving thread can only read its summary", () => {
+  const message = {
+    ...report(1, "Detailed result. ".repeat(100)),
+    linkedSender: {
+      environmentId: EnvironmentId.make("remote"),
+      threadId: ThreadId.make("reporter"),
+      title: "Reporter",
+    },
+  };
+  const session = { prefersMessageReferences: true };
+  expect(withMessageReferences(message, session, false).text).toBe(message.text);
+  const { notification: _notification, ...ordinary } = message;
+  expect(withMessageReferences(ordinary, session, false).text).toContain("t3_thread_read");
+});
 
 // Fill the full-text budget to exercise previews of the older results.
 const fullBudgetResult = "Latest stable result. ".repeat(210);

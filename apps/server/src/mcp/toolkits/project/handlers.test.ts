@@ -510,6 +510,47 @@ it.effect("a launch steps an inherited mode down to the provider's, and refuses 
   ),
 );
 
+const launchProviders = (): ServerProvider[] =>
+  ["claudeAgent", "codex"].map((driver) => ({
+    instanceId: ProviderInstanceId.make(driver),
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    status: "ready",
+    version: null,
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00Z",
+    models: [
+      driver === "claudeAgent"
+        ? {
+            slug: "claude-opus-5-5",
+            name: "Opus",
+            aliases: ["opus"],
+            isCustom: false,
+            capabilities: null,
+          }
+        : { slug: "gpt-5.4", name: "GPT", isCustom: false, capabilities: null },
+    ],
+    slashCommands: [],
+    skills: [],
+    // The project folder's own provider config adds a model the machine catalog lacks.
+    workspaceSnapshots:
+      driver === "codex"
+        ? [
+            {
+              cwd: "/projects/client-target",
+              checkedAt: "2026-01-01T00:00:00Z",
+              slashCommands: [],
+              skills: [],
+              models: [
+                { slug: "gpt-5.4", name: "GPT", isCustom: false, capabilities: null },
+                { slug: "folder-local", name: "Local", isCustom: false, capabilities: null },
+              ],
+            },
+          ]
+        : [],
+  }));
+
 it.effect("launches a review only with PR access and a recognized URL", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -519,6 +560,7 @@ it.effect("launches a review only with PR access and a recognized URL", () =>
         const { projectId, modelSelection, call } = yield* clientLaunchHarness({
           runtimeModeCeiling: "full-access",
           launched,
+          providers: launchProviders(),
           pullRequests,
         });
         const launch = (reviewPullRequest: string) =>
@@ -556,6 +598,7 @@ it.effect("a worker launched by a thread starts with that thread's tool override
       const { projectId, modelSelection, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "full-access",
         launched,
+        providers: launchProviders(),
         callerThread: {
           ...liveThreadShell(ThreadId.make("thread:bot"), {
             runtimeMode: "full-access",
@@ -582,45 +625,7 @@ it.effect("a launch with a model its provider does not advertise creates no thre
   Effect.scoped(
     Effect.gen(function* () {
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-      const providers: ServerProvider[] = ["claudeAgent", "codex"].map((driver) => ({
-        instanceId: ProviderInstanceId.make(driver),
-        driver: ProviderDriverKind.make(driver),
-        enabled: true,
-        installed: true,
-        status: "ready",
-        version: null,
-        auth: { status: "authenticated" },
-        checkedAt: "2026-01-01T00:00:00Z",
-        models: [
-          driver === "claudeAgent"
-            ? {
-                slug: "claude-opus-5-5",
-                name: "Opus",
-                aliases: ["opus"],
-                isCustom: false,
-                capabilities: null,
-              }
-            : { slug: "gpt-5.4", name: "GPT", isCustom: false, capabilities: null },
-        ],
-        slashCommands: [],
-        skills: [],
-        // The project folder's own provider config adds a model the machine catalog lacks.
-        workspaceSnapshots:
-          driver === "codex"
-            ? [
-                {
-                  cwd: "/projects/client-target",
-                  checkedAt: "2026-01-01T00:00:00Z",
-                  slashCommands: [],
-                  skills: [],
-                  models: [
-                    { slug: "gpt-5.4", name: "GPT", isCustom: false, capabilities: null },
-                    { slug: "folder-local", name: "Local", isCustom: false, capabilities: null },
-                  ],
-                },
-              ]
-            : [],
-      }));
+      const providers = launchProviders();
       const { projectId, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "auto",
         launched,

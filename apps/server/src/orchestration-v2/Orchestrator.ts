@@ -11839,7 +11839,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
         compactionLoopRun !== undefined ||
-        steerSourceStopped ||
         steerFollowUpSource?.status === "cancelled" ||
         stopStillHoldsSteer ||
         (heldRunsToRelease.length === 0 &&
