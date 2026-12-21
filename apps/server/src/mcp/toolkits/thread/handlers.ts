@@ -1,5 +1,5 @@
 import * as DateTime from "effect/DateTime";
-import { pendingDeliveryPage } from "./PendingDelivery.fork.ts";
+import { messageDeliveryReceipt, pendingDeliveryPage } from "./PendingDelivery.fork.ts";
 import { ROUTER_PIN_MAY_LINGER } from "@t3tools/contracts";
 import { graphemeSegmenter } from "../../../utils/graphemePrefix.ts";
 import {
@@ -815,9 +815,24 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     }),
   ),
   t3_queue: McpToolAccess.either(
-    (input) => input.action === "list" || input.action === "read" || input.action === "pending",
+    (input) =>
+      input.action === "list" ||
+      input.action === "read" ||
+      input.action === "pending" ||
+      input.action === "receipt",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
+        if (input.action === "receipt") {
+          const messageId = yield* required(input.messageId, "messageId");
+          const { threads, projection } = yield* readThread(input.threadId, ["runs", "messages"], {
+            messageIds: [messageId],
+            messageRoles: ["user"],
+            runForMessageId: messageId,
+          });
+          return yield* messageDeliveryReceipt(threads, projection, messageId).pipe(
+            Effect.mapError(unavailable),
+          );
+        }
         const { threads, projection: queued } = yield* readThread(input.threadId, ["runs"], {
           runStatuses: ["queued"],
           ...(input.action === "pending"

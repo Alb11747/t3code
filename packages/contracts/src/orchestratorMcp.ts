@@ -69,7 +69,7 @@ import {
 import { McpModelSelection, ModelSelection } from "./modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
-export { PendingDeliveryPage } from "./pendingDelivery.fork.ts";
+export { MessageDeliveryReceipt, PendingDeliveryPage } from "./pendingDelivery.fork.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
 const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512));

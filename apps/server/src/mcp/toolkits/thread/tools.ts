@@ -1,4 +1,5 @@
 import {
+  MessageDeliveryReceipt,
   PendingDeliveryPage,
   OrchestratorMcpEnvironmentTarget,
   EnvironmentId,
@@ -19,6 +20,7 @@ import {
   OrchestratorMcpFailure,
   OrchestrationV2DispatchCommandResult,
   ThreadGroup,
+  MessageId,
   ThreadId,
   RunId,
   NonNegativeInt,
@@ -129,11 +131,11 @@ const queueEntry = Schema.Struct({
   truncated: Schema.Boolean,
   deliveryUncertain: Schema.optional(Schema.Literal(true)),
 });
-const QUEUE_READ_ACTIONS = ["list", "read", "pending"] as const;
+const QUEUE_READ_ACTIONS = ["list", "read", "pending", "receipt"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage a thread's queued messages. Omit `threadId` for this thread. pending: queue and inbox IDs, age and state without reading message text. Pass nextCursor back unchanged. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId`, or to the end with null. promote_to_steer: steer active `targetRunId`. start: send it now while the thread is idle; `status` says whether it left the queue. Writes fail once the message leaves the queue. Claude uses its native queue by default. At tool boundary waits for the next tool batch or turn. Other providers with interrupting steering defer text-only steers and keep messages with attachments queued.",
+    "Manage a thread's queued messages. Omit `threadId` for this thread. receipt: look up messageId after reconnect. Never resend on unknown delivery. Run completion does not prove acknowledgement. pending: queue and inbox IDs, age and state without reading message text. Pass nextCursor back unchanged. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId`, or to the end with null. promote_to_steer: steer active `targetRunId`. start: send it now while the thread is idle; `status` says whether it left the queue. Writes fail once the message leaves the queue. Claude uses its native queue by default. At tool boundary waits for the next tool batch or turn. Other providers with interrupting steering defer text-only steers and keep messages with attachments queued.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -145,6 +147,7 @@ const QueueTool = Tool.make("t3_queue", {
     ]),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
+    messageId: Schema.optional(MessageId),
     queuedRunId: Schema.optional(RunId),
     text: Schema.optional(Schema.String.check(Schema.isMaxLength(100000))),
     beforeRunId: Schema.optional(Schema.NullOr(RunId)).annotateKey({ advertiseNull: true }),
@@ -153,6 +156,7 @@ const QueueTool = Tool.make("t3_queue", {
     limit: Schema.optional(clampedPositiveInt(100)),
   }),
   success: Schema.Union([
+    MessageDeliveryReceipt,
     PendingDeliveryPage,
     Schema.Struct({ items: Schema.Array(queueEntry), nextCursor: Schema.NullOr(NonNegativeInt) }),
     queueEntry,

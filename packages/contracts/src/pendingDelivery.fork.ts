@@ -1,3 +1,4 @@
+import { OrchestrationV2RunStatus } from "./orchestrationV2.ts";
 import * as Schema from "effect/Schema";
 import { IsoDateTime, MessageId, NonNegativeInt, RunId, ThreadId } from "./baseSchemas.ts";
 
@@ -18,4 +19,15 @@ export const PendingDeliveryPage = Schema.Struct({
     }),
   ),
   nextCursor: Schema.NullOr(NonNegativeInt),
+});
+
+export const MessageDeliveryReceipt = Schema.Struct({
+  threadId: ThreadId,
+  messageId: MessageId,
+  attachment: Schema.Literals(["attached", "pending", "expired", "uncertain", "unknown"]),
+  providerDelivery: Schema.Literals(["confirmed", "unknown"]),
+  acknowledgement: Schema.Literal("unknown"),
+  receivingRunId: Schema.optional(RunId),
+  runStatus: Schema.optional(OrchestrationV2RunStatus),
+  bindingHoldRecordedAt: Schema.optional(IsoDateTime),
 });

@@ -4,12 +4,15 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
+  TurnItemId,
+  EventId,
   type UsageWindowKey,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import { PeerForwarding } from "../../../peer/PeerForwarding.ts";
@@ -117,10 +120,10 @@ const client = McpSchema.McpServerClient.of({
   },
   getClient: Effect.die("unused"),
 });
-const call = (name: string, args: Record<string, unknown>) =>
+const call = (name: string, args: Record<string, unknown>, invocation = scope) =>
   McpServer.McpServer.pipe(
     Effect.flatMap((server) => server.callTool({ name, arguments: { threadId, ...args } })),
-    Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+    Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
     Effect.provideService(McpSchema.McpServerClient, client),
   );
 const succeeded = (result: McpSchema.CallToolResult) => {
@@ -236,6 +239,69 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
       expect(pending.value.pending).not.toContainEqual(
         expect.objectContaining({ text: expect.anything() }),
       );
+      const receipt = (messageId: string) =>
+        call(
+          "t3_queue",
+          { action: "receipt", messageId },
+          { ...scope, requestNamespace: "client:reconnected" },
+        ).pipe(Effect.map(resultOf));
+      expect((yield* receipt("first")).value).toEqual({
+        threadId,
+        messageId: "first",
+        attachment: "attached",
+        receivingRunId: first.id,
+        runStatus: "completed",
+        providerDelivery: "unknown",
+        acknowledgement: "unknown",
+      });
+      expect((yield* receipt("compacting")).value).toEqual({
+        threadId,
+        messageId: "compacting",
+        attachment: "pending",
+        providerDelivery: "unknown",
+        acknowledgement: "unknown",
+      });
+      expect((yield* receipt("missing")).value).toMatchObject({ attachment: "unknown" });
+      // A completion can be refused before the recipient has any message or run.
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:binding-hold"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("delegated-completion-held:missing"),
+              threadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "failed",
+              type: "error",
+              title: "Delegated completion held",
+              failure: makeProviderFailure({
+                message: "private details",
+                class: "validation_error",
+              }),
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      expect((yield* receipt("missing")).value).toEqual({
+        threadId,
+        messageId: "missing",
+        attachment: "unknown",
+        bindingHoldRecordedAt: DateTime.formatIso(now),
+        providerDelivery: "unknown",
+        acknowledgement: "unknown",
+      });
       // A start the orchestrator accepts but a hold keeps queued says so, with the reason.
       const held = resultOf(
         yield* call("t3_queue", { action: "start", queuedRunId: compacting.id }),
@@ -305,6 +371,59 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
       );
       expect(misplaced.isError).toBe(true);
       expect(misplaced.value.message).toContain("resetWindow");
+
+      // A promoted steer has a synthetic completion at dispatch. Only a later
+      // receipt can confirm provider delivery, even on a completed run.
+      const original = (yield* threads.getThreadProjection(threadId)).turnItems.find(
+        (item) => item.type === "user_message" && item.messageId === first.userMessageId,
+      );
+      if (original?.type !== "user_message") throw new Error("Missing start item");
+      for (const late of [false, true]) {
+        const completedAt = late ? DateTime.add(now, { seconds: 1 }) : now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("event:steer-" + late),
+              type: "turn-item.updated",
+              threadId,
+              runId: first.id,
+              occurredAt: completedAt,
+              payload: {
+                ...original,
+                inputIntent: "promoted_queued_to_steer",
+                status: "completed",
+                startedAt: now,
+                completedAt,
+                updatedAt: completedAt,
+              },
+            },
+          ],
+        });
+        expect((yield* receipt("first")).value).toMatchObject({
+          providerDelivery: late ? "confirmed" : "unknown",
+          acknowledgement: "unknown",
+          runStatus: "completed",
+        });
+      }
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:unconfirmed"),
+            type: "run.updated",
+            threadId,
+            runId: first.id,
+            occurredAt: now,
+            payload: { ...first, deliveryUncertain: true },
+          },
+        ],
+      });
+      expect((yield* receipt("first")).value).toEqual({
+        threadId,
+        messageId: "first",
+        attachment: "uncertain",
+        providerDelivery: "unknown",
+        acknowledgement: "unknown",
+      });
     }),
   );
 

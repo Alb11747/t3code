@@ -1,3 +1,4 @@
+import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { assert, it } from "@effect/vitest";
 import {
@@ -370,5 +371,76 @@ it.effect("a message the user sends after Stop releases the held queue; an agent
       "starting",
       "queued",
     ]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps 77 distinct inputs across Stop, reconnect and a compacting restart", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const threadId = ThreadId.make("thread:backlog");
+    yield* createWatchingThread(threadId, 1);
+    yield* send(threadId, "active", "start_immediately");
+    const post = (text: string, mode: "queue" | "steer" | "restart", passive = false) =>
+      threads.sendToThread({
+        projectId: ProjectId.make("project:thread-stop"),
+        commandId: CommandId.make("send:" + text),
+        threadId,
+        messageId: MessageId.make(text),
+        text,
+        attachments: [],
+        mode,
+        ...(passive ? { inboxOnly: true as const } : {}),
+        ...(mode === "restart" ? { contextPolicy: "compact" as const } : {}),
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+    const urgent = ["clearance granted", "clearance revoked", "stop immediately"];
+    const ordinary = Array.from({ length: 60 }, (_, i) => "instruction " + i);
+    for (const text of ordinary) yield* send(threadId, text, "queue_after_active");
+    for (let i = 0; i < 14; i++) yield* post("passive " + i, "queue", true);
+    for (const text of urgent) yield* post(text, "steer");
+    const snapshot = () => orchestrator.getThreadProjection(threadId);
+    const before = yield* snapshot();
+    const backlog = before.runs.filter((r) => r.status === "queued");
+    assert.lengthOf(backlog, 77);
+    assert.lengthOf(
+      backlog.filter((r) => r.inboxOnly),
+      14,
+    );
+    const ids = backlog.map((r) => r.userMessageId);
+    const order = (projection: typeof before) =>
+      queuedRunsInDeliveryOrder(projection)
+        .filter((r) => ids.includes(r.userMessageId))
+        .map((r) => r.userMessageId);
+    assert.deepEqual(order(before), [...urgent, ...ids.slice(0, 60)]);
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("backlog-stop"),
+      threadId,
+    });
+    const held = yield* snapshot();
+    assert.isTrue(
+      held.runs
+        .filter((r) => ids.includes(r.userMessageId) && !r.inboxOnly)
+        .every((r) => r.queueHeld),
+    );
+    yield* post("resume", "restart");
+    for (const text of urgent) {
+      const retry = yield* post(text, "steer");
+      assert.isTrue(retry.dispatch.replayed);
+      assert.equal(retry.message.id, text);
+    }
+    const after = yield* snapshot();
+    assert.deepEqual(
+      after.runs.filter((r) => ids.includes(r.userMessageId)).map((r) => r.userMessageId),
+      ids,
+    );
+    assert.deepEqual(
+      ids.map((id) => after.messages.find((m) => m.id === id)?.text),
+      [...ordinary, ...Array.from({ length: 14 }, (_, i) => "passive " + i), ...urgent],
+    );
+    assert.deepEqual(order(after), order(before));
+    assert.equal(after.runs.at(-1)?.afterCompactionMessageId, after.runs.at(-2)?.userMessageId);
   }).pipe(Effect.provide(layerTest)),
 );
