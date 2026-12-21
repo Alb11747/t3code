@@ -106,6 +106,28 @@ A completed compaction marker becomes forkable after its run settles. Automatic 
 
 Threads can use Automatic with no preferred account or select a specific account and wait policy. Codex defaults to subscription quota. Pausing new work leaves in-flight requests intact. Return-error mode disables automatic recovery and automatic reset snoozing. [Funding limits](rules.md#routing-and-funding)
 
+### Task usage for a local tracker
+
+From the repository root, the trusted host companion can run `node apps/server/scripts/task-usage.fork.ts --db /path/to/statev2.sqlite --manifest /path/to/targets.json`. Keep database access on that host. The command reads one SQLite snapshot and prints JSON. It never starts a server or changes funding.
+
+```json
+{
+  "targets": [
+    {
+      "ownerThreadId": "thread:owner",
+      "parentRunId": "run:owner",
+      "taskId": "node:task",
+      "runId": "run:child"
+    }
+  ],
+  "window": { "fromMs": 1797724800000, "untilMs": 1797811200000 }
+}
+```
+
+Supply up to 100 exact delegation edges per host, including each known descendant and continuation separately. Use the original parent run and the child's run from the delegation receipt. The optional window uses Unix milliseconds, inclusive start and exclusive end. Turns spanning a reset or missing a time stay unallocated for that window. Replace earlier snapshots for the same scope when late usage arrives.
+
+Version 1 reports each target's attempts and turns, provider instance, available native references, elapsed milliseconds per turn and allocated main-agent token subtotals. Distinct retries count independently. Repeated IDs read one current record. Conflicting strong native identities, shared inputs, local commands, incomplete usage, native child turns and unverifiable bindings stay out of the totals. Cache and reasoning counters are subsets. Additional provider usage can overlap other work. Inspect reasons before interpreting partial totals. A null subtotal means no attributable observation. The lookup stops at 1,000 joined rows per target and flags overflow. Remote and moved work requires independent evidence on the owning host. Provider quota and credits are null because shared account readings cannot prove a task debit.
+
 ### Usage and resets
 
 Supported sources offer manual usage refresh. Pooled limits weight accounts by plan for each window and show pace and next refill. Account details retain known Codex credits and valid Claude subscription ends across partial reads. An earlier subscription end caps the displayed reset. Valid read times expose staleness. Shared usage views prioritize Codex, Claude and Antigravity, with one active Antigravity source. Routing changes identify account switches once and show the assigned account's reset.
