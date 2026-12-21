@@ -117,6 +117,7 @@ describe("agent settings policy", () => {
       { projectSettingsOverrides: { risky: null } },
       "projectSettingsOverrides.risky",
     ],
+    ["the Codex credit block", { codexCreditBlockDisabled: true }, "codexCreditBlockDisabled"],
     ["a storage cleanup rule", { storageCleanup: { worktreeOnDelete: true } }, "storageCleanup"],
     ["moving the worktrees directory", { worktreesDirectory: "/tmp" }, "worktreesDirectory"],
     ["a secret reference", { speechModelId: { provider: "vault", reference: "speech/key" } }, ""],

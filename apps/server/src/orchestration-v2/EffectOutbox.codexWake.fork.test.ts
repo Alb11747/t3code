@@ -22,6 +22,7 @@ it.effect("wakes held Codex starts by instance and skips hub holds when asked", 
       { name: "native", instance: "codex", route: "native" },
       { name: "hub", instance: "codex", route: "hub" },
       { name: "other", instance: "codex-2", route: "native" },
+      { name: "unproven", instance: "codex-3", route: null },
     ] as const;
     for (const [ordinal, run] of held.entries()) {
       const runId = RunId.make(`run:${run.name}`);
@@ -30,7 +31,7 @@ it.effect("wakes held Codex starts by instance and skips hub holds when asked", 
         codexUsageHold: {
           token: run.name,
           reason: "usage-limit",
-          admissionContext: { route: run.route, sourceId: "hub1" },
+          ...(run.route && { admissionContext: { route: run.route, sourceId: "hub1" } }),
         },
       });
       yield* sql`
@@ -77,5 +78,9 @@ it.effect("wakes held Codex starts by instance and skips hub holds when asked", 
     yield* sql`UPDATE orchestration_v2_effect_outbox SET available_at=${later} WHERE effect_id=${hold!.effect_id}`;
     yield* outbox.wakeCodexHolds(undefined, [ProviderInstanceId.make("codex")]);
     assert.deepStrictEqual(yield* woken, ["hub", "native"]);
+    yield* outbox.wakeCodexHolds(undefined, undefined, { withContext: true });
+    assert.deepStrictEqual(yield* woken, ["hub", "native", "other"]);
+    yield* outbox.wakeCodexHolds();
+    assert.deepStrictEqual(yield* woken, ["hub", "native", "other", "unproven"]);
   }).pipe(Effect.provide(layer)),
 );

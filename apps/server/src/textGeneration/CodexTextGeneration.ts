@@ -26,8 +26,9 @@ import {
 } from "../provider/codexLaunchArgs.ts";
 import {
   codexAppServerEnvironment,
-  codexPlanOnlyConfig,
+  codexFundingConfig,
   codexRouteBaseUrl,
+  type CodexRequestFunding,
   probeCodexCliVersion,
 } from "../provider/CodexProvider.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
@@ -49,6 +50,7 @@ import {
   CODEX_QUOTA_DETAIL,
   CODEX_ROUTING_UNAVAILABLE_DETAIL,
   CODEX_TEXT_ADMISSION_TIMEOUT,
+  codexFundingPolicy,
 } from "../usage/codexUsageAdmission.fork.ts";
 
 export class CodexTextGenerationRoutingError extends Schema.TaggedError<CodexTextGenerationRoutingError>()(
@@ -300,11 +302,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     S["DecodingServices"]
   > {
     const checkAdmission = Effect.gen(function* () {
-      if (settings === undefined) return false;
+      if (settings === undefined) return { planUsageOnly: false, allowCodexCredits: false };
       const preferences = yield* settings.getSettings;
       if (preferences.codexPaused)
         return yield* new TextGenerationError({ operation, detail: CODEX_PAUSED_DETAIL });
-      return preferences.codexPlanUsageOnly;
+      return codexFundingPolicy(preferences);
     }).pipe(
       Effect.mapError((cause) =>
         isTextGenerationError(cause)
@@ -403,9 +405,10 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
                   }),
               ),
             );
-      // The plan-only header comes from admission's own launch read. A failed read (null) stops
+      // The funding header comes from admission's own launch read. A failed read (null) stops
       // plan-only generation; an instance without one (managed Codex) reads its config here.
-      const planArgsFor = Effect.fnUntraced(function* (
+      const fundingArgsFor = Effect.fnUntraced(function* (
+        funding: CodexRequestFunding,
         config: Readonly<Record<string, unknown>> | null | undefined,
       ) {
         const unavailable = new TextGenerationError({
@@ -416,7 +419,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         const routing = config ?? (yield* readConfig);
         if (routing === undefined) return [];
         if (codexRouteBaseUrl(routing) === undefined) return yield* unavailable;
-        return Object.entries(codexPlanOnlyConfig(routing) ?? {}).flatMap(([key, value]) =>
+        return Object.entries(codexFundingConfig(routing, funding) ?? {}).flatMap(([key, value]) =>
           value === undefined ? [] : ["--config", `${key}=${tomlInline(value)}`],
         );
       });
@@ -434,7 +437,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           compareSemverVersions(strictConfigVersion, "0.161.0") >= 0);
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
-      const prepareCommand = Effect.fnUntraced(function* (planArgs: ReadonlyArray<string>) {
+      const prepareCommand = Effect.fnUntraced(function* (fundingArgs: ReadonlyArray<string>) {
         const spawnCommand = yield* resolveSpawnCommand(
           binary,
           [
@@ -442,7 +445,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
             // Before launch args: a later table would replace servers their -c flags define.
             ...(mcpServersOff ? ["--config", mcpServersOff] : []),
             ...execLaunchArgs,
-            ...planArgs,
+            ...fundingArgs,
             // A user's MCP server could act on the text-generation prompt.
             ...CODEX_NO_PLUGIN_ARGS,
             ...(mcpServersOff && launchArgsSetMcpTable ? ["--config", mcpServersOff] : []),
@@ -485,11 +488,16 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       });
       let command;
       while (true) {
-        const planOnly = yield* checkAdmission;
+        const admitted = yield* checkAdmission;
+        const funding = admitted.allowCodexCredits
+          ? ("allow-credits" as const)
+          : admitted.planUsageOnly
+            ? ("plan-only" as const)
+            : undefined;
         // Admit before building the command, on the config the command is built from.
         // A read that outlasts the bound counts as failed, so plan-only stops rather than spend.
         const reading = yield* usage
-          .check({ modelSelection: { ...modelSelection, model }, planUsageOnly: planOnly, cwd })
+          .check({ modelSelection: { ...modelSelection, model }, ...admitted, cwd })
           .pipe(
             Effect.timeoutOption(CODEX_TEXT_ADMISSION_TIMEOUT),
             Effect.map((result) =>
@@ -501,9 +509,20 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         if (reading.status === "limited") {
           return yield* new TextGenerationError({ operation, detail: CODEX_QUOTA_DETAIL });
         }
-        command = yield* prepareCommand(planOnly ? yield* planArgsFor(reading.config) : []);
-        // A pause or plan-only change while preparing rebuilds the command before spawning.
-        if ((yield* checkAdmission) === planOnly) break;
+        const fundingArgs = funding ? fundingArgsFor(funding, reading.config) : Effect.succeed([]);
+        command = yield* prepareCommand(
+          // An unmarked request spends nothing that was not allowed; the router can still refuse it.
+          yield* funding === "allow-credits"
+            ? fundingArgs.pipe(Effect.orElseSucceed(() => []))
+            : fundingArgs,
+        );
+        // A pause or funding change while preparing rebuilds the command before spawning.
+        const current = yield* checkAdmission;
+        if (
+          current.planUsageOnly === admitted.planUsageOnly &&
+          current.allowCodexCredits === admitted.allowCodexCredits
+        )
+          break;
       }
       const child = yield* commandSpawner
         .spawn(command)

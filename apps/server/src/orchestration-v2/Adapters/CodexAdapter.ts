@@ -74,6 +74,7 @@ import {
 } from "../../provider/codexUsageLimits.ts";
 import {
   type AgentFeedbackMode,
+  codexCreditBlockDisabledOf,
   codexMcpToolApprovalKey,
   CodexSettings,
   isOrchestrationV2WorkActive,
@@ -2616,6 +2617,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       Effect.map((value) => value.codexPaused),
       Effect.orElseSucceed(() => true),
     ) ?? Effect.succeed(false);
+  const codexCreditBlockDisabled =
+    settings?.getSettings.pipe(
+      Effect.map(codexCreditBlockDisabledOf),
+      Effect.orElseSucceed(() => false),
+    ) ?? Effect.succeed(false);
   const awaitCodexResume =
     settings === undefined
       ? Effect.void
@@ -3400,6 +3406,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 (yield* composerPredictions.predict({
                   client,
                   environment: resolvedRuntime?.environment ?? adapterOptions.environment,
+                  allowCredits: yield* codexCreditBlockDisabled,
                   nativeThreadId,
                   model: context.input.modelSelection.model,
                 })) ?? "";

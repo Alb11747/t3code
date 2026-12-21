@@ -142,7 +142,7 @@ Warm context survives account moves, teardown, resume, compaction, waits and res
 
 ### routing-and-funding
 
-Explicit account waits, plan-only funding and run-scoped grants retain their scope across retries, recovery and switches. Provider or session changes grant no spending permission. Temporary deferral, capacity pressure and throttling remain distinct from exhaustion and permanent failure. Capacity changes never revive settled work.
+Explicit account waits, plan-only funding and run-scoped grants retain their scope across retries, recovery and switches. Provider or session changes grant no spending permission. While the user has the Codex credit block off, every Codex request and preview uses credit-allowed funding. Saved defaults, thread choices and grants stay stored and apply again once it is back on. Only the user can change that switch, and it overrides no pause, provider limit, account wait or Claude rule. Temporary deferral, capacity pressure and throttling remain distinct from exhaustion and permanent failure. Capacity changes never revive settled work.
 
 Agent-started work carries Worker, delegated work Delegate and coordinator work Coordinator in place of both. Coordinator work is exempt from worker limits. Marks alone do not prove router enforcement. Steers and replies preserve classification. Continuations inherit it. A turn never ends background work or cancels a pending wakeup just to change its marks. It keeps the marks of the running process until that work is over. Claude's recurring jobs do not count, because they would keep the old marks for good.
 
@@ -152,7 +152,7 @@ Free prompt suggestions never fall back to quota-consuming sampling.
 
 ### quota-recovery
 
-Permission to grant credits alone changes no funding. A single-run grant covers native children sharing that session and expires with the run. Banked reset redemption requires user opt-in. Reset redemption and subscription end-date edits are local only. Expected resets alone never confirm availability. Known exhaustion and held input survive missing usage data and restarts. Verified availability, early reset or an effective policy or grant change permits reassessment.
+Permission to grant credits alone changes no funding. A single-run grant covers native children sharing that session and expires with the run. Banked reset redemption requires user opt-in. Reset redemption and subscription end-date edits are local only. Expected resets alone never confirm availability. Known exhaustion and held input survive missing usage data and restarts. Verified availability, early reset or an effective policy or grant change permits reassessment. Turning the credit block off reassesses held starts but is not evidence of funds: a hold without a positive reading keeps its deadline.
 
 Native and hub readings of one account count once. Missing or future usage timestamps convey no freshness.
 

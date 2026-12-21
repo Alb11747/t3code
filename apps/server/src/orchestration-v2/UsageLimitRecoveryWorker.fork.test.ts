@@ -260,6 +260,12 @@ describe("usage recovery checks", () => {
   );
   it.effect.each([
     { name: "moves a due wait to a new reset", early: false, status: "limited" as const },
+    {
+      name: "checks a plan-only thread with credits while the credit block is off",
+      early: false,
+      status: "limited" as const,
+      creditBlockDisabled: true,
+    },
     // Regression: a limit with no reset sent "Continue" into a known-limited account.
     {
       name: "waits out a reset-less limit's evidence instead of continuing",
@@ -278,7 +284,8 @@ describe("usage recovery checks", () => {
     readonly early: boolean;
     readonly status: "limited" | "unknown" | "available";
     readonly resetless?: boolean;
-  }>)("$name", ({ early, status, resetless }) =>
+    readonly creditBlockDisabled?: boolean;
+  }>)("$name", ({ early, status, resetless, creditBlockDisabled = false }) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(nowMs);
       const failure = failedThread(HOUR_MS, early ? -HOUR_MS : 0);
@@ -287,6 +294,7 @@ describe("usage recovery checks", () => {
       const candidate = {
         ...failure,
         codex: true,
+        codexFunding: "plan-only" as const,
         modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
         snoozedUntil: early ? DateTime.makeUnsafe(failureReset) : null,
         limitRecovery: {
@@ -325,7 +333,11 @@ describe("usage recovery checks", () => {
               refreshCodexCreditPolicies: Effect.void,
               changes: Stream.fromQueue(changes),
               check: (input) =>
-                Effect.sync(() => assert.equal(input.cwd, "/workspace/override")).pipe(
+                Effect.sync(() => {
+                  assert.equal(input.cwd, "/workspace/override");
+                  assert.equal(input.planUsageOnly, !creditBlockDisabled);
+                  assert.equal(input.allowCodexCredits, creditBlockDisabled);
+                }).pipe(
                   Effect.andThen(
                     Ref.update(events, (all) => [...all, input.refresh ? "refresh" : "cached"]),
                   ),
@@ -364,7 +376,10 @@ describe("usage recovery checks", () => {
                   "rescheduled to " + limitRecovery.nextCheckAt,
                 ]),
             }),
-            ServerSettings.layerTest({ autoResumeLimitedThreads: true }),
+            ServerSettings.layerTest({
+              autoResumeLimitedThreads: true,
+              codexCreditBlockDisabled: creditBlockDisabled,
+            }),
           ),
         ),
       );
@@ -392,3 +407,51 @@ describe("usage recovery checks", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 });
+
+it.effect.each([
+  {
+    name: "the credit block switch as the first change after boot wakes only holds with context",
+    first: { codexCreditBlockDisabled: true },
+    woken: { skipHub: false, withContext: true },
+  },
+  {
+    name: "any other first change after boot still wakes every hold",
+    first: { snoozeLimitedThreads: true },
+    woken: undefined,
+  },
+])("$name", ({ first, woken }) =>
+  Effect.gen(function* () {
+    const wakes = yield* Queue.unbounded<unknown>();
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* Layer.build(
+      UsageLimitRecoveryWorker.layerCodexHoldWake.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(EffectOutbox.EffectOutboxV2, {
+              ...outbox,
+              hasCodexQuotaHolds: Effect.succeed(false),
+              wakeCodexHolds: (_thread, _instances, options) =>
+                Queue.offer(wakes, options).pipe(Effect.asVoid),
+            }),
+            Layer.succeed(Orchestrator.OrchestratorV2, {
+              ...orchestrator,
+              streamDomainEvents: Stream.never,
+            }),
+            Layer.succeed(ServerSettings.ServerSettingsService, settings),
+          ),
+        ),
+      ),
+    );
+    // The boot wake, then time for the settings watch to subscribe.
+    assert.isUndefined(yield* Queue.take(wakes));
+    yield* TestClock.adjust(1);
+    yield* settings.updateSettings(first);
+    yield* TestClock.adjust(1);
+    assert.deepEqual(yield* Queue.clear(wakes), [woken]);
+    yield* settings.updateSettings({ codexPaused: true });
+    yield* TestClock.adjust(1);
+    assert.deepEqual(yield* Queue.clear(wakes), [undefined]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerTest, ServerSettings.layerTest()))),
+);

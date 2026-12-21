@@ -21,6 +21,7 @@ import {
   CODEX_PAUSED_DETAIL,
   CODEX_QUOTA_DETAIL,
   CODEX_TEXT_ADMISSION_TIMEOUT,
+  codexFundingPolicy,
 } from "../usage/codexUsageAdmission.fork.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { TextGenerationError } from "@t3tools/contracts";
@@ -141,7 +142,7 @@ export const make = Effect.gen(function* () {
       usage
         .check({
           modelSelection: candidate,
-          planUsageOnly: preferences.codexPlanUsageOnly,
+          ...codexFundingPolicy(preferences),
           cwd,
           refresh,
         })

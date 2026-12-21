@@ -578,6 +578,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.codexPlanUsageOnly !== DEFAULT_UNIFIED_SETTINGS.codexPlanUsageOnly
       ? [gt`Use subscription quota by default for T3 Codex threads`]
       : []),
+    ...(settings.codexCreditBlockDisabled === true ? [gt`Turn off the Codex credit block`] : []),
     ...(settings.codexPaused !== DEFAULT_UNIFIED_SETTINGS.codexPaused ? [gt`Pause Codex`] : []),
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt`Snooze until limits reset`]
@@ -794,6 +795,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       codexPlanUsageOnly: DEFAULT_UNIFIED_SETTINGS.codexPlanUsageOnly,
+      ...(settings.codexCreditBlockDisabled === true ? { codexCreditBlockDisabled: false } : {}),
       codexPaused: DEFAULT_UNIFIED_SETTINGS.codexPaused,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
@@ -2513,6 +2515,25 @@ export function ThreadsSettingsPanel() {
                 />
               }
             />
+            {/* Older servers omit this and would ignore the switch. */}
+            {settings.codexCreditBlockDisabled === undefined ? null : (
+              <SettingsRow
+                serverScoped
+                {...setting("codex-credit-block-disabled")}
+                description={gt`Let every Codex request use paid credits. No credit reserve is kept, so runs can spend all remaining paid credits. Your default and each thread's choice are kept and apply again when you turn this off. Turns already running keep their credit access.`}
+                settingKeys={["codexCreditBlockDisabled"]}
+                control={
+                  <ScopedSwitch
+                    settingKeys={["codexCreditBlockDisabled"]}
+                    checked={settings.codexCreditBlockDisabled}
+                    onCheckedChange={(checked) =>
+                      updateSettings({ codexCreditBlockDisabled: Boolean(checked) })
+                    }
+                    aria-label={gt`Turn off the Codex credit block`}
+                  />
+                }
+              />
+            )}
             <SettingsRow
               serverScoped
               {...setting("pause-codex")}

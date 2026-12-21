@@ -9,6 +9,8 @@ import * as Stream from "effect/Stream";
 import * as Sse from "effect/encoding/Sse";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
+import { codexCustomEndpoint } from "./CodexProvider.ts";
+
 const PredictionConfig = Schema.Struct({
   is_enabled: Schema.Boolean,
   prompt: Schema.optional(Schema.String),
@@ -56,6 +58,8 @@ interface PredictionInput {
     readonly raw: Pick<CodexClient.CodexAppServerClient["Service"]["raw"], "request">;
   };
   readonly environment: NodeJS.ProcessEnv;
+  /** Marks the request as allowed to use credits; only custom endpoints read it. */
+  readonly allowCredits: boolean;
   readonly nativeThreadId: string;
   readonly model: string;
   readonly turnId: string;
@@ -104,6 +108,9 @@ export const makeCodexComposerPredictions = Effect.gen(function* () {
       headers = {
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...provider.http_headers,
+        ...(input.allowCredits && codexCustomEndpoint(config) !== undefined
+          ? { "X-T3-Allow-Credits": "1" }
+          : {}),
       };
     } else if (providerName === "openai") {
       endpoint = `${backendOrigin}/backend-api/codex/responses`;

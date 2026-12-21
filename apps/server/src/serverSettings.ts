@@ -24,7 +24,7 @@ import {
   withSmartIdleCompaction,
   isSecretReference,
   type SecretReference,
-  withAgentResetCreditRedemption,
+  withForkServerSwitches,
   withIdleCompaction,
   StoredFyiFlushDelays,
 } from "@t3tools/contracts";
@@ -170,7 +170,7 @@ const normalizeServerSettings = (
     Effect.map((next) =>
       withSmartIdleCompaction(withIdleCompaction(next, globalIdleCompaction(next))),
     ),
-    Effect.map(withAgentResetCreditRedemption),
+    Effect.map(withForkServerSwitches),
     Effect.map((next) => ({ ...next, ...deriveLegacyProjectOverrides(next) })),
     Effect.mapError(
       (cause) =>
@@ -1220,7 +1220,7 @@ const make = Effect.gen(function* () {
     settings = withSmartIdleCompaction(
       withIdleCompaction(settings, globalIdleCompaction(settings)),
     );
-    settings = withAgentResetCreditRedemption(settings);
+    settings = withForkServerSwitches(settings);
 
     // A file that failed to decode must stay on disk for the user to repair.
     const settingsFileTrusted = Option.isNone(parseFailure);

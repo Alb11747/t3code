@@ -276,6 +276,7 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   agentsCanAllowCodexCredits: "user",
   // Runs this file on the server, and it is the user's limit on agents.
   agentWorkHook: "user",
+  codexCreditBlockDisabled: "user",
   // An API key and the URL it is sent to.
   textGenerators: "user",
   secretProviders: "user",

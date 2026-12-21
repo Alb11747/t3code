@@ -67,7 +67,12 @@ vi.mock("../state/session", () => ({
 }));
 vi.mock("../state/presentation", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { environmentPresentations: { providersByEnvironmentAtom: Atom.make(new Map()) } };
+  return {
+    environmentPresentations: {
+      providersByEnvironmentAtom: Atom.make(new Map()),
+      serverConfigsAtom: Atom.make(new Map()),
+    },
+  };
 });
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,

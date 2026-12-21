@@ -209,6 +209,12 @@ export function useThreadActionMenu(input: {
         routerCoordinatorCodex: providerDriver === "codex",
         reportTopLevel: reportFoldMenuState(thread, readThreadShells()),
         codexFunding: providerDriver === "codex" ? thread.source.codexFunding : undefined,
+        codexDefaultPlanOnly:
+          appAtomRegistry
+            .get(environmentPresentations.serverConfigsAtom)
+            .get(threadRef.environmentId)?.settings.codexCreditBlockDisabled === true
+            ? false
+            : undefined,
         codexQuotaWait: providerDriver === "codex" ? thread.source.codexQuotaWait : undefined,
         planUsageOnly:
           providerDriver === "claudeAgent" ||

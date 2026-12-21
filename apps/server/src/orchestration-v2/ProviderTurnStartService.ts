@@ -1,4 +1,5 @@
 import {
+  codexCreditBlockDisabledOf,
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
   sameCodexAdmissionContext,
@@ -78,9 +79,9 @@ import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
 import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
 import {
+  codexFundingPolicy,
   codexRouteMatches,
   codexUsageAdmission,
-  usesCodexPlanQuota,
 } from "../usage/codexUsageAdmission.fork.ts";
 import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.fork.ts";
 import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
@@ -617,14 +618,15 @@ export const layer: Layer.Layer<
         readonly prior?: OrchestrationV2Run["codexUsageHold"];
       }) {
         const preferences = yield* settings.getSettings;
-        const planUsageOnly = usesCodexPlanQuota({
+        const { planUsageOnly, allowCodexCredits } = codexFundingPolicy(preferences, {
           funding: input.thread.codexFunding,
           legacyPlanOnly: input.thread.planUsageOnly,
-          defaultPlanOnly: preferences.codexPlanUsageOnly,
           creditGrant: input.allowCredits,
         });
-        const allowCodexCredits =
-          input.allowCredits === true || input.thread.codexFunding === "allow-credits";
+        const onlyBlockOffAllowsCredits =
+          codexCreditBlockDisabledOf(preferences) &&
+          input.allowCredits !== true &&
+          input.thread.codexFunding !== "allow-credits";
         const reading: ThreadUsage.UsageVerdict = preferences.codexPaused
           ? { status: "unknown" }
           : yield* threadUsage.check({
@@ -660,7 +662,18 @@ export const layer: Layer.Layer<
           now < Date.parse(priorExpiry) &&
           reading.status === "unknown" &&
           prior?.admissionContext !== undefined &&
-          keepsCodexHold(prior.admissionContext, reading, preferences.usageLimitSources);
+          keepsCodexHold(
+            // Turning the credit block off is not evidence that credits can pay for a held run.
+            onlyBlockOffAllowsCredits && reading.context
+              ? {
+                  ...prior.admissionContext,
+                  funding: reading.context.funding,
+                  grant: reading.context.grant,
+                }
+              : prior.admissionContext,
+            reading,
+            preferences.usageLimitSources,
+          );
         return {
           planUsageOnly,
           allowCodexCredits,

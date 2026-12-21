@@ -2040,6 +2040,11 @@ export const ServerSettings = Schema.Struct({
   agentsCanAllowCodexCredits: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Fork: the JavaScript file that decides whether an agent may start work on a model; "" is off. */
   agentWorkHook: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /**
+   * Fork: every Codex request may use credits, whatever each thread or default saved. Absent on
+   * servers without it, so clients can hide the switch; read through `codexCreditBlockDisabledOf`.
+   */
+  codexCreditBlockDisabled: Schema.optionalKey(Schema.Boolean),
   textGenerators: Schema.Record(ProviderInstanceId, TextGeneratorConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -2527,10 +2532,16 @@ export const agentsCanRedeemResetCreditsOf = (
   settings: Pick<ServerSettings, "agentsCanRedeemResetCredits">,
 ) => settings.agentsCanRedeemResetCredits ?? false;
 
-/** Fork: fills the switch in, which tells clients this server has it. */
-export const withAgentResetCreditRedemption = <S extends ServerSettings>(settings: S): S => ({
+/** Fork: off unless the user turns it on. */
+export const codexCreditBlockDisabledOf = (
+  settings: Pick<ServerSettings, "codexCreditBlockDisabled">,
+) => settings.codexCreditBlockDisabled ?? false;
+
+/** Fork: fills these switches in, which tells clients this server has them. */
+export const withForkServerSwitches = <S extends ServerSettings>(settings: S): S => ({
   ...settings,
   agentsCanRedeemResetCredits: agentsCanRedeemResetCreditsOf(settings),
+  codexCreditBlockDisabled: codexCreditBlockDisabledOf(settings),
 });
 
 /** Sets the mode, and the legacy switch shipped clients still read alongside it. */
@@ -2857,6 +2868,7 @@ export const ServerSettingsPatch = Schema.Struct({
   agentsCanRedeemResetCredits: Schema.optionalKey(Schema.Boolean),
   agentsCanAllowCodexCredits: Schema.optionalKey(Schema.Boolean),
   agentWorkHook: Schema.optionalKey(TrimmedString),
+  codexCreditBlockDisabled: Schema.optionalKey(Schema.Boolean),
   // Merge per entry like usageLimitSources; null removes an entry.
   textGenerators: Schema.optionalKey(
     Schema.Record(
@@ -2936,6 +2948,7 @@ export function requiredScopesForServerSettingsPatch(
       // Fork: as redeeming a reset yourself does.
       key === "agentsCanRedeemResetCredits" ||
       key === "agentsCanAllowCodexCredits" ||
+      key === "codexCreditBlockDisabled" ||
       key === "textGenerators" ||
       key === "secretProviders" ||
       key === "autoUpdateProviders" ||

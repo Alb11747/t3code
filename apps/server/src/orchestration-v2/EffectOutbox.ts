@@ -388,7 +388,11 @@ export interface EffectOutboxV2Shape {
   readonly wakeCodexHolds: (
     threadId?: ThreadId,
     instances?: readonly ProviderInstanceId[],
-    options?: { readonly skipHub?: boolean },
+    options?: {
+      readonly skipHub?: boolean;
+      /** Only holds a recheck can compare with what they were held on. */
+      readonly withContext?: boolean;
+    },
   ) => Effect.Effect<void, EffectOutboxError>;
   readonly routerHolds?: Effect.Effect<
     readonly {
@@ -776,6 +780,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 SELECT 1 FROM orchestration_v2_projection_runs run
                 WHERE run.run_id = json_extract(orchestration_v2_effect_outbox.payload_json, '$.runId')
                   AND json_extract(run.payload_json, '$.codexUsageHold.admissionContext.route') = 'hub'
+              )`
+                  : sql`1 = 1`
+              }
+              AND ${
+                options?.withContext === true
+                  ? sql`EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs run
+                WHERE run.run_id = json_extract(orchestration_v2_effect_outbox.payload_json, '$.runId')
+                  AND json_extract(run.payload_json, '$.codexUsageHold.admissionContext') IS NOT NULL
               )`
                   : sql`1 = 1`
               }

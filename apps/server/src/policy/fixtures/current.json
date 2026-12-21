@@ -28,6 +28,7 @@
       "locked": true
     },
     "codexMcpToolApprovals": { "value": [], "locked": true },
+    "codexCreditBlockDisabled": { "value": false, "locked": true },
     "codexPaused": { "value": false, "locked": true },
     "codexPlanUsageOnly": { "value": true, "locked": true },
     "compactSnoozedThreads": { "value": false, "locked": true },

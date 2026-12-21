@@ -151,5 +151,29 @@ export function runCodexTextGenerationForkSuite<E, F>({
             }),
         ).pipe(Effect.provide(ServerSettings.layerTest({ codexPlanUsageOnly: true }))),
     );
+
+    it.effect("passes the credits header to codex exec while the credit block is off", () =>
+      withFakeCodexEnv(
+        {
+          output: encode({ title: "Live title" }),
+          routingConfig: {
+            model_provider: "hub",
+            model_providers: { hub: { base_url: "https://hub.test/v1" } },
+          },
+          requireArg: 'model_providers.hub.http_headers.X-T3-Allow-Credits="1"',
+          forbidArg: 'model_providers.hub.http_headers.X-T3-Plan-Only="1"',
+        },
+        (service) =>
+          service.generateThreadTitle({
+            cwd: process.cwd(),
+            message: "Review the patch.",
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          }),
+      ).pipe(
+        Effect.provide(
+          ServerSettings.layerTest({ codexPlanUsageOnly: true, codexCreditBlockDisabled: true }),
+        ),
+      ),
+    );
   });
 }

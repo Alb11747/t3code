@@ -1,8 +1,10 @@
-import type {
-  CodexAdmissionContext,
-  CodexFunding,
-  CodexQuotaWait,
-  CodexUsageHold,
+import {
+  codexCreditBlockDisabledOf,
+  type CodexAdmissionContext,
+  type CodexFunding,
+  type CodexQuotaWait,
+  type CodexUsageHold,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
@@ -27,6 +29,23 @@ export function usesCodexPlanQuota(input: {
   if (input.creditGrant || input.funding === "allow-credits") return false;
   if (input.funding === "plan-only") return true;
   return input.defaultPlanOnly || (input.funding === undefined && input.legacyPlanOnly === true);
+}
+
+/** The funding a Codex request goes out with. Saved preferences stay as they are while the block is off. */
+export function codexFundingPolicy(
+  settings: Pick<ServerSettings, "codexPlanUsageOnly" | "codexCreditBlockDisabled">,
+  input: {
+    readonly funding?: CodexFunding | undefined;
+    readonly legacyPlanOnly?: boolean | undefined;
+    readonly creditGrant?: boolean | undefined;
+  } = {},
+) {
+  if (codexCreditBlockDisabledOf(settings))
+    return { planUsageOnly: false, allowCodexCredits: true };
+  return {
+    planUsageOnly: usesCodexPlanQuota({ ...input, defaultPlanOnly: settings.codexPlanUsageOnly }),
+    allowCodexCredits: input.creditGrant === true || input.funding === "allow-credits",
+  };
 }
 
 export function codexUsageAdmission(input: {

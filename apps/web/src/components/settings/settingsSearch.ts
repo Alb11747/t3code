@@ -557,6 +557,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("Codex subscription paid credits")],
   },
   {
+    id: "codex-credit-block-disabled",
+    title: msg("Turn off the Codex credit block"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("Codex allow paid credits plan only block")],
+  },
+  {
     id: "pause-codex",
     title: msg("Pause Codex"),
     to: "/settings/threads",

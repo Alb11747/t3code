@@ -3554,7 +3554,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 compactOnce: thread.compactOnce,
                 reportTopLevel: reportFoldMenuState(thread, readThreadShells()),
                 codexFunding: providerDriver === "codex" ? thread.source.codexFunding : undefined,
-                codexDefaultPlanOnly: threadServerConfig?.settings.codexPlanUsageOnly,
+                codexDefaultPlanOnly:
+                  threadServerConfig?.settings.codexCreditBlockDisabled === true
+                    ? false
+                    : threadServerConfig?.settings.codexPlanUsageOnly,
                 codexQuotaWait:
                   providerDriver === "codex" ? thread.source.codexQuotaWait : undefined,
                 planUsageOnly:

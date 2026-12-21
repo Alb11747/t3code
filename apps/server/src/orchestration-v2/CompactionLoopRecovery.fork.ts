@@ -38,9 +38,9 @@ import type { RuntimePolicyV2Shape } from "./RuntimePolicy.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
 import {
+  codexFundingPolicy,
   codexRouteMatches,
   codexUsageAdmission,
-  usesCodexPlanQuota,
 } from "../usage/codexUsageAdmission.fork.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 
@@ -148,12 +148,10 @@ const admitCompactionLoopSample = Effect.fn("CompactionLoopRecovery.admitSample"
     thread,
     modelSelection: input.modelSelection,
   });
-  const planUsageOnly = usesCodexPlanQuota({
+  const { planUsageOnly, allowCodexCredits } = codexFundingPolicy(settings, {
     funding: thread.codexFunding,
     legacyPlanOnly: thread.planUsageOnly,
-    defaultPlanOnly: settings.codexPlanUsageOnly,
   });
-  const allowCodexCredits = thread.codexFunding === "allow-credits";
   const threadUsage = yield* ThreadUsage.ThreadUsageCheck;
   const reading = yield* threadUsage.check({
     modelSelection: input.modelSelection,

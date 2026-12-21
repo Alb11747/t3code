@@ -429,6 +429,111 @@ effectIt.effect(
       expect(ProviderTurnStart.previousNativePromptCacheTtl(history, replacement)).toBeUndefined();
     }),
 );
+effectIt.effect.each([undefined, "inherit", "plan-only"] as const)(
+  "starts with credits while the block is off and keeps the saved choice (%s)",
+  (codexFunding) =>
+    Effect.gen(function* () {
+      const checks: unknown[] = [];
+      const { start, projection, started, settings, orchestrator, threadId } = yield* prepareStart({
+        check: ({ planUsageOnly, allowCodexCredits }) =>
+          Effect.sync(() => {
+            checks.push({ planUsageOnly, allowCodexCredits });
+            return { status: "unknown" };
+          }),
+      });
+      if (codexFunding !== undefined)
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          threadId,
+          commandId: CommandId.make("funding"),
+          codexFunding,
+        });
+      const saved = (yield* projection).thread;
+      yield* settings.updateSettings({ codexCreditBlockDisabled: true });
+      yield* start;
+      const credits = { planUsageOnly: false, allowCodexCredits: true };
+      expect(checks).toEqual([credits]);
+      expect(started).toHaveLength(1);
+      expect(started[0]!.runtimePolicy).toMatchObject(credits);
+      const { thread } = yield* projection;
+      expect([thread.codexFunding, thread.planUsageOnly]).toEqual([
+        saved.codexFunding,
+        saved.planUsageOnly,
+      ]);
+    }),
+);
+
+effectIt.effect.each([
+  { route: "native", release: "a positive reading" },
+  { route: "hub", release: "a positive reading" },
+  { route: "hub", release: "its deadline" },
+  { route: "hub", release: "a credit grant for the run" },
+] as const)(
+  "turning the credit block off keeps a $route hold until $release",
+  ({ route, release }) =>
+    Effect.gen(function* () {
+      const sourceId = UsageLimitSourceId.make("hub");
+      const now = Date.parse("2026-12-02T12:00:00Z");
+      const at = DateTime.formatIso(DateTime.makeUnsafe(now + CODEX_USAGE_RECHECK_MS));
+      yield* TestClock.setTime(now);
+      let status: "limited" | "unknown" | "available" = "limited";
+      const { start, read, replay, started, settings, orchestrator, threadId } =
+        yield* prepareStart({
+          quotaWait: "until-reset",
+          check: ({ allowCodexCredits }) =>
+            Effect.sync(() => {
+              const context = {
+                instanceId: ProviderInstanceId.make("codex"),
+                model: runSelection.model,
+                route,
+                funding: allowCodexCredits ? ("credit-enabled" as const) : ("plan-only" as const),
+                generation: "first",
+                ...(route === "hub"
+                  ? {
+                      sourceId,
+                      sourceIdentity: "identity",
+                      ...(allowCodexCredits ? { grant: true as const } : {}),
+                    }
+                  : { credentialEpoch: "epoch" }),
+              };
+              return status === "limited"
+                ? { status, resetAt: at, evidenceExpiresAt: at, context }
+                : { status, context };
+            }),
+        });
+      yield* settings.updateSettings({
+        usageLimitSources: {
+          [sourceId]: {
+            kind: "cliproxy",
+            url: "https://hub.test",
+            managementKey: "k",
+            enabled: true,
+          },
+        },
+      });
+      yield* start;
+      const held = yield* read;
+      expect(held.codexUsageHold).toMatchObject({ reason: "usage-limit" });
+      yield* settings.updateSettings({ codexCreditBlockDisabled: true });
+      status = "unknown";
+      yield* replay(held);
+      expect(started).toHaveLength(0);
+      expect((yield* read).codexUsageHold).toMatchObject({ reason: "usage-limit", resetAt: at });
+      if (release === "its deadline") yield* TestClock.setTime(Date.parse(at));
+      else if (release === "a positive reading") status = "available";
+      else
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          threadId,
+          commandId: CommandId.make("grant"),
+          allowCodexCreditsForRunId: held.id,
+        });
+      yield* replay(yield* read);
+      expect(started).toHaveLength(1);
+      expect(started[0]!.runtimePolicy.allowCodexCredits).toBe(true);
+    }),
+);
+
 describe("restored Codex hub holds", () => {
   const held = {
     instanceId: ProviderInstanceId.make("codex"),

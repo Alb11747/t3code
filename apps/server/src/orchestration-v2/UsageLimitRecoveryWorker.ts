@@ -1,7 +1,11 @@
 import { makePolicyWake, encodePolicyKey } from "./RouterPolicyWake.fork.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as Option from "effect/Option";
-import { CommandId } from "@t3tools/contracts";
+import {
+  codexCreditBlockDisabledOf,
+  CommandId,
+  type ServerSettings as ServerSettingsValue,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -14,7 +18,7 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
-import { codexUsageAdmission, usesCodexPlanQuota } from "../usage/codexUsageAdmission.fork.ts";
+import { codexFundingPolicy, codexUsageAdmission } from "../usage/codexUsageAdmission.fork.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -132,16 +136,17 @@ const makeSweep = Effect.gen(function* () {
           .check({
             modelSelection: thread.modelSelection,
             accountChoice: thread.accountChoice,
-            allowCodexCredits: thread.allowCodexCredits || thread.codexFunding === "allow-credits",
-            planUsageOnly:
-              thread.codex === true
-                ? usesCodexPlanQuota({
-                    funding: thread.codexFunding,
-                    legacyPlanOnly: thread.planUsageOnly,
-                    defaultPlanOnly: preferences.codexPlanUsageOnly,
-                    creditGrant: thread.allowCodexCredits,
-                  })
-                : thread.planUsageOnly,
+            ...(thread.codex === true
+              ? codexFundingPolicy(preferences, {
+                  funding: thread.codexFunding,
+                  legacyPlanOnly: thread.planUsageOnly,
+                  creditGrant: thread.allowCodexCredits,
+                })
+              : {
+                  planUsageOnly: thread.planUsageOnly,
+                  allowCodexCredits:
+                    thread.allowCodexCredits || thread.codexFunding === "allow-credits",
+                }),
             nativeSession: thread.nativeSession,
             ...(thread.codex === true ? { cwd: yield* recoveryCwd(thread.id) } : {}),
             after: Math.max(
@@ -279,11 +284,28 @@ export const layerCodexHoldWake = Layer.effectDiscard(
       ),
     );
     yield* forkParked(
-      settings.streamChanges.pipe(
-        Stream.map(({ codexPaused, codexPlanUsageOnly }) => `${codexPaused}:${codexPlanUsageOnly}`),
-        Stream.changes,
-        Stream.runForEach(sourceWake),
-      ),
+      Effect.gen(function* () {
+        const policyOf = (value: ServerSettingsValue) =>
+          `${value.codexPaused}:${value.codexPlanUsageOnly}`;
+        const changes = yield* settings.subscribeChanges;
+        const saved = Option.getOrUndefined(yield* Effect.option(settings.getSettings));
+        let blockOff = saved !== undefined && codexCreditBlockDisabledOf(saved);
+        let policy: string | undefined;
+        yield* Stream.runForEach(changes, (value) => {
+          const next = policyOf(value);
+          const switched = codexCreditBlockDisabledOf(value) !== blockOff;
+          // The first change after boot has nothing to compare with and wakes every hold, unless it
+          // is the credit block switch.
+          const before = policy ?? (switched && saved !== undefined ? policyOf(saved) : undefined);
+          blockOff = codexCreditBlockDisabledOf(value);
+          policy = next;
+          if (next !== before) return sourceWake();
+          // A hold without context would start on an unknown reading, and this switch proves nothing.
+          return switched
+            ? wake(undefined, undefined, { skipHub: !sourcesReady, withContext: true })
+            : Effect.void;
+        });
+      }).pipe(Effect.scoped),
     );
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) =>

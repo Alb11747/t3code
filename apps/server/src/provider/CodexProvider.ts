@@ -161,10 +161,6 @@ export function codexFundingConfig(
   };
 }
 
-export function codexPlanOnlyConfig(config: Readonly<Record<string, unknown>>) {
-  return codexFundingConfig(config, "plan-only");
-}
-
 // A stored login does not mean this provider's traffic spends that login's quota.
 export const codexRoutesSpendNativeQuota = (
   account: CodexSchema.V2GetAccountResponse,

@@ -61,4 +61,41 @@ describe("implicit Codex fallback", () => {
       expect(yield* implicitCodexFallback(input(true)).pipe(check("limited"))).toBeUndefined();
     }),
   );
+
+  it.effect("previews credits only while the credit block is off", () =>
+    Effect.gen(function* () {
+      const seen: unknown[] = [];
+      const preview = (
+        codexCreditBlockDisabled: boolean,
+        codexFunding?: "plan-only" | "allow-credits",
+      ) =>
+        implicitCodexFallback({
+          ...input(),
+          settings: { ...settings(), codexPlanUsageOnly: false, codexCreditBlockDisabled },
+          thread: { codexFunding, planUsageOnly: true },
+        }).pipe(
+          Effect.provideService(ThreadUsage.ThreadUsageCheck, {
+            changes: Stream.never,
+            refreshCodexCreditPolicies: Effect.void,
+            check: ({ planUsageOnly, allowCodexCredits }) =>
+              Effect.sync(() => {
+                seen.push({ planUsageOnly, allowCodexCredits });
+                return { status: "available" as const };
+              }),
+          }),
+        );
+      yield* preview(false);
+      yield* preview(false, "plan-only");
+      yield* preview(false, "allow-credits");
+      yield* preview(true);
+      yield* preview(true, "plan-only");
+      expect(seen).toEqual([
+        { planUsageOnly: true, allowCodexCredits: undefined },
+        { planUsageOnly: true, allowCodexCredits: undefined },
+        { planUsageOnly: false, allowCodexCredits: undefined },
+        { planUsageOnly: false, allowCodexCredits: true },
+        { planUsageOnly: false, allowCodexCredits: true },
+      ]);
+    }),
+  );
 });

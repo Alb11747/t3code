@@ -64,6 +64,7 @@ function clientFor(
 
 const requestInput = {
   environment: { PROXY_TOKEN: "environment-token" },
+  allowCredits: false,
   nativeThreadId: "native-thread",
   model: "test-model",
   turnId: "prediction-turn",
@@ -78,17 +79,20 @@ describe("Codex composer predictions", () => {
         http_headers: { "x-proxy": "custom" },
       },
       token: "proxy-token",
+      allowCredits: false,
     },
     {
       provider: { base_url: "https://proxy.example/v1", env_key: "PROXY_TOKEN" },
       token: "environment-token",
+      allowCredits: true,
     },
     {
       provider: { base_url: "https://proxy.example/v1", requires_openai_auth: true },
       token: "chatgpt-token",
+      allowCredits: false,
     },
-    { provider: null, token: "chatgpt-token" },
-  ])("routes generation and authentication for $token", ({ provider, token }) =>
+    { provider: null, token: "chatgpt-token", allowCredits: true },
+  ])("routes generation and authentication for $token", ({ provider, token, allowCredits }) =>
     Effect.gen(function* () {
       const requests: string[] = [];
       const http = HttpClient.make((request) =>
@@ -114,6 +118,10 @@ describe("Codex composer predictions", () => {
           );
           assert.equal(request.headers.authorization, `Bearer ${token}`);
           assert.equal(request.headers["chatgpt-account-id"], provider ? undefined : "account");
+          assert.equal(
+            request.headers["x-t3-allow-credits"],
+            provider && allowCredits ? "1" : undefined,
+          );
           if (provider && "http_headers" in provider)
             assert.equal(request.headers["x-proxy"], "custom");
           assert.equal(request.body._tag, "Uint8Array");
@@ -145,6 +153,7 @@ describe("Codex composer predictions", () => {
       );
       const input = {
         ...requestInput,
+        allowCredits,
         client: clientFor(
           provider ? { model_provider: "proxy", model_providers: { proxy: provider } } : {},
           true,

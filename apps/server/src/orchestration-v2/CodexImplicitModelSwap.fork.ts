@@ -1,4 +1,5 @@
 import {
+  codexCreditBlockDisabledOf,
   isProviderAvailable,
   resolveProjectProviderInstanceEnabled,
   type ModelSelection,
@@ -12,7 +13,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
-import { usesCodexPlanQuota } from "../usage/codexUsageAdmission.fork.ts";
+import { codexFundingPolicy, usesCodexPlanQuota } from "../usage/codexUsageAdmission.fork.ts";
 
 /**
  * The first turn of a new thread on the implicit default model starts on the fallback model when
@@ -53,17 +54,21 @@ export const implicitCodexFallback = Effect.fn("CodexImplicitModelSwap.fallback"
       !isProviderAvailable(candidate)
     )
       return undefined;
-    const planUsageOnly = usesCodexPlanQuota({
-      funding: input.thread?.codexFunding,
-      legacyPlanOnly: input.thread?.planUsageOnly,
-      defaultPlanOnly: settings.codexPlanUsageOnly,
-    });
+    const funding = codexCreditBlockDisabledOf(settings)
+      ? codexFundingPolicy(settings)
+      : {
+          planUsageOnly: usesCodexPlanQuota({
+            funding: input.thread?.codexFunding,
+            legacyPlanOnly: input.thread?.planUsageOnly,
+            defaultPlanOnly: settings.codexPlanUsageOnly,
+          }),
+        };
     const usage = yield* ThreadUsage.ThreadUsageCheck;
     const reading = yield* usage
       .check({
         modelSelection,
         cwd: input.cwd,
-        planUsageOnly,
+        ...funding,
         accountChoice: input.thread?.accountChoice,
         refresh: false,
       })
@@ -71,7 +76,7 @@ export const implicitCodexFallback = Effect.fn("CodexImplicitModelSwap.fallback"
     if (reading._tag === "None" || reading.value.status !== "limited") return undefined;
     if (candidate.driver === "codex") {
       const alternative = yield* usage
-        .check({ modelSelection: fallback, cwd: input.cwd, planUsageOnly, refresh: false })
+        .check({ modelSelection: fallback, cwd: input.cwd, ...funding, refresh: false })
         .pipe(Effect.timeoutOption("10 seconds"));
       if (alternative._tag === "Some" && alternative.value.status === "limited") return undefined;
     } else if (

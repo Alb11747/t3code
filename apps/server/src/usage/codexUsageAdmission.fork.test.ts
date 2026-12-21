@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import { codexUsageAdmission, usesCodexPlanQuota } from "./codexUsageAdmission.fork.ts";
+import {
+  codexFundingPolicy,
+  codexUsageAdmission,
+  usesCodexPlanQuota,
+} from "./codexUsageAdmission.fork.ts";
 
 const now = Date.parse("2026-12-02T12:00:00Z");
 const full = { status: "limited", resetAt: "2026-12-04T12:00:00Z" } as const;
@@ -11,6 +15,37 @@ describe("Codex quota admission", () => {
     expect(
       usesCodexPlanQuota({ defaultPlanOnly: true, funding: "plan-only", creditGrant: true }),
     ).toBe(false);
+  });
+
+  it("allows credits for every saved choice while the block is off, and restores them after", () => {
+    const requests = [
+      {},
+      { legacyPlanOnly: true },
+      { funding: "inherit" },
+      { funding: "plan-only" },
+      { funding: "allow-credits" },
+    ] as const;
+    const policies = (codexCreditBlockDisabled?: boolean) =>
+      requests.map((request) =>
+        codexFundingPolicy(
+          {
+            codexPlanUsageOnly: true,
+            ...(codexCreditBlockDisabled === undefined ? {} : { codexCreditBlockDisabled }),
+          },
+          request,
+        ),
+      );
+    const plan = { planUsageOnly: true, allowCodexCredits: false };
+    const credits = { planUsageOnly: false, allowCodexCredits: true };
+    expect(policies(true)).toEqual([credits, credits, credits, credits, credits]);
+    expect(policies(false)).toEqual([plan, plan, plan, plan, credits]);
+    expect(policies()).toEqual(policies(false));
+    // Off, a credit-enabled default still lets only a grant or an explicit choice mark requests.
+    const byDefault = (request: Parameters<typeof codexFundingPolicy>[1]) =>
+      codexFundingPolicy({ codexPlanUsageOnly: false, codexCreditBlockDisabled: false }, request);
+    const unmarked = { planUsageOnly: false, allowCodexCredits: false };
+    expect(requests.map(byDefault)).toEqual([unmarked, plan, unmarked, plan, credits]);
+    expect(byDefault({ funding: "plan-only", creditGrant: true })).toEqual(credits);
   });
 
   it("holds a paused Codex request even when quota is available", () => {

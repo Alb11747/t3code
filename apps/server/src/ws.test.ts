@@ -4149,6 +4149,7 @@ it.effect(
         "idleCompactionSettled",
         "compactSnoozedThreads",
         "agentsCanRedeemResetCredits",
+        "codexCreditBlockDisabled",
       ]);
       assert.equal(
         decodedCompactBootstrap.config.sparseSettings?.idleCompaction,
