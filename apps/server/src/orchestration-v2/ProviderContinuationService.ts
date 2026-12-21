@@ -360,6 +360,7 @@ export const layer = Layer.effectDiscard(
               // A Now message that needs its own turn is a barrier for later Now steers.
               if (
                 run.nowDelivery === true &&
+                message?.scheduledTaskId === undefined &&
                 run.queueHeld !== true &&
                 run.deliveryUncertain !== true
               )

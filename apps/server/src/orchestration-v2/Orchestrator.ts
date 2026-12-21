@@ -243,7 +243,7 @@ import {
   restartContinuationBlockReason,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
-import { followUpOwnedRuns } from "./FollowUpRunOwnership.fork.ts";
+import { followUpOwnedRuns, promotionReceipt } from "./FollowUpRunOwnership.fork.ts";
 import {
   isBufferedProviderNotification,
   isLaunchCompletion,
@@ -10796,7 +10796,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           run.deliveryUncertain !== true,
       );
       const nowIds = queuedNowRunIds(projection);
-      if (pending.some((run) => nowIds.has(run.id))) {
+      // Older scheduled auto sends can carry Now even when they need their own turn.
+      const scheduled = new Set(
+        projection.messages.filter((m) => m.scheduledTaskId !== undefined).map((m) => m.id),
+      );
+      if (pending.some((run) => nowIds.has(run.id) && !scheduled.has(run.userMessageId))) {
         dispatchMode = { type: "queue_after_active" };
       }
     }
@@ -11811,10 +11815,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeAttemptId: attemptId,
         status: "queued",
         ...inboxRunFields(command),
-        ...(command.nowDelivery === true ||
-        (command.steerFollowUpOfRunId !== undefined &&
-          command.createdBy === "agent" &&
-          command.creationSource === "mcp")
+        ...(command.scheduledTaskId === undefined &&
+        (command.nowDelivery === true ||
+          (command.steerFollowUpOfRunId !== undefined &&
+            command.createdBy === "agent" &&
+            command.creationSource === "mcp"))
           ? { nowDelivery: true as const }
           : {}),
         ...(command.maxPendingMessages === undefined
@@ -21415,7 +21420,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (options.task.id === forkedFrom.nodeId && transfer.sourcePoint.runId === undefined)),
       );
       const now = yield* DateTime.now;
-      const result = subagentResultForRun(childProjection, { ...childRun, status: outcome });
+      const receipt =
+        childRun.delegatedTaskId === task.id && cancelledBeforeStart(childRun)
+          ? promotionReceipt(
+              childRun,
+              yield* projectionStore.getThreadRecords(
+                childThreadId,
+                ["runs", "messages", "turnItems"],
+                {
+                  messageIds: [childRun.userMessageId],
+                  runForMessageId: childRun.userMessageId,
+                  firstUserMessageItemForMessageId: childRun.userMessageId,
+                },
+              ),
+            )
+          : undefined;
+      if (receipt !== undefined) terminalStatus = "completed";
+      const result =
+        receipt === undefined
+          ? subagentResultForRun(childProjection, { ...childRun, status: outcome })
+          : { text: receipt, turnItemId: null };
       // Fork: before follow-up ownership was enforced, another task of this child (the original)
       // could report a follow-up's run. When that task delivered the same result, the follow-up
       // settles with it as delivered, without a second transfer or wake. Anything less certain

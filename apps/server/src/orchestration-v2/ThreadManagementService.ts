@@ -1059,7 +1059,10 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const agentMessage = input.createdBy === "agent" && input.creationSource === "mcp";
     const nowDelivery =
-      agentMessage && (input.mode === "auto" || input.mode === "steer") && input.inboxOnly !== true;
+      agentMessage &&
+      input.scheduledTaskId === undefined &&
+      (input.mode === "auto" || input.mode === "steer") &&
+      input.inboxOnly !== true;
     const queuesWithoutSteering =
       (input.mode === "queue" ||
         input.inboxOnly === true ||

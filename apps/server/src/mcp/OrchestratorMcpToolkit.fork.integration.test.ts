@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaRepresentation from "effect/SchemaRepresentation";
 import {
   CommandId,
+  ScheduledTaskId,
   EnvironmentId,
   EventId,
   MessageId,
@@ -1553,11 +1554,18 @@ describe("orchestrator MCP toolkit", () => {
             const activeChildFollowup = yield* decodeThreadSendResult(
               activeChildFollowupCall.structuredContent,
             ).pipe(Effect.orDie);
-            yield* waitForProjection(orchestrator, delegated.childThreadId, (projection) =>
-              projection.runs.some(
-                (run) => run.id === activeChildFollowup.runId && run.status === "running",
-              ),
+            const activeChildProjection = yield* waitForProjection(
+              orchestrator,
+              delegated.childThreadId,
+              (projection) =>
+                projection.runs.some(
+                  (run) => run.id === activeChildFollowup.runId && run.status === "running",
+                ),
             );
+            expect(
+              activeChildProjection.runs.find((run) => run.id === activeChildFollowup.runId)
+                ?.nowDelivery,
+            ).toBe(true);
             const delegatedStatusDuringFollowupCall = yield* invoke("task_status", {
               taskId: delegated.taskId,
             });
@@ -1769,6 +1777,24 @@ describe("orchestrator MCP toolkit", () => {
                 );
                 const run = running.runs.find((row) => row.userMessageId === messageId)!;
                 expect(run.delegatedTaskId).toBeUndefined();
+                if (target.providerInstanceId === safeSteeringInstanceId) {
+                  const management = yield* ThreadManagementService.ThreadManagementService;
+                  const scheduled = yield* management.sendToThread({
+                    projectId,
+                    threadId: child.childThreadId,
+                    commandId: CommandId.make("command:scheduled-resume"),
+                    messageId: MessageId.make("message:scheduled-resume"),
+                    scheduledTaskId: ScheduledTaskId.make("scheduled:resume"),
+                    createdBy: "agent",
+                    creationSource: "mcp",
+                    text: "scheduled resume",
+                    attachments: [],
+                    mode: "auto",
+                    modelSelection: codexSelection,
+                  });
+                  expect(scheduled.run.status).toBe("queued");
+                  expect(scheduled.run.nowDelivery).toBeUndefined();
+                }
                 const sendCall = yield* invoke("t3_thread_send", {
                   threadId: child.childThreadId,
                   message: childSteerText,
@@ -1802,6 +1828,43 @@ describe("orchestrator MCP toolkit", () => {
             // end the turn only once the steer reached it.
             yield* Deferred.await(steerReceived);
             steerReceivedGates.delete(expectedChildSteer);
+            const queuedCall = yield* invoke("t3_thread_send", {
+              threadId: steeredSend.child.childThreadId,
+              message: "Promote this guidance.",
+              mode: "queue",
+            });
+            const guidance = yield* decodeThreadSendResult(queuedCall.structuredContent).pipe(
+              Effect.orDie,
+            );
+            expect(guidance).toMatchObject({ status: "queued", taskId: expect.any(String) });
+            const promote = {
+              type: "queued-message.promote-to-steer" as const,
+              commandId: CommandId.make("command:promote-guidance"),
+              threadId: steeredSend.child.childThreadId,
+              queuedRunId: guidance.runId,
+              targetRunId: steeredSend.sent.runId,
+            };
+            yield* orchestrator.dispatch(promote);
+            yield* orchestrator.dispatch(promote);
+            const promotionSummary = `Promotion completed. The message moved to run ${steeredSend.sent.runId} as a steer. Whether the child read it is unknown. The target run's result is separate.`;
+            const readPromotion = Effect.gen(function* () {
+              const response = yield* invoke("task_status", { taskId: guidance.taskId });
+              expect(response.structuredContent).toMatchObject({
+                status: "completed",
+                childRunId: guidance.runId,
+                summary: promotionSummary,
+                latestTerminalSummary: null,
+              });
+            });
+            yield* readPromotion;
+            yield* waitForProjection(orchestrator, parentThreadId, (projection) =>
+              projection.subagents.some(
+                (task) =>
+                  task.id === guidance.taskId &&
+                  task.status === "completed" &&
+                  task.result === promotionSummary,
+              ),
+            );
             yield* invoke("t3_thread_interrupt", {
               threadId: steeredSend.child.childThreadId,
               runId: steeredSend.sent.runId,
@@ -1820,6 +1883,7 @@ describe("orchestrator MCP toolkit", () => {
                   task.status === "running",
               ),
             ).toEqual([]);
+            yield* readPromotion;
             expect(steeredSend.sent.taskId).toBeUndefined();
 
             // This Codex session has active steering off, so the send restarts the

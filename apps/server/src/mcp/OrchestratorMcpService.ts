@@ -159,12 +159,16 @@ import type {
   ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
 import {
+  cancelledBeforeStart,
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
-import { followUpOwnedRuns } from "../orchestration-v2/FollowUpRunOwnership.fork.ts";
+import {
+  followUpOwnedRuns,
+  promotionReceipt,
+} from "../orchestration-v2/FollowUpRunOwnership.fork.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { canonicalAbsolutePath } from "../orchestration-v2/threadPathUse.fork.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
@@ -2946,38 +2950,63 @@ const make = Effect.gen(function* () {
       (yield* threadManagement
         .delegatedTaskResultPending(task.childThreadId, childRun?.delegatedTaskId)
         .pipe(Effect.mapError(threadManagementFailure)));
-    const terminalRun = latestTerminalResultRun(
-      childControls,
-      childRun,
-      heldForRestart ? taskResultRun : undefined,
-    );
+    // Also correct receipts stored before promotion was distinguished from cancellation.
+    const receipt =
+      taskResultRun?.delegatedTaskId === task.id && cancelledBeforeStart(taskResultRun)
+        ? promotionReceipt(
+            taskResultRun,
+            yield* threadManagement
+              .getThreadRecords(task.childThreadId, ["runs", "messages", "turnItems"], {
+                messageIds: [taskResultRun.userMessageId],
+                runForMessageId: taskResultRun.userMessageId,
+                firstUserMessageItemForMessageId: taskResultRun.userMessageId,
+              })
+              .pipe(Effect.mapError(threadManagementFailure)),
+          )
+        : undefined;
+    const terminalRun =
+      receipt !== undefined
+        ? undefined
+        : latestTerminalResultRun(
+            childControls,
+            childRun,
+            heldForRestart ? taskResultRun : undefined,
+          );
     const workState =
-      task.result !== null ? "result_available" : heldForRestart ? "working" : taskWorkState;
+      receipt !== undefined || task.result !== null
+        ? "result_available"
+        : heldForRestart
+          ? "working"
+          : taskWorkState;
     const runStatus = taskStatusForRun(taskResultRun ?? childRun);
     const codexUsageHold = childRun?.status === "starting" ? childRun.codexUsageHold : null;
     const status =
-      task.result === null && codexUsageHold != null
-        ? ("waiting" as const)
-        : task.result !== null
-          ? taskStatusForRun(
-              task.status === "completed" ||
-                task.status === "failed" ||
-                task.status === "cancelled" ||
-                task.status === "interrupted"
-                ? { status: task.status }
-                : childRun,
-            )
-          : workState === "result_available"
-            ? // A cancelled task's finished turn settles it as interrupted.
-              task.cancelledRunId !== undefined && runStatus === "completed"
-              ? "interrupted"
-              : runStatus
-            : runStatus === "queued" || runStatus === "starting"
-              ? runStatus
-              : "running";
+      receipt !== undefined
+        ? ("completed" as const)
+        : task.result === null && codexUsageHold != null
+          ? ("waiting" as const)
+          : task.result !== null
+            ? taskStatusForRun(
+                task.status === "completed" ||
+                  task.status === "failed" ||
+                  task.status === "cancelled" ||
+                  task.status === "interrupted"
+                  ? { status: task.status }
+                  : childRun,
+              )
+            : workState === "result_available"
+              ? // A cancelled task's finished turn settles it as interrupted.
+                task.cancelledRunId !== undefined && runStatus === "completed"
+                ? "interrupted"
+                : runStatus
+              : runStatus === "queued" || runStatus === "starting"
+                ? runStatus
+                : "running";
     // Fetch assistant transcript records only when deriving an unstored result or a distinct follow-up summary.
     const summaryRun =
-      task.result === null && isTerminalTaskStatus(status) ? taskResultRun : undefined;
+      receipt === undefined && task.result === null && isTerminalTaskStatus(status)
+        ? taskResultRun
+        : undefined;
     const latestSummaryRun =
       canExposeTaskRunResult(terminalRun) &&
       (terminalRun.id !== childRun?.id || workState === "waiting_for_children") &&
@@ -3066,7 +3095,7 @@ const make = Effect.gen(function* () {
       model: modelSelection.model,
       executedModel: runExecutedModel(childControls, executionRun),
       options: modelSelection.options ?? [],
-      summary: derivedResult,
+      summary: receipt ?? derivedResult,
       resultContextTransferId,
       latestTerminalRunId: terminalRun?.id ?? null,
       latestTerminalStatus:

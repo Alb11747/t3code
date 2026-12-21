@@ -2,6 +2,7 @@ import type {
   NodeId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
   RunId,
 } from "@t3tools/contracts";
 
@@ -66,4 +67,28 @@ export function followUpOwnedRuns(
     if (owner !== undefined) owned.set(run.id, owner);
   }
   return { owned, missing: [...missing] };
+}
+
+// Send Now retires the queued run. Its task can attest to the move, never to
+// a read or to the outcome of the turn shared with other work.
+export function promotionReceipt(
+  source: OrchestrationV2Run,
+  records: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "turnItems">,
+) {
+  const target = records.runs[0];
+  const message = records.messages[0];
+  const item = records.turnItems[0];
+  if (
+    target === undefined ||
+    target.id === source.id ||
+    message?.id !== source.userMessageId ||
+    message.role !== "user" ||
+    message.runId !== target.id ||
+    item?.type !== "user_message" ||
+    item.messageId !== message.id ||
+    item.runId !== target.id ||
+    item.inputIntent !== "promoted_queued_to_steer"
+  )
+    return undefined;
+  return `Promotion completed. The message moved to run ${target.id} as a steer. Whether the child read it is unknown. The target run's result is separate.`;
 }
