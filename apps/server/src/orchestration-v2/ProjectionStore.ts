@@ -626,6 +626,8 @@ export interface ProjectionRecordFilter {
   readonly providerTurnAttemptId?: RunAttemptId | null;
   readonly providerTurnAttemptIds?: ReadonlyArray<RunAttemptId>;
   readonly attemptIds?: ReadonlyArray<RunAttemptId>;
+  /** Fork: attempts of these runs only, through the (thread_id, run_id) index. */
+  readonly attemptRunIds?: ReadonlyArray<RunId>;
   readonly checkpointIds?: ReadonlyArray<CheckpointId>;
   readonly messageRoles?: ReadonlyArray<OrchestrationV2ConversationMessage["role"]>;
   readonly recentMessageLimit?: number;
@@ -6143,7 +6145,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY ordinal ASC
           `,
           (fields !== undefined && !fields.includes("attempts")) ||
-          (window === undefined && matchesNothing(filter?.attemptIds))
+          (window === undefined &&
+            (matchesNothing(filter?.attemptIds) || matchesNothing(filter?.attemptRunIds)))
             ? Effect.succeed([])
             : window === undefined
               ? sql<PayloadRow>`
@@ -6162,6 +6165,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${filter?.stopRunIds === undefined || selectedRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(selectedRunIds)}))`}
               ${inRecentRuns("run_id")}
               ${filter?.attemptIds === undefined ? sql`` : sql`AND attempt_id IN (SELECT value FROM json_each(${encodeIdList(filter.attemptIds)}))`}
+              ${filter?.attemptRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.attemptRunIds)}))`}
             ORDER BY run_id ASC, attempt_ordinal ASC
           `
               : sql<PayloadRow>`

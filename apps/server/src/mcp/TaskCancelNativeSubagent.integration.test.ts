@@ -427,6 +427,7 @@ const cancelBackgroundOnlyTask = (
         assert.equal(before.status, "running");
         // The child's run completes when its turn ends, before its checkpoint capture runs.
         assert.equal(before.workState, "waiting_for_children");
+        assert.deepInclude(before.usage, { runId: before.childRunId!, attempts: 1, retries: 0 });
 
         const parentTask = Effect.map(orchestrator.getThreadProjection(parentThreadId), (parent) =>
           parent.subagents.find((entry) => entry.id === task.id),

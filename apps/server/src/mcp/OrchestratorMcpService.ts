@@ -170,6 +170,7 @@ import {
   promotionReceipt,
 } from "../orchestration-v2/FollowUpRunOwnership.fork.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { summarizeRunUsage } from "./runUsage.fork.ts";
 import { canonicalAbsolutePath } from "../orchestration-v2/threadPathUse.fork.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
@@ -3076,6 +3077,21 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    // Attempts of the one execution run only; the child may have thousands of runs.
+    const usage =
+      executionRun === undefined
+        ? null
+        : summarizeRunUsage(
+            {
+              attempts: (yield* threadManagement
+                .getThreadRecords(task.childThreadId, ["attempts"], {
+                  attemptRunIds: [executionRun.id],
+                })
+                .pipe(Effect.mapError(threadManagementFailure))).attempts,
+              providerTurns: childControls.providerTurns,
+            },
+            executionRun.id,
+          );
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -3095,6 +3111,7 @@ const make = Effect.gen(function* () {
       model: modelSelection.model,
       executedModel: runExecutedModel(childControls, executionRun),
       options: modelSelection.options ?? [],
+      ...(usage === null ? {} : { usage }),
       summary: receipt ?? derivedResult,
       resultContextTransferId,
       latestTerminalRunId: terminalRun?.id ?? null,

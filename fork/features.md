@@ -128,6 +128,10 @@ Supply up to 100 exact delegation edges per host, including each known descendan
 
 Version 1 reports each target's attempts and turns, provider instance, available native references, elapsed milliseconds per turn and allocated main-agent token subtotals. Distinct retries count independently. Repeated IDs read one current record. Conflicting strong native identities, shared inputs, local commands, incomplete usage, native child turns and unverifiable bindings stay out of the totals. Cache and reasoning counters are subsets. Additional provider usage can overlap other work. Inspect reasons before interpreting partial totals. A null subtotal means no attributable observation. The lookup stops at 1,000 joined rows per target and flags overflow. Remote and moved work requires independent evidence on the owning host. Provider quota and credits are null because shared account readings cannot prove a task debit.
 
+### Task usage for owners
+
+`task_status` includes `usage` for a local task's exact execution run. It reports the provider's main-agent input and output tokens from complete root turns, attempts, retries, and elapsed time once every attempt settles. `coverage` is `partial` when some turns lack counts, which makes the totals a floor. It is `unknown` when no turn reported counts or the turn records are missing. Native subagent and compaction usage is flagged but not counted. The field never reports quota, credits or funding, and remote tasks omit it.
+
 ### Usage and resets
 
 Supported sources offer manual usage refresh. Pooled limits weight accounts by plan for each window and show pace and next refill. Account details retain known Codex credits and valid Claude subscription ends across partial reads. An earlier subscription end caps the displayed reset. Valid read times expose staleness. Shared usage views prioritize Codex, Claude and Antigravity, with one active Antigravity source. Routing changes identify account switches once and show the assigned account's reset.

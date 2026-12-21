@@ -1175,6 +1175,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         } as unknown as OrchestrationV2ThreadProjection;
         const childProjection = {
           thread: { id: childThreadId, title: "Child" },
+          attempts: [],
           runs: [
             {
               id: childRunId,

@@ -10,6 +10,7 @@ import {
   OrchestratorMcpThreadStall,
 } from "./claudeKeepWarm.fork.ts";
 import { AccountName, UsageWindowKey } from "./threadAccount.fork.ts";
+import { RunUsageSummary } from "./runUsage.fork.ts";
 import { CodexNativeAutoCompactLimit } from "./codexNativeAutoCompactLimit.fork.ts";
 import {
   ContextTransferId,
@@ -544,6 +545,10 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   model: Schema.NullOr(Schema.String),
   executedModel: Schema.optional(OrchestratorMcpExecutedModel),
   options: Schema.optional(Schema.Array(ProviderOptionSelection)),
+  usage: Schema.optional(RunUsageSummary).annotate({
+    description:
+      "Main-agent tokens the provider reported for the task's run, with attempts and elapsed time. Not quota or credits. Absent for remote tasks.",
+  }),
   summary: Schema.NullOr(Schema.String),
   resultContextTransferId: Schema.NullOr(ContextTransferId),
   hasPendingQuestion: Schema.Boolean.annotate({
