@@ -3,6 +3,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderInstanceId,
+  type CodexFunding,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -59,6 +60,37 @@ describe("implicit Codex fallback", () => {
       expect(yield* implicitCodexFallback(input()).pipe(check("available"))).toBeUndefined();
       // A paused Codex holds visibly instead of swapping.
       expect(yield* implicitCodexFallback(input(true)).pipe(check("limited"))).toBeUndefined();
+    }),
+  );
+
+  it.effect("previews with the funding the thread's first turn will send", () =>
+    Effect.gen(function* () {
+      const seen: unknown[] = [];
+      const preview = (codexFunding: CodexFunding) =>
+        implicitCodexFallback({
+          ...input(),
+          settings: { ...settings(), codexPlanUsageOnly: false },
+          // An explicit inherit must not revive the legacy choice.
+          thread: { codexFunding, planUsageOnly: true },
+        }).pipe(
+          Effect.provideService(ThreadUsage.ThreadUsageCheck, {
+            changes: Stream.never,
+            refreshCodexCreditPolicies: Effect.void,
+            check: ({ planUsageOnly, allowCodexCredits }) =>
+              Effect.sync(() => {
+                seen.push({ planUsageOnly, allowCodexCredits });
+                return { status: "available" as const };
+              }),
+          }),
+        );
+      yield* preview("inherit");
+      yield* preview("plan-only");
+      yield* preview("allow-credits");
+      expect(seen).toEqual([
+        { planUsageOnly: false, allowCodexCredits: false },
+        { planUsageOnly: true, allowCodexCredits: false },
+        { planUsageOnly: false, allowCodexCredits: true },
+      ]);
     }),
   );
 });

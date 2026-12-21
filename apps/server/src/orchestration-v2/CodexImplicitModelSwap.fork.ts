@@ -1,6 +1,7 @@
 import {
   isProviderAvailable,
   resolveProjectProviderInstanceEnabled,
+  type CodexFunding,
   type ModelSelection,
   type ProjectId,
   type ServerProvider,
@@ -28,7 +29,7 @@ export const implicitCodexFallback = Effect.fn("CodexImplicitModelSwap.fallback"
     readonly settings: ServerSettings;
     readonly providers: readonly ServerProvider[];
     readonly thread?: {
-      readonly codexFunding?: "plan-only" | "allow-credits" | undefined;
+      readonly codexFunding?: CodexFunding | undefined;
       readonly planUsageOnly?: boolean | undefined;
       /** A hub account pin decides which account's limit applies. */
       readonly accountChoice?: ThreadAccountChoice | null | undefined;
@@ -53,17 +54,20 @@ export const implicitCodexFallback = Effect.fn("CodexImplicitModelSwap.fallback"
       !isProviderAvailable(candidate)
     )
       return undefined;
-    const planUsageOnly = usesCodexPlanQuota({
-      funding: input.thread?.codexFunding,
-      legacyPlanOnly: input.thread?.planUsageOnly,
-      defaultPlanOnly: settings.codexPlanUsageOnly,
-    });
+    const funding = {
+      planUsageOnly: usesCodexPlanQuota({
+        funding: input.thread?.codexFunding,
+        legacyPlanOnly: input.thread?.planUsageOnly,
+        defaultPlanOnly: settings.codexPlanUsageOnly,
+      }),
+      allowCodexCredits: input.thread?.codexFunding === "allow-credits",
+    };
     const usage = yield* ThreadUsage.ThreadUsageCheck;
     const reading = yield* usage
       .check({
         modelSelection,
         cwd: input.cwd,
-        planUsageOnly,
+        ...funding,
         accountChoice: input.thread?.accountChoice,
         refresh: false,
       })
@@ -71,7 +75,7 @@ export const implicitCodexFallback = Effect.fn("CodexImplicitModelSwap.fallback"
     if (reading._tag === "None" || reading.value.status !== "limited") return undefined;
     if (candidate.driver === "codex") {
       const alternative = yield* usage
-        .check({ modelSelection: fallback, cwd: input.cwd, planUsageOnly, refresh: false })
+        .check({ modelSelection: fallback, cwd: input.cwd, ...funding, refresh: false })
         .pipe(Effect.timeoutOption("10 seconds"));
       if (alternative._tag === "Some" && alternative.value.status === "limited") return undefined;
     } else if (

@@ -24036,7 +24036,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       settings,
       providers,
       thread: {
-        codexFunding: thread.codexFunding === "inherit" ? undefined : thread.codexFunding,
+        codexFunding: thread.codexFunding,
         planUsageOnly: thread.planUsageOnly,
         accountChoice: thread.accountChoice,
       },
