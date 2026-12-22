@@ -489,7 +489,7 @@ const ClaudeProfile = Schema.Struct({
 });
 const decodeClaudeProfile = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeProfile));
 // Plans change rarely; this bounds how long a changed one shows the old name.
-const PLAN_REREAD_MS = 6 * 60 * 60 * 1000;
+const PLAN_REREAD_MS = 60 * 60 * 1000;
 const PLAN_RETRY_MS = 30 * 60 * 1000;
 const CLAUDE_PLAN_NAMES: Record<string, string> = {
   claude_pro: "Claude Pro",

@@ -455,6 +455,7 @@ it.effect("marks an ended account lapsed once Anthropic refuses it, until it rea
   let endsAt: string | undefined = end;
   let hubUp = true;
   let status = 200;
+  let plan = "claude_pro";
   const client = HttpClient.make((request) =>
     Effect.sync(() => {
       const path = new URL(request.url).pathname;
@@ -470,6 +471,16 @@ it.effect("marks an ended account lapsed once Anthropic refuses it, until it rea
               ...(endsAt ? { quota_router_subscription_ends_at: endsAt } : {}),
             },
           ],
+        });
+      }
+      if (
+        hubUp &&
+        request.body._tag === "Uint8Array" &&
+        new TextDecoder().decode(request.body.body).includes("/oauth/profile")
+      ) {
+        return json({
+          status_code: 200,
+          body: `{"organization":{"organization_type":"${plan}"}}`,
         });
       }
       return path.endsWith("/api-call") && hubUp
@@ -504,6 +515,13 @@ it.effect("marks an ended account lapsed once Anthropic refuses it, until it rea
     // The router clears a renewed account's end, so a throttled read no longer hides it.
     endsAt = undefined;
     expect(yield* readAs({ status: 429 })).toBe(0);
+    // A throttled read keeps the last reading but not the plan the account had then.
+    expect(yield* readAs({ status: 200 })).toBe(1);
+    // The first of these two reads falls an hour after the first plan read and starts the next one.
+    plan = "claude_max";
+    expect(yield* readAs({ status: 429 })).toBe(1);
+    expect(yield* readAs({ status: 429 })).toBe(1);
+    expect((yield* sources.current)[0]?.accounts[0]?.plan).toBe("Claude Max");
   });
   const layered = run.pipe(
     Effect.provide(
