@@ -2,6 +2,7 @@ import type {
   NodeId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
+  OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
   RunId,
 } from "@t3tools/contracts";
@@ -89,6 +90,46 @@ export function joinedTurnRuns(
   if (carrier === undefined) return [];
   const taskId = ownerOf(carrier);
   return runs.filter((run) => ownerOf(run) === taskId && !runRanAfter(carrier, run));
+}
+
+/**
+ * The parent run that reports tasks which one child turn settles, so its result is sent once. An
+ * ended run, since interrupting a running one drops its results, and the oldest survives a rollback.
+ * Not shared across a clear, which hides earlier results, or between the tasks that a delegated
+ * parent works for, since each waits for its own answer.
+ */
+export function sharedReportRuns(
+  tasks: ReadonlyArray<OrchestrationV2Subagent>,
+  childRuns: ReadonlyArray<OrchestrationV2Run>,
+  parentRuns: ReadonlyArray<OrchestrationV2Run>,
+  ownerOf: (childRun: OrchestrationV2Run) => NodeId,
+): ReadonlyMap<NodeId, RunId> {
+  const groups = Map.groupBy(
+    tasks.flatMap((task) => {
+      const sender = parentRuns.find((run) => run.id === task.runId);
+      return sender === undefined ||
+        sender.status === "rolled_back" ||
+        (sender.delegatedCompletion ?? { disposition: "open" }).disposition !== "open" ||
+        (task.completionDelivery ?? { state: "pending" }).state !== "pending" ||
+        task.cancelledRunId !== undefined
+        ? []
+        : [{ taskId: task.id, sender }];
+    }),
+    ({ taskId, sender }) => {
+      const joined = joinedFollowUpRun(childRuns, taskId);
+      const carrier = childRuns.find((run) => run.id === joined?.joinedRunId);
+      return `${carrier === undefined ? taskId : ownerOf(carrier)} ${sender.providerThreadId} ${sender.delegatedTaskId}`;
+    },
+  );
+  const reportRuns = new Map<NodeId, RunId>();
+  for (const group of groups.values()) {
+    const [reporter] = group
+      .map(({ sender }) => sender)
+      .filter(({ status }) => !["preparing", "starting", "running"].includes(status))
+      .toSorted((a, b) => a.ordinal - b.ordinal);
+    if (reporter !== undefined) for (const { taskId } of group) reportRuns.set(taskId, reporter.id);
+  }
+  return reportRuns;
 }
 
 // Send Now retires the queued run. Its task can attest to the move, never to

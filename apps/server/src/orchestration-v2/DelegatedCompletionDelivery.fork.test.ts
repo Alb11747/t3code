@@ -2549,6 +2549,164 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
   },
 );
 it.layer(layerRestartTest)("delegated tasks across a server restart", (it) => {
+  it.effect("a turn that ended before the restart reports once per conversation and task", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const parentThreadId = ThreadId.make("thread:shared-report");
+      const projectId = ProjectId.make("project:shared-report");
+      const rootNodeId = NodeId.make("node:shared-report");
+      // regression: a delegated parent answered one of its own tasks with an interim answer, because
+      // the result that task waited for was booked on the run of another one.
+      const ownTaskId = NodeId.make("node:shared-report-own-task");
+      const senders = ["first", "later", "own-task", "cleared"].map((name) =>
+        RunId.make(`run:shared-report-${name}`),
+      );
+      yield* seedParentWithTerminalTask({
+        threadId: parentThreadId,
+        projectId,
+        runId: senders[0]!,
+        rootNodeId,
+        taskId: NodeId.make("node:shared-report-seed"),
+        deliveryState: "acknowledged",
+        now,
+      });
+      const child = yield* seedRestartCancelledChild({
+        parentThreadId,
+        projectId,
+        parentRunId: senders[0]!,
+        rootNodeId,
+        name: "shared-report-child",
+        completionWake: "always",
+        continuationPending: false,
+        runStatus: "completed",
+        now,
+      });
+      yield* orchestrator.recoverDelegatedTasks;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.completion-delivery.acknowledge",
+        commandId: CommandId.make("command:shared-report-read"),
+        parentThreadId,
+        taskId: child.taskId,
+        observedByRunId: senders[0]!,
+      });
+      const parentRuns = Effect.map(
+        orchestrator.getThreadProjection(parentThreadId),
+        ({ runs }) => runs,
+      );
+      for (const [index, sender] of senders.entries()) {
+        const first = (yield* parentRuns)[0]!;
+        const running = runEvent({
+          threadId: parentThreadId,
+          runId: sender,
+          ordinal: index + 1,
+          status: "running",
+          now,
+        });
+        const { delegatedCompletion: _open, ...fresh } = first;
+        if (index > 0)
+          yield* eventSink.write({
+            commandId: reconcileCommandId(`shared-report-sender-${index}`),
+            events: [
+              ...(yield* parentRuns).map((run) => ({
+                ...running,
+                id: EventId.make(`event:shared-report-ended-${index}-${run.id}`),
+                runId: run.id,
+                payload: { ...run, status: "completed" as const, completedAt: now },
+              })),
+              {
+                ...running,
+                payload: {
+                  ...fresh,
+                  id: sender,
+                  ordinal: index + 1,
+                  status: "running" as const,
+                  completedAt: null,
+                  providerThreadId:
+                    index === 3
+                      ? ProviderThreadId.make("provider-thread:shared-report-cleared")
+                      : first.providerThreadId,
+                  ...(index === 2 ? { delegatedTaskId: ownTaskId } : {}),
+                },
+              },
+            ],
+          });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make(`command:shared-report-${index}`),
+          threadId: child.childThreadId,
+          senderThreadId: parentThreadId,
+          messageId: MessageId.make(`message:shared-report-${index}`),
+          text: `Follow-up ${index}`,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      const followUps = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.filter(
+        (run) => run.delegatedTaskId !== undefined,
+      );
+      const [carrier] = followUps;
+      yield* eventSink.write({
+        commandId: reconcileCommandId("shared-report-turn-ended"),
+        events: [
+          {
+            id: EventId.make("event:shared-report-answer"),
+            type: "message.updated",
+            threadId: child.childThreadId,
+            runId: carrier!.id,
+            occurredAt: now,
+            payload: {
+              id: MessageId.make("message:shared-report-answer"),
+              threadId: child.childThreadId,
+              runId: carrier!.id,
+              nodeId: null,
+              role: "assistant",
+              text: "All is well.",
+              attachments: [],
+              streaming: false,
+              createdBy: "agent",
+              creationSource: "server",
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          ...followUps.map((run) => ({
+            id: EventId.make(`event:shared-report-ended-${run.id}`),
+            type: "run.updated" as const,
+            threadId: child.childThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload:
+              run === carrier
+                ? { ...run, status: "completed" as const, startedAt: now, completedAt: now }
+                : {
+                    ...run,
+                    status: "cancelled" as const,
+                    completedAt: now,
+                    joinedRunId: carrier!.id,
+                  },
+          })),
+        ],
+      });
+      const [first, later, ownTask, cleared] = followUps.map((run) => run.delegatedTaskId!);
+      const deliveries = Effect.map(parentRuns, (runs) =>
+        runs.map((run) => run.delegatedCompletion?.delivery ?? null),
+      );
+      yield* orchestrator.recoverDelegatedTasks;
+      const booked = yield* deliveries;
+      assert.deepEqual(
+        booked.map((delivery) => delivery?.taskIds),
+        [[first!, later!], undefined, [ownTask!], [cleared!]],
+      );
+      // Another restart offers the same two reports again.
+      yield* orchestrator.recoverDelegatedTasks;
+      assert.deepEqual(yield* deliveries, booked);
+    }),
+  );
+
   it.effect.each([false, true])(
     "wakes the parent for a settled_only result with a running continuation: %s",
     (runningContinuation) =>

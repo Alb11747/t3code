@@ -260,6 +260,7 @@ import {
   followUpOwnedRuns,
   joinedFollowUpRun,
   promotionReceipt,
+  sharedReportRuns,
 } from "./FollowUpRunOwnership.fork.ts";
 import {
   isBufferedProviderNotification,
@@ -1390,28 +1391,32 @@ function delegatedCompletionWakeDetail(
   parentCleared: boolean,
 ): string {
   let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
-  const shown = new Map<string, string>();
-  const details = taskIds
-    .map((taskId) => {
+  // Fork: follow-ups that shared a turn have the same result, so it is written once for all of them.
+  const shared = Map.groupBy(taskIds, (taskId) => {
+    const task = tasks.find((candidate) => candidate.id === taskId);
+    return parentCleared || task?.childThreadId == null || task.result === null
+      ? taskId
+      : JSON.stringify([task.childThreadId, task.status, task.result]);
+  });
+  const details = [...shared.values()]
+    .map(([taskId, ...others]) => {
       const task = tasks.find((candidate) => candidate.id === taskId);
       // A follow-up gets a fresh task id; the child thread links it to the task delegate_task returned.
       const thread = task?.childThreadId == null ? "" : ` in child thread ${task.childThreadId}`;
       const title = task?.title?.replace(/\s+/g, " ").trim();
+      const also =
+        others.length === 0
+          ? ""
+          : `, same result for ${others.map((id) => `…${id.slice(-4)}`).join(", ")}`;
       const label =
         task === undefined
           ? `Delegated task ${taskId} reached a terminal state`
-          : `Delegated task ${title ? `"${title}" ` : ""}[${task.status}${backgroundWorkNote(task.backgroundWork ?? [])}${unreadFyiNote(task.unreadFyiCount)}]${thread} (…${taskId.slice(-4)})`;
+          : `Delegated task ${title ? `"${title}" ` : ""}[${task.status}${backgroundWorkNote(task.backgroundWork ?? [])}${unreadFyiNote(task.unreadFyiCount)}]${thread} (…${taskId!.slice(-4)}${also})`;
       if (!parentCleared && task?.result != null) {
-        // Follow-ups that shared a turn have the same result.
-        const key = `${task.childThreadId} ${task.result}`;
-        const sameAs = shown.get(key);
-        if (sameAs !== undefined)
-          return `${label}. Its result is the same as (…${sameAs})'s above.`;
         const detail = `${label}:\n${task.result}`;
         const bytes = Buffer.byteLength(detail);
         if (bytes <= remainingBytes) {
           remainingBytes -= bytes;
-          shown.set(key, taskId.slice(-4));
           return detail;
         }
       }
@@ -21824,6 +21829,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly settledContinuationOf?: RunId;
         readonly syncRunId?: RunId;
         readonly task: OrchestrationV2Subagent;
+        readonly reportRunId?: RunId | undefined;
       },
     ) {
       const childThreadId = childControls.thread.id;
@@ -22014,15 +22020,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           turnItemTypes: ["subagent"],
         },
       );
-      const task = parentTask.subagents.find(
+      const ownTask = parentTask.subagents.find(
         (candidate) =>
           candidate.id === options.task.id &&
           candidate.origin === "app_owned" &&
           candidate.childThreadId === childThreadId,
       );
-      if (task === undefined) {
+      if (ownTask === undefined) {
         return;
       }
+      const task = { ...ownTask, runId: options.reportRunId ?? ownTask.runId };
       // The quota recovery worker owns this continuation. Keep the task open for its result.
       if (
         task.cancelledRunId === undefined &&
@@ -22332,6 +22339,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     };
     const cancelAwaitsWork = progress.state === "working" && !progress.onlyAwaitsUserRun;
+    const senderRunIds = new Set(openTasks.flatMap((task) => task.runId ?? []));
+    const reportRuns =
+      senderRunIds.size < 2
+        ? undefined
+        : sharedReportRuns(
+            openTasks,
+            childControls.runs,
+            (yield* projectionStore.getThreadRecords(parentThreadId, ["runs"], {
+              runIds: [...senderRunIds],
+            })).runs,
+            (run) =>
+              run.delegatedTaskId ??
+              followUpOwnedRuns(childControls.runs, childControls.messages).owned.get(run.id) ??
+              forkedFrom.nodeId,
+          );
     for (const task of openTasks) {
       // A cancelled task does not wait for the work its cancel is stopping.
       const cancelled = task.cancelledRunId !== undefined;
@@ -22344,6 +22366,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* finalizeAppOwnedSubagentTask(childControls, {
         ...options,
         task,
+        reportRunId: reportRuns?.get(task.id),
       });
     }
 
