@@ -187,7 +187,7 @@ export function providerInstanceEntriesFor(
 }
 
 /** Picker order: each driver's default instance first, then its custom instances. */
-export function sortProviderInstanceEntries(
+function sortProviderInstanceEntries(
   entries: ReadonlyArray<ProviderInstanceEntry>,
 ): ReadonlyArray<ProviderInstanceEntry> {
   const byKind = new Map<ProviderDriverKind, ProviderInstanceEntry[]>();
