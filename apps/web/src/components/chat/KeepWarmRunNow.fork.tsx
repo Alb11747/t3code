@@ -82,7 +82,7 @@ export function RunNowControl(props: RunNowProps) {
             size="xs"
             variant="outline"
             disabled={disabled}
-            onClick={() => onRun(runNow.kind === "override" ? { untilReset: true } : {})}
+            onClick={() => onRun({ untilReset: true })}
           >
             <T>Run now</T>
           </Button>
@@ -130,6 +130,8 @@ function RunNowForm(props: RunNowProps & { readonly resetTime: string }) {
   const [overall, setOverall] = useState(false);
   const [coordinatorsFirst, setCoordinatorsFirst] = useState(false);
   const usageId = useId();
+  const usageErrorId = useId();
+  const timeErrorId = useId();
   const coordinatorId = useId();
 
   const at = (ms: number) =>
@@ -198,15 +200,16 @@ function RunNowForm(props: RunNowProps & { readonly resetTime: string }) {
                 nativeInput
                 size="sm"
                 type="datetime-local"
-                aria-label={gt`Run now until`}
+                aria-label={gt`End time`}
                 aria-invalid={badTime}
+                aria-describedby={badTime ? timeErrorId : undefined}
                 min={localDateTime(now)}
                 max={localDateTime(now + MAX_RELEASE_MS)}
                 value={time}
                 onChange={(event) => setTime(event.target.value)}
               />
               {badTime ? (
-                <p className="text-xs text-destructive-foreground">
+                <p id={timeErrorId} className="text-xs text-destructive-foreground">
                   <T>Choose a time in the next 7 days.</T>
                 </p>
               ) : null}
@@ -233,7 +236,10 @@ function RunNowForm(props: RunNowProps & { readonly resetTime: string }) {
             >
               <NumberFieldGroup>
                 <NumberFieldDecrement aria-label={gt`Decrease`} />
-                <NumberFieldInput />
+                <NumberFieldInput
+                  aria-invalid={alreadyAbove}
+                  aria-describedby={alreadyAbove ? usageErrorId : undefined}
+                />
                 <NumberFieldIncrement aria-label={gt`Increase`} />
               </NumberFieldGroup>
             </NumberField>
@@ -262,7 +268,7 @@ function RunNowForm(props: RunNowProps & { readonly resetTime: string }) {
             </ToggleGroup>
           ) : null}
           {alreadyAbove ? (
-            <p className="text-xs text-destructive-foreground">
+            <p id={usageErrorId} className="text-xs text-destructive-foreground">
               {gt`The account is already at ${{ percent: Math.round(used) }}%, so nothing would run.`}
             </p>
           ) : null}
