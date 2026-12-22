@@ -285,6 +285,8 @@ ${script}`,
       timeout: 30_000,
       env: {
         ...process.env,
+        // Fork: the scripts honor T3CODE_HOME, which an agent's shell points at its live T3 home.
+        T3CODE_HOME: undefined,
         HOME: home,
         PATH: `${bin}:/usr/bin:/bin`,
         TEST_REAL_NODE: process.execPath,
