@@ -20,6 +20,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import type * as Orchestrator from "./Orchestrator.ts";
 import { forkParked } from "../serverActivation.ts";
+import { latestRestartContinuation } from "./RestartBackgroundNote.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 import {
@@ -153,8 +154,29 @@ export const layer = Layer.effectDiscard(
       );
     });
 
+    // Fork (rules.md#restart-delivery): a turn a restart cut off resumes before its thread gets a
+    // result. A result that started first would count as newer work, and the turn never resumed.
+    const awaitCutTurn = Effect.fn("ProviderContinuationService.awaitCutTurn")(function* (
+      threadId: ThreadId,
+    ) {
+      const {
+        runs: [latest],
+      } = yield* threads.getThreadRecords(threadId, ["runs"], {
+        runStatuses: [],
+        includeLatestExecutedRun: true,
+      });
+      if (latest === undefined) return;
+      // Another restart can cut off the resumed turn before it starts, so it never counts as executed.
+      const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+        runIds: [latest.id],
+        includeRestartContinuations: true,
+      });
+      yield* threads.awaitRestartContinuation(latestRestartContinuation(runs, latest));
+    });
+
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
       function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
+        if (request.delegatedCompletion !== undefined) yield* awaitCutTurn(request.threadId);
         const projection = yield* readContinuation(request);
         if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
           yield* Effect.logInfo("orchestration-v2.provider-continuation.thread-archived", {

@@ -679,6 +679,7 @@ export interface ThreadManagementServiceShape {
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
+  readonly awaitRestartContinuation: Orchestrator.OrchestratorV2["Service"]["awaitRestartContinuation"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly resumeQueue: Orchestrator.OrchestratorV2["Service"]["resumeQueue"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
@@ -2924,6 +2925,7 @@ const make = Effect.gen(function* () {
     forceStopThread,
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
+    awaitRestartContinuation: orchestrator.awaitRestartContinuation,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
     resumeQueue: orchestrator.resumeQueue,
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,

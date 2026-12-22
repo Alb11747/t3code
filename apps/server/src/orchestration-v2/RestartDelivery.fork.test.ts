@@ -7,6 +7,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderTurnId,
   ThreadId,
   type OrchestrationV2DomainEvent,
@@ -27,6 +28,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -64,7 +66,12 @@ const layerProjectionReplay = ProjectionReplay.layer.pipe(
   Layer.provide(Layer.mergeAll(layerDatabase, NodeServices.layer, NodeCrypto.layer)),
 );
 // The harness's recovery service is runtimeLayer's, whose `recover` is the real startup path.
-const makeLayerTest = (continuationRequests?: Layer.Layer<never>) =>
+const makeLayerTest = (
+  options: Pick<
+    ProviderReplayHarness.ProviderReplayLayerOptions,
+    "continuationRequests" | "continueThreadsAfterServerUpdate"
+  > = {},
+) =>
   Layer.merge(
     ProviderReplayHarness.layerWithRegistry(
       { name: "restart-delivery" },
@@ -72,7 +79,7 @@ const makeLayerTest = (continuationRequests?: Layer.Layer<never>) =>
       {
         runEffectWorker: false,
         databaseLayer: layerDatabase,
-        ...(continuationRequests === undefined ? {} : { continuationRequests }),
+        ...options,
       },
     ),
     layerProjectionReplay,
@@ -257,6 +264,56 @@ it.effect.each([
     }).pipe(Effect.provide(layerTest)),
 );
 
+// What the projections hold once a provider accepted the thread's first turn.
+const turnEvents = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  status: "running" | "completed",
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const now = yield* DateTime.now;
+  const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+  const completedAt = status === "completed" ? now : null;
+  const common = { threadId, runId: run.id, occurredAt: now };
+  return [
+    {
+      ...common,
+      id: EventId.make(`${threadId}:run`),
+      type: "run.updated",
+      payload: { ...run, status, startedAt: now, completedAt },
+    },
+    {
+      ...common,
+      id: EventId.make(`${threadId}:turn`),
+      type: "provider-turn.updated",
+      payload: {
+        id: ProviderTurnId.make(`${threadId}:turn`),
+        providerThreadId: run.providerThreadId!,
+        nodeId: run.rootNodeId!,
+        runAttemptId: run.activeAttemptId,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status,
+        startedAt: now,
+        completedAt,
+      },
+    },
+  ] satisfies OrchestrationV2DomainEvent[];
+});
+
+const resultSent = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  yield* orchestrator.streamDomainEventsFrom(0).pipe(
+    Stream.filter(
+      (event) =>
+        event.type === "message.updated" &&
+        event.threadId === parentThreadId &&
+        event.payload.delegatedCompletion !== undefined,
+    ),
+    Stream.take(1),
+    Stream.runDrain,
+  );
+});
+
 // 2026-12-22: recovering one thread reported its task to a coordinator that was already recovered.
 // The end of recovery then cancelled that turn's start, and it stayed on "Starting" for good.
 it.effect.each([
@@ -292,44 +349,12 @@ it.effect.each([
       const lastThreadId = ThreadId.make("z-last");
       yield* createWatchingThread(lastThreadId, 2);
       yield* send(lastThreadId, "start", "start_immediately");
-      const started = Effect.fnUntraced(function* (
-        threadId: ThreadId,
-        status: "running" | "completed",
-      ) {
-        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-        const completedAt = status === "completed" ? now : null;
-        const common = { threadId, runId: run.id, occurredAt: now };
-        return [
-          {
-            ...common,
-            id: EventId.make(`${threadId}:run`),
-            type: "run.updated",
-            payload: { ...run, status, startedAt: now, completedAt },
-          },
-          {
-            ...common,
-            id: EventId.make(`${threadId}:turn`),
-            type: "provider-turn.updated",
-            payload: {
-              id: ProviderTurnId.make(`${threadId}:turn`),
-              providerThreadId: run.providerThreadId!,
-              nodeId: run.rootNodeId!,
-              runAttemptId: run.activeAttemptId,
-              nativeTurnRef: null,
-              ordinal: 1,
-              status,
-              startedAt: now,
-              completedAt,
-            },
-          },
-        ] satisfies OrchestrationV2DomainEvent[];
-      });
       const child = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
       const helper = NodeId.make("native-helper");
       yield* (yield* EventSink.EventSinkV2).write({
         events: [
-          ...(yield* started(parentThreadId, parentStatus)),
-          ...(yield* started(childThreadId, "completed")),
+          ...(yield* turnEvents(parentThreadId, parentStatus)),
+          ...(yield* turnEvents(childThreadId, "completed")),
           // The child owes its result until this helper ends, and recovering the child ends it.
           {
             id: EventId.make("helper"),
@@ -362,17 +387,6 @@ it.effect.each([
           },
         ],
       });
-      const resultSent = orchestrator.streamDomainEventsFrom(0).pipe(
-        Stream.filter(
-          (event) =>
-            event.type === "message.updated" &&
-            event.threadId === parentThreadId &&
-            event.payload.delegatedCompletion !== undefined,
-        ),
-        Stream.take(1),
-        Stream.runDrain,
-        Effect.orDie,
-      );
       const { recover } = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
       yield* recover;
       const [task] = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
@@ -381,7 +395,7 @@ it.effect.each([
       yield* Deferred.await(offered);
       assert.strictEqual(taken, 0);
       yield* Deferred.succeed(activated, undefined);
-      yield* resultSent;
+      yield* resultSent(parentThreadId);
       const parent = yield* orchestrator.getThreadProjection(parentThreadId);
       assert.deepEqual(
         parent.runs.map((run) => run.status),
@@ -404,7 +418,93 @@ it.effect.each([
       assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId: "worker" })));
     }).pipe(
       Effect.provide(
-        makeLayerTest(layerRequests).pipe(
+        makeLayerTest({ continuationRequests: layerRequests }).pipe(
+          Layer.provide(Layer.succeed(ServerActivation, Deferred.await(activated))),
+        ),
+      ),
+    );
+  },
+);
+
+// 2026-12-22: the result started first and counted as newer work, so T3 dropped "Continue where you
+// left off" and the coordinator never got back to the turn the restart had cut off.
+it.effect.each([1, 2])(
+  "resumes a cut-off parent before it gets a result, restarts: %i",
+  (count) => {
+    const activated = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const parentThreadId = ThreadId.make("parent");
+      yield* createWatchingThread(parentThreadId, 1);
+      yield* send(parentThreadId, "start", "start_immediately");
+      const childThreadId = yield* delegate(parentThreadId, "review");
+      const now = yield* DateTime.now;
+      const { providerThreads, runs } = yield* orchestrator.getThreadProjection(parentThreadId);
+      const cut = runs[0]!;
+      const providerSessionId = ProviderSessionId.make("parent");
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          // Only a turn in a known native session can resume.
+          {
+            id: EventId.make("session"),
+            type: "provider-session.attached",
+            threadId: parentThreadId,
+            occurredAt: now,
+            payload: {
+              id: providerSessionId,
+              driver: adapter.driver,
+              providerInstanceId: instanceId,
+              status: "ready",
+              cwd: "/repo",
+              model: modelSelection.model,
+              capabilities: CodexProviderCapabilities,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+          },
+          {
+            id: EventId.make("provider-thread"),
+            type: "provider-thread.updated",
+            threadId: parentThreadId,
+            occurredAt: now,
+            payload: {
+              ...providerThreads.find((thread) => thread.id === cut.providerThreadId)!,
+              providerSessionId,
+              status: "active",
+              nativeThreadRef: { driver: adapter.driver, nativeId: "native", strength: "strong" },
+            },
+          },
+          ...(yield* turnEvents(parentThreadId, "running")),
+          ...(yield* turnEvents(childThreadId, "completed")),
+        ],
+      });
+      const { recover } = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      yield* recover;
+      if (count === 2) {
+        // The second restart cuts off the resumed turn before the provider starts it.
+        yield* worker.runOnce();
+        yield* TestClock.adjust("1 millis");
+        yield* recover;
+      }
+      yield* orchestrator.recoverDelegatedTasks;
+      yield* Deferred.succeed(activated, undefined);
+      yield* worker.runOnce();
+      yield* resultSent(parentThreadId);
+      const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+      const resumed = parent.runs.slice(0, count);
+      assert.deepEqual(
+        parent.runs.map((run) => [run.status, run.restartContinuationOfRunId]),
+        [
+          ...resumed.map((_, index) => ["cancelled", parent.runs[index - 1]?.id]),
+          ["starting", resumed.at(-1)!.id],
+          ["queued", undefined],
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        makeLayerTest({ continueThreadsAfterServerUpdate: true }).pipe(
           Layer.provide(Layer.succeed(ServerActivation, Deferred.await(activated))),
         ),
       ),
