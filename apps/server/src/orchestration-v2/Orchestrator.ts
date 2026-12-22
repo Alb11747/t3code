@@ -1361,15 +1361,16 @@ function backgroundWorkNote(work: ReadonlyArray<OrchestrationV2TaskBackgroundWor
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
+  parentCleared: boolean,
 ): string {
   let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
-  return taskIds
+  const details = taskIds
     .map((taskId) => {
       const task = tasks.find((candidate) => candidate.id === taskId);
       // A follow-up gets a fresh task id; the child thread links it to the task delegate_task returned.
       const thread = task?.childThreadId == null ? "" : ` in child thread ${task.childThreadId}`;
       const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${task.title})`}${thread}${task === undefined ? " reached a terminal state" : ` [${task.status}${backgroundWorkNote(task.backgroundWork ?? [])}${unreadFyiNote(task.unreadFyiCount)}]`}`;
-      if (task?.result != null) {
+      if (!parentCleared && task?.result != null) {
         const detail = `${label}:\n${task.result}`;
         const bytes = Buffer.byteLength(detail);
         if (bytes <= remainingBytes) {
@@ -1380,6 +1381,9 @@ function delegatedCompletionWakeDetail(
       return `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })
     .join("\n\n");
+  return parentCleared
+    ? `${details}\n\nThis work started before the conversation was cleared.`
+    : details;
 }
 
 // Startup recovery settles whatever is still missed after this window.
@@ -2033,6 +2037,20 @@ function providerThreadPredatesBoundary(
   return (
     boundary > 0 &&
     (providerThread.firstRunOrdinal === null || providerThread.firstRunOrdinal < boundary)
+  );
+}
+
+/** A clear separates the run from the thread's current conversation, which must not get its results. */
+function conversationWasCleared(
+  projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "runs" | "turnItems">,
+  run: Pick<OrchestrationV2Run, "providerThreadId">,
+): boolean {
+  const providerThread = projection.providerThreads.find(
+    (candidate) => candidate.id === run.providerThreadId,
+  );
+  return (
+    providerThread !== undefined &&
+    providerThreadPredatesBoundary(providerThread, contextBoundaryOrdinal(projection))
   );
 }
 
@@ -2933,7 +2951,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * Where a delegated completion goes: the conversation its parent run used or, after a provider
-   * switch, the one proven to continue it (rules.md#completion-binding).
+   * switch, the one proven to continue it (rules.md#completion-binding). After a clear it is the
+   * thread's current one, which gets the task IDs and never the results.
    */
   const completionThread = Effect.fn("Orchestrator.completionThread")(function* (
     projection: Pick<
@@ -2950,9 +2969,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const successor = conversationProviderThread(projection);
     if (
       parent === undefined ||
+      parent.appThreadId !== projection.thread.id ||
       parent.ownerNodeId !== null ||
       parentRun.status === "rolled_back" ||
-      authorizedCompletionThread(projection, parentRun, parent.providerInstanceId) === undefined ||
       successor === undefined ||
       successor.id === parent.id ||
       successor.appThreadId !== projection.thread.id ||
@@ -2964,7 +2983,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (original !== undefined && (successor.firstRunOrdinal ?? 0) <= parentRun.ordinal)
     )
       return original;
-    return sharesNativeConversation(parent, successor) ||
+    return conversationWasCleared(projection, parentRun) ||
+      sharesNativeConversation(parent, successor) ||
       (yield* projectionStore.hasContextHandoff({
         threadId: projection.thread.id,
         fromProviderThreadId: parent.id,
@@ -2974,6 +2994,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ? successor
       : original;
   });
+
+  /** What `conversationWasCleared` needs to know about one run. */
+  const readConversationBinding =
+    /* The delivery operation that calls this owns the span. */
+    Effect.fnUntraced(function* (threadId: ThreadId, run: OrchestrationV2Run) {
+      const projection = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["providerThreads", "runs"],
+        {
+          providerThreadIds: run.providerThreadId === null ? [] : [run.providerThreadId],
+          freshContextRunsOnly: true,
+        },
+      );
+      const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["user_message"],
+        turnItemRunIds: projection.runs.map((candidate) => candidate.id),
+      });
+      return { ...projection, turnItems };
+    });
 
   const recordHeldDelegatedCompletion = Effect.fnUntraced(function* (
     thread: OrchestrationV2AppThread,
@@ -3079,21 +3118,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (!isUndeliveredMailboxSteer({ ...messages, ...runs, ...turns }, delivery.messageId))
           return;
       }
-      const projection = yield* projectionStore.getThreadRecords(
-        threadId,
-        ["providerThreads", "runs"],
-        {
-          providerThreadIds:
-            parentRun.providerThreadId === null ? [] : [parentRun.providerThreadId],
-          freshContextRunsOnly: true,
-        },
-      );
-      const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-        turnItemTypes: ["user_message"],
-        turnItemRunIds: projection.runs.map((run) => run.id),
-      });
       const { instanceId } = controls.thread.modelSelection;
-      const binding = { ...projection, turnItems };
+      const binding = yield* readConversationBinding(threadId, parentRun);
       const unmoved =
         parentRun.providerThreadId === controls.thread.activeProviderThreadId
           ? authorizedCompletionThread(binding, parentRun, instanceId)
@@ -4027,6 +4053,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (options.inboxFlush !== true || (isTimedInboxRun(run) && run.queueHeld !== true)),
             );
       let authorizedWakeThread: OrchestrationV2ProviderThread | undefined;
+      let currentWake: OrchestrationV2ConversationMessage | undefined;
       while (storedQueuedRun !== undefined) {
         if (
           // A timed compaction could have been queued by the old server during a pacing hold.
@@ -4062,10 +4089,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ]);
         } else {
           const wake = storedQueuedRun;
-          const completion = projection.messages.find(
-            (message) => message.id === wake.userMessageId,
-          )?.delegatedCompletion;
-          if (completion === undefined) break;
+          const message = projection.messages.find(
+            (candidate) => candidate.id === wake.userMessageId,
+          );
+          const completion = message?.delegatedCompletion;
+          if (message === undefined || completion === undefined) break;
           const parentRun =
             projection.runs.find((run) => run.id === completion.parentRunId) ??
             (yield* projectionStore.getRun(threadId, completion.parentRunId));
@@ -4077,7 +4105,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   parentRun,
                   projection.thread.modelSelection.instanceId,
                 );
-          if (authorizedWakeThread !== undefined) break;
+          if (parentRun != null && authorizedWakeThread !== undefined) {
+            // A wake queued before the clear still holds the results.
+            if (conversationWasCleared(projection, parentRun)) {
+              const { subagents } = yield* projectionStore.getThreadRecords(
+                threadId,
+                ["subagents"],
+                { subagentIds: completion.taskIds },
+              );
+              const text = delegatedCompletionWakeDetail(completion.taskIds, subagents, true);
+              if (text !== message.text) currentWake = { ...message, text };
+            }
+            break;
+          }
           yield* recordHeldDelegatedCompletion(projection.thread, wake.userMessageId);
           yield* writeSystemEvents([
             {
@@ -4097,10 +4137,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         storedQueuedRun = firstAvailable(orderedQueue);
       }
       // A wake that outlived some of its pull requests tells only the current ones.
-      const currentWake =
-        storedQueuedRun === undefined
-          ? undefined
-          : currentPullRequestWatchWake(projection, storedQueuedRun);
+      if (storedQueuedRun !== undefined)
+        currentWake ??= currentPullRequestWatchWake(projection, storedQueuedRun);
       if (storedQueuedRun !== undefined && currentWake !== undefined) {
         const now = yield* DateTime.now;
         yield* writeSystemEvents([
@@ -5917,7 +5955,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...message,
-            text: delegatedCompletionWakeDetail(remainingTaskIds, remainingTasks),
+            text: delegatedCompletionWakeDetail(
+              remainingTaskIds,
+              remainingTasks,
+              conversationWasCleared(
+                yield* readConversationBinding(command.parentThreadId, parentRun).pipe(
+                  mapDispatchError(command),
+                ),
+                parentRun,
+              ),
+            ),
             delegatedCompletion: {
               parentRunId: parentRun.id,
               generation: delivery.generation,
@@ -11089,6 +11136,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     let delegatedCompletion: OrchestrationV2ConversationMessage["delegatedCompletion"] | undefined;
     let authorizedWakeThread: OrchestrationV2ProviderThread | undefined;
+    let wakeText: string | undefined;
     if (command.delegatedCompletion !== undefined) {
       const requestedCompletion = command.delegatedCompletion;
       if (
@@ -11138,6 +11186,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         generation: delivery.generation,
         taskIds: delivery.taskIds,
       };
+      wakeText = delegatedCompletionWakeDetail(
+        delivery.taskIds,
+        projection.subagents,
+        conversationWasCleared(projection, parentRun),
+      );
     }
     // A steer that switches provider needs a new turn. A provider that cannot restart its
     // turn for new input takes it after the turn, like a provider that cannot steer at all.
@@ -11270,11 +11323,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             summary: "Resumed thread",
           };
     const dispatchText =
-      command.manualContinuationOfRunId !== undefined
-        ? ""
-        : delegatedCompletion === undefined
-          ? command.text
-          : delegatedCompletionWakeDetail(delegatedCompletion.taskIds, projection.subagents);
+      command.manualContinuationOfRunId !== undefined ? "" : (wakeText ?? command.text);
     const sourcePlanProjection =
       command.sourcePlanRef === undefined
         ? null
@@ -21070,6 +21119,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         const taskIds = Array.from(new Set([...delivery.taskIds, input.task.id]));
         const message = completionDeliveryMessage(input.parentProjection, delivery);
+        const parentCleared = conversationWasCleared(
+          yield* mapDelegatedCompletionError(
+            readConversationBinding(input.parentRun.threadId, input.parentRun),
+          ),
+          input.parentRun,
+        );
         const nextCohort = {
           ...cohort!,
           delivery: {
@@ -21099,6 +21154,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     input.parentProjection.subagents.map((task) =>
                       task.id === input.updatedTask.id ? input.updatedTask : task,
                     ),
+                    parentCleared,
                   ),
                   delegatedCompletion: {
                     parentRunId: input.parentRun.id,

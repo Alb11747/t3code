@@ -1431,9 +1431,20 @@ const switchedParentFixture = Effect.fn("switchedParentFixture")(function* (
     yield* seedRemoteTasks(harness.started[0]!, [taskId]);
     const dispatch = (command: Parameters<typeof orchestrator.dispatch>[0]) =>
       orchestrator.dispatch(command).pipe(Effect.andThen(worker.drain()));
+    const completeTask = (id: NodeId) =>
+      dispatch({
+        type: "delegated_task.remote.complete",
+        commandId: CommandId.make(`complete:${id}`),
+        parentThreadId: threadId,
+        taskId: id,
+        status: "completed",
+        result: "the delegated result text",
+        stoppedThere: "ran-out",
+      });
     return {
       threadId,
       taskId,
+      completeTask,
       select: (id: string, modelSelection: ModelSelection) =>
         dispatch({
           type: "thread.model-selection.set",
@@ -1441,7 +1452,7 @@ const switchedParentFixture = Effect.fn("switchedParentFixture")(function* (
           threadId,
           modelSelection,
         }),
-      chat: (queuedFor?: ModelSelection, id = "chat") =>
+      chat: (queuedFor?: ModelSelection, id = "chat", freshContext = false) =>
         dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(id),
@@ -1450,21 +1461,14 @@ const switchedParentFixture = Effect.fn("switchedParentFixture")(function* (
           text: "carry on here",
           attachments: [],
           ...(queuedFor === undefined ? {} : { modelSelection: queuedFor }),
+          ...(freshContext ? { freshContext: true } : {}),
           dispatchMode: {
             type: queuedFor === undefined ? "start_immediately" : "queue_after_active",
           },
           createdBy: "user",
           creationSource: "web",
         }),
-      complete: dispatch({
-        type: "delegated_task.remote.complete",
-        commandId: CommandId.make("complete"),
-        parentThreadId: threadId,
-        taskId,
-        status: "completed",
-        result: "the delegated result text",
-        stoppedThere: "ran-out",
-      }),
+      complete: completeTask(taskId),
       // What the continuation worker sends for the one offer.
       wake: Effect.suspend(() => {
         assert.lengthOf(offers, 1);
@@ -1493,6 +1497,27 @@ const switchedParentFixture = Effect.fn("switchedParentFixture")(function* (
             turnItems.filter((item) => item.title === "Delegated completion held"),
           ),
         ),
+      // The second turn is the clear's.
+      assertAnnouncedOnce: Effect.fnUntraced(function* (wakesAt: number) {
+        const [, cleared] = harness.started;
+        const wake = harness.started[wakesAt]!;
+        assert.equal(wake.providerThread.id, cleared!.providerThread.id);
+        assert.include(wake.message.text, `task_status with taskId ${taskId}`);
+        yield* finishBatchFixtureTurn(harness, threadId, wakesAt);
+        yield* orchestrator.recoverDelegatedTasks;
+        assert.lengthOf(offers, 1);
+        assert.lengthOf(harness.started, wakesAt + 1);
+        const { messages, turnItems, subagents } =
+          yield* orchestrator.getThreadProjection(threadId);
+        assert.notInclude(
+          JSON.stringify([harness.started.map((turn) => turn.message), messages, turnItems]),
+          "the delegated result text",
+        );
+        assert.equal(
+          subagents.find((task) => task.id === taskId)?.completionDelivery?.state,
+          "delivered",
+        );
+      }),
       assertDeliveredOnce: Effect.fnUntraced(function* (input: {
         readonly wakesAt: number;
         readonly on: ProviderInstanceId;
@@ -1755,6 +1780,126 @@ it.effect("a server notice that resumes another account releases the held result
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
+);
+
+// rules.md#completion-binding: a cleared conversation learns that the work ended, not what it said.
+it.effect.each([
+  { name: "a cleared conversation", held: false },
+  { name: "one cleared on another provider while it was held", held: true },
+] as const)("a task's end reaches $name without its result", ({ name, held }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* switchedParentFixture(name, "claudeAgent");
+      const { harness, offers, target } = fixture;
+      yield* Effect.gen(function* () {
+        const parent = yield* fixture.setup;
+        yield* finishBatchFixtureTurn(harness, parent.threadId, 0);
+        if (held) {
+          yield* parent.select("away", target);
+          yield* parent.complete;
+          assert.isEmpty(offers);
+        }
+        yield* parent.chat(undefined, "clear", true);
+        yield* finishBatchFixtureTurn(harness, parent.threadId, 1);
+        if (!held) yield* parent.complete;
+        yield* parent.wake;
+        assert.lengthOf(yield* parent.heldItems, held ? 1 : 0);
+        yield* parent.assertAnnouncedOnce(2);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+// The wake was stored with its results; a report ahead of it must not carry it into the new turn.
+it.effect.each([
+  { clear: "queued ahead of it", firstTurn: "completed", wakesAt: 3 },
+  { clear: "sent past a held queue", firstTurn: "failed", wakesAt: 2 },
+] as const)("a waiting wake loses its results to a clear $clear", ({ clear, firstTurn, wakesAt }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* switchedParentFixture(`waiting wake ${clear}`, "claudeAgent");
+      const { harness } = fixture;
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const parent = yield* fixture.setup;
+        if (firstTurn === "completed") {
+          yield* parent.chat(runSelection, "clear", true);
+          yield* queueReportingNotice(
+            parent.threadId,
+            MessageId.make("message:report-ahead"),
+            "A report ahead of the wake",
+          );
+        }
+        yield* parent.complete;
+        yield* parent.wake;
+        const { messages } = yield* orchestrator.getThreadProjection(parent.threadId);
+        assert.include(JSON.stringify(messages), "the delegated result text");
+        yield* finishBatchFixtureTurn(harness, parent.threadId, 0, true, firstTurn);
+        if (firstTurn === "failed") yield* parent.chat(undefined, "clear", true);
+        // The end of a turn releases a held wake in the background.
+        const wakeStarts = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "run.updated" && event.payload.status === "starting",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        for (let turn = 1; turn < wakesAt; turn++)
+          yield* finishBatchFixtureTurn(harness, parent.threadId, turn);
+        yield* Fiber.join(wakeStarts);
+        yield* worker.drain();
+        yield* parent.assertAnnouncedOnce(wakesAt);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+// The running turn can take such a wake at a tool boundary, as it is stored.
+it.effect(
+  "a wake waiting in a cleared conversation stays without results as its tasks change",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* switchedParentFixture("wake after the clear", "claudeAgent");
+        const { harness } = fixture;
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const parent = yield* fixture.setup;
+          const siblingId = NodeId.make("task:sibling");
+          yield* seedRemoteTasks(harness.started[0]!, [siblingId]);
+          yield* finishBatchFixtureTurn(harness, parent.threadId, 0);
+          yield* parent.chat(undefined, "clear", true);
+          yield* parent.complete;
+          yield* parent.wake;
+          const wakeText = orchestrator
+            .getThreadProjection(parent.threadId)
+            .pipe(
+              Effect.map(
+                ({ messages }) =>
+                  messages.find((message) => message.delegatedCompletion !== undefined)!.text,
+              ),
+            );
+          yield* parent.completeTask(siblingId);
+          const joined = yield* wakeText;
+          assert.include(joined, siblingId);
+          assert.notInclude(joined, "the delegated result text");
+          yield* orchestrator.dispatch({
+            type: "delegated_task.completion-delivery.acknowledge",
+            commandId: CommandId.make("read-sibling"),
+            parentThreadId: parent.threadId,
+            taskId: siblingId,
+            observedByRunId: harness.started[1]!.runId,
+          });
+          const remaining = yield* wakeText;
+          assert.notInclude(remaining, siblingId);
+          assert.notInclude(remaining, "the delegated result text");
+          yield* finishBatchFixtureTurn(harness, parent.threadId, 1);
+          yield* parent.assertAnnouncedOnce(2);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
 );
 
 // A wake can join another message's turn, and only that turn's end settles it.
