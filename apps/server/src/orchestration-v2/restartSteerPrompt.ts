@@ -71,6 +71,8 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     const promptAttachments = promptMessages.flatMap((part) => part.attachments);
     return {
       promptText,
+      // Fork: whose text opens the prompt, for the label it needs when an inbox message joins.
+      firstPart: promptMessages[0]!,
       promptAttachments,
       carriedSteerMessageIds: carriedSteers.map((steer) => steer.messageId),
     };

@@ -54,7 +54,7 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
 import { field, text } from "../unknownField.ts";
-import { groupAgentReportOffers } from "../AgentMessageBatch.fork.ts";
+import { batchLeadPrefix, groupAgentReportOffers } from "../AgentMessageBatch.fork.ts";
 import { shouldPrepareBackgroundCompaction } from "../BackgroundCompaction.ts";
 import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workflowAgentAnswers.ts";
 import {
@@ -19054,7 +19054,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             .map((message) =>
               message.createdBy === "agent"
                 ? `${CLAUDE_AGENT_STEER_NOTE}\n\n${message.text}`
-                : message.text,
+                : (steers.length > 1 ? batchLeadPrefix(message) : "") + message.text,
             )
             .join("\n\n");
           const promptText = applyClaudePromptEffortPrefix(
@@ -19776,8 +19776,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                                 text: leadText ?? prepared.leadPrefix + original,
                               },
                             ]
-                          : original.map((block, index) =>
-                              index === original.length - 1 && block.type === "text"
+                          : original.map((block, index, blocks) =>
+                              // A dispatched skill's own last block must keep opening with `/name`.
+                              block.type === "text" &&
+                              index ===
+                                blocks.findLastIndex(
+                                  (part) => part.type === "text" && !part.text.startsWith("/"),
+                                )
                                 ? {
                                     ...block,
                                     text:

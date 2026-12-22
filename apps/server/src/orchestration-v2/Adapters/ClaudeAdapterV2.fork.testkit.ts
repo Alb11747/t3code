@@ -3516,7 +3516,10 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           yield* overload(harness);
           yield* Queue.shutdown(harness.sdkMessages);
           yield* TestClock.adjust(1_000);
-          for (const text of ["Do this instead.", "Keep these additional requirements."]) {
+          for (const [createdBy, text] of [
+            ["agent", "Do this instead."],
+            ["user", "Keep these additional requirements."],
+          ] as const) {
             yield* harness.runtime.steerTurn({
               threadId: harness.threadId,
               runId: input.runId,
@@ -3525,7 +3528,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
                 driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
                 nativeTurnId: `turn:${input.attemptId}`,
               }),
-              message: { ...input.message, text },
+              message: { ...input.message, createdBy, text },
             });
           }
           assert.lengthOf(harness.offeredMessages, 1);
@@ -3538,7 +3541,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           assert.include(String(harness.offeredMessages[1]?.message.content), "Do this instead.");
           assert.include(
             String(harness.offeredMessages[1]?.message.content),
-            "Keep these additional requirements.",
+            "\n\n[T3 Code: the user sent this message.]\n\nKeep these additional requirements.",
           );
           yield* harness.offerAndWait(
             makeResultFrame({
@@ -4392,6 +4395,47 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           ),
         ),
       ),
+  );
+
+  it.effect("labels a joined prompt without hiding its skill command", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-joined-skill-" });
+      const skill = path.join(cwd, ".claude", "skills", "deploy");
+      yield* fs.makeDirectory(skill, { recursive: true });
+      yield* fs.writeFileString(path.join(skill, "SKILL.md"), "---\nname: deploy\n---\nShip it.\n");
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn({
+        ...makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("joined-skill"),
+          text: "Now $deploy to staging",
+          attachments: [],
+          runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, cwd },
+        }),
+        preparePrompt: () =>
+          Effect.succeed({ blocks: ["An FYI."], blocksBeforeLead: 1, leadPrefix: "[user]\n\n" }),
+      });
+      assert.deepEqual(
+        harness.offeredMessages[0]?.message.content,
+        ["An FYI.", "[user]\n\nUltrathink:\nNow /deploy to staging", "/deploy to staging"].map(
+          (text) => ({ type: "text", text }),
+        ),
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   it.effect("reuses a Claude query after an unread queued report claim fails", () =>

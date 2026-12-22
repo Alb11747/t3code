@@ -131,6 +131,7 @@ import { restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { TurnNotices } from "./turnNotices.fork.ts";
+import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.fork.ts";
 import { coalesceInboxReports } from "./ReportInboxBatch.fork.ts";
 import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.fork.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
@@ -1487,7 +1488,9 @@ export const layer: Layer.Layer<
           return before === undefined || after === undefined ? 0 : before - after;
         });
         const delivery = coalesceInboxReports(ordered, providerMessage.id, passiveIds);
-        const parts = delivery.map((report) => withMessageSenderNote(report, report.text));
+        const parts = delivery.map((report) =>
+          delivery.length > 1 ? batchItemText(report) : withMessageSenderNote(report, report.text),
+        );
         const leadIndex = delivery.findIndex(({ id }) => id === providerMessage.id);
         if (
           providerMessage.notification === undefined &&
@@ -4147,12 +4150,16 @@ export const layer: Layer.Layer<
                         preparePrompt: () =>
                           preparePrompt().pipe(
                             Effect.map((prepared) =>
-                              prepared?.leadText === undefined
-                                ? prepared
-                                : {
+                              prepared?.leadText !== undefined
+                                ? {
                                     ...prepared,
                                     leadText: withInlineContext(context, prepared.leadText),
-                                  },
+                                  }
+                                : prepared !== undefined &&
+                                    restartPrompt.firstPart.createdBy === "user"
+                                  ? // "User message:" already names the user after the context.
+                                    { ...prepared, leadPrefix: "" }
+                                  : prepared,
                             ),
                           ),
                       }),
@@ -4738,6 +4745,8 @@ export const layer: Layer.Layer<
                       run: current,
                       message,
                       providerText: userText,
+                      leadPrefix:
+                        batchText === undefined ? batchLeadPrefix(restartPrompt.firstPart) : "",
                       includeQueuedReports,
                     });
                     return prepared === undefined ? (true as const) : (prepared ?? false);

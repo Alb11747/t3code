@@ -15,6 +15,7 @@ import {
   CheckpointScopeId,
   CommandId,
   ContextTransferId,
+  EnvironmentId,
   MessageId,
   RunId,
   EventId,
@@ -37,6 +38,10 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -76,6 +81,19 @@ import {
   seedClaimedMailbox,
   seedRemoteTasks,
 } from "./SteeringCompletion.integration.fork.testkit.ts";
+
+const QUOTED_REPLY = serializeAssistantCitation({
+  version: 1,
+  environmentId: EnvironmentId.make("env"),
+  threadId: ThreadId.make("thread"),
+  messageId: MessageId.make("assistant"),
+  text: "Option A or option B?",
+  start: 0,
+  end: 21,
+  prefix: "",
+  suffix: "",
+  comment: "Pick option A",
+});
 
 const claudeSteerSettings = (steerDelivery: "toolBoundary" | "upstream") =>
   ServerSettings.layerTest({
@@ -347,7 +365,7 @@ it.effect.each([
 const sendBatchFixture = Effect.fnUntraced(function* (
   threadId: ThreadId,
   text: string,
-  kind: "agent" | "user" | "scheduled" | "command",
+  kind: "agent" | "user" | "scheduled" | "command" | "answer",
   starts = false,
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -359,7 +377,7 @@ const sendBatchFixture = Effect.fnUntraced(function* (
     text,
     attachments: [],
     dispatchMode: { type: starts ? "start_immediately" : "queue_after_active" },
-    createdBy: kind === "user" ? "user" : "agent",
+    createdBy: kind === "user" || kind === "answer" ? "user" : "agent",
     creationSource: kind === "user" ? "web" : kind === "agent" ? "mcp" : "server",
     ...(!starts && (kind === "user" || kind === "scheduled")
       ? { queueIntent: "queue" as const }
@@ -831,18 +849,23 @@ it.effect.each(["user", "scheduled"] as const)(
 
 it.effect.each([
   { lead: "user", alreadyRunning: false, late: false },
+  { lead: "user", alreadyRunning: false, late: false, text: QUOTED_REPLY },
+  { lead: "user", alreadyRunning: false, late: false, text: "$deploy the fix" },
   { lead: "agent", alreadyRunning: false, late: false },
   { lead: "agent", alreadyRunning: false, late: true },
   { lead: "command", alreadyRunning: false, late: false },
+  // The server stores an agent's answer to a question as the user's.
+  { lead: "answer", alreadyRunning: false, late: false },
   { lead: "user", alreadyRunning: true, late: false },
   { lead: "user", alreadyRunning: false, late: true },
 ] as const)(
-  "attaches an FYI to the next $lead prompt (busy: $alreadyRunning, preparing: $late)",
-  ({ lead, alreadyRunning, late }) =>
+  "attaches an FYI to the next $lead prompt (busy: $alreadyRunning, preparing: $late, text: $text)",
+  ({ lead, alreadyRunning, late, ...row }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const preparing = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
+        const text = "text" in row ? row.text : "Next prompt";
         const harness = yield* nextTurnSelectionHarness("fyi-next-prompt", {
           beforePrompt: () =>
             late
@@ -867,11 +890,14 @@ it.effect.each([
             mode: "auto",
             inboxOnly: true,
           } as const;
-          const sendLead = sendBatchFixture(threadId, "Next prompt", lead, lead !== "command");
+          const sendLead = sendBatchFixture(threadId, text, lead, lead !== "command");
           const submitting = late
             ? yield* sendLead.pipe(Effect.andThen(worker.drain()), Effect.forkScoped)
             : undefined;
-          if (late) yield* Deferred.await(preparing);
+          if (late) {
+            yield* Deferred.await(preparing);
+            yield* TestClock.adjust("1 second");
+          }
           const sent = yield* threads.sendToThread(inboxSend);
           if (!late) {
             yield* worker.drain();
@@ -900,9 +926,23 @@ it.effect.each([
           }
           assert.lengthOf(harness.started, previousTurns + 1);
           const receiving = harness.started[previousTurns]!;
-          assert.equal(receiving.message.messageId, "message:Next prompt");
-          assert.include(receiving.message.text, "FYI details");
-          assert.isTrue(receiving.message.text.endsWith("Next prompt"));
+          assert.equal(receiving.message.messageId, `message:${text}`);
+          // 2026-12-22: an agent took the user's unlabelled quoted reply for the FYI sender's words.
+          const agentNote =
+            '[T3 Code: the agent in T3 thread "thread:sender" sent this message, not the user.]';
+          const leadNote = {
+            user: text.startsWith("$") ? [] : ["[T3 Code: the user sent this message.]"],
+            agent: [agentNote],
+            command: ["[T3 Code: a notice from T3 Code, not a message from the user.]"],
+            answer: [],
+          }[lead];
+          // The prompt comes last, even when the FYI arrived after it.
+          assert.equal(
+            receiving.message.text,
+            [agentNote, "FYI details", ...leadNote, expandAssistantCitationsForProvider(text)].join(
+              "\n\n",
+            ),
+          );
           const projection = yield* orchestrator.getThreadProjection(threadId);
           assert.equal(
             projection.messages.find((message) => message.id === "message:FYI details")?.runId,
@@ -1035,6 +1075,16 @@ it.effect.each([true, false])(
             );
           assert.deepEqual(fyiItems((yield* page("activity")).items), ["pending"]);
           assert.deepEqual(fyiItems((yield* page("messages")).items), []);
+          if (!rejectionConfirmed) return;
+          yield* sendBatchFixture(threadId, "Try again", "user", true);
+          yield* worker.drain();
+          const retried = harness.started[1]!.message.text;
+          assert.notInclude(
+            retried,
+            "the user sent this message",
+            "a label would cover the handoff",
+          );
+          assert.isTrue(retried.endsWith("\n\nUser message:\nTry again"));
         }).pipe(Effect.provide(harness.layer));
       }),
     ),

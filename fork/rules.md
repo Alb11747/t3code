@@ -18,6 +18,10 @@ Expiry silently cancels a pending FYI without waking the thread, even during a h
 
 Unread FYIs alone never keep a child working, a parent waiting or a settlement report pending. The parent receives one completion with the unread count when nonzero. The messages remain unread in the child's inbox without a separate reporting wake.
 
+### prompt-senders
+
+When a prompt carries more than one message, each names its sender, including the user's own. A user message alone in its prompt stays exactly as sent. A label never credits the user with text they may not have written, so an agent's answer to a question or an automatic continue, which T3 Code stores as the user's, stays unlabelled. A message that opens with a command, a skill mention or text shaped like one (`/path`, `$20k`) also keeps no label, because providers read those from the start of the text.
+
 ### fyi-history
 
 The recipient's ordinary message history shows each standalone direct agent FYI once it is attached to a run, under that run, with its local sender. The entry says only that the FYI was attached to the run, never that the agent received or read it. FYIs coalesced into a reporting thread's report stay inside that report. A pending, restored or uncertain FYI appears only in the inbox count. History adds no linked environment's sender thread ID.

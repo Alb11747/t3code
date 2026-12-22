@@ -13,7 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type { EventSinkV2Shape } from "./EventSink.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
-import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.fork.ts";
+import { batchItemText } from "./AgentMessageBatch.fork.ts";
 import {
   canDeliverReportTo,
   findLocalHoldRecipient,
@@ -100,9 +100,11 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     readonly run: OrchestrationV2Run;
     readonly message: OrchestrationV2ConversationMessage;
     readonly providerText: string;
+    /** Added before `providerText` once another message joins it. */
+    readonly leadPrefix: string;
     readonly includeQueuedReports: boolean;
   }) {
-    const { store, sink, ids, run, message } = input;
+    const { store, sink, ids, run, message, leadPrefix } = input;
     const { threadId, rootNodeId, providerInstanceId, activeAttemptId } = run;
     if (activeAttemptId === null || rootNodeId === null) return undefined;
     const { runs } = yield* store.getThreadRecords(threadId, ["runs"], {
@@ -113,7 +115,6 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     const { messages } = yield* store.getThreadRecords(threadId, ["messages"], {
       messageIds: runs.map(({ userMessageId }) => userMessageId),
     });
-    const leadPrefix = input.includeQueuedReports ? batchLeadPrefix(message) : "";
     const selectedAt = yield* DateTime.now;
     let batch = queuedAgentReportBatch(
       { runs: runs.filter((candidate) => !isExpiredFyi(candidate, selectedAt)), messages },

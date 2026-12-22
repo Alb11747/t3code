@@ -59,10 +59,20 @@ export function isBatchableAgentMessage(message: OrchestrationV2ConversationMess
   );
 }
 
-/** One item of a shared turn: its text under the header that names its sender. */
+/**
+ * One item of a shared turn: its text under the header that names its sender. Commands and skill
+ * mentions stay as sent, because providers read them from the start of the text. So does text the
+ * server stores as the user's: an agent's answer to a question or an automatic continue, which a
+ * header would turn into the user's own words.
+ */
 export function batchItemText(message: BatchMessage): string {
   const noted = withMessageSenderNote(message, message.text);
-  if (noted !== message.text) return noted;
+  if (
+    noted !== message.text ||
+    LEADING_COMMAND.test(message.text) ||
+    (message.createdBy === "user" && message.creationSource === "server")
+  )
+    return noted;
   const sender =
     message.createdBy === "user"
       ? "[T3 Code: the user sent this message.]"
@@ -70,10 +80,14 @@ export function batchItemText(message: BatchMessage): string {
   return `${sender}\n\n${message.text}`;
 }
 
-/** The provider input already includes a known sender's note. Add the fallback only when absent. */
+/**
+ * The header still missing from a provider text that opens with this message. That text already
+ * includes a known sender's note, but a person's own text has none until it shares a turn.
+ */
 export function batchLeadPrefix(message: BatchMessage): string {
+  const item = batchItemText(message);
   return withMessageSenderNote(message, message.text) === message.text
-    ? batchItemText(message).slice(0, -message.text.length)
+    ? item.slice(0, item.length - message.text.length)
     : "";
 }
 

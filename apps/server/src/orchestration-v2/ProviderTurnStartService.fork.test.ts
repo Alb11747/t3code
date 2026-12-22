@@ -524,6 +524,41 @@ effectIt.effect("starts one provider turn with the queued reports in delivery or
   }),
 );
 
+effectIt.effect("names the user again when a turn restarts with its recorded FYI", () =>
+  Effect.gen(function* () {
+    const {
+      start,
+      projection: readProjection,
+      started,
+      save,
+    } = yield* prepareStart({ text: "Pick option A." });
+    const projection = yield* readProjection;
+    const run = projection.runs[0]!;
+    const fyi = {
+      ...projection.messages[0]!,
+      id: MessageId.make("message:fyi"),
+      createdBy: "agent" as const,
+      creationSource: "mcp" as const,
+      senderThreadId: ThreadId.make("sender:fyi"),
+      text: "Build finished.",
+    };
+    yield* save([{ ...run, queuedReportMessageIds: [fyi.id] }], [fyi]);
+
+    yield* start;
+
+    const { text, literalTextBefore } = started[0]!.message;
+    const prompt = "[T3 Code: the user sent this message.]\n\nPick option A.";
+    expect(text).toBe(
+      [
+        '[T3 Code: the agent in T3 thread "sender:fyi" sent this message, not the user.]',
+        "Build finished.",
+        prompt,
+      ].join("\n\n"),
+    );
+    expect(text.slice(literalTextBefore)).toBe(prompt);
+  }),
+);
+
 effectIt.effect(
   "rebuilds a combined report with its passive FYI when starting a recorded batch",
   () =>
