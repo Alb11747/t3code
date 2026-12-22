@@ -23788,7 +23788,6 @@
   "65bbedbce6dd23d4": "Session limit",
   "1ab673a0ed313801": "Weekly limit",
   "700ad84e997f75a3": "Monthly limit",
-  "4409b52cd97376ed": [["limit"], " · back ", ["time"]],
   "57bb181f6f2dddd7": ["5-hour limit resets ", ["time"]],
   "e86bff7356b2a7ad": ["Plan ends ", ["date"]],
   "8a68f536794b9281": [["provider"], " account: ", ["account"]],
@@ -24395,6 +24394,7 @@
   "afb6197d38727716": "Compaction limits",
   "1e0b69f632b42481": "claude codex context tokens reminder auto-compact provider limit rules",
   "a7176b526d3e8c1e": "coordinator owner subagent scheduled thread model project",
+  "4efbf62db1921d1e": ["Back ", ["time"], " · ", ["limit"]],
   "8d9a457dd819f092": [
     "The thread's ",
     ["tokens"],

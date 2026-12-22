@@ -32,7 +32,7 @@ export function accountWindows(account: UsageLimitSourceAccount): {
   };
 }
 
-/** A window the account has used up, for "weekly limit · back Tue 9:00 AM". */
+/** A window the account has used up, for "Back Tue 9:00 AM · Weekly limit". */
 export function exhaustedWindow(account: UsageLimitSourceAccount) {
   return account.usageLimits.windows
     .filter((window) => window.usedPercent >= 100 && window.resetsAt !== undefined)

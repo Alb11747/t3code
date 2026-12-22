@@ -529,16 +529,18 @@ function describeAccount(
 ): string {
   const at = (iso: string) =>
     formatUpcomingTimestamp(iso, timestampFormat, undefined, undefined, resolve);
-  const parts = account.plan ? [account.plan] : [];
+  const parts: Array<string> = [];
   const exhausted = exhaustedWindow(account);
   const { session } = accountWindows(account);
   if (exhausted?.resetsAt) {
     const limit =
       exhausted.kind === "other" ? exhausted.label : resolve(WINDOW_LIMIT_LABELS[exhausted.kind]);
-    parts.push(resolve(msg`${{ limit }} · back ${{ time: at(exhausted.resetsAt) }}`));
+    parts.push(resolve(msg`Back ${{ time: at(exhausted.resetsAt) }} · ${{ limit }}`));
   } else if (session?.resetsAt) {
     parts.push(resolve(msg`5-hour limit resets ${{ time: at(session.resetsAt) }}`));
   }
+  // Last, because the row cuts a long line and the times matter more here.
+  if (account.plan) parts.push(account.plan);
   if (account.subscriptionEndsAt) {
     parts.push(resolve(msg`Plan ends ${{ date: at(account.subscriptionEndsAt) }}`));
   }
