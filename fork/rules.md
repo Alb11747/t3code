@@ -136,7 +136,7 @@ Native and hub readings of one account count once. Missing or future usage times
 
 ### limit-continuation
 
-Choosing a model on another provider or account in the composer never moves a thread by itself. Continuing a run that a usage limit stopped saves the chosen model for later work that names none, and the new turn continues the same conversation. A message the limited provider took stays in the history and is not requested again. A message it never took becomes the new turn's request. Messages queued earlier keep the model they were sent with.
+Choosing a model on another provider or account in the composer never moves a thread by itself. Continuing a run that a usage limit stopped saves the chosen model for later work that names none, and the new turn continues the same conversation. A message the limited provider took stays in the history and is not requested again. A message it never took becomes the new turn's request. Queued messages that name the limited provider or account move to the chosen model and keep their order, even when someone picked that model on purpose, because the server cannot tell that from the composer's default. What only the old conversation can use is cancelled instead: an account move's pending compaction, and a notice whose output the limited provider still holds. That output is lost, as with Stop. A message waiting on that compaction, or on one that already finished, stops waiting and takes its normal place in the queue. One waiting on a failed compaction stays held. Messages that name another provider keep it. An ordinary message to another provider moves nothing.
 
 ### codex-credit-limits
 

@@ -142,6 +142,7 @@ import {
   readCompactionBacklogError,
 } from "./CompactionBacklog.fork.ts";
 import { queuedRunCancellationEvents } from "./QueuedAgentReportDelivery.fork.ts";
+import { isAccountMoveCompaction } from "../provider/ThreadAccountRouting.fork.ts";
 import { claudeThinkingRecoveryTarget } from "@t3tools/shared/orchestrationV2ClaudeThinkingRecovery";
 import {
   contextBoundaryOrdinal,
@@ -10502,6 +10503,66 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  // Fork: continuing a limited thread elsewhere takes its queue along (rules.md#limit-continuation).
+  // A run left behind would hold everything after it until the reset, or pull the thread back.
+  const moveQueueOffLimitedProvider = Effect.fn("Orchestrator.moveQueueOffLimitedProvider")(
+    function* (
+      command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      runs: ReadonlyArray<OrchestrationV2Run>,
+      limitedInstanceId: ProviderInstanceId,
+      modelSelection: ModelSelection,
+    ) {
+      const now = yield* DateTime.now;
+      const queued = runs.filter((run) => run.status === "queued");
+      const limited = queued.filter((run) => run.providerInstanceId === limitedInstanceId);
+      const records = yield* loadProjectionForCommand(command, ["messages", "nodes", "attempts"], {
+        messageIds: limited.map((run) => run.userMessageId),
+        nodeIds: limited.flatMap((run) => run.rootNodeId ?? []),
+        attemptIds: limited.flatMap((run) => run.activeAttemptId ?? []),
+      });
+      // Only the conversation being left can use these: an account move's `/compact` prepares it,
+      // and a buffered notice replays output its session holds until the run ends unstarted.
+      const cancelled = new Set(
+        records.messages
+          .filter(
+            (message) =>
+              isAccountMoveCompaction(message.id) || isBufferedProviderNotification(message),
+          )
+          .map((message) => message.id),
+      );
+      for (const run of queued) {
+        if (cancelled.has(run.userMessageId)) {
+          yield* emitQueuedRunCancellation({ command, events, projection: records, run, now });
+          continue;
+        }
+        const moves = run.providerInstanceId === limitedInstanceId;
+        // A cancelled compaction never runs, and the handoff carries a finished one's result.
+        const compactionOver =
+          run.afterCompactionMessageId !== undefined &&
+          (cancelled.has(run.afterCompactionMessageId) ||
+            (yield* compactionSucceeded(command.threadId, run.afterCompactionMessageId, runs)));
+        if (!moves && !compactionOver) continue;
+        const payload = {
+          ...run,
+          ...(moves ? { modelSelection, providerInstanceId: modelSelection.instanceId } : {}),
+          ...(compactionOver ? { afterCompactionMessageId: undefined } : {}),
+        };
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "run.updated",
+          threadId: command.threadId,
+          runId: run.id,
+          providerInstanceId: payload.providerInstanceId,
+          occurredAt: now,
+          payload,
+        });
+      }
+    },
+  );
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -10713,6 +10774,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           commandType: command.type,
           cause: "This thread can no longer be resumed from that run.",
+        });
+      }
+      if (
+        failure?.class === "usage_limit" &&
+        source.providerInstanceId !== destination.instanceId
+      ) {
+        yield* moveQueueOffLimitedProvider(
+          command,
+          events,
+          projection.runs,
+          source.providerInstanceId,
+          destination,
+        );
+        projection = yield* getProjectionWithPendingEvents(command.threadId, events, {
+          omitNodes: true,
         });
       }
     }
