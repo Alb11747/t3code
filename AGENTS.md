@@ -11,7 +11,7 @@ In `Alb11747/t3code`, these rules and [fork procedures](fork/AGENTS.md) override
 - Leave the shared checkout on `main`. Use a separate worktree outside Syncthing and OneDrive. Never rewrite fork `main`.
 - Inspect live installs read-only. Never run `t3 triage` there. Never seed from raw copies. Seed dev data only with `vp run migrate-dev-db` or the dev runner. A raw copy can resume live sessions because provider homes are shared.
 - Ordinary hosted Actions jobs within the [fork budget](fork/README.md#adding-a-change) of 150 jobs per rolling 24 hours need no approval. Ask only before exceeding or raising that limit. Actual payments require separate authorization.
-- Ask before fork database migrations (including tables, columns, indexes and format changes requiring data migration), promoting with failed checks or unresolved review findings, weakening or deleting a fork regression test, or making an exception to immutable history.
+- Ask before fork database migrations (including tables, columns, indexes and format changes requiring data migration), promoting with failed checks or unresolved review findings, weakening or deleting a fork regression test (replacing cases that a requested fix deliberately reverses needs no approval), or making an exception to immutable history.
 
 ## Changes and verification
 
