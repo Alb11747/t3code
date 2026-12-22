@@ -12,17 +12,16 @@ import {
   type ScheduledTask,
   type ServerConfig,
 } from "@t3tools/contracts";
+import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type {
   SidebarProjectGroupMember,
   SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
-import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import {
   changeDraftProject,
-  scheduledTaskDefaultModel,
   scheduledTaskDefaultProjectId,
   scheduledTaskProjectChoices,
   defaultScheduledTaskProjectId,
@@ -489,11 +488,6 @@ describe("scheduled task model defaults", () => {
   const resolve = (
     value: ServerConfig,
     project: { id: typeof projectId; defaultModelSelection?: typeof projectSelection } | null,
-  ) =>
-    scheduledTaskDefaultModel(
-      value.settings,
-      project,
-      deriveProviderInstanceEntries(value.providers),
-    );
+  ) => scheduledTaskDefaultModel(value, project);
   runForkRetiredModel({ config, instanceId, projectId, resolve });
 });
