@@ -2034,7 +2034,9 @@ const make = Effect.gen(function* () {
       threadIds.length === 0
         ? Effect.succeed([])
         : threadManagement.getShellSnapshot({ location, threadIds }).pipe(
-            Effect.map((snapshot) => snapshot.threads),
+            Effect.map((snapshot) =>
+              location === "archive" ? snapshot.archivedThreads : snapshot.threads,
+            ),
             Effect.mapError(listFailure),
           );
     const retained = page.filter((use) => !use.deleted);
