@@ -138,6 +138,15 @@ it.effect.each([
   );
 });
 
+// 2026-12-22: with a number-or-text schema Claude sent the text "95", which was refused.
+it.effect("publishes the usage ceiling as a plain number", () =>
+  Effect.gen(function* () {
+    const { tools } = yield* McpServer.McpServer;
+    const tool = tools.find(({ tool }) => tool.name === "t3_thread_stall_action")!.tool;
+    expect(tool.inputSchema).toMatchObject({ properties: { maxUsedPercent: { type: "number" } } });
+  }).pipe(Effect.provide(layer(null, []))),
+);
+
 it.effect("reports a thread that is not held and refuses clients without orchestration", () =>
   Effect.gen(function* () {
     expect(declaredFailure(yield* call({ threadId, action: "compact" }))).toMatchObject({

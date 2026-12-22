@@ -247,7 +247,7 @@ export const ClaudeKeepWarmActionInput = Schema.Struct({
   requestId: Schema.optional(Schema.String.check(Schema.isUUID())),
   tier: Schema.optional(Schema.Literals(["priority", "full"])),
   maxUsedPercent: Schema.optional(
-    Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+    Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   ),
   scope: Schema.optional(Schema.Literals(["account", "overall"])),
 });
