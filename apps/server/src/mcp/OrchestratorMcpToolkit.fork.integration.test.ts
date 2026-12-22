@@ -1923,6 +1923,112 @@ describe("orchestrator MCP toolkit", () => {
             yield* waitForProjection(orchestrator, exactChild.childThreadId, (projection) =>
               projection.providerTurns.some((turn) => turn.status === "running"),
             );
+            // Until the task has a result, its parent's follow-up continues it and gets no task ID.
+            const [continuation, absorbed] = yield* Effect.forEach(
+              ["Queued while the task runs", "Queued behind it"],
+              (message) =>
+                invoke("t3_thread_send", {
+                  threadId: exactChild.childThreadId,
+                  message,
+                  mode: "queue",
+                }).pipe(
+                  Effect.flatMap((sent) => decodeThreadSendResult(sent.structuredContent)),
+                  Effect.orDie,
+                ),
+            );
+            expect(continuation!.taskId).toBeUndefined();
+            const userMessageId = MessageId.make("message:user-in-exact-child");
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("user-in-exact-child"),
+              threadId: exactChild.childThreadId,
+              messageId: userMessageId,
+              text: "A person's own request",
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: "user",
+              creationSource: "web",
+            });
+            const queuedChild = yield* orchestrator.getThreadProjection(exactChild.childThreadId);
+            const userRun = queuedChild.runs.find((run) => run.userMessageId === userMessageId)!;
+            const continuationRun = queuedChild.runs.find((run) => run.id === continuation!.runId)!;
+            const absorbedMessage = queuedChild.messages.find(
+              (message) => message.runId === absorbed!.runId,
+            )!;
+            const store = Effect.fnUntraced(function* (
+              step: string,
+              runs: ReadonlyArray<typeof userRun>,
+              absorbedInto: typeof absorbedMessage.runId,
+            ) {
+              const scope = { threadId: exactChild.childThreadId, occurredAt: yield* DateTime.now };
+              yield* (yield* EventSink.EventSinkV2).write({
+                events: [
+                  {
+                    ...scope,
+                    id: EventId.make(`event:exact-cancel:${step}`),
+                    type: "message.updated",
+                    payload: { ...absorbedMessage, runId: absorbedInto },
+                  },
+                  ...runs.map((run) => ({
+                    ...scope,
+                    id: EventId.make(`event:exact-cancel:${step}:${run.id}`),
+                    type: "run.updated" as const,
+                    runId: run.id,
+                    payload: run,
+                  })),
+                ],
+              });
+            });
+            const expectRefused = (runId: string) =>
+              invoke("task_cancel", { taskId: exactChild.taskId, expectedRunId: runId }).pipe(
+                Effect.map((refused) => expect(refused.isError, runId).toBe(true)),
+              );
+            yield* expectRefused(userRun.id);
+            // The owner's steer restarted the person's turn, which makes it that run's prompt.
+            yield* store(
+              "restarted",
+              [{ ...userRun, userMessageId: absorbedMessage.id }],
+              userRun.id,
+            );
+            yield* expectRefused(userRun.id);
+            // The continuation's turn took the message behind it, which leaves that run empty.
+            const shared = { ...continuationRun, queuedReportMessageIds: [absorbedMessage.id] };
+            yield* store("shared", [userRun, shared], continuationRun.id);
+            yield* expectRefused(continuationRun.id);
+            yield* expectRefused(absorbed!.runId);
+            yield* store("restored", [continuationRun], absorbedMessage.runId);
+            for (const status of ["cancel_requested", "cancelled"]) {
+              const cancelled = yield* invoke("task_cancel", {
+                taskId: exactChild.taskId,
+                expectedRunId: continuationRun.id,
+              });
+              expect(cancelled.structuredContent, JSON.stringify(cancelled.content)).toMatchObject({
+                runId: continuationRun.id,
+                status,
+              });
+            }
+            const { runs: runsAfterCancel } = yield* orchestrator.getThreadProjection(
+              exactChild.childThreadId,
+            );
+            expect(runsAfterCancel.map((run) => run.status)).toEqual([
+              "running",
+              "cancelled",
+              "queued",
+              "queued",
+            ]);
+            const openTask = (yield* orchestrator.getThreadProjection(
+              parentThreadId,
+            )).subagents.find((task) => task.id === exactChild.taskId);
+            expect(openTask?.status).toBe("running");
+            expect(openTask?.completionDelivery?.state).not.toBe("disposed");
+            for (const runId of [userRun.id, absorbedMessage.runId!]) {
+              yield* orchestrator.dispatch({
+                type: "queued-run.cancel",
+                commandId: CommandId.make(`remove:${runId}`),
+                threadId: exactChild.childThreadId,
+                runId,
+              });
+            }
             const activeCancel = {
               taskId: exactChild.taskId,
               expectedRunId: exactChild.childRunId,

@@ -4890,12 +4890,26 @@ const make = Effect.gen(function* () {
         const threadId = task.childThreadId;
         if (threadId === null) return yield* remoteDelegation.cancel(scope, task, request);
         const {
+          thread: child,
           runs: [run],
           contextTransfers,
         } = yield* loadThreadRecords(threadId, ["runs", "contextTransfers"], { runIds: [runId] });
         if (run?.id !== runId) return yield* unboundRun();
-        // Original spawns link to the parent's task item. Only follow-ups carry delegatedTaskId.
-        if (run.delegatedTaskId !== task.id) {
+        // Until the task has a result, its owner's follow-up continues it without delegatedTaskId.
+        // Such runs can absorb each other's messages, and a steer can restart a person's turn.
+        const { messages } = yield* loadThreadRecords(threadId, ["messages"], {
+          messageRunIds: [runId],
+          messageRoles: ["user"],
+        });
+        const continuesTask =
+          run.delegatedTaskId === undefined &&
+          run.queuedReportMessageIds === undefined &&
+          child.forkedFrom?.type === "node" &&
+          child.forkedFrom.nodeId === task.id &&
+          messages.length > 0 &&
+          messages.every((message) => message.senderThreadId === owner);
+        // Original spawns link to the parent's task item. Later follow-ups carry delegatedTaskId.
+        if (run.delegatedTaskId !== task.id && !continuesTask) {
           const spawn = contextTransfers.find(
             (transfer) =>
               transfer.type === "subagent_spawn" &&
