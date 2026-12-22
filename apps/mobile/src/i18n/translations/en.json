@@ -14556,8 +14556,6 @@
   "84c449fa74fcd216": "Could not change the stalled thread.",
   "5755d661693ddc59": "Could not wake the thread.",
   "10f42c0ab66f92eb": "Could not snooze the thread.",
-  "5c0a1d2f85e457c0": "Running now can hit the account’s usage limit.",
-  "94289077e97b413c": "Restore hold",
   "8f7729ff072dd2fd": "the chosen account",
   "f6bf19f64237f40f": "This account",
   "18592a2768d554d4": "Switch account…",
@@ -14736,8 +14734,6 @@
     ["from"],
     " ran out of usage."
   ],
-  "8057be95cfd9b2fb": "Usage hold overridden",
-  "f92d1aad3bb5c0dc": ["Requests may run until ", ["time"], "."],
   "6bdca01a1bf01886": [
     "The router protects the usage reserve on ",
     ["account"],
@@ -14795,7 +14791,6 @@
   "268dae0b09025f0b": ["tomorrow at ", ["time"]],
   "31e1de387cb2bfdf": "Could not run automation",
   "e4213495c52a2956": "Failed to interrupt the current turn.",
-  "dd11f287accd6755": "Run until reset",
   "53e7bcd4a4451bf2": "Allow fallback until reset",
   "6ee801afff4a592c": "Stop turn",
   "8bb7b8fc3947d56e": "Lets the router use another account until this account resets (for an hour when the reset is unknown), then the thread waits for it again. Switching accounts writes the context to a new cache.",
@@ -14940,7 +14935,6 @@
   "aee7bdeaf9d03f52": ["Waiting on a subagent · ", ["status"]],
   "25ff812e57026e67": [["title"], " · ", ["stalled"]],
   "c1899370994a56c8": "Provider",
-  "f7bbfc99b28181f7": "Requests may run until you restore the hold.",
   "6a8d5b57a182f1d3": "worker usage reserve",
   "a1ab95cc52e8b549": [["percent"], "% of the weekly limit is left."],
   "b5f3bf6b8ae14890": [["percent"], "% of the 5-hour limit is left."],
@@ -14963,9 +14957,18 @@
   "7a9fa9ad630503ff": "Auto-compacted after the turn",
   "ef91a7f8b7226a7e": ["resets ", ["time"]],
   "8bdb91329ffd104c": "Waiting for quota",
+  "b1596f8a28517f4f": ["Run now until ", ["time"], "?"],
+  "6bc4649618332682": "This skips the router's reserve until the reset. If the account runs out before then, the thread can move to another account.",
   "9d674fe9b43ac0ac": "cache refresh reserve",
   "62db010cdbf7e7de": "waiting for room",
   "bcc68a4b950400aa": "account near its limit",
   "71ce0a18d3357aae": "account usage unknown",
-  "d2de5467e2fc1e39": "account unavailable"
+  "d2de5467e2fc1e39": "account unavailable",
+  "20f31d5252c18242": "Run now is on, but the router still cannot send this turn.",
+  "74c94dc7e4bc3192": "Run now is on",
+  "8b9dc8f226a8b93d": "Until you turn it off.",
+  "7f3e9b7a9f8f79c9": ["Until ", ["time"], "."],
+  "dbb4652cccae189f": ["Up to ", ["percent"], "% used across Claude accounts."],
+  "74d4b5d4ef909b3a": ["Up to ", ["percent"], "% used."],
+  "4feb0fc04e38d4f0": "Coordinators go first."
 }

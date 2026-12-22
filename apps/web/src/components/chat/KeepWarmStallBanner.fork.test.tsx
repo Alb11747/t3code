@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId, type ClaudeKeepWarmHold } from "@t3tools/contracts";
+import { isValidElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { keepWarmStallBannerItem } from "./KeepWarmStallBanner.fork";
@@ -45,6 +46,22 @@ describe("keepWarmStallBannerItem", () => {
     });
     expect(item.description).toContain("checks again tomorrow at");
     expect(item.description).not.toContain("usage window resets");
+  });
+
+  // With no known reset, `resetAt` repeats the router's next check, about every minute. A key made
+  // from it remounted the actions and closed the open Run now menu.
+  it("keeps its actions mounted when the router's next check moves", () => {
+    const keyAt = (resetAt: string) => {
+      const { actions } = bannerItem({
+        ...pinHold,
+        resetUnknown: true,
+        releaseAt: resetAt,
+        resetAt,
+      });
+      return isValidElement(actions) ? actions.key : undefined;
+    };
+    expect(keyAt("2026-11-25T05:19:00.000Z")).toBe(keyAt("2026-11-25T05:18:00.000Z"));
+    expect(keyAt("2026-11-25T05:18:00.000Z")).toBeNull();
   });
 
   // The router holds any shorter thread on a capped account, so no pin is implied.

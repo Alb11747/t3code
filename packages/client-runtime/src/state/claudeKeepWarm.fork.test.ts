@@ -463,6 +463,24 @@ describe("keepWarmHoldCopy", () => {
   });
 });
 
+it("says how long Run now stays on, and that it is on while the turn still waits", () => {
+  const hold = { releaseAt: "2026-12-10T12:00:00.000Z", resetAt: "2026-12-10T15:00:00.000Z" };
+  const released = { ...hold, released: true };
+  expect(keepWarmHoldCopy(released, () => "3:00 PM")).toEqual({
+    title: "Run now is on",
+    description: "Until 3:00 PM.",
+  });
+  expect(
+    keepWarmHoldCopy(
+      { ...released, permanent: true, maxUsedPercent: 95, scope: "overall", tier: "priority" },
+      () => "3:00 PM",
+    ).description,
+  ).toBe("Until you turn it off. Up to 95% used across Claude accounts. Coordinators go first.");
+  expect(keepWarmHoldCopy({ ...hold, activeRelease: true }, () => "3:00 PM").description).toMatch(
+    /^Run now is on, but the router still cannot send this turn\./,
+  );
+});
+
 describe("reportingThreadNoticePresentation", () => {
   it("names a reportTo wait notice by the router's kind and reason, not Updated", () => {
     const notice = {

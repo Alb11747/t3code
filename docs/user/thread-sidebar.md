@@ -193,21 +193,32 @@ the snooze. Enable **Snooze until limits reset** in thread behavior settings to
 snooze limit stops by default. Providers without a reset time offer manual
 retry and the normal snooze choices.
 
-If your Claude traffic goes through a CLIProxyAPI usage limit source whose quota
-router holds requests for nearly exhausted accounts, a held turn shows **Stalled
-to keep cache warm**: the proxy sends one request about every hour so the
-conversation's prompt cache survives until the 5-hour limit resets. **Run now**
-sends the held request now, for 30 minutes or until the reset (older quota
-routers offer **Run until reset**). **Compact** stops the turn, compacts, and
-continues, so the smaller conversation can move to an account with quota.
-For a long conversation, **Compact and switch** picks that account: it compacts
-on the warm account, then continues on the one you chose, which writes only the
-summary. **Switch account…** opens the account picker instead and sends the whole
-conversation to the account you choose. If the thread can no longer compact first, for example because its
-cache has gone cold, it stays put and tells you to switch instead.
-**Snooze until reset** hides the thread while the stall continues. **Pause until
-reset** stops the turn as a usage limit and continues it at the reset, even when
-**Resume after usage limits** is off.
+If your Claude traffic goes through a CLIProxyAPI usage limit source with a quota
+router, the router can make a turn wait before its account runs out, for example to
+leave room for more important threads. A **Stalled** turn keeps its prompt cache warm
+while it waits. A **Held** turn has no warm cache to keep. The banner above the
+composer says why it waits and when the limit resets.
+
+**Run now** sends the turn at once and keeps the thread running until that reset. Open
+the arrow beside it to pick another end, to stop at a share of the account's usage, or
+to let coordinators go first. The account's own limit still applies. If the account
+runs out while Run now is on, the thread can move to another account, which writes its
+context again. The banner then shows **Run now is on**, and **Turn off** ends it. Between
+turns, turn it off in the hub's [Routing section](./usage.md#choose-a-threads-account).
+A stalled thread on an account at 100% offers no **Run now**, because only a reset or
+another account helps.
+
+**Switch account…** opens the account picker and sends the whole conversation to the
+account you choose. The menu beside it has more:
+
+- **Compact** stops the turn, compacts, and continues.
+- **Compact and switch** compacts a long conversation on the warm account, then
+  continues on the one you choose, which writes only the summary. If the thread can no
+  longer compact first, for example because its cache has gone cold, it stays put and
+  tells you to switch instead.
+- **Snooze until reset** hides the thread while the turn keeps waiting.
+- **Pause until reset** ends the turn as a usage limit and continues it at the reset,
+  even when **Resume after usage limits** is off.
 
 ### Agents and thread details
 

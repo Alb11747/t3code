@@ -437,16 +437,17 @@ export function keepWarmHoldActions(input: {
 /** Why a Run now with a usage ceiling is not running the turn, and the numbers behind a reserve. */
 function holdQuotaText(hold: ClaudeKeepWarmHold, resolve: M): ReadonlyArray<string> {
   const reserve = holdReserve(hold);
-  const ceiling = hold.activeRelease ? hold.maxUsedPercent : undefined;
   return [
-    ...(ceiling === undefined
+    ...(!hold.activeRelease
       ? []
       : [
-          hold.scope === "overall"
-            ? resolve(
-                msg`Run now applies only up to ${{ percent: ceiling }}% used across Claude accounts.`,
-              )
-            : resolve(msg`Run now applies only up to ${{ percent: ceiling }}% used.`),
+          hold.maxUsedPercent === undefined
+            ? resolve(msg("Run now is on, but the router still cannot send this turn."))
+            : hold.scope === "overall"
+              ? resolve(
+                  msg`Run now applies only up to ${{ percent: hold.maxUsedPercent }}% used across Claude accounts.`,
+                )
+              : resolve(msg`Run now applies only up to ${{ percent: hold.maxUsedPercent }}% used.`),
         ]),
     ...(reserve === null
       ? []
@@ -488,12 +489,22 @@ function holdWaitCopy(
   const releaseAt = formatTime(hold.releaseAt);
   if (hold.released) {
     return {
-      title: resolve(msg("Usage hold overridden")),
-      description: hold.permanent
-        ? resolve(msg("Requests may run until you restore the hold."))
-        : resolve(
-            msg`Requests may run until ${{ time: formatTime(hold.overrideUntil ?? hold.resetAt) }}.`,
-          ),
+      title: resolve(msg("Run now is on")),
+      description: [
+        hold.permanent
+          ? resolve(msg("Until you turn it off."))
+          : resolve(msg`Until ${{ time: formatTime(hold.overrideUntil ?? hold.resetAt) }}.`),
+        ...(hold.maxUsedPercent === undefined
+          ? []
+          : [
+              hold.scope === "overall"
+                ? resolve(
+                    msg`Up to ${{ percent: hold.maxUsedPercent }}% used across Claude accounts.`,
+                  )
+                : resolve(msg`Up to ${{ percent: hold.maxUsedPercent }}% used.`),
+            ]),
+        ...(hold.tier === "priority" ? [resolve(msg("Coordinators go first."))] : []),
+      ].join(" "),
     };
   }
   // Router rule wait-reports: every surface names the router's kind and reason.

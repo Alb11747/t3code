@@ -12268,14 +12268,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? ClaudeKeepWarm.describeKeepWarmHold(notice.hold)
               : notice.hold.permanent
                 ? notice.hold.released
-                  ? "Usage hold overridden until restored."
-                  : "Usage hold restored."
+                  ? "Run now is on until it is turned off."
+                  : "Run now was turned off."
                 : notice.hold.overrideUntil
                   ? notice.hold.released
-                    ? `Usage hold overridden until ${notice.hold.overrideUntil}.`
+                    ? `Run now is on until ${notice.hold.overrideUntil}.`
                     : Date.parse(notice.hold.overrideUntil) <= DateTime.toEpochMillis(now)
-                      ? `Usage hold override expired at ${notice.hold.overrideUntil}.`
-                      : `Usage hold restored at ${DateTime.formatIso(now)}.`
+                      ? `Run now ended at ${notice.hold.overrideUntil}.`
+                      : `Run now was turned off at ${DateTime.formatIso(now)}.`
                   : ClaudeKeepWarm.describeKeepWarmHoldEnd(
                       notice.hold,
                       DateTime.toEpochMillis(notice.startedAt),

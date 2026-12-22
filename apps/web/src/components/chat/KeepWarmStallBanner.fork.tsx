@@ -17,11 +17,12 @@ import {
   type ClaudeKeepWarmActionInput,
   type ClaudeKeepWarmHold,
   type EnvironmentId,
+  isHoldAccount,
   type ThreadId,
   type UsageLimitSourceAccount,
 } from "@t3tools/contracts";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
-import { EllipsisIcon, HourglassIcon, SnowflakeIcon } from "lucide-react";
+import { CirclePauseIcon, EllipsisIcon, PlayIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useThreadActions } from "../../hooks/useThreadActions";
@@ -32,8 +33,6 @@ import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { Input } from "../ui/input";
-import { Popover, PopoverTrigger, PopoverPopup } from "../ui/popover";
 import { Button } from "../ui/button";
 import {
   Menu,
@@ -48,6 +47,7 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
+import { RunNowControl } from "./KeepWarmRunNow.fork";
 import { accountLabel, openThreadAccountPicker } from "./threadAccountChoice.fork";
 import { useThreadAccountState } from "./ThreadAccountPicker.fork";
 import {
@@ -82,20 +82,21 @@ export function keepWarmStallBannerItem(
     (iso) => formatUpcomingTimestamp(iso, timestampFormat),
     resolve,
   );
-  const warm = hold.kind !== "pin" && !hold.protectedReserve && hold.reason === undefined;
   return {
     id: `keep-warm-stall:${props.threadId}`,
     variant: hold.released ? "info" : "warning",
-    icon: hold.released || warm ? <SnowflakeIcon /> : <HourglassIcon />,
+    icon: hold.released ? <PlayIcon /> : <CirclePauseIcon />,
     title,
     description,
-    actions: <StallActions key={hold.resetAt} {...props} />,
+    // Not keyed by the reset: with none known it repeats the router's next check, and a new key each
+    // minute closed the open Run now menu.
+    actions: <StallActions {...props} />,
   };
 }
 
 const ACTION_FAILURES: Record<ClaudeKeepWarmAction, string> = {
   release: msg("Could not run now"),
-  restore: msg("Could not restore the hold"),
+  restore: msg("Could not turn Run now off"),
   switch: msg("Could not switch accounts"),
   compact: msg("Could not compact the thread"),
   pause: msg("Could not pause the thread"),
@@ -108,6 +109,7 @@ function StallActions({
   threadId,
   hold,
   snoozedUntil,
+  timestampFormat,
   contextTokens,
   heldCompaction,
 }: StallProps) {
@@ -243,13 +245,12 @@ function StallActions({
   }
 
   const disabled = pending || !permitted;
-  if (hold.released) {
-    return (
-      <Button size="xs" variant="ghost" disabled={disabled} onClick={() => void act("restore")}>
-        <T>Restore hold</T>
-      </Button>
-    );
-  }
+  const turnOff = (
+    <Button size="xs" variant="outline" disabled={disabled} onClick={() => void act("restore")}>
+      <T>Turn off</T>
+    </Button>
+  );
+  if (hold.released) return turnOff;
   const actions = keepWarmHoldActions({
     hold,
     accounts,
@@ -262,36 +263,18 @@ function StallActions({
   // A cold hold keeps Pause on the banner unless an account switch takes the spot.
   const pauseInMenu = actions.pause && (actions.compact || actions.switchAccount);
   const runNow = hold.activeRelease ? (
-    <Button size="xs" variant="ghost" disabled={disabled} onClick={() => void act("restore")}>
-      <T>Restore hold</T>
-    </Button>
-  ) : actions.runNow?.kind === "override" ? (
-    <Popover>
-      <PopoverTrigger disabled={disabled} render={<Button size="xs" variant="ghost" />}>
-        <T>Run now</T>
-      </PopoverTrigger>
-      <PopoverPopup side="top" align="end" width="md">
-        <ReleaseForm
-          resetKnown={actions.runNow.untilReset}
-          pending={pending}
-          release={(options) => void act("release", options)}
-        />
-      </PopoverPopup>
-    </Popover>
-  ) : actions.runNow?.kind === "until_reset" ? (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button size="xs" variant="ghost" disabled={disabled} onClick={() => void act("release")}>
-            <T>Run until reset</T>
-          </Button>
-        }
-      />
-      <TooltipPopup side="top">
-        <T>Running now can hit the account’s usage limit.</T>
-      </TooltipPopup>
-    </Tooltip>
-  ) : null;
+    turnOff
+  ) : actions.runNow === null ? null : (
+    <RunNowControl
+      runNow={actions.runNow}
+      hold={hold}
+      account={accounts?.accounts.find((account) => isHoldAccount(account, hold.account))}
+      accountCount={accounts?.accounts.length ?? 0}
+      timestampFormat={timestampFormat}
+      disabled={disabled}
+      onRun={(options) => void act("release", options)}
+    />
+  );
   return (
     <>
       {runNow}
@@ -345,29 +328,19 @@ function StallActions({
           <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
             {actions.compact ? (
               <MenuItem onClick={() => void act("compact")}>
-                {compactionNote ? (
-                  <span className="flex flex-col">
-                    <span>
-                      <T>Compact</T>
-                    </span>
-                    <span className="text-xs text-muted-foreground">{compactionNote}</span>
-                  </span>
-                ) : (
-                  gt`Compact`
-                )}
+                <ItemText
+                  title={gt`Compact`}
+                  detail={compactionNote ?? gt`Shrinks the conversation, then continues it.`}
+                />
               </MenuItem>
             ) : null}
             {compactTargets.length > 0 ? (
               <MenuSub>
                 <MenuSubTrigger>
-                  <span className="flex flex-col">
-                    <span>
-                      <T>Compact and switch</T>
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      <T>Compacts on the warm account, so the new one writes only the summary.</T>
-                    </span>
-                  </span>
+                  <ItemText
+                    title={gt`Compact and switch`}
+                    detail={gt`Compacts on the warm account, so the new one writes only the summary.`}
+                  />
                 </MenuSubTrigger>
                 <MenuSubPopup>
                   {compactTargets.map((account) => (
@@ -380,12 +353,26 @@ function StallActions({
             ) : null}
             {actions.snooze ? (
               <MenuItem onClick={() => void toggleSnooze()}>
-                {snoozed ? gt`Wake now` : gt`Snooze until reset`}
+                <ItemText
+                  title={snoozed ? gt`Wake now` : gt`Snooze until reset`}
+                  detail={
+                    snoozed
+                      ? gt`Shows the thread again. The turn keeps waiting.`
+                      : gt`Hides the thread until then. The turn keeps waiting.`
+                  }
+                />
               </MenuItem>
             ) : null}
             {pauseInMenu ? (
               <MenuItem onClick={() => void act("pause")}>
-                <T>Pause until reset</T>
+                <ItemText
+                  title={gt`Pause until reset`}
+                  detail={
+                    hold.kind === "pin"
+                      ? gt`Ends the turn and resumes it then.`
+                      : gt`Ends the turn and resumes it then. Its cache can go cold.`
+                  }
+                />
               </MenuItem>
             ) : null}
           </MenuPopup>
@@ -395,117 +382,11 @@ function StallActions({
   );
 }
 
-function ReleaseForm({
-  resetKnown,
-  pending,
-  release,
-}: {
-  resetKnown: boolean;
-  pending: boolean;
-  release: (options: Omit<ClaudeKeepWarmActionInput, "threadId" | "action">) => void;
-}) {
-  const gt = useGT();
-  const [expiry, setExpiry] = useState("reset");
-  const [time, setTime] = useState("");
-  const [percent, setPercent] = useState("");
-  const [overall, setOverall] = useState(false);
-  const [priority, setPriority] = useState(false);
+function ItemText(props: { readonly title: string; readonly detail: string }) {
   return (
-    <form
-      className="grid gap-3 text-sm"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const at = new Date(time);
-        if (expiry === "time" && !(at.getTime() > Date.now())) {
-          toastManager.add({ type: "error", title: gt`Choose a future expiry.` });
-          return;
-        }
-        release({
-          ...(expiry === "time"
-            ? { expiresAt: at.toISOString() }
-            : expiry === "permanent"
-              ? { permanent: true }
-              : { untilReset: true }),
-          tier: priority ? "priority" : "full",
-          ...(percent === ""
-            ? {}
-            : { maxUsedPercent: Number(percent), scope: overall ? "overall" : "account" }),
-        });
-      }}
-    >
-      <fieldset className="grid gap-1">
-        <legend className="font-medium">
-          <T>Run until</T>
-        </legend>
-        <label>
-          <input
-            type="radio"
-            name="expiry"
-            checked={expiry === "reset"}
-            onChange={() => setExpiry("reset")}
-          />{" "}
-          <T>Current reset</T>
-        </label>
-        <label>
-          <input
-            type="radio"
-            name="expiry"
-            checked={expiry === "time"}
-            onChange={() => setExpiry("time")}
-          />{" "}
-          <T>Specific time</T>
-        </label>
-        {expiry === "time" ? (
-          <Input
-            type="datetime-local"
-            required
-            value={time}
-            onChange={(e) => setTime(e.target.value)}
-          />
-        ) : null}
-        <label>
-          <input
-            type="radio"
-            name="expiry"
-            checked={expiry === "permanent"}
-            onChange={() => setExpiry("permanent")}
-          />{" "}
-          <T>Until I restore the hold</T>
-        </label>
-      </fieldset>
-      <label>
-        <input type="checkbox" checked={priority} onChange={(e) => setPriority(e.target.checked)} />{" "}
-        <T>Use priority instead of a full override</T>
-      </label>
-      <label>
-        <T>Maximum usage % (optional)</T>
-        <Input
-          type="number"
-          min="0"
-          max="100"
-          step="any"
-          value={percent}
-          onChange={(e) => setPercent(e.target.value)}
-        />
-      </label>
-      {percent !== "" ? (
-        <label>
-          <input type="checkbox" checked={overall} onChange={(e) => setOverall(e.target.checked)} />{" "}
-          <T>Use overall Claude capacity instead of this account</T>
-        </label>
-      ) : null}
-      <p className="text-muted-foreground text-xs">
-        {expiry === "reset" && !resetKnown ? (
-          <T>Reset unknown. Choose an explicit end time or wait for a reset.</T>
-        ) : (
-          <T>
-            Provider limits still apply. Normal rules resume above the maximum in either window.
-          </T>
-        )}
-      </p>
-      <Button type="submit" disabled={pending || (expiry === "reset" && !resetKnown)}>
-        <T>Run now</T>
-      </Button>
-    </form>
+    <span className="flex max-w-72 flex-col whitespace-normal">
+      <span>{props.title}</span>
+      <span className="text-xs text-muted-foreground">{props.detail}</span>
+    </span>
   );
 }

@@ -190,7 +190,7 @@ export function KeepWarmStallCard({
         </View>
         <View className="flex-row flex-wrap gap-2">
           <Button
-            label={gt`Restore hold`}
+            label={gt`Turn off`}
             tone="secondary"
             disabled={disabled}
             onPress={() => void act("restore")}
@@ -214,21 +214,15 @@ export function KeepWarmStallCard({
   // A cold hold keeps Pause on the card unless an account switch takes the spot.
   const pauseInMore = actions.pause && (actions.compact || actions.switchAccount);
   const hasMore = actions.snooze || pauseInMore || actions.compact || compactTargets.length > 0;
-  const runNow = () => {
-    const runNowOption = actions.runNow;
-    if (runNowOption === null) return;
+  const runNow = () =>
     Alert.alert(
-      runNowOption.kind === "override" ? gt`Run now` : gt`Run until reset`,
-      gt`Running now can hit the account’s usage limit.`,
+      gt`Run now until ${{ time: formatUpcomingTime(hold.resetAt, now, messages) }}?`,
+      gt`This skips the router's reserve until the reset. If the account runs out before then, the thread can move to another account.`,
       [
         { text: gt`Cancel`, style: "cancel" },
-        {
-          text: gt`Run until reset`,
-          onPress: () => void act("release", { untilReset: true }),
-        },
+        { text: gt`Run now`, onPress: () => void act("release", { untilReset: true }) },
       ],
     );
-  };
 
   return (
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-warning-foreground/25 bg-screen p-3">
@@ -239,19 +233,14 @@ export function KeepWarmStallCard({
       <View className="flex-row flex-wrap gap-2">
         {hold.activeRelease ? (
           <Button
-            label={gt`Restore hold`}
+            label={gt`Turn off`}
             tone="secondary"
             disabled={disabled}
             onPress={() => void act("restore")}
           />
         ) : actions.runNow === null ||
           (actions.runNow.kind === "override" && !actions.runNow.untilReset) ? null : (
-          <Button
-            label={actions.runNow.kind === "override" ? gt`Run now` : gt`Run until reset`}
-            tone="secondary"
-            disabled={disabled}
-            onPress={runNow}
-          />
+          <Button label={gt`Run now`} tone="secondary" disabled={disabled} onPress={runNow} />
         )}
         {actions.switchAccount ? (
           <Button

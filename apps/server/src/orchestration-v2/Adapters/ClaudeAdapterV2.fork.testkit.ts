@@ -2252,14 +2252,14 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       yield* session.restore(turn);
       assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
         id: restored.id,
-        message: `Usage hold restored at ${DateTime.formatIso(now)}.`,
+        message: `Run now was turned off at ${DateTime.formatIso(now)}.`,
       });
       yield* session.show(turn, hold);
       yield* Queue.take(harness.systemNoticeReceipts);
       yield* session.show(turn, released);
       assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
         type: "system_notice",
-        message: `Usage hold overridden until ${overrideUntil}.`,
+        message: `Run now is on until ${overrideUntil}.`,
       });
       yield* Queue.offer(
         harness.sdkMessages,
@@ -2339,7 +2339,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       yield* resumedSession.show((yield* resumedSession.turn)!, null);
       assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
         type: "system_notice",
-        message: `Usage hold override expired at ${overrideUntil}.`,
+        message: `Run now ended at ${overrideUntil}.`,
       });
       yield* Queue.offer(
         harness.processQueues.at(-1)!,
