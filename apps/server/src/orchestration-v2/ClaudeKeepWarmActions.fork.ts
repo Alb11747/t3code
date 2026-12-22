@@ -5,13 +5,16 @@ import {
   IDLE_COMPACTION_TEXT,
   MessageId,
   hasHoldAccountAlternative,
+  stalledOnUsedUpAccount,
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
   waitsForPinnedAccount,
   type ClaudeKeepWarmAccountReleaseInput,
   type ClaudeKeepWarmAccountReleaseResult,
   type ClaudeKeepWarmActionInput,
+  type ClaudeKeepWarmHold,
   type ThreadId,
+  type UsageLimitSourceAccount,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -405,6 +408,18 @@ export const make = Effect.gen(function* () {
         hub?.sourceId === input.sourceId &&
         (hub.alias === input.account || hold.account?.toLowerCase() === named),
     );
+    const now = yield* Clock.currentTimeMillis;
+    // One read serves every turn: they wait on the same hub's account.
+    let accounts: ReadonlyArray<UsageLimitSourceAccount> | undefined;
+    const usedUp = Effect.fnUntraced(
+      function* (threadId: ThreadId, hold: ClaudeKeepWarmHold) {
+        if (hold.kind === "pin") return false;
+        const { modelSelection } = (yield* orchestrator.getThreadRecords(threadId, [])).thread;
+        accounts ??= (yield* threadAccounts.state({ threadId, modelSelection }))?.accounts ?? [];
+        return stalledOnUsedUpAccount(hold, accounts, modelSelection.model, now);
+      },
+      Effect.orElseSucceed(() => false),
+    );
     const released: Array<ThreadId> = [];
     const skipped: Array<{ threadId: ThreadId; reason: string }> = [];
     const failed: Array<{ threadId: ThreadId; detail: string }> = [];
@@ -424,6 +439,14 @@ export const make = Effect.gen(function* () {
         skipped.push({
           threadId,
           reason: "The router cannot override this hold without changing the thread's account.",
+        });
+        continue;
+      }
+      if (yield* usedUp(threadId, hold)) {
+        skipped.push({
+          threadId,
+          reason:
+            "This account is at its limit. Running now would move the thread and rewrite its cache. Switch its account or wait for the reset.",
         });
         continue;
       }

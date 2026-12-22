@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { claudeWindowApplies } from "./providerUsageLimits.ts";
+import { claudeWindowApplies, type UsageLimitSourceAccount } from "./providerUsageLimits.ts";
 import type { ThreadAccountState } from "./threadAccount.fork.ts";
 
 /**
@@ -144,6 +144,45 @@ const ROUTER_REASON_TEXT: ReadonlyMap<string, string> = new Map([
 export const routerReasonText = (reason: string): string =>
   ROUTER_REASON_TEXT.get(reason) ?? reason.replaceAll("_", " ");
 
+/** Whether `account` is the one a hold names, by email or by the router's alias. */
+export const isHoldAccount = (
+  account: UsageLimitSourceAccount,
+  heldAccount: string | undefined,
+): boolean =>
+  heldAccount !== undefined &&
+  (account.routerAlias === heldAccount ||
+    account.email?.toLowerCase() === heldAccount.toLowerCase());
+
+const modelWindows = (account: UsageLimitSourceAccount, model: string) =>
+  account.usageLimits.windows.filter(
+    (window) =>
+      claudeWindowApplies(window, model) &&
+      (window.modelIds === undefined || window.modelIds.includes(model)),
+  );
+
+/**
+ * A warm stall on an account that has used up its own limit. Run now cannot help there: a release
+ * lifts the router's reserves, not that limit, and makes the thread priority, which the router then
+ * moves to another account at once, rewriting its warm cache. A compaction could not run either.
+ */
+export function stalledOnUsedUpAccount(
+  hold: ClaudeKeepWarmHold,
+  accounts: ReadonlyArray<UsageLimitSourceAccount>,
+  model: string,
+  now: number,
+): boolean {
+  const account = accounts.find((candidate) => isHoldAccount(candidate, hold.account));
+  return (
+    hold.kind !== "pin" &&
+    account !== undefined &&
+    modelWindows(account, model).some(
+      (window) =>
+        window.usedPercent >= 100 &&
+        (window.resetsAt === undefined || Date.parse(window.resetsAt) > now),
+    )
+  );
+}
+
 /** A manual switch can pick an account even when its usage reading is unavailable. */
 export function hasHoldAccountChoice(
   state: ThreadAccountState | undefined,
@@ -151,11 +190,7 @@ export function hasHoldAccountChoice(
 ): boolean {
   return heldAccount === undefined
     ? (state?.accounts.length ?? 0) > 1
-    : (state?.accounts.some(
-        (account) =>
-          account.routerAlias !== heldAccount &&
-          account.email?.toLowerCase() !== heldAccount.toLowerCase(),
-      ) ?? false);
+    : (state?.accounts.some((account) => !isHoldAccount(account, heldAccount)) ?? false);
 }
 
 /** Automatic fallback needs known headroom. Actual admission remains the router's decision. */
@@ -168,14 +203,9 @@ export function hasHoldAccountAlternative(
   if (!heldAccount) return false;
   return (
     state?.accounts.some((account) => {
-      const windows = account.usageLimits.windows.filter(
-        (window) =>
-          claudeWindowApplies(window, model) &&
-          (window.modelIds === undefined || window.modelIds.includes(model)),
-      );
+      const windows = modelWindows(account, model);
       return (
-        account.routerAlias !== heldAccount &&
-        account.email?.toLowerCase() !== heldAccount.toLowerCase() &&
+        !isHoldAccount(account, heldAccount) &&
         (account.models === undefined || account.models.includes(model)) &&
         (account.subscriptionEndsAt === undefined ||
           Date.parse(account.subscriptionEndsAt) > now) &&

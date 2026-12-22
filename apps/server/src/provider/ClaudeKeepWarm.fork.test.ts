@@ -1268,6 +1268,8 @@ it.effect("runs one hub account's held turns now and reports skips and failures"
     },
   };
   const { requests, layer } = fixture(control);
+  const instanceId = ProviderInstanceId.make("claude");
+  let accountUsed = 96;
   return Effect.gen(function* () {
     const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
     const sessions = ["ready", "pinned", "other", "unknown-reset", "legacy"].map((session, index) =>
@@ -1324,6 +1326,23 @@ it.effect("runs one hub account's held turns now and reports skips and failures"
       reason: "This pin waits for its spent account. Allow fallback or switch it instead.",
     });
 
+    // At its own limit, a release would make the router move the warm thread and rewrite its cache.
+    // A cold hold has no cache to lose, so it still runs.
+    accountUsed = 100;
+    control.usageOverride = true;
+    control.body = {
+      usage_override: true,
+      accounts: [{ account: alias, provider: "claude", auth_index: "7" }],
+      held: [row("other", alias), row("unknown-reset", alias, { kind: "pin" })],
+    };
+    const usedUp = yield* actions.releaseAccount({ sourceId: "hub", account: alias });
+    assert.deepEqual(usedUp.released, [ThreadId.make(`${threadId}-4`)]);
+    assert.deepEqual(
+      usedUp.skipped.map((entry) => entry.threadId),
+      [ThreadId.make(`${threadId}-3`)],
+    );
+    assert.include(usedUp.skipped[0]?.reason, "at its limit");
+
     const unknownHub = yield* Effect.flip(
       actions.releaseAccount({ sourceId: "elsewhere", account: alias }),
     );
@@ -1335,7 +1354,47 @@ it.effect("runs one hub account's held turns now and reports skips and failures"
     const unread = yield* Effect.flip(actions.releaseAccount({ sourceId: "hub", account: alias }));
     assert.equal(unread.detail, "Could not read this hub's held requests. Nothing was released.");
   }).pipe(
-    Effect.provide(Layer.merge(layer, Layer.mock(Orchestrator.OrchestratorV2)({}))),
+    Effect.provide(
+      Layer.mergeAll(
+        layer,
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadRecords: () =>
+            Effect.succeed({
+              attempts: [],
+              thread: { modelSelection: { instanceId, model: "claude-sonnet-5-5" } },
+            } as never),
+        }),
+        Layer.succeed(ThreadAccountService.ThreadAccounts, {
+          ...ThreadAccountService.ThreadAccounts.defaultValue(),
+          state: () =>
+            Effect.succeed({
+              instanceId,
+              sourceId: UsageLimitSourceId.make("hub"),
+              owner: null,
+              next: null,
+              accounts: [
+                {
+                  id: "warm",
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  routerAlias: RouterAccountAlias.make(alias),
+                  email: WARM,
+                  usageLimits: {
+                    checkedAt: hold.releaseAt,
+                    windows: [
+                      {
+                        id: "five_hour",
+                        kind: "session",
+                        label: "5h",
+                        usedPercent: accountUsed,
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+        }),
+      ),
+    ),
     Effect.scoped,
   );
 });

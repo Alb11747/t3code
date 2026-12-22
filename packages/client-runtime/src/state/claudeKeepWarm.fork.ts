@@ -5,6 +5,7 @@ import {
   type ClaudeWaitState,
   holdReserve,
   isCompactionCommandMessage,
+  isHoldAccount,
   hasHoldAccountAlternative,
   hasHoldAccountChoice,
   type ClaudeKeepWarmHold,
@@ -13,6 +14,7 @@ import {
   type RunId,
   type ThreadAccountState,
   type ThreadId,
+  stalledOnUsedUpAccount,
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
   type UsageLimitSourceAccount,
   waitsForPinnedAccount,
@@ -363,10 +365,6 @@ export interface KeepWarmHoldActions {
   readonly stopTurn: boolean;
 }
 
-const isHoldAccount = (account: UsageLimitSourceAccount, held: string | undefined) =>
-  held !== undefined &&
-  (account.routerAlias === held || account.email?.toLowerCase() === held.toLowerCase());
-
 /**
  * Fork: one decision for web and mobile. `accounts` is the thread's account state, null when the
  * provider has no hub with two or more accounts, undefined while it loads; `model` is the thread's.
@@ -386,8 +384,10 @@ export function keepWarmHoldActions(input: {
   const pinLike =
     hold.kind === "pin" || hold.protectedReserve === true || hold.reason === "short_cap";
   const waitsForPin = waitsForPinnedAccount(hold);
+  const usedUp =
+    model !== null && stalledOnUsedUpAccount(hold, accounts?.accounts ?? [], model, now);
   const runNow: KeepWarmRunNow | null =
-    waitsForPin || (hold.kind === "pin" && !hold.usageHoldOverride)
+    waitsForPin || usedUp || (hold.kind === "pin" && !hold.usageHoldOverride)
       ? null
       : hold.usageHoldOverride
         ? { kind: "override", untilReset: resetAhead }
