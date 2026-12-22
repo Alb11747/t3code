@@ -12,6 +12,7 @@ import type {
   EnvironmentId,
   ModelSelection,
   RouterAccountAlias,
+  ThreadAccountPreview,
   ThreadAccountRequestKind,
   ThreadId,
   UsageLimitSourceAccount,
@@ -70,6 +71,39 @@ export function compactionAccountNote(
   return resolve(
     msg`After compacting, continues on ${{ account: account ? accountShortLabel(account, input.accounts) : input.compaction }}.`,
   );
+}
+
+/**
+ * What another account costs this thread. The router's `preview` names the account whose prompt
+ * cache is warm, or null for none; it reports a bound conversation's account as `owner` instead.
+ */
+export function accountSwitchCostNote(
+  input: {
+    readonly accounts: ReadonlyArray<UsageLimitSourceAccount>;
+    readonly preview: ThreadAccountPreview | undefined;
+    readonly owner: RouterAccountAlias | null;
+    /** The context size as shown, null when unknown. */
+    readonly context: string | null;
+  },
+  resolve: MessageResolver = m,
+): string {
+  const { accounts, preview, owner, context } = input;
+  if (context === null) {
+    return resolve(msg("Switching re-sends the thread's context as a cold cache write."));
+  }
+  const cachedOn = accounts.find((candidate) => candidate.routerAlias === preview?.current);
+  if (cachedOn !== undefined) {
+    return resolve(
+      msg`The thread's ${{ tokens: context }} context is cached on ${{ account: accountShortLabel(cachedOn, accounts) }}. Another account writes all of it again, which uses much more quota.`,
+    );
+  }
+  return preview != null && preview.current === null && owner === null
+    ? resolve(
+        msg`No account has the thread's ${{ tokens: context }} context cached, so the next message writes it again on any of them.`,
+      )
+    : resolve(
+        msg`Switching re-sends the thread's ${{ tokens: context }} context as a cold cache write.`,
+      );
 }
 
 /** The chip's note for the Compact controls; reads the chip's own queries, never more. */

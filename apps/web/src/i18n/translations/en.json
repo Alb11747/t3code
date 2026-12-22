@@ -24395,6 +24395,18 @@
   "afb6197d38727716": "Compaction limits",
   "1e0b69f632b42481": "claude codex context tokens reminder auto-compact provider limit rules",
   "a7176b526d3e8c1e": "coordinator owner subagent scheduled thread model project",
+  "8d9a457dd819f092": [
+    "The thread's ",
+    ["tokens"],
+    " context is cached on ",
+    ["account"],
+    ". Another account writes all of it again, which uses much more quota."
+  ],
+  "dd19331135f4d38a": [
+    "No account has the thread's ",
+    ["tokens"],
+    " context cached, so the next message writes it again on any of them."
+  ],
   "ef91a7f8b7226a7e": ["resets ", ["time"]],
   "864637661ae69906": ["Could not run ", ["account"], "'s held threads"],
   "81c28660a40d61da": ["No held threads ran on ", ["account"]],

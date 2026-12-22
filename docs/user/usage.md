@@ -103,7 +103,9 @@ When a thread's account runs out of usage before the reply starts and another ac
 
 A hub can also cap how much of an account's 5-hour limit shorter threads use, keeping the rest for long-running ones. A thread held by that short-session cap, chosen account or not, shows the same banner naming the cap. **Switch account…** moves it; there is no **Allow fallback until reset**, because the cap holds any shorter thread on that account.
 
-Switching an existing thread re-sends its context to the new account as a cold cache write.
+Switching an existing thread re-sends its context to the new account as a cold cache write. The
+menu says which account has the context cached, or that none has, in which case a switch costs
+nothing extra.
 Some conversations stay bound to the account they started on; moving one asks first, because its
 earlier thinking is dropped (messages, tool results and files stay). The thread then drops that
 old thinking on every turn until it next compacts. Asking first needs quota router 0.24.0 or

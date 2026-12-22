@@ -64,6 +64,7 @@ import {
 } from "./threadAccountChoice.fork";
 import {
   accountSendGuard,
+  accountSwitchCostNote,
   compactionAccountNote,
   threadAccountAttentionAtom,
   threadAccountPreviewAtom,
@@ -233,10 +234,18 @@ function ThreadAccountPickerChip(
     props.contextTokens !== null &&
     props.contextTokens >= THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS;
   const formattingLocale = useFormattingLocale();
-  const contextNote =
-    props.contextTokens !== null && props.contextTokens > 0
-      ? gt`Switching re-sends the thread's ${{ tokens: formatContextWindowTokens(props.contextTokens, formattingLocale) }} context as a cold cache write.`
-      : gt`Switching re-sends the thread's context as a cold cache write.`;
+  const contextNote = accountSwitchCostNote(
+    {
+      accounts: state.accounts,
+      preview: previews.next,
+      owner: state.owner,
+      context:
+        props.contextTokens !== null && props.contextTokens > 0
+          ? formatContextWindowTokens(props.contextTokens, formattingLocale)
+          : null,
+    },
+    messages,
+  );
 
   const fail = (title: string, result: Parameters<typeof squashAtomCommandFailure>[0]) => {
     const cause = squashAtomCommandFailure(result);
