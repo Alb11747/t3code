@@ -4,6 +4,7 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 
 import { MAX_OVERDUE_ARM_MS } from "./usageLimitRecovery.ts";
@@ -18,6 +19,23 @@ export function routerWorkQuotaReset(failure: OrchestrationV2ProviderFailure | n
     failure.resetAt != null
     ? failure.resetAt
     : undefined;
+}
+
+/**
+ * Whether the quota router itself refused this one Claude request and named its reset, or held it
+ * until someone paused the thread. For Claude only its plugin leads to these codes, so the failure
+ * proves the route; a configured endpoint would not. Codex shares `quota_admission_limited`, but
+ * its holds also protect funding.
+ */
+export function claudeRouterRefusal(event: ProviderAdapterEvent) {
+  return (
+    event.type === "turn.terminal" &&
+    event.driver === "claudeAgent" &&
+    event.failure?.resetAt != null &&
+    (event.failure.code === ROUTER_WORK_QUOTA_PAUSE ||
+      event.failure.code === "quota_admission_limited" ||
+      event.failure.code === "keep_warm_paused")
+  );
 }
 
 // The router marks no hold on this error yet, so it is a usage-limit error (router rule terms):

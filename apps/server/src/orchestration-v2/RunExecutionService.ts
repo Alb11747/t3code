@@ -60,6 +60,7 @@ import { ThreadViewers } from "./ThreadViewers.ts";
 import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
 import { shouldPrepareBackgroundCompaction } from "./BackgroundCompaction.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
+import { claudeRouterRefusal } from "./RouterQuotaPause.fork.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -2109,6 +2110,8 @@ export const layer: Layer.Layer<
                   ...(input.delegateHubIdentity
                     ? { delegateHubIdentity: input.delegateHubIdentity }
                     : {}),
+                  // Read from the adapter's event: ingestion can add a hub reset the router never gave.
+                  ...(claudeRouterRefusal(event) ? { routerRefused: true } : {}),
                   timedRetries,
                   isUsageLoginCurrent: input.session.isUsageLoginCurrent,
                   model:

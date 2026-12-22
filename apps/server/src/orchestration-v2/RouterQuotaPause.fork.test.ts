@@ -1,7 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { ROUTER_WORK_QUOTA_PAUSE, routerWorkQuotaPending } from "./RouterQuotaPause.fork.ts";
+import {
+  claudeRouterRefusal,
+  ROUTER_WORK_QUOTA_PAUSE,
+  routerWorkQuotaPending,
+} from "./RouterQuotaPause.fork.ts";
 
 const RESET = "2026-12-08T12:00:00.000Z";
 const HOUR = 60 * 60 * 1000;
@@ -61,4 +65,19 @@ describe("routerWorkQuotaPending", () => {
       ),
     ).toBe(pending);
   });
+});
+
+it.each([
+  ["claudeAgent", ROUTER_WORK_QUOTA_PAUSE, RESET, true],
+  ["claudeAgent", "quota_admission_limited", RESET, true],
+  ["claudeAgent", "keep_warm_paused", RESET, true],
+  // Recovery cannot resume a refusal that names no reset, so its siblings still wait.
+  ["claudeAgent", "quota_admission_limited", null, false],
+  ["claudeAgent", "api_error_429", RESET, false],
+  ["codex", "quota_admission_limited", RESET, false],
+] as const)("proves a router refusal of a %s request from %s, reset %s: %s", (...scenario) => {
+  const [driver, code, resetAt, proven] = scenario;
+  const failure = { class: "usage_limit", code, resetAt };
+  const event = { type: "turn.terminal", status: "failed", driver, failure };
+  expect(claudeRouterRefusal(event as never)).toBe(proven);
 });

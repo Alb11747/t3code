@@ -1,14 +1,35 @@
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, RunAttemptId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunAttemptId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts";
+import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import { freshDelegateWindows } from "../usage/DelegateQuota.fork.ts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
+import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 
 it.effect.each([
   "verified",
@@ -129,3 +150,232 @@ it("requires both window observations after the refusal and within the two-minut
   }
   assert.isFalse(ok({ primary: { window_minutes: 10080, used_percent: 5, plan: "pro" } }));
 });
+
+// 2026-12-22: the quota router paused one Claude worker, and T3 then held every
+// Claude delegate until that reset though the router had another account for them.
+it.effect.each([
+  { driver: "claudeAgent", code: "router_work_quota_pause", refused: "delegate", waits: false },
+  { driver: "claudeAgent", code: "quota_admission_limited", refused: "foreground", waits: false },
+  { driver: "claudeAgent", code: "api_error_429", refused: "delegate", waits: true },
+  { driver: "codex", code: "quota_admission_limited", refused: "foreground", waits: true },
+] as const)("after $driver $code on a $refused run, another delegate waits: $waits", (scenario) =>
+  Effect.gen(function* () {
+    const driver = ProviderDriverKind.make(scenario.driver);
+    const instanceId = ProviderInstanceId.make(scenario.driver);
+    const modelSelection = { instanceId, model: "test-model" };
+    const cwd = yield* checkpointWorkspace("delegate-router-refusal");
+    const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+    const layer = McpToolkitSupport.makeMcpTestBaseLayer({
+      prefix: "t3-delegate-router-refusal-",
+      name: "delegate-router-refusal",
+      adapterRegistry: ProviderAdapterRegistry.layerSingle(
+        McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId,
+          driver,
+          model: modelSelection.model,
+          cwd,
+          capabilities: ClaudeProviderCapabilities,
+          turns,
+        }),
+      ),
+      environmentDescriptor: descriptorOf(EnvironmentId.make("environment:refusal"), "Refusal"),
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+        sink
+          .latestSequence()
+          .pipe(
+            Effect.flatMap((after) =>
+              orchestrator
+                .streamDomainEventsFrom(after)
+                .pipe(Stream.filter(predicate), Stream.take(1), Stream.runDrain, Effect.forkScoped),
+            ),
+          );
+      const turnRunning = watch(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      );
+      // Runs one start as the daemon does, returning once it holds no worker slot.
+      const startNext = Effect.gen(function* () {
+        const released = yield* Deferred.make<void>();
+        const fiber = yield* worker
+          .runOnce({ launchSlot: { capacity: 4, release: Deferred.succeed(released, undefined) } })
+          .pipe(Effect.forkScoped);
+        yield* Effect.raceFirst(Deferred.await(released), Fiber.join(fiber));
+      });
+      const openThread = Effect.fnUntraced(function* (id: string) {
+        const threadId = ThreadId.make(`thread:${id}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:${id}`),
+          threadId,
+          projectId: ProjectId.make("project:refusal"),
+          title: id,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const running = yield* turnRunning;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`start:${id}`),
+          threadId,
+          messageId: MessageId.make(`message:${id}`),
+          text: "Start",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* startNext;
+        yield* Fiber.join(running);
+        return threadId;
+      });
+      const parentThreadId = yield* openThread("parent");
+      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      const delegate = (id: string) =>
+        orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make(id),
+          parentThreadId,
+          parentRunId: parentRun.id,
+          parentNodeId: parentRun.rootNodeId!,
+          task: "Review",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+      if (scenario.refused === "foreground") yield* openThread("foreground");
+      else {
+        const running = yield* turnRunning;
+        yield* delegate("refused");
+        yield* startNext;
+        yield* Fiber.join(running);
+      }
+      assert.lengthOf(turns, 2);
+
+      const { turn, events } = turns[1]!;
+      const [providerTurn] = (yield* orchestrator.getThreadProjection(turn.threadId)).providerTurns;
+      const now = yield* DateTime.now;
+      const failed = yield* watch(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === turn.runId &&
+          event.payload.status === "failed",
+      );
+      yield* Queue.offer(events, {
+        type: "turn.terminal",
+        driver,
+        providerThreadId: providerTurn!.providerThreadId,
+        providerTurnId: providerTurn!.id,
+        runOrdinal: turn.runOrdinal,
+        failureItemOrdinal: 1,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          code: scenario.code,
+          message: "Usage limit reached.",
+          retryable: true,
+          resetAt: DateTime.formatIso(DateTime.add(now, { hours: 3 })),
+        },
+        threadDisposition: "reusable",
+      });
+      yield* Fiber.join(failed);
+      yield* worker.drain();
+
+      const running = yield* turnRunning;
+      yield* delegate("next");
+      yield* startNext;
+      if (scenario.waits) {
+        yield* TestClock.adjust("179 minutes");
+        assert.lengthOf(turns, 2);
+        yield* TestClock.adjust("2 minutes");
+      }
+      yield* Fiber.join(running);
+      assert.lengthOf(turns, 3);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect.each([
+  { late: "0 seconds", soon: 7 },
+  // The queue wakes for the reset itself, so an idle one is not still ramping up later.
+  { late: "10 minutes", soon: 11 },
+] as const)("a router refusal holds no launch and ramps up $late after its reset", (scenario) =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const instance = ProviderInstanceId.make("claudeAgent");
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 3 }));
+    yield* launches.observe(
+      instance,
+      {
+        id: TurnItemId.make("refusal"),
+        status: "failed",
+        startedAt: now,
+        updatedAt: now,
+        providerThreadId: null,
+        failure: {
+          class: "usage_limit",
+          code: "quota_admission_limited",
+          message: "Usage limit reached",
+          retryable: true,
+          resetAt,
+        },
+      },
+      {
+        timedRetries: new Map(),
+        routerRefused: true,
+        // An earlier account event can leave a cooldown on the refused turn.
+        modelCooldown: { model: "test-model", resetAt, accountResetAt: resetAt },
+      },
+    );
+    const started: string[] = [];
+    const launch = (id: string) =>
+      Effect.gen(function* () {
+        const attempt = RunAttemptId.make(id);
+        const grant = yield* launches.acquire(
+          instance,
+          ThreadId.make(`parent:${id}`),
+          attempt,
+          { capacity: 19, release: Effect.void },
+          "test-model",
+        );
+        while (!(yield* grant.valid)) yield* grant.retry;
+        started.push(id);
+        yield* launches.accepted(attempt);
+        return yield* Effect.never;
+      }).pipe(Effect.scoped, Effect.forkScoped);
+    // One long jump would return before a granted launch ran.
+    const seconds = (count: number) =>
+      TestClock.adjust("1 second").pipe(Effect.repeat({ times: count - 1 }));
+    yield* Effect.forEach(["first sibling", "second sibling"], launch);
+    yield* seconds(1);
+    assert.lengthOf(started, 1);
+    // The refusal's own pacing ends once the queue has been quiet for a while.
+    yield* TestClock.adjust("1 hour");
+    yield* Effect.forEach(["a", "b", "c", "d"], launch);
+    yield* seconds(5);
+    assert.lengthOf(started, 6);
+    // Refused runs resume together at the reset.
+    yield* TestClock.adjust("2 hours");
+    yield* TestClock.adjust(scenario.late);
+    yield* seconds(5);
+    yield* Effect.forEach(["e", "f", "g", "h", "i"], launch);
+    yield* seconds(20);
+    assert.lengthOf(started, scenario.soon);
+    yield* seconds(60);
+    assert.lengthOf(started, 11);
+  }).pipe(
+    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+  ),
+);

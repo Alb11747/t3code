@@ -114,6 +114,8 @@ Explicit account waits, plan-only funding and run-scoped grants retain their sco
 
 Agent-started work carries Worker, delegated work Delegate and coordinator work Coordinator in place of both. Coordinator work is exempt from worker limits. Marks alone do not prove router enforcement. Steers and replies preserve classification. Continuations inherit it.
 
+When the quota router refuses or holds one Claude request and names its reset, other Claude work on that provider still starts and the router judges each request itself.
+
 Free prompt suggestions never fall back to quota-consuming sampling.
 
 ### quota-recovery

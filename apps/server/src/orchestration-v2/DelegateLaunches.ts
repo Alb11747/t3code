@@ -282,6 +282,8 @@ interface Account {
   quota?: QuotaHold;
   pressure: Pressure;
   readonly modelResets: Map<string, QuotaHold>;
+  /** Fork: resets the quota router gave refused requests. They pace launches and hold none. */
+  readonly routerResets: Set<number>;
   readonly pending: Set<Job>;
   readonly launches: Map<
     RunAttemptId,
@@ -383,6 +385,8 @@ export class DelegateLaunches extends Context.Service<
       context?: {
         readonly delegateHubIdentity?: string;
         readonly timedRetries: Map<string, number>;
+        /** Fork: the quota router refused this one request; it judges the next one itself. */
+        readonly routerRefused?: true;
         readonly isUsageLoginCurrent?:
           | ((retryLogin?: ServerProvider["auth"]) => boolean)
           | undefined;
@@ -472,6 +476,7 @@ const make = Effect.gen(function* () {
     const account: Account = {
       pressure: { phase: "healthy" },
       modelResets: new Map(),
+      routerResets: new Set(),
       pending: new Set(),
       launches: new Map(),
     };
@@ -694,6 +699,14 @@ const make = Effect.gen(function* () {
           limit(account, now);
         }
       }
+      // Refused runs resume together at the router's reset, so ramp launches up again from there.
+      for (const reset of account.routerResets) {
+        if (reset > now) deadline = Math.min(deadline, reset);
+        else {
+          account.routerResets.delete(reset);
+          limit(account, now);
+        }
+      }
       const blockedUntil = quotaDeadline(account.quota);
       if (blockedUntil > now) {
         deadline = Math.min(deadline, blockedUntil);
@@ -723,7 +736,7 @@ const make = Effect.gen(function* () {
             account.pressure = { phase: "healthy" };
             if (account.quota?.candidateUntil && account.quota.candidateUntil > now)
               deadline = Math.min(deadline, account.quota.candidateUntil);
-            else if (!launches.size) accounts.delete(key);
+            else if (!launches.size && !account.routerResets.size) accounts.delete(key);
           }
         }
         continue;
@@ -960,6 +973,12 @@ const make = Effect.gen(function* () {
         loginChanged(source.provider.auth, auth)
       )
         return yield* signal;
+      if (context?.routerRefused) {
+        // Another account or work class may still have room, so slow launches without a hold.
+        account.routerResets.add(timing.reset);
+        limit(account, now);
+        return yield* signal;
+      }
       if (!checkQuota && !modelCooldown) {
         limit(account, now, until);
         return yield* signal;
