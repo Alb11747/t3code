@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it, vi } from "@effect/vitest";
 import {
+  CheckpointScopeId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -654,13 +655,26 @@ it.effect("waitForThread settles once Stop discards the promoted message's unrea
         Effect.tap((unread) => (unread ? Deferred.succeed(sawUnread, undefined) : Effect.void)),
       ),
     );
-    yield* sink.write({
+    yield* sink.writeWithEffects({
       events: [
         runEvent("active-stopped", "run.updated", {
           ...active,
-          status: "interrupted",
+          status: "completed",
           completedAt: now,
         }),
+      ],
+      // Fork: a run without a provider thread can requeue its steer, so a pending capture holds it.
+      effects: [
+        {
+          id: `effect:checkpoint.capture:${active.id}`,
+          commandId: CommandId.make("promoted:capture"),
+          threadId: active.threadId,
+          request: {
+            type: "checkpoint.capture",
+            runId: active.id,
+            scopeId: CheckpointScopeId.make("scope:promoted"),
+          },
+        },
       ],
     });
     yield* Deferred.await(sawUnread);
