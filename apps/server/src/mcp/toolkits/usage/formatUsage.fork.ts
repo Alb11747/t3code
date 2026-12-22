@@ -1,4 +1,5 @@
 import type { AccountUsageSummary, ThreadAccountUsage } from "@t3tools/contracts";
+import { remainingPercent } from "@t3tools/shared/usageLimits";
 import { formatCodexPrimedReset } from "@t3tools/shared/usageLimitsCopy";
 import * as DateTime from "effect/DateTime";
 
@@ -53,7 +54,7 @@ export function formatUsage(usage: ThreadAccountUsage, now: number): string {
   };
   const windowText = (window: AccountUsageSummary["windows"][number]) => {
     const reset = Date.parse(window.resetsAt ?? "");
-    return `${shortWindow(window.label)} ${window.usedPercent}%${Number.isFinite(reset) ? ` →${time(reset)}` : ""}`;
+    return `${shortWindow(window.label)} ${remainingPercent(window)}% left${Number.isFinite(reset) ? ` →${time(reset)}` : ""}`;
   };
 
   const names = new Map<string, Set<string>>();
@@ -96,7 +97,7 @@ export function formatUsage(usage: ThreadAccountUsage, now: number): string {
     if (account.unavailable) {
       const status = /\b[45]\d{2}\b/.exec(account.unavailable)?.[0];
       parts.push(status ? `unavailable (${status})` : "unavailable");
-    }
+    } else if (account.windows.length === 0) parts.push("?");
     const ends = Date.parse(account.subscriptionEndsAt ?? "");
     if (ends >= now && ends <= now + 7 * day) parts.push(`ends ${time(ends)}`);
     const credits = account.usageCredits;
@@ -117,7 +118,7 @@ export function formatUsage(usage: ThreadAccountUsage, now: number): string {
       const label = agy ? `agy ${localPart(account.id)}` : localPart(account.label);
       const windows = account.windows.map(windowText);
       lines.push(
-        [label, ...(windows.length ? windows : ["unavailable"])].join(" | ") +
+        [label, ...(windows.length ? windows : ["?"])].join(" | ") +
           readAge(account.readAt, agy),
       );
     }
