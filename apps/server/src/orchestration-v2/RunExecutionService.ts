@@ -753,7 +753,6 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly readLatestProviderTurnOrdinal?: ProviderAdapter.ProviderAdapterTurnInput["readLatestProviderTurnOrdinal"];
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly recheckCodexUsage?: ProviderAdapter.ProviderAdapterTurnInput["recheckCodexUsage"];
-  readonly delegateHubIdentity?: string;
   readonly isCodexSubmissionHeld?: () => boolean;
   readonly beforeCodexSubmission?: ProviderAdapter.ProviderAdapterTurnInput["beforeCodexSubmission"];
   readonly parkCodexSubmission?: ProviderAdapter.ProviderAdapterTurnInput["parkCodexSubmission"];
@@ -2107,9 +2106,6 @@ export const layer: Layer.Layer<
                     ? { resetAt: hubReset, accountResetAt: cooldown?.accountResetAt }
                     : cooldown;
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
-                  ...(input.delegateHubIdentity
-                    ? { delegateHubIdentity: input.delegateHubIdentity }
-                    : {}),
                   // Read from the adapter's event: ingestion can add a hub reset the router never gave.
                   ...(claudeRouterRefusal(event) ? { routerRefused: true } : {}),
                   timedRetries,
@@ -2389,7 +2385,7 @@ export const layer: Layer.Layer<
             yield* launches.finish(
               input.attempt.id,
               event.status === "completed",
-              input.delegateHubIdentity,
+              input.run.providerInstanceId,
             );
             yield* finalizeRootRun(event);
           }

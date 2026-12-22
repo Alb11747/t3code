@@ -354,6 +354,9 @@ it.effect(
             nativeRoute: true,
             context: { route: "native" },
           });
+          // A launch check asks a proxy, so it never probes a direct login.
+          const direct = { ...planOnly, cwd: switchingCwd, recoverAfter: NOW - 1 };
+          expect(yield* usage.check(direct)).toMatchObject({ status: "unknown", route: "native" });
           // A preview that never answers is unknown, with nothing retained from earlier ones.
           switchingRoute = otherEndpoint;
           const other = yield* usage

@@ -4647,9 +4647,6 @@ export const layer: Layer.Layer<
           ? {
               beforeCodexSubmission,
               parkCodexSubmission,
-              ...(admittedCodexContext?.route === "hub" && admittedCodexContext.sourceIdentity
-                ? { delegateHubIdentity: admittedCodexContext.sourceIdentity }
-                : {}),
               isCodexSubmissionHeld: () => submissionHeld,
             }
           : {}),
@@ -4888,7 +4885,7 @@ export const layer: Layer.Layer<
                 input.launchSlot,
                 run.modelSelection.model,
                 thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
-                (identities, after) =>
+                (after) =>
                   Effect.gen(function* () {
                     const projection = yield* projectionStore.getTurnStartContext(
                       input.threadId,
@@ -4934,13 +4931,7 @@ export const layer: Layer.Layer<
                       prior: current.codexUsageHold,
                       recoverAfter: after,
                     });
-                    if (
-                      checked.admission.kind !== "allow" ||
-                      !checked.recovered ||
-                      !checked.admittedContext?.sourceIdentity ||
-                      !identities.has(checked.admittedContext.sourceIdentity)
-                    )
-                      return;
+                    if (checked.admission.kind !== "allow" || !checked.recovered) return;
                     return yield* encodeDelegateRoute([
                       checked.admittedContext,
                       checked.recovered,

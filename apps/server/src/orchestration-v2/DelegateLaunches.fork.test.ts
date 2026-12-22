@@ -15,6 +15,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import { freshDelegateWindows } from "../usage/DelegateQuota.fork.ts";
 import * as Effect from "effect/Effect";
@@ -76,14 +77,15 @@ it.effect.each([
   "new failure",
   "later evidence",
   "preview refresh",
-  "mixed refusals",
-  "native",
+  "repeated refusals",
 ] as const)("keeps pooled quota recovery scoped to the waiting attempt: %s", (scenario) =>
   Effect.gen(function* () {
     const launches = yield* DelegateLaunches.DelegateLaunches;
     const instance = ProviderInstanceId.make("codex");
     const now = yield* DateTime.now;
-    const fail = (at: DateTime.Utc, delegateHubIdentity: string | undefined = "pool") =>
+    // T3 can miss which proxy a refused run used, such as right after a restart, so a refusal never
+    // names one. That used to leave every other run waiting for the plan reset.
+    const fail = (at: DateTime.Utc) =>
       launches.observe(
         instance,
         {
@@ -100,19 +102,10 @@ it.effect.each([
             resetAt: DateTime.formatIso(DateTime.add(now, { days: 1 })),
           },
         },
-        {
-          timedRetries: new Map(),
-          ...(scenario === "native" || !delegateHubIdentity ? {} : { delegateHubIdentity }),
-          model: "gpt-6.1-terra",
-        },
+        { timedRetries: new Map(), model: "gpt-6.1-terra" },
       );
     yield* fail(now);
-    if (scenario === "mixed refusals") {
-      // One proxy looks like another, or like none, to a run that starts while T3 cannot read its
-      // accounts. Their refusals used to leave the hold with no early release at all.
-      yield* fail(now, "pool-without-aliases");
-      yield* fail(now, "");
-    }
+    if (scenario === "repeated refusals") yield* fail(now);
     yield* TestClock.adjust("1 minute");
     const foreground = RunAttemptId.make("foreground");
     yield* launches.accepted(foreground);
@@ -131,14 +124,14 @@ it.effect.each([
           { capacity: 2, release: Effect.void },
           "gpt-6.3-astra",
           undefined,
-          (identities, after) =>
+          (after) =>
             Effect.gen(function* () {
               if (id !== "child") return;
-              assert.isTrue(identities.has("pool"));
-              const readAfter = scenario === "mixed refusals" ? 30_000 : 0;
+              const readAfter = scenario === "repeated refusals" ? 30_000 : 0;
               assert.strictEqual(after, DateTime.toEpochMillis(now) + readAfter);
+              const ready = available;
               yield* Deferred.succeed(checked, undefined);
-              if (!available) return;
+              if (!ready) return;
               checks++;
               if (checks === 2 && scenario === "new failure") yield* fail(yield* DateTime.now);
               return checks === 2 && scenario === "changed" ? "other" : "route";
@@ -148,22 +141,21 @@ it.effect.each([
       }).pipe(Effect.scoped, Effect.forkScoped);
     if (scenario !== "unverified") yield* launch("sibling");
     const child = yield* launch("child");
-    if (scenario === "native") yield* TestClock.adjust("15 minutes");
-    else yield* Deferred.await(checked);
+    yield* Deferred.await(checked);
     if (scenario === "later evidence" || scenario === "preview refresh") {
       assert.deepEqual(started, []);
       available = true;
       if (scenario === "preview refresh") yield* TestClock.adjust("15 minutes");
-      else yield* launches.finish(foreground, true, "pool");
+      else yield* launches.finish(foreground, true, instance);
     }
-    if (available && scenario !== "native") yield* Fiber.join(child);
+    if (available) yield* Fiber.join(child);
     else yield* TestClock.adjust("15 minutes");
     assert.deepEqual(
       started,
       scenario === "verified" ||
         scenario === "later evidence" ||
         scenario === "preview refresh" ||
-        scenario === "mixed refusals"
+        scenario === "repeated refusals"
         ? ["child"]
         : [],
     );
@@ -178,7 +170,54 @@ it.effect.each([
     Effect.provide(
       DelegateLaunches.layer.pipe(
         Layer.provide(ProviderInstanceRegistry.layerEmpty),
-        Layer.provide(scenario === "mixed refusals" ? planReadAfterRefusal : Layer.empty),
+        Layer.provide(scenario === "repeated refusals" ? planReadAfterRefusal : Layer.empty),
+      ),
+    ),
+  ),
+);
+
+it.effect("a proved route does not skip the first usage check after a restart", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const instance = ProviderInstanceId.make("codex");
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { days: 1 }));
+    // What startup restores from a run the plan limit had stopped.
+    yield* launches.observe(instance, { resetAt, updatedAt: now, model: "gpt-6.3-astra" });
+    const child = yield* launches
+      .acquire(
+        instance,
+        ThreadId.make("parent"),
+        RunAttemptId.make("child"),
+        { capacity: 2, release: Effect.void },
+        "gpt-6.3-astra",
+        undefined,
+        () => Effect.succeed("route"),
+      )
+      .pipe(Effect.scoped, Effect.forkScoped);
+    yield* TestClock.adjust("29 seconds");
+    assert.isUndefined(child.pollUnsafe());
+    yield* TestClock.adjust("2 minutes");
+    yield* Fiber.join(child);
+  }).pipe(
+    Effect.provide(
+      DelegateLaunches.layer.pipe(
+        Layer.provide(
+          Layer.effect(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (base) =>
+              ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+                ...base,
+                getInstance: (instanceId) =>
+                  Effect.succeed({
+                    instanceId,
+                    driverKind: ProviderDriverKind.make("codex"),
+                    snapshot: { isAwaitingFirstCheck: Effect.succeed(true) },
+                  } as unknown as ProviderInstance),
+              }),
+            ),
+          ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+        ),
       ),
     ),
   ),
@@ -219,15 +258,15 @@ it.effect.each([
     code: "usageLimitExceeded",
     refused: "delegate",
     waits: true,
-    credits: "pool",
+    credits: "enough",
   },
-  // Credits on another proxy say nothing about the one that refused.
+  // Permission alone starts nothing. Codex outside the proxy, for one, cannot show its credits.
   {
     driver: "codex",
     code: "usageLimitExceeded",
     refused: "delegate",
     waits: true,
-    credits: "other",
+    credits: "unproven",
   },
   // 2026-12-22: a follow-up to a limited subagent waited 5 minutes and answered only "still-starting".
   { driver: "codex", code: "usageLimitExceeded", refused: "delegate", waits: true, followUp: true },
@@ -261,8 +300,9 @@ it.effect.each([
               changes: Stream.never,
               refreshCodexCreditPolicies: Effect.void,
               check: Effect.fnUntraced(function* ({ recoverAfter, allowCodexCredits }) {
-                const recovered = recoverAfter !== undefined && allowCodexCredits;
-                if (recovered) yield* Deferred.succeed(creditsChecked, undefined);
+                const asked = recoverAfter !== undefined && allowCodexCredits;
+                if (asked) yield* Deferred.succeed(creditsChecked, undefined);
+                const recovered = asked && scenario.credits === "enough";
                 return {
                   ...(recovered
                     ? { status: "available" as const, recovered: "credits" }
@@ -276,7 +316,8 @@ it.effect.each([
                       : ("plan-only" as const),
                     generation: "unverified",
                     sourceId: UsageLimitSourceId.make("hub"),
-                    sourceIdentity: recovered ? scenario.credits : "pool",
+                    // The refused run started before T3 had read the proxy's accounts.
+                    ...(recovered ? { sourceIdentity: "pool" } : {}),
                   },
                 };
               }),
@@ -445,7 +486,7 @@ it.effect.each([
         });
         yield* startNext;
         yield* Deferred.await(creditsChecked);
-        if (scenario.credits === "other") {
+        if (scenario.credits === "unproven") {
           yield* TestClock.adjust("1 hour");
           assert.lengthOf(turns, 2);
           return;

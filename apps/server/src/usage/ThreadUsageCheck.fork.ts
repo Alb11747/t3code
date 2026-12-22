@@ -322,7 +322,8 @@ export const layer = Layer.effect(
             } as const;
           }
           const nativeRoute = openAi && hubs.length === 0 && provider.auth.type !== "apiKey";
-          if (!nativeRoute)
+          // Only a proxy can prove a recovery, so a launch check never probes a direct login.
+          if (!nativeRoute || input.recoverAfter !== undefined)
             return {
               status: "unknown",
               config,

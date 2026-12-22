@@ -155,10 +155,11 @@ export interface LaunchSlot {
   readonly setResendWaiting?: (waiting: boolean) => Effect.Effect<void, EffectOutboxError>;
 }
 
-type VerifyHub = (
-  identities: ReadonlySet<string>,
-  after: number,
-) => Effect.Effect<string | undefined>;
+/**
+ * Fork: proves that this run's own route can serve it despite a limit seen at `after`, and names
+ * that route. Who was refused does not matter, and the proof grants no permission to spend.
+ */
+type VerifyRoute = (after: number) => Effect.Effect<string | undefined>;
 /** Fork: stores why a start is waiting. `stored` is what an earlier process left on this attempt. */
 interface StartHoldReporter {
   readonly stored?: DelegateStartHold | undefined;
@@ -182,11 +183,6 @@ interface Job {
   ready: Deferred.Deferred<void>;
 }
 interface QuotaHold {
-  /**
-   * Fork: every proxy behind this hold's refusals. One proxy can appear under several, because its
-   * identity changes while T3 cannot read its account list.
-   */
-  readonly delegateHubIdentities?: ReadonlySet<string> | undefined;
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
@@ -289,7 +285,6 @@ function reconcileQuota(
       at: confirmedAt,
       auth,
       reset,
-      delegateHubIdentities: hold.delegateHubIdentities,
       ...(model !== undefined && { model: typeof model === "string" ? model : window }),
     };
   }
@@ -445,7 +440,7 @@ export class DelegateLaunches extends Context.Service<
       slot: LaunchSlot,
       model?: string,
       checkout?: string,
-      verifyHub?: VerifyHub,
+      verifyRoute?: VerifyRoute,
       holdReporter?: StartHoldReporter,
     ) => Effect.Effect<
       { valid: Effect.Effect<boolean>; retry: Effect.Effect<void, EffectOutboxError> },
@@ -457,7 +452,6 @@ export class DelegateLaunches extends Context.Service<
       instanceId: ProviderInstanceId,
       item: LimitSignal,
       context?: {
-        readonly delegateHubIdentity?: string;
         readonly timedRetries: Map<string, number>;
         /** Fork: the quota router refused this one request; it judges the next one itself. */
         readonly routerRefused?: true;
@@ -479,7 +473,8 @@ export class DelegateLaunches extends Context.Service<
     readonly finish: (
       attemptId: RunAttemptId,
       succeeded: boolean,
-      hubIdentity?: string | undefined,
+      /** Fork: the instance the run used, so its success prompts a check of the runs held there. */
+      instanceId?: ProviderInstanceId,
     ) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/DelegateLaunches") {}
@@ -784,7 +779,8 @@ const make = Effect.gen(function* () {
       const blockedUntil = quotaDeadline(account.quota);
       if (blockedUntil > now) {
         deadline = Math.min(deadline, blockedUntil);
-        if (!account.quota?.delegateHubIdentities || !pending.size) continue;
+        // Without a reset this only waits for the first usage check after a restart.
+        if (!account.quota?.reset || !pending.size) continue;
         // Only notify the waiting acquisition. Router I/O must never block the scheduler.
         for (const job of pending) {
           if (!job.checks || job.proof?.hold === account.quota) continue;
@@ -888,10 +884,10 @@ const make = Effect.gen(function* () {
       return blocked;
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
-      function* (instanceId, parent, attemptId, slot, model, checkout, verifyHub, holdReporter) {
+      function* (instanceId, parent, attemptId, slot, model, checkout, verifyRoute, holdReporter) {
         const ready = yield* Deferred.make<void>();
         const { key, provider } = yield* accountKey(instanceId);
-        const checks = verifyHub ? yield* Queue.sliding<QuotaHold>(1) : undefined;
+        const checks = verifyRoute ? yield* Queue.sliding<QuotaHold>(1) : undefined;
         const holds = holdReporter ? yield* Queue.sliding<DelegateStartHold>(1) : undefined;
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
@@ -944,11 +940,11 @@ const make = Effect.gen(function* () {
           yield* slot.release;
           yield* signal;
           const ready = Effect.raceFirst(Deferred.await(job.ready), reportHolds);
-          if (verifyHub && checks) {
+          if (verifyRoute && checks) {
             const check = Effect.gen(function* () {
               const hold = yield* Queue.take(checks);
-              if (!hold.delegateHubIdentities || job.account.quota !== hold) return;
-              const route = yield* verifyHub(hold.delegateHubIdentities, hold.at);
+              if (job.account.quota !== hold) return;
+              const route = yield* verifyRoute(hold.at);
               if (route && job.account.quota === hold && job.account.pending.has(job)) {
                 job.proof = { hold, route };
                 yield* signal;
@@ -980,10 +976,10 @@ const make = Effect.gen(function* () {
           if (current.provider) updateLogin(account, current.provider);
           const hold = account.quota;
           const verified =
-            hold?.delegateHubIdentities &&
+            hold &&
             job.proof?.hold === hold &&
-            verifyHub &&
-            (yield* verifyHub(hold.delegateHubIdentities, hold.at)) === job.proof.route;
+            verifyRoute &&
+            (yield* verifyRoute(hold.at)) === job.proof.route;
           const launch = account.launches.get(attemptId);
           if (
             !launch ||
@@ -1084,12 +1080,6 @@ const make = Effect.gen(function* () {
       const awaitingProbe =
         restoring && (yield* instance?.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false));
       const hold: QuotaHold = {
-        ...(!restoring &&
-          !modelCooldown &&
-          item.failure.class === "usage_limit" &&
-          context?.delegateHubIdentity && {
-            delegateHubIdentities: new Set([context.delegateHubIdentity]),
-          }),
         ...(restoring && { candidateUntil: reset }),
         ...(awaitingProbe && { probeUntil: Math.min(reset || Infinity, now + OBSERVATION_MS) }),
         auth: restoring ? undefined : auth,
@@ -1108,18 +1098,12 @@ const make = Effect.gen(function* () {
       const quota = current ? reconcileQuota(hold, current, now) : hold;
       if (quota) {
         const previous = account.quota;
-        // Only a proxy with a live refusal here can be rechecked, and each attempt proves its
-        // own route. A new refusal invalidates pending proofs even when the reset did not move.
-        const identities = new Set([
-          ...(previous?.delegateHubIdentities ?? []),
-          ...(quota.delegateHubIdentities ?? []),
-        ]);
-        if (previous?.reset && quota.reset && identities.size) {
+        // A new refusal invalidates pending proofs even when the reset did not move.
+        if (previous?.reset && quota.reset) {
           account.quota = {
             auth: quota.auth,
             at: Math.max(previous.at, quota.at),
             reset: Math.max(previous.reset, quota.reset),
-            delegateHubIdentities: identities,
           };
         } else if (!previous || quota.reset > previous.reset) account.quota = quota;
         else if (!previous.reset && !quota.reset) {
@@ -1137,13 +1121,13 @@ const make = Effect.gen(function* () {
       else if (quota) account.pressure = transition(account.pressure, now, { type: "probe" });
       yield* signal;
     }),
-    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded, hubIdentity) {
+    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded, instanceId) {
       // A successful foreground request prompts a fresh check. Its success alone
       // says nothing about a different model, pin, or funding policy.
-      if (succeeded && hubIdentity) {
-        for (const account of accounts.values()) {
-          if (!account.quota?.delegateHubIdentities?.has(hubIdentity)) continue;
-          for (const job of account.pending) delete job.lastCheck;
+      if (succeeded && instanceId) {
+        const held = accounts.get((yield* accountKey(instanceId)).key);
+        if (held?.quota?.reset && held.pending.size) {
+          for (const job of held.pending) delete job.lastCheck;
           yield* signal;
         }
       }
