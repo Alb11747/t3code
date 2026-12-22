@@ -10693,6 +10693,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode = { type: "queue_after_active" };
     }
     let atToolBoundary = false;
+    const queuesWithoutSession = command.nowDelivery === true || command.awaitToolBoundary === true;
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
@@ -10736,7 +10737,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerThreadId: target.providerThreadId,
           });
           dispatchMode = { type: "queue_after_active" };
-        } else if (providerThread?.providerSessionId == null && command.nowDelivery === true) {
+        } else if (providerThread?.providerSessionId == null && queuesWithoutSession) {
           dispatchMode = { type: "queue_after_active" };
         } else if (providerThread?.providerSessionId != null) {
           const session = yield* providerSessions
@@ -10755,13 +10756,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 providerSessionId: providerThread.providerSessionId,
               });
               dispatchMode = { type: "queue_after_active" };
-            } else if (command.nowDelivery === true) {
+            } else if (queuesWithoutSession) {
               dispatchMode = { type: "queue_after_active" };
             }
           } else if (
-            (yield* steeringWaitsForToolBoundary(session.value.providerSession).pipe(
-              mapDispatchError(command),
-            )) &&
+            (command.awaitToolBoundary === true ||
+              (yield* steeringWaitsForToolBoundary(session.value.providerSession).pipe(
+                mapDispatchError(command),
+              ))) &&
             // Cursor accepts human input natively and has no Claude boundary hook to drain it.
             !(providerThread.driver === "cursor" && command.createdBy === "user")
           ) {
@@ -10800,8 +10802,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const scheduled = new Set(
         projection.messages.filter((m) => m.scheduledTaskId !== undefined).map((m) => m.id),
       );
-      if (pending.some((run) => nowIds.has(run.id) && !scheduled.has(run.userMessageId))) {
+      const earlier = pending.filter(
+        (run) => nowIds.has(run.id) && !scheduled.has(run.userMessageId),
+      );
+      if (earlier.length > 0) {
+        const parked = new Set(
+          projection.messages.filter((m) => m.atToolBoundary === true).map((m) => m.id),
+        );
         dispatchMode = { type: "queue_after_active" };
+        // Behind steers all parked for the tool boundary, this one arrives at the same boundary.
+        atToolBoundary = earlier.every(
+          (run) => run.startupSteerAtToolBoundary === true || parked.has(run.userMessageId),
+        );
       }
     }
     // An agent's automatic send must not overtake its own earlier message still queued
@@ -11620,6 +11632,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.notification?.source.kind === "reporting_thread") &&
         (runningProviderThread?.driver !== "claudeAgent" ||
           atToolBoundary ||
+          command.awaitToolBoundary === true ||
           delegatedCompletion !== undefined ||
           (yield* claudeSteersWaitForToolBoundary(runningProviderThread.providerInstanceId).pipe(
             mapDispatchError(command),

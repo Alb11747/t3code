@@ -58,6 +58,7 @@ import {
   delegatedTaskProgress,
   monitorUpdateRunIds,
 } from "@t3tools/provider-core/server/subagentProjection";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -1186,8 +1187,10 @@ const make = Effect.gen(function* () {
         ? (steerableRun ?? latestActiveRun(target))
         : undefined;
     const held = autoTarget === undefined ? null : yield* keepWarm.find(input.threadId);
-    const queuesForRouterHold =
-      held !== null && held.turn.runId === autoTarget?.id && held.turn.hold.released !== true;
+    const heldRunId =
+      held !== null && held.turn.runId === autoTarget?.id && held.turn.hold.released !== true
+        ? held.turn.runId
+        : undefined;
     // After Stop, an explicit restart can start ahead of the held queue.
     const restartsAfterStop =
       input.mode === "restart" &&
@@ -1195,9 +1198,17 @@ const make = Effect.gen(function* () {
       target.runs.some(
         (run) => run.status === "queued" && run.queueHeld === true && !isPassiveInboxRun(run),
       );
-    // Automatic sends to a router-held turn must stay out of the provider's input queue.
     // A fresh send, or one that asks for a result, never joins a running turn.
     const startsNewTurn = input.freshContext === true || input.outputSchema !== undefined;
+    // Automatic sends to a router-held turn must stay out of the provider's input queue.
+    // An ordinary steer waits for the tool boundary instead (rules.md#steer-delivery).
+    const queuesForRouterHold =
+      heldRunId !== undefined &&
+      (input.scheduledTaskId !== undefined ||
+        compactBeforeSend ||
+        startsNewTurn ||
+        isSlashCommand(input));
+    const awaitToolBoundary = heldRunId !== undefined && !queuesForRouterHold;
     const mode =
       input.inboxOnly === true ||
       queuesForRouterHold ||
@@ -1317,6 +1328,7 @@ const make = Effect.gen(function* () {
         ? { queueIntent: "auto" as const }
         : {}),
       ...(nowDelivery ? { nowDelivery: true as const } : {}),
+      ...(awaitToolBoundary ? { awaitToolBoundary: true as const } : {}),
       ...(input.mode === "queue" && input.inboxOnly !== true
         ? { explicitQueue: true as const }
         : {}),
@@ -1414,7 +1426,7 @@ const make = Effect.gen(function* () {
               : restartedInPlace
                 ? "steering_restart"
                 : null,
-          ...(queuesForRouterHold ? { heldRunId: held.turn.runId } : {}),
+          ...(heldRunId === undefined ? {} : { heldRunId }),
         }),
       );
     }

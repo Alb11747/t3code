@@ -10,6 +10,7 @@ import {
   ProviderInstanceId,
   ProviderTurnId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -43,7 +44,18 @@ function layerWithEvents(input: Partial<Orchestrator.OrchestratorV2["Service"]>)
   );
 }
 
-it.effect("queues an automatic send behind a router-held Claude turn", () => {
+it.effect.each([
+  {
+    name: "parks an automatic send to a router-held Claude turn for its tool boundary",
+    options: {},
+    parks: true,
+  },
+  {
+    name: "queues a scheduled automatic send behind a router-held Claude turn",
+    options: { scheduledTaskId: ScheduledTaskId.make("scheduled-task:router-hold") },
+    parks: false,
+  },
+])("$name", ({ options, parks }) => {
   const projectId = ProjectId.make("project:thread-management:router-hold");
   const threadId = ThreadId.make("thread:thread-management:router-hold");
   const runId = RunId.make("run:thread-management:router-hold");
@@ -130,13 +142,20 @@ it.effect("queues an automatic send behind a router-held Claude turn", () => {
       mode: "auto",
       createdBy: "agent",
       creationSource: "mcp",
+      ...options,
     });
     expect(dispatched).toHaveLength(1);
     expect(dispatched[0]).toMatchObject({
       type: "message.dispatch",
-      dispatchMode: { type: "queue_after_active" },
+      dispatchMode: parks
+        ? { type: "steer_active", targetRunId: runId }
+        : { type: "queue_after_active" },
+      ...(parks ? { deliveryIntent: "auto", nowDelivery: true, awaitToolBoundary: true } : {}),
     });
-    expect(dispatched[0]).not.toHaveProperty("deliveryIntent");
+    if (!parks) {
+      expect(dispatched[0]).not.toHaveProperty("deliveryIntent");
+      expect(dispatched[0]).not.toHaveProperty("awaitToolBoundary");
+    }
     expect(result.delivery).toBe("queued");
     expect(diagnostics).toContainEqual(
       expect.objectContaining({

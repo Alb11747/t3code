@@ -53,6 +53,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { ClaudeKeepWarm } from "../provider/ClaudeKeepWarm.fork.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
@@ -2846,6 +2847,107 @@ it.effect.each([
           assert.equal(item?.providerTurnId, turn.id);
           assert.equal(item?.nodeId, turn.nodeId);
         }).pipe(Effect.provide(layer));
+      }),
+    ),
+);
+
+// A held turn takes no provider input, yet its steer must not wait like a queued turn, nor make
+// steers sent after the hold wait behind it (rules.md#steer-delivery).
+it.effect.each([
+  { mode: "steer", steerDelivery: "upstream", ending: "boundary" },
+  { mode: "auto", steerDelivery: "upstream", ending: "boundary" },
+  { mode: "steer", steerDelivery: "toolBoundary", ending: "boundary" },
+  { mode: "steer", steerDelivery: "upstream", ending: "turn" },
+] as const)(
+  "an agent $mode under a router hold stays a steer until the next $ending ($steerDelivery)",
+  ({ mode, steerDelivery, ending }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const name = `router-held-${mode}-${steerDelivery}-${ending}`;
+        const harness = yield* nextTurnSelectionHarness(name, {
+          providerDriver: ProviderDriverKind.make("claudeAgent"),
+          settingsLayer: claudeSteerSettings(steerDelivery),
+        });
+        let held = false;
+        const holds = Layer.succeed(ClaudeKeepWarm, {
+          ...ClaudeKeepWarm.defaultValue(),
+          find: (threadId) =>
+            Effect.sync(() =>
+              held
+                ? {
+                    session: {
+                      turn: Effect.succeed(null),
+                      show: () => Effect.void,
+                      restore: () => Effect.void,
+                      pause: () => Effect.void,
+                    },
+                    turn: {
+                      threadId,
+                      runId: harness.started[0]!.runId,
+                      providerTurnId: ProviderTurnId.make("provider-turn:held"),
+                      session: "native-claude",
+                      hold: { resetAt: "2026-12-22T04:00:00Z", releaseAt: "2026-12-22T03:40:00Z" },
+                    },
+                  }
+                : null,
+            ),
+        });
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const threadId = yield* harness.startFirstTurn;
+          const first = harness.started[0]!;
+          const send = (text: string, sendMode: "auto" | "steer" | "queue") =>
+            threads
+              .sendToThread({
+                projectId: ProjectId.make(`project:${name}`),
+                threadId,
+                commandId: CommandId.make(text),
+                messageId: MessageId.make(text),
+                text,
+                attachments: [],
+                senderThreadId: ThreadId.make("thread:sender"),
+                createdBy: "agent",
+                creationSource: "mcp",
+                mode: sendMode,
+              })
+              .pipe(Effect.tap(() => worker.drain()));
+          held = true;
+          yield* send("queued work", "queue");
+          const sent = yield* send("held steer", mode);
+          // The held request takes no provider input, and the receipt does not claim a read.
+          assert.equal(sent.delivery, "queued");
+          assert.isUndefined(sent.read);
+          assert.isTrue(sent.message.atToolBoundary);
+          held = false;
+          yield* send("later steer", mode);
+          assert.deepEqual(harness.steered, []);
+
+          if (ending === "boundary") {
+            const offers = yield* offerAtToolBoundary(threadId, first.runId);
+            assert.deepEqual(
+              offers.map((offer) => offer.text),
+              ["held steer", "later steer"],
+            );
+            yield* receiveAtToolBoundary(threadId, first.runId, offers);
+            assert.deepEqual(yield* claimAtToolBoundary(threadId, first.runId), []);
+          }
+          yield* finishBatchFixtureTurn(harness, threadId, 0);
+          const next = harness.started[1]?.message.text ?? "";
+          if (ending === "boundary") {
+            assert.include(next, "queued work");
+            assert.notInclude(next, "steer");
+          } else {
+            assert.include(next, "held steer");
+          }
+          assert.deepEqual(harness.steered, []);
+          const { messages } = yield* orchestrator.getThreadProjection(threadId);
+          assert.lengthOf(
+            messages.filter((message) => message.text === "held steer"),
+            1,
+          );
+        }).pipe(Effect.provide(harness.layer.pipe(Layer.provide(holds))));
       }),
     ),
 );

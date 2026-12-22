@@ -4196,6 +4196,8 @@ export const OrchestrationV2Command = Schema.Union([
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
     explicitQueue: Schema.optional(Schema.Literal(true)),
     nowDelivery: Schema.optional(Schema.Literal(true)),
+    /** Fork: the target's request is held, so a steer waits for its next tool boundary. */
+    awaitToolBoundary: Schema.optional(Schema.Literal(true)),
     inboxOnly: Schema.optional(Schema.Literal(true)),
     /** Fork: the FYI's delivery deadline; ignored without inboxOnly. */
     inboxFlushAt: Schema.optional(Schema.DateTimeUtc),
