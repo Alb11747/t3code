@@ -209,6 +209,7 @@ import {
   type ResolvedMcpServer,
   type ThreadId,
   resolveIdleCompaction,
+  isDelegatedAppThread,
 } from "@t3tools/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
@@ -17874,8 +17875,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
               ? existing.queryPolicyKey
               : queryPolicyKey;
+          // Fork: fixed when the process starts, because a warm idle session is never restarted to
+          // change it. `canSuggestPrompt` still hides suggestions after turns nobody typed.
           const promptSuggestions =
-            canSuggestPrompt(turnInput) && (yield* promptSuggestionsEnabled);
+            !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled);
           let replaceIdleProcess = false;
           if (
             !turnInput.resume &&
@@ -17894,18 +17897,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 nativeThreadId,
                 (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [],
               ));
-            // The SDK fixes suggestions at launch. Resume with the new option only when no work would be lost.
             if (
-              existing.options.promptSuggestions !== promptSuggestions &&
-              !keepsWork &&
-              !heldTurnNotificationsByNativeThread.has(nativeThreadId) &&
-              !sessionCronsByNativeThread.has(nativeThreadId) &&
-              goalsByNativeThread.get(nativeThreadId)?.status !== "active" &&
-              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length === 0 &&
-              !(yield* existing.query.hasListeningServer)
-            ) {
-              replaceIdleProcess = true;
-            } else if (
               yield* liveProcessMissedTranscriptMessages(existing).pipe(
                 traceStartStep(turnInput, "checkLiveTranscript"),
               )

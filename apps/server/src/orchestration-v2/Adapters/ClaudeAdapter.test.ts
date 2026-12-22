@@ -6794,34 +6794,22 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("only changes Claude prompt suggestions when the query can safely resume", () =>
+  // Fork: upstream restarts an idle process to change the option, which rule prompt-cache-reuse forbids.
+  it.effect("keeps a warm Claude process when only prompt suggestions would change", () =>
     Effect.gen(function* () {
-      let serverListening = true;
-      const h = yield* makeClaudeHarness({
-        promptSuggestions: true,
-        query: { hasListeningServer: Effect.sync(() => serverListening) },
-      });
+      const h = yield* makeClaudeHarness({ promptSuggestions: true });
       const agent = { createdBy: "agent", creationSource: "mcp" } as const;
       yield* h.startTurn("Start the dev server.", agent);
       yield* h.finishTurn();
-      assert.isFalse(h.claude.latestOptions()?.promptSuggestions);
+      const launched = h.claude.latestOptions();
+      assert.isTrue(launched?.promptSuggestions);
 
-      // Resuming in a new process would end the dev server.
       yield* h.startTurn("Is it up?");
       yield* h.finishTurn();
-      assert.equal(h.claude.closeCount(), 0);
-      serverListening = false;
-
-      yield* h.startTurn("Run the tests.");
-      const resumed = h.claude.latestOptions();
-      assert.isTrue(resumed?.promptSuggestions);
-      assert.equal(resumed?.resume, NATIVE_SESSION);
-      yield* h.claude.emitAndWait(wakeTaskStarted);
-      yield* h.finishTurn();
-
       yield* h.startTurn("Check the build.", agent);
-      assert.strictEqual(h.claude.latestOptions(), resumed);
       yield* h.finishTurn();
+      assert.equal(h.claude.closeCount(), 0);
+      assert.strictEqual(h.claude.latestOptions(), launched);
       yield* h.claude.emitAndWait(F.promptSuggestion("Check the logs"));
       assert.isEmpty(h.harness.eventsOf("prompt_suggestion.updated"));
     }).pipe(Effect.provide(layerAdapterTest)),
