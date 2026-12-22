@@ -456,6 +456,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
       readonly initialProviderItemIdentityVersion?: 2;
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+    readonly owesBackgroundWake?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly canResumeAfterRestart?: boolean;
@@ -600,6 +601,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...(options.hasPendingBackgroundWork === undefined
             ? {}
             : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
+          ...(options.owesBackgroundWake === undefined
+            ? {}
+            : { owesBackgroundWake: options.owesBackgroundWake }),
           ...(options.hasPendingBackgroundWorkForThread === undefined
             ? {}
             : {
@@ -711,6 +715,7 @@ function layerTest(input: {
     readonly paused: Deferred.Deferred<void>;
   };
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  readonly owesBackgroundWake?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly canResumeAfterRestart?: boolean;
@@ -779,6 +784,9 @@ function layerTest(input: {
     ...(input.hasPendingBackgroundWork === undefined
       ? {}
       : { hasPendingBackgroundWork: input.hasPendingBackgroundWork }),
+    ...(input.owesBackgroundWake === undefined
+      ? {}
+      : { owesBackgroundWake: input.owesBackgroundWake }),
     ...(input.hasPendingBackgroundWorkForThread === undefined
       ? {}
       : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),

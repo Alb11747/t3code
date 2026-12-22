@@ -21106,6 +21106,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return false;
           }),
+          owesBackgroundWake: Effect.gen(function* () {
+            // A due ScheduleWakeup leaves no task behind, only the continuation its turn requested.
+            for (const latch of (yield* Ref.get(requestedContinuations)).values()) {
+              if (latch.retired === null) return true;
+            }
+            const threads = yield* Ref.get(lastProviderThreadByNativeThread);
+            for (const nativeThreadId of threads.keys()) {
+              if ((yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0) return true;
+            }
+            return false;
+          }),
           hasPendingBackgroundWorkForThread,
           ensureThread: Effect.fn("ClaudeAdapter.ensureThread")(
             function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput) {

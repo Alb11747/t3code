@@ -95,6 +95,9 @@ export function runProviderSessionManagerForkSuite<
     ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     interruptTurn?: Effect.Effect<void>;
     mcpConfigs?: Ref.Ref<ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>>;
+    hasPendingBackgroundWork?: Effect.Effect<boolean>;
+    owesBackgroundWake?: Effect.Effect<boolean>;
+    superseded?: Deferred.Deferred<void>;
   }) => Layer.Layer<
     | EventSink.EventSinkV2
     | IdAllocator.IdAllocatorV2
@@ -753,6 +756,68 @@ export function runProviderSessionManagerForkSuite<
           ),
         );
       }),
+  );
+
+  // An agent may edit `customModels`, which replaces the instance under every open session.
+  it.effect("a model-list edit keeps a background command until its result reached the agent", () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const superseded = yield* Deferred.make<void>();
+      const commandRuns = yield* Ref.make(true);
+      const wakeOwed = yield* Ref.make(false);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-model-list-edit-background-command");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+        const runtime = yield* manager.open(input);
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* runtime.resumeThread({ providerThread });
+        const turn = <A, E2, R2>(runOrdinal: number, during: Effect.Effect<A, E2, R2>) =>
+          manager.holdForTurnStart(
+            { providerSessionId, providerThreadId: providerThread.id, runOrdinal },
+            during,
+          );
+        yield* turn(1, Deferred.succeed(superseded, undefined));
+
+        assert.strictEqual(yield* manager.open(input), runtime);
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+        // The command ended, but only this process can wake the agent with its result.
+        yield* turn(2, Ref.set(commandRuns, false).pipe(Effect.andThen(Ref.set(wakeOwed, true))));
+        yield* TestClock.adjust("30 seconds");
+        assert.equal((yield* Ref.get(state)).closeCount, 0, "idle close lost the wake");
+        assert.strictEqual(yield* manager.open(input), runtime);
+
+        // The wake's turn took the result, so the next turn opens on the new list.
+        yield* turn(3, Ref.set(wakeOwed, false));
+        assert.notStrictEqual(yield* manager.open(input), runtime);
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            hasPendingBackgroundWork: Ref.get(commandRuns),
+            owesBackgroundWake: Ref.get(wakeOwed),
+            superseded,
+          }),
+        ),
+      );
+    }),
   );
 
   it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP credentials", () =>

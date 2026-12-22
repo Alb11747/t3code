@@ -524,7 +524,9 @@ describe("ClaudeAdapterV2 fork suites (legacy harness)", () => {
         if (emptyLevel === "after") yield* harness.offerAndWait(emptyRoster);
         // Query replacement reads the internal roster, which the exit already cleared.
         assert.isFalse(yield* harness.hasPendingBackgroundWork);
+        assert.isTrue(yield* harness.runtime.owesBackgroundWake!);
         yield* harness.offerAndWait(wakeTurnInit);
+        assert.isTrue(yield* harness.runtime.owesBackgroundWake!);
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
             threadId: harness.threadId,
@@ -575,6 +577,7 @@ describe("ClaudeAdapterV2 fork suites (legacy harness)", () => {
           rosters.at(-1)?.taskIds,
           emptyLevel === "sibling" ? [[secondTaskId, true]] : [],
         );
+        assert.equal(yield* harness.runtime.owesBackgroundWake!, emptyLevel === "sibling");
         if (emptyLevel === "sibling") {
           assert.isTrue(rosters.at(-1)?.pendingWork);
           yield* harness.offerAndWait(

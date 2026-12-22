@@ -2559,6 +2559,159 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     ),
   );
 
+  it.effect("owes the agent a due wakeup's turn until that turn ends", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions();
+      const owesWake = harness.runtime.owesBackgroundWake!;
+      const now = yield* DateTime.now;
+      const turn = {
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now,
+        attachments: [],
+      };
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          ...turn,
+          attemptId: RunAttemptId.make("attempt-claude-schedule-wakeup"),
+          text: "Wake up in a minute.",
+        }),
+      );
+      const toolUseId = "toolu_schedule_wakeup";
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "assistant",
+          message: {
+            id: "msg-schedule-wakeup",
+            model: "claude-sonnet-4-6",
+            type: "message",
+            role: "assistant",
+            content: [
+              {
+                type: "tool_use",
+                id: toolUseId,
+                name: "ScheduleWakeup",
+                input: { delaySeconds: 60, prompt: "Check the build.", reason: "wake" },
+              },
+            ],
+          },
+          parent_tool_use_id: null,
+          uuid: "00000000-0000-4000-8000-000000000d01",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "user",
+          message: {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: toolUseId, content: "Scheduled." }],
+          },
+          tool_use_result: { scheduledFor: DateTime.toEpochMillis(now) + 60_000 },
+          parent_tool_use_id: null,
+          uuid: "00000000-0000-4000-8000-000000000d02",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
+      yield* harness.offerAndWait(turnOneResult);
+      yield* harness.awaitTerminal(1);
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+      // Claude's turn has started, but its first message is still minutes away.
+      yield* TestClock.adjust("60 seconds");
+      yield* harness.offerAndWait(wakeTurnInit);
+      yield* harness.awaitContinuation(1);
+      assert.isFalse(yield* harness.hasPendingBackgroundWork);
+      assert.isTrue(yield* owesWake);
+
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          ...turn,
+          attemptId: RunAttemptId.make("attempt-claude-schedule-wakeup-fired"),
+          text: "Check the build.",
+          providerTurnOrdinal: 2,
+          messageCreatedBy: "agent",
+          messageCreationSource: "provider",
+        }),
+      );
+      yield* harness.offerAndWait(
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000d03", result: "It passed." }),
+      );
+      yield* harness.awaitTerminal(2);
+      assert.isFalse(yield* owesWake);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect(
+    "keeps a background command running when only the provider compaction limit changes",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          settings: DEFAULT_CLAUDE_SETTINGS,
+          freshQueueOnReopen: true,
+        });
+        const now = yield* DateTime.now;
+        const turn = (ordinal: number, provider: number) =>
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make(`attempt-claude-limit-change-${ordinal}`),
+            text: "Continue",
+            attachments: [],
+            providerTurnOrdinal: ordinal,
+            nativeThreadHasTurns: ordinal > 1,
+            runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, compactionLimits: { provider } },
+          });
+        const launchedWindow = () => {
+          const settings = harness.getOpenedOptions()?.settings;
+          return typeof settings === "object"
+            ? settings.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW
+            : undefined;
+        };
+        yield* harness.runtime.startTurn(turn(1, 100_000));
+        const firstWindow = launchedWindow();
+        yield* harness.offerAndWait(wakeTaskStarted);
+        yield* harness.offerAndWait(turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+        assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+        yield* harness.runtime.startTurn(turn(2, 120_000));
+        assert.lengthOf(harness.processQueues, 1);
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000b02", result: "Done." }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+
+        // Once the command ends, the next turn reopens Claude with the new limit.
+        yield* harness.offerAndWait(wakeNotification);
+        assert.isFalse(yield* harness.hasPendingBackgroundWork);
+        yield* harness.runtime.startTurn(turn(3, 120_000));
+        assert.lengthOf(harness.processQueues, 2);
+        assert.notEqual(launchedWindow(), firstWindow);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   // Incident: 2026-12-09 main coordinator settings update. autoCompactWindow went into the launch
   // environment from the built config, so changing it had to rebuild the instance and end turns.
   it.effect("launches Claude with the saved auto-compact window without a rebuild", () =>

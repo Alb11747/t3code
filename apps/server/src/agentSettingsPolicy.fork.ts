@@ -91,6 +91,8 @@ const DRIVER_CONFIGS: Readonly<Record<string, Readonly<Record<string, Node>>>> =
   claudeAgent: CLAUDE,
   antigravity: ANTIGRAVITY,
 };
+/** Drivers with config an agent may edit. */
+export const AGENT_EDITABLE_DRIVERS: ReadonlyArray<string> = Object.keys(DRIVER_CONFIGS);
 
 /** Default instances that exist before settings.json has an entry for them; the id is the driver. */
 export const DEFAULT_INSTANCE_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent"]);

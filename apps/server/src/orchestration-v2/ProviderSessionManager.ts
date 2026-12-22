@@ -2206,6 +2206,19 @@ export const layerWithOptions = (
           ),
         );
 
+      const owesBackgroundWake = (runtime: ProviderAdapter.ProviderAdapterSessionRuntime) =>
+        runtime.owesBackgroundWake ?? Effect.succeed(false);
+      /** Fork: whether closing now would end background work or lose the wake it still owes. */
+      const closingLosesBackgroundWork = Effect.fnUntraced(function* (
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+      ) {
+        if (runtime.backgroundTasksEndWithProcess !== true) return false;
+        if (runtime.hasPendingBackgroundWork && (yield* runtime.hasPendingBackgroundWork)) {
+          return true;
+        }
+        return yield* owesBackgroundWake(runtime);
+      });
+
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -2241,12 +2254,18 @@ export const layerWithOptions = (
           const hasListeningAgentServer = runtimeProcessBound
             ? false
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          const updateRequested =
+            entry.requestIdleRelease === undefined
+              ? Effect.succeed(false)
+              : Deferred.isDone(entry.requestIdleRelease);
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
             (yield* Ref.get(entry.readyCompactions)).size > 0 ||
+            // Fork: a requested update skips the idle timer, which leaves a wake time to arrive.
+            ((yield* updateRequested) && (yield* owesBackgroundWake(probedRuntime))) ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
@@ -2293,10 +2312,7 @@ export const layerWithOptions = (
           }
           // After the pending-work pin, so its accounting starts when it would without this hold.
           // A requested update closes the process anyway, so a waiting thread no longer holds it.
-          const updateRequested =
-            entry.requestIdleRelease !== undefined &&
-            (yield* Deferred.isDone(entry.requestIdleRelease));
-          if (input.memoryPressure === undefined && !updateRequested) {
+          if (input.memoryPressure === undefined && !(yield* updateRequested)) {
             const holdMs = yield* waitingHoldMs(
               entry.attachedThreadIds,
               entry.idleSinceNanos,
@@ -4231,6 +4247,9 @@ export const layerWithOptions = (
                   reason: "manual_shutdown",
                   detail: `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
                   keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
+                  // Fork: closing would kill a running background command, so the session keeps its
+                  // old model list until that ends. The picker already shows the new one.
+                  keepIf: closingLosesBackgroundWork(existing.runtime),
                 });
                 existing = (yield* Ref.get(sessions)).get(key);
               }
