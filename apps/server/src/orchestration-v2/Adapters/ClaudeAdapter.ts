@@ -2728,7 +2728,8 @@ export const makeClaudeQueryRunner = (
           close: Effect.suspend(() => {
             // A Stop waits for its own CLI, and a forced Stop gives it up. The first close decides,
             // because the SDK then rejects every interrupt.
-            if (processExit && sessionId && !stopped && !closed) noteClosing(sessionId, processExit);
+            if (processExit && sessionId && !stopped && !closed)
+              noteClosing(sessionId, processExit);
             closed = true;
             return fencePrompts;
           }).pipe(

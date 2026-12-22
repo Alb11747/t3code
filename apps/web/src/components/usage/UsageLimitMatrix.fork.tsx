@@ -162,7 +162,9 @@ function LimitCellCard({
     <div className="flex w-72 max-w-[calc(100vw-3rem)] flex-col gap-2.5 text-xs">
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="flex min-w-0 items-baseline gap-2 text-sm font-medium text-foreground">
-          <span className="truncate">{name}</span>
+          <span dir="auto" className="truncate">
+            {name}
+          </span>
           <span className="shrink-0 text-xs font-normal text-muted-foreground">{window.label}</span>
         </span>
         {account.email && account.email !== name ? (

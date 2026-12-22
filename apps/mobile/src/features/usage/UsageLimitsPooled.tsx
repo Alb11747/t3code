@@ -1,3 +1,4 @@
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
@@ -34,7 +35,6 @@ import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-rea
 import { type ReactNode, use, useId, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
-import { relativeTime } from "../../lib/time";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { Defs, Path, Pattern, Rect, Svg } from "react-native-svg";
@@ -728,7 +728,7 @@ function HttpQuotaSourceCard({
           </View>
           {account.readAt !== undefined && Number.isFinite(Date.parse(account.readAt)) ? (
             <Text className="text-xs text-foreground-muted">
-              {gt`Read ${{ age: relativeTime(account.readAt, now, m) }} ago · ${{
+              {gt`Read ${{ age: formatCompactRelativeTime(account.readAt, m, now) }} ago · ${{
                 time: new Date(account.readAt).toLocaleString(undefined, {
                   dateStyle: "medium",
                   timeStyle: "short",

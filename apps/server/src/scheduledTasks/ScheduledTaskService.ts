@@ -3986,7 +3986,14 @@ export const layerWithOutbox = Layer.effect(
                   );
                   yield* notifyChanged;
                   if (recorded !== undefined) {
-                    yield* watchRunOutcome(taskId, recorded.last_run_at, threadId, messageId);
+                    // The recovery above already recorded the run as succeeded and counted it.
+                    yield* watchRunOutcome(
+                      taskId,
+                      recorded.last_run_at,
+                      threadId,
+                      messageId,
+                      false,
+                    );
                   }
                   continue;
                 }

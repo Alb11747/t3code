@@ -218,6 +218,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   disabledAgentMcpServers: "user",
   // Lets agents reach servers T3 signed in to.
   mcpGatewayEnabled: "user",
+  // Starts these MCP server commands with every session.
+  eagerMcpServers: "user",
   sidebarAutoSettleKeepPullRequests: "user",
   sidebarAutoSettleOnMerge: "user",
   backgroundActivity: "agent",
