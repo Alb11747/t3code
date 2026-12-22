@@ -22,6 +22,7 @@ import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import {
   classifyToolActivity,
@@ -108,10 +109,15 @@ export function contextCompactionLabel(
 
 type SystemNoticeLabelItem = Pick<
   Extract<OrchestrationV2TurnItem, { type: "system_notice" }>,
-  "message" | "accountSwitch"
+  "message" | "accountSwitch" | "keepWarm"
 >;
 
-/** Fork: a system notice's text; a quota router's account switch is worded here to translate it. */
+const UTC_TIME = /\d{4}-\d{2}-\d{2}T[\d:.]+Z/g;
+
+/**
+ * Fork: a system notice's text; a quota router's account switch is worded here to translate it. A
+ * router wait names its times in UTC, which agents and other machines need and a reader does not.
+ */
 export function systemNoticeLabel(item: SystemNoticeLabelItem, resolve: M = mSource): string {
   if (item.message.startsWith("Automatic compaction was skipped.")) {
     const reason = item.message.slice("Automatic compaction was skipped.".length).trim();
@@ -128,6 +134,9 @@ export function systemNoticeLabel(item: SystemNoticeLabelItem, resolve: M = mSou
               ? resolve(msg("The prompt cache was too close to expiring."))
               : reason;
     return `${label} ${translatedReason}`;
+  }
+  if (item.keepWarm) {
+    return item.message.replaceAll(UTC_TIME, (time) => formatMessageTimestamp(time));
   }
   if (!item.accountSwitch) return item.message;
   const { from, to } = item.accountSwitch;

@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { mSource } from "gt-i18n";
 import { ThreadId } from "@t3tools/contracts";
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import {
   contextCompactionLabel,
   reportingThreadNoticePresentation,
@@ -26,6 +27,18 @@ it("words a router account switch from its accounts, not the server's text", () 
     }),
   ).toBe("Switched from work to spare (Pro): work ran out of usage.");
   expect(systemNoticeLabel({ message: "Other notice" })).toBe("Other notice");
+});
+
+it("shows a router wait's times in the reader's zone", () => {
+  const resetAt = "2026-12-22T19:10:00.000Z";
+  const label = systemNoticeLabel({
+    message: `Stalled on work@example.com. The 5-hour usage window resets at ${resetAt}.`,
+    keepWarm: { resetAt, releaseAt: resetAt },
+  });
+  expect(label).toBe(
+    `Stalled on work@example.com. The 5-hour usage window resets at ${formatMessageTimestamp(resetAt)}.`,
+  );
+  expect(label).not.toContain("T19:10");
 });
 
 it("localizes the compaction warning and retains the router's reason", () => {
