@@ -175,7 +175,15 @@ const checkProjects = (
     });
   const workers = shares
     .filter((share) => share.length > 0)
-    .map((share) => new NodeWorkerThreads.Worker(new URL(import.meta.url), { workerData: share }));
+    .map(
+      (share) =>
+        new NodeWorkerThreads.Worker(new URL(import.meta.url), {
+          workerData: share,
+          // The web app needs about 2.7 GB. Node sizes the default from the
+          // machine's memory, and in an 8 GB container that is only 2.1 GB.
+          resourceLimits: { maxOldGenerationSizeMb: 4096 },
+        }),
+    );
   return Promise.all(
     workers.map(
       (worker) =>
