@@ -1408,7 +1408,8 @@ const make = Effect.gen(function* () {
       .pipe(Effect.raceFirst(stoppedHere));
     if ("endedHere" in waited || waited.timedOut) return false;
     const latest = waited.resultRun?.runId ?? waited.runId;
-    if (latest === null || latest === remote.runId) {
+    // The recorded answer can come from a later run than the one the task was sent to.
+    if (latest === null || latest === remote.runId || latest === task.remoteResultRunId) {
       if ((waited.backgroundWork ?? []).length === 0) {
         laterTurnPolls.delete(task.id);
         return yield* done;

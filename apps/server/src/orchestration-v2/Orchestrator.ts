@@ -15454,7 +15454,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.remoteResultRunId === undefined
         ? {}
         : { remoteResultRunId: command.remoteResultRunId }),
-      ...(owner !== undefined && task.completionDelivery === undefined
+      // Fork: a later-turn follow-up starts out pending, so its answer can be a duplicate too.
+      ...(owner !== undefined &&
+      (task.completionDelivery === undefined || task.completionDelivery.state === "pending")
         ? {
             completionDelivery: {
               state: "disposed",

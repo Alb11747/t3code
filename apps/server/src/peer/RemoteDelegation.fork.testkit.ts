@@ -133,6 +133,65 @@ export function runRemoteDelegationForkSuite({
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect("an answer from the run after the thread's own task is delivered once", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const polls = yield* Queue.unbounded<number>();
+        const a = yield* makeLaptop(database, offers).pipe(
+          Effect.provideService(RemoteDelegation.LaterTurnPoll, (attempt) =>
+            Queue.offer(polls, attempt).pipe(Effect.andThen(Effect.never)),
+          ),
+        );
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        const delegated = yield* delegateToBox(a);
+
+        // The run there delegates a review; the run the review wakes answers and leaves a server up.
+        yield* Ref.set(thread.nested, true);
+        yield* Ref.set(thread.reply, "Started a review; I will answer when it reports.");
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        yield* Deferred.await(thread.nestedWaiting);
+        yield* Ref.set(thread.backgroundWork, [
+          { taskId: "dev", kind: "command", description: "vp run dev" },
+        ]);
+        yield* Ref.set(thread.laterReply, "The review passed. The dev server is still up.");
+        yield* Deferred.succeed(thread.nestedSettled, undefined);
+        expect(yield* taskResult(a, delegated.taskId)).toMatchObject({
+          status: "completed",
+          result: "The review passed. The dev server is still up.",
+          backgroundWork: [{ kind: "command", description: "vp run dev" }],
+        });
+
+        const next = yield* Effect.raceFirst(
+          Queue.take(polls).pipe(Effect.as("keeps watching" as const)),
+          a.orchestrator
+            .streamStoredEventsFrom({
+              threadId: parentThreadId,
+              afterSequence: 0,
+              eventType: "subagent.updated",
+            })
+            .pipe(
+              Stream.filter(
+                (stored) =>
+                  stored.event.type === "subagent.updated" &&
+                  stored.event.payload.id !== delegated.taskId,
+              ),
+              Stream.runHead,
+              Effect.as("reports it again" as const),
+            ),
+        );
+        expect(next).toBe("keeps watching");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect.each([
     { order: "sent", queuedFirst: false },
     { order: "recorded out of order", queuedFirst: true },
