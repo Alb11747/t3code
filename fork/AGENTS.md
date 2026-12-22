@@ -20,7 +20,7 @@ Check [approval requirements](../AGENTS.md#hosts-and-safety) before resolving a 
 - Treat failed checks, stuck syncs and encountered bugs as part of the task. Attribute failures upstream only with reproduction on fetched upstream or matching upstream CI evidence. The fork owns unexplained and fork-only failures ([blocker workflow](README.md#when-something-blocks-your-work)).
 - Check fetched upstream, open issues/PRs and [CHANGES.md](CHANGES.md) before writing a fix. Sync already-shipped upstream fixes and prefer carrying a sound existing PR over competing.
 - Carry urgent blockers immediately. Otherwise wait for upstream PR review to settle. When no fix is ready, quarantine only the specific failing upstream test with its issue URL and reason. Never weaken a check to get a fork change through.
-- Within the [job budget](../AGENTS.md#hosts-and-safety), rerun intermittent hosted failures once except for pinned syncs. Fix or report the flake even if it passes, and repair repeated failures before continuing. Schedule continuation when a job budget blocks work. Use diagnostics or Labs for missing evidence instead of pushing retries. Continue independent work while awaiting any user approval.
+- Within the [job budget](#syncs-and-releases), rerun intermittent hosted failures once except for pinned syncs. Fix or report the flake even if it passes, and repair repeated failures before continuing. Schedule continuation when a job budget blocks work. Use diagnostics or Labs for missing evidence instead of pushing retries. Continue independent work while awaiting any user approval.
 
 ## Implementation and landing
 

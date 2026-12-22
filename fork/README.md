@@ -80,7 +80,7 @@ AGENTS.md.
 2. For an urgent blocker, follow step 3 first and carry the fix in the fork or pinned candidate without waiting for review upstream. Local review and validation still apply. Otherwise wait for upstream review to settle before carrying the fix. With no fix yet, skip only the one failing test, with `// quarantine: <upstream issue URL> <why>` above it; file the issue first to get its URL.
 3. Before preparing any upstream fix, verify the reproduction using _Fixing bugs_, step 4. Reuse a matching open upstream issue or file one with the reproduction. If the PR is deferred or no upstream fix is planned, report the issue alone. Otherwise follow _Fixing bugs_ from step 2, link the issue in the PR and follow _Release lineage_ for when to carry the fix with its `Upstream-PR:` trailer. Link any upstream CI run that shows the failure. If you need to build a failing test, `gpt-astra` at medium effort can prepare it. Link the issue in the fork change's `CHANGES.md` entry.
 
-Stay within the [job budget](../AGENTS.md#hosts-and-safety) and use _A stuck sync_ for pinned requests instead of rerunning the original workflow.
+Stay within the [job budget](AGENTS.md#syncs-and-releases) and use _A stuck sync_ for pinned requests instead of rerunning the original workflow.
 
 - **An intermittent hosted failure.** Rerun the failed jobs once: `gh run rerun <run id> --failed -R Alb11747/t3code`. A pass doesn't close it: fix or report the flake once your task is unblocked, or hand it to a subagent or thread with the run link. If it fails again the same way, fix it before going on.
 - **A fork limit is used up** (the hosted job budget, say). Say which limit you hit and when it frees up, then create a `schedule_task` with `bindToCurrentThread: true` for that time to continue the work, and remove it afterwards. Don't push again to retry.
@@ -172,7 +172,7 @@ authorized scope without waiting for another approval. A good plan covers:
    Complete validation, commit, and push `main` once the change is finished
    (_Release lineage_) as part of authorized fork work; report what is still
    untested. Don't open an upstream issue, PR, or discussion for a feature unless
-   the user asks for one: those are public actions on a repository we don't maintain. Follow _Release lineage_ for release timing and the [job budget](../AGENTS.md#hosts-and-safety) for hosted jobs.
+   the user asks for one: those are public actions on a repository we don't maintain. Follow _Release lineage_ for release timing and the [job budget](AGENTS.md#syncs-and-releases) for hosted jobs.
 
 Maintainers use a separate worktree based on fetched fork `origin/main`. The plan owner reviews helper changes and test results before committing.
 
@@ -866,7 +866,7 @@ Where the fix goes:
 - **The resolver failed and `main` is unchanged or has only allowed documentation advances:** on Lazarus, reclaim with `claim-request.sh <request run id>`, commit on top of the candidate, publish with the helpers and let `settle-candidate.sh` promote it.
 - **Other published candidates:** preserve the candidate, commit fixes on top in a worktree, validate and review the exact revision under the sync policy, then fast-forward `sync/candidate` and continue at step 3 below.
 
-A fix to the fork's workflows has to land on `main`, because a sync's checks run `main`'s workflows. Only a workflow fix needed by that sync may use this exception. Reconcile the candidate manually outside the documentation path and follow the [job budget](../AGENTS.md#hosts-and-safety).
+A fix to the fork's workflows has to land on `main`, because a sync's checks run `main`'s workflows. Only a workflow fix needed by that sync may use this exception. Reconcile the candidate manually outside the documentation path and follow the [job budget](AGENTS.md#syncs-and-releases).
 
 1. Commit only under `.github/workflows/**`, `.github/actions/**` and `fork/**`. Validate and review the workflow fix, record its exact receipt (_Adding a change_, step 5) and push only that fix to `main`; `check-sync-request.sh` exiting 3 is expected.
 2. Merge the new `origin/main` into the candidate with a plain merge commit. Don't rebase it or start a fresh sync, which can pick a newer nightly and bring every conflict back. Confirm the merge adds only your commit's changes and still contains the request's upstream commit, then fast-forward `sync/candidate`.

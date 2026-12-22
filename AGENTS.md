@@ -2,24 +2,23 @@
 
 In `Alb11747/t3code`, these rules and [fork procedures](fork/AGENTS.md) override inherited instructions below, upstream contribution rules and templates where they conflict. Read the relevant fork procedures before work. Fetch and read the [guide](fork/README.md) from verified fork `origin/main` (or `alb/main` for a personal clone) before edits. Stop and report a failed fetch.
 
-**External contributors.** For numbered or unnumbered fork issue requests, follow the [external workflow](fork/README.md#external-contributors) from the first contribution. Check for competing work. Within operator permissions, the request includes a PR from your own fork to `Alb11747/t3code:main` after focused checks. Report investigation-only findings on the issue and hand off partial sync work as a scoped patch. Leave integration to maintainers.
+**External contributors.** For any fork issue request, follow the [external workflow](fork/README.md#external-contributors) from the first contribution. Within operator permissions, the request includes a PR from your own fork to `Alb11747/t3code:main`. Leave integration to maintainers.
 
 ## Hosts and safety
 
 - External contributors use their own machines. Maintainers may run read-only reviews on the PC or Lazarus and must run implementation and tests on Lazarus except for Windows-specific work. Use the Lazarus environment ID when delegating there. The PC is shared with games.
-- Keep useful work running. Never cancel and repeat it just to change hosts. When work must move, hand off the existing thread if supported or transfer its findings and edits.
-- Leave the shared checkout on `main`. Use a separate worktree outside Syncthing and OneDrive. Never rewrite fork `main`.
-- Inspect live installs read-only. Never run `t3 triage` there. Never seed from raw copies. Seed dev data only with `vp run migrate-dev-db` or the dev runner. A raw copy can resume live sessions because provider homes are shared.
-- Ordinary hosted Actions jobs within the [fork budget](fork/README.md#adding-a-change) of 150 jobs per rolling 24 hours need no approval. Ask only before exceeding or raising that limit. Actual payments require separate authorization.
+- Never cancel and repeat useful work just to change hosts. Hand off the existing thread or transfer its findings and edits.
+- Leave the shared checkout on `main`. Work in a [separate worktree](#dev-servers-and-test-data). Never rewrite fork `main`.
+- Inspect live installs read-only. Never run `t3 triage` there. Seed dev data only with `vp run migrate-dev-db` or the dev runner, never from a raw copy, which can resume live sessions.
 - Ask before fork database migrations (including tables, columns, indexes and format changes requiring data migration), promoting with failed checks or unresolved review findings, weakening or deleting a fork regression test (replacing cases that a requested fix deliberately reverses needs no approval), or making an exception to immutable history.
 
 ## Changes and verification
 
 - Read [features](fork/features.md) and [product rules](fork/rules.md) before changing or reviewing behavior. Update the relevant file the same turn requirements change. Cite applicable rule IDs in fork issues.
-- Keep fork code in `*.fork.ts` or `*.fork.tsx` and fork tests in `*.fork.*` files. Leave both code and tests for `Upstream-PR:` patches at the paths used by the PR so they can retire cleanly. Use narrow integration points. Keep background and per-turn reads indexed and bounded. Long-lived threads can have thousands of turns.
-- Change only `en.json` for fork UI copy. Track each native mobile follow-up in a separate deferred issue. Use expiring capacity for mobile only after higher priorities. Preserve shared web and desktop behavior. Keep both mobile clients compiling and passing required checks. Release requests cover desktop and CLI by default. Build or publish an Android APK only when the user explicitly requests Android for that release and it includes fork mobile changes.
-- Track fork work in [fork-backlog](https://github.com/Alb11747/t3code/labels/fork-backlog). Use [upstream filing rules](fork/AGENTS.md#upstream-issues-and-pull-requests) for `pingdotgg/t3code`. Personally run a failing repro before reporting a bug. Never comment on closed upstream issues or PRs. Check takeover labels before work, at milestones and before pushes and comments. Hold both during `takeover:in-progress`.
-- [Resolve blockers](fork/AGENTS.md#bugs-and-blockers) and [verify the fork changes](fork/AGENTS.md#implementation-and-landing) locally. Record patches in [CHANGES](fork/CHANGES.md). End issues and PRs with one short line naming the full actual model and harness when available. Never guess missing details. Preserve credits and add reviewers only after review. Maintainers complete independent review before pushing here, run the [sync guard](fork/AGENTS.md#syncs-and-releases) and record validation for the exact commit before fast-forwarding `main`. Pushes do not start desktop releases. Batch releases and local installs until planned work lands.
+- Keep fork code in `*.fork.ts` or `*.fork.tsx` and fork tests in `*.fork.*` files. Leave both code and tests for `Upstream-PR:` patches at the paths used by the PR so they can retire cleanly. Use narrow integration points. Keep background and per-turn reads indexed and bounded, because threads can have thousands of turns.
+- Change only `en.json` for fork UI copy. Track each native mobile follow-up in a separate deferred issue. Use expiring capacity for mobile only after higher priorities. Preserve shared web and desktop behavior. Keep both mobile clients compiling and passing required checks. Releases cover desktop and CLI. Build or publish an Android APK only when the user explicitly requests it for that release and it includes fork mobile changes.
+- Track fork work in [fork-backlog](https://github.com/Alb11747/t3code/labels/fork-backlog). Use [upstream filing rules](fork/AGENTS.md#upstream-issues-and-pull-requests) for `pingdotgg/t3code`. Check takeover labels before work, at milestones and before pushes and comments.
+- [Resolve blockers](fork/AGENTS.md#bugs-and-blockers) and [verify the fork changes](fork/AGENTS.md#implementation-and-landing) locally. Record patches in [CHANGES](fork/CHANGES.md). End issues and PRs with one short line naming the full actual model and harness when available. Never guess missing details. Preserve credits and add reviewers only after review. Maintainers complete independent review before pushing here, run the [sync guard](fork/AGENTS.md#syncs-and-releases) and record validation for the exact commit before fast-forwarding `main`.
 
 @fork/AGENTS.md
 
@@ -99,7 +98,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 - **Process lifecycle:** Start dev servers, Metro, and builds from your own shell so they exit with your session—never detach with `systemd-run`, `nohup`, `setsid`, or `tmux` unless asked. Stop background tasks with your harness's own stop (`vp` does not forward SIGTERM to child Vite/server processes).
 - **Sharing (`vp run dev --share`):** Wait for `pairingUrl:` and hand the full URL to the user. Never wire `tailscale serve` by hand, open the URL yourself, or consume the user's one-time pairing link. Mint another with `node apps/server/src/bin.ts pair` if needed.
 - **Test data:** Always copy in (never symlink) and refresh `statev2.sqlite`, not `state.sqlite`. Bring `secrets` / `settings.json` only if the flow under test needs them.
-- **Extra checkouts:** Give `git worktree add` an explicit absolute path under `~/Local/Agents/Work/<task>`. Never put it inside Syncthing or OneDrive (`~/Sync`, `/srv/Sync`) or in `/tmp`. Remove it when done. Why: a checkout placed beside a main checkout in Sync syncs to every machine.
+- **Extra checkouts:** Give `git worktree add` an explicit absolute path under `~/Local/Agents/Work/<task>`. Never put it in `/tmp` or inside Syncthing or OneDrive (`~/Sync`, `/srv/Sync`), which copy it to every machine. Remove it when done.
 
 ## Verifying
 
