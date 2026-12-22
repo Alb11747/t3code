@@ -14907,10 +14907,7 @@
   "fb549620ec1f5770": "worker pace",
   "57b9576d5749229d": "session pace",
   "270377bab10339bc": "bound to its account",
-  "9618b261cd6fb1d9": "no account has room",
-  "559c9ce45d492db9": "account excluded",
   "2536a9d3ba937163": "near its reset",
-  "56581fa10837352f": "admission limit",
   "7c3d5bcbfa184dee": [["kind"], " · ", ["reason"]],
   "413ee191eceb8ff5": [
     ["account"],
@@ -14966,5 +14963,10 @@
   "ef007dea7ffb9a08": "Waiting to launch · other agents starting first",
   "fa54712e268b2556": "Waiting to launch",
   "2af4918c9623b577": [["count"], " waiting to launch"],
-  "7a9fa9ad630503ff": "Auto-compacted after the turn"
+  "7a9fa9ad630503ff": "Auto-compacted after the turn",
+  "9d674fe9b43ac0ac": "cache refresh reserve",
+  "62db010cdbf7e7de": "waiting for room",
+  "bcc68a4b950400aa": "account near its limit",
+  "71ce0a18d3357aae": "account usage unknown",
+  "d2de5467e2fc1e39": "account unavailable"
 }

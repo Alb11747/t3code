@@ -301,11 +301,15 @@ export const waitKindLabel = (kind: ClaudeWaitKind, resolve: M = mSource): strin
 function routerReasonLabel(reason: string, resolve: M = mSource): string {
   switch (reason) {
     case "protected_reserve":
+    case "dispatch_limit":
       return resolve(msg("usage reserve"));
     case "worker_cap":
       return resolve(msg("worker usage reserve"));
     case "short_cap":
       return resolve(msg("short-session cap"));
+    case "reserve":
+    case "keep_alive_room":
+      return resolve(msg("cache refresh reserve"));
     case "worker_pace":
       return resolve(msg("worker pace"));
     case "paced_session":
@@ -313,13 +317,18 @@ function routerReasonLabel(reason: string, resolve: M = mSource): string {
     case "account_bound":
       return resolve(msg("bound to its account"));
     case "no_room":
-      return resolve(msg("no account has room"));
+    case "admission":
+      return resolve(msg("waiting for room"));
+    case "capped":
+    case "quota_margin":
+      return resolve(msg("account near its limit"));
+    case "quota_unknown":
+      return resolve(msg("account usage unknown"));
     case "excluded":
-      return resolve(msg("account excluded"));
+    case "proxy_excluded":
+      return resolve(msg("account unavailable"));
     case "near_reset":
       return resolve(msg("near its reset"));
-    case "admission":
-      return resolve(msg("admission limit"));
     default:
       return reason.replaceAll("_", " ");
   }

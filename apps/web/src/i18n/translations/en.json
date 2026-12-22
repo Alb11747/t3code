@@ -24270,10 +24270,7 @@
   "fb549620ec1f5770": "worker pace",
   "57b9576d5749229d": "session pace",
   "270377bab10339bc": "bound to its account",
-  "9618b261cd6fb1d9": "no account has room",
-  "559c9ce45d492db9": "account excluded",
   "2536a9d3ba937163": "near its reset",
-  "56581fa10837352f": "admission limit",
   "7c3d5bcbfa184dee": [["kind"], " · ", ["reason"]],
   "413ee191eceb8ff5": [
     ["account"],
@@ -24409,5 +24406,10 @@
   "a1a500f34e28f220": [["count"], " failed."],
   "c00456bd9e76d64b": ["1 held thread on ", ["hub"]],
   "3599b1c602d0e375": [["count"], " held threads on ", ["hub"]],
-  "051339db1d5fcbb7": "Run every held thread on this account now, until each one's reset. Pins stay."
+  "051339db1d5fcbb7": "Run every held thread on this account now, until each one's reset. Pins stay.",
+  "9d674fe9b43ac0ac": "cache refresh reserve",
+  "62db010cdbf7e7de": "waiting for room",
+  "bcc68a4b950400aa": "account near its limit",
+  "71ce0a18d3357aae": "account usage unknown",
+  "d2de5467e2fc1e39": "account unavailable"
 }

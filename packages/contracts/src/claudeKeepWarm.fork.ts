@@ -124,14 +124,23 @@ export const waitsForPinnedAccount = (hold: ClaudeKeepWarmHold): boolean =>
 const ROUTER_REASON_TEXT: ReadonlyMap<string, string> = new Map([
   ["protected_reserve", "usage reserve"],
   ["worker_cap", "worker usage reserve"],
+  ["dispatch_limit", "usage reserve"],
   ["short_cap", "short-session cap"],
+  ["reserve", "cache refresh reserve"],
+  ["keep_alive_room", "cache refresh reserve"],
   ["worker_pace", "worker pace"],
   ["paced_session", "session pace"],
   ["account_bound", "bound to its account"],
-  ["no_room", "no account has room"],
-  ["excluded", "account excluded"],
+  // The router says no_room for any refused admission, such as a warm thread that must stay on its
+  // account, so it never means that every account is out.
+  ["no_room", "waiting for room"],
+  ["admission", "waiting for room"],
+  ["capped", "account near its limit"],
+  ["quota_margin", "account near its limit"],
+  ["quota_unknown", "account usage unknown"],
+  ["excluded", "account unavailable"],
+  ["proxy_excluded", "account unavailable"],
   ["near_reset", "near its reset"],
-  ["admission", "admission limit"],
 ]);
 
 /** Server text for a router reason; a reason this version doesn't know shows as the router wrote it. */

@@ -3,6 +3,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RouterAccountAlias,
+  routerReasonText,
   RunId,
   ThreadId,
   UsageLimitSourceId,
@@ -19,6 +20,7 @@ import {
   subagentWaitDetail,
   subagentWaitStatusLabel,
   subagentWaitsByThread,
+  waitLabel,
 } from "./claudeKeepWarm.fork.ts";
 import { presentPendingBackgroundWork } from "./threadExecution.ts";
 import { reportingThreadNoticePresentation } from "../work-log/presentation.ts";
@@ -385,6 +387,32 @@ describe("threadWait", () => {
       threadWait({ keepWarmStalled: true, keepWarmHold: { ...hold, kind: "pin" } })?.kind,
     ).toBe("held");
     expect(threadWait({ keepWarmStalled: false, keepWarmHold: hold })).toBeNull();
+  });
+});
+
+describe("waitLabel", () => {
+  // Reasons the router sent T3 in the week to 2026-12-22. About one wait in 25 showed as "capped",
+  // "keep alive room" or "dispatch limit".
+  it("puts every reason the router sends in words, the same for users and agents", () => {
+    for (const reason of [
+      "worker_cap",
+      "protected_reserve",
+      "dispatch_limit",
+      "no_room",
+      "reserve",
+      "keep_alive_room",
+      "capped",
+      "quota_margin",
+      "short_cap",
+      "near_reset",
+      "proxy_excluded",
+    ]) {
+      const text = routerReasonText(reason);
+      expect(text).not.toBe(reason.replaceAll("_", " "));
+      expect(waitLabel({ kind: "stalled", reason })).toBe(`Stalled · ${text}`);
+    }
+    expect(waitLabel({ kind: "held", reason: "no_room" })).toBe("Held · waiting for room");
+    expect(waitLabel({ kind: "held", reason: "new_rule" })).toBe("Held · new rule");
   });
 });
 
