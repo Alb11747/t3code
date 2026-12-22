@@ -5,6 +5,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  type OrchestrationV2Command,
   type OrchestrationV2ProviderThread,
   ProjectId,
   ProviderDriverKind,
@@ -957,4 +958,364 @@ it.effect.each(["cold", "with-fyi", "warm", "off", "never", "snoozed", "issue-wa
     }).pipe(
       Effect.provide(layerTest(false, driver, scenario === "off" ? { idleCompaction: "off" } : {})),
     ),
+);
+
+const daily = { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:daily") } as const;
+const onFirst = { ...modelSelection, instanceId: firstInstanceId };
+
+/** A finished conversation on `mainSelection`, then a fresh-session schedule run started on the target instance. */
+const scheduledAfterMain = Effect.fnUntraced(function* (mainSelection = onFirst) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const at = DateTime.makeUnsafe(0);
+  const read = orchestrator.getThreadRecords(threadId, [
+    "runs",
+    "providerThreads",
+    "contextHandoffs",
+  ]);
+  const send = (
+    key: string,
+    options: Partial<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> = {},
+  ) =>
+    orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`send:${key}`),
+      threadId,
+      messageId: MessageId.make(`message:${key}`),
+      text: key,
+      attachments: [],
+      modelSelection,
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+      ...options,
+    });
+  /** Ends a run with an answer, optionally as if an older server had run it elsewhere. */
+  const finish = Effect.fnUntraced(function* (
+    key: string,
+    options: {
+      readonly on?: OrchestrationV2ProviderThread;
+      /** The main session's record, unchanged by a run that never reached it. */
+      readonly main?: OrchestrationV2ProviderThread;
+      readonly status?: "failed";
+      readonly compaction?: true;
+    } = {},
+  ) {
+    const { runs, providerThreads } = yield* read;
+    const run = runs.find((candidate) => candidate.userMessageId === `message:${key}`)!;
+    const thread =
+      options.on ?? providerThreads.find((candidate) => candidate.id === run.providerThreadId)!;
+    const item = {
+      threadId,
+      runId: run.id,
+      nodeId: run.rootNodeId,
+      providerThreadId: thread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      status: "completed" as const,
+      title: null,
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+    };
+    const ordinal = run.ordinal * 100;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`event:${key}:run`),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: at,
+          payload: {
+            ...run,
+            ...(options.on === undefined
+              ? {}
+              : { providerInstanceId: targetInstanceId, modelSelection }),
+            providerThreadId: thread.id,
+            status: options.status ?? "completed",
+            completedAt: at,
+          },
+        },
+        {
+          id: EventId.make(`event:${key}:answer`),
+          type: "turn-item.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: at,
+          payload: {
+            ...item,
+            id: TurnItemId.make(`item:${key}:answer`),
+            ordinal: ordinal + 1,
+            type: "assistant_message",
+            messageId: MessageId.make(`answer:${key}`),
+            text: `ANSWER ${key}`,
+            streaming: false,
+          },
+        },
+        ...(options.compaction
+          ? [
+              {
+                id: EventId.make(`event:${key}:compaction`),
+                type: "turn-item.updated" as const,
+                threadId,
+                runId: run.id,
+                occurredAt: at,
+                payload: {
+                  ...item,
+                  id: TurnItemId.make(`item:${key}:compaction`),
+                  ordinal: ordinal + 2,
+                  type: "compaction" as const,
+                  driver,
+                },
+              },
+            ]
+          : []),
+        ...(options.main === undefined
+          ? []
+          : [
+              {
+                id: EventId.make(`event:${key}:main-session`),
+                type: "provider-thread.updated" as const,
+                threadId,
+                occurredAt: at,
+                payload: options.main,
+              },
+            ]),
+        {
+          id: EventId.make(`event:${key}:session`),
+          type: "provider-thread.updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            ...thread,
+            // The idle main session was released; its conversation is large.
+            ...(key === "main"
+              ? { providerSessionId: null, contextUsage: { usedTokens: 500_000 } }
+              : {}),
+            nativeThreadRef: thread.nativeThreadRef ?? {
+              driver,
+              nativeId: `native:${key}`,
+              strength: "strong",
+            },
+            lastRunOrdinal: run.ordinal,
+          },
+        },
+      ],
+    });
+    return (yield* read).providerThreads.find((candidate) => candidate.id === thread.id)!;
+  });
+
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make("create:side-session"),
+    threadId,
+    projectId: ProjectId.make("project:side-session"),
+    title: "Side session",
+    modelSelection: mainSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const onMain = { modelSelection: mainSelection };
+  yield* send("main", onMain);
+  const main = yield* finish("main");
+  yield* send("daily", daily);
+  return { orchestrator, sink, at, read, send, finish, main, onMain };
+});
+
+// Threads damaged on 2026-12-22, before a reply after a schedule run on another instance was fixed:
+// the reply failed on the old conversation, or later ones ran and compacted in the schedule's session.
+it.effect.each(
+  (["failed reply", "turns and a compaction in the schedule's session"] as const).flatMap((state) =>
+    (
+      [
+        "continues",
+        "queued before the update",
+        "returns",
+        "returns from the queue",
+        "returns from the queue on a shared history",
+        "continues on a shared history",
+        "continues from the queue on a shared history",
+      ] as const
+    ).map((next) => ({ state, next })),
+  ),
+)("recovers the conversation after $state when the next message $next", ({ state, next }) =>
+  Effect.gen(function* () {
+    const { orchestrator, sink, at, read, send, finish, main, onMain } =
+      yield* scheduledAfterMain();
+    const side = yield* finish("daily");
+    yield* send("reply", onMain);
+    const failed = yield* finish("reply", {
+      on: { ...main, providerSessionId: side.providerSessionId },
+      status: "failed",
+    });
+    if (state !== "failed reply") {
+      yield* send("resend", onMain);
+      yield* finish("resend", { on: side, main: failed });
+      yield* send("compact", onMain);
+      yield* finish("compact", { on: side, main: failed, compaction: true });
+    }
+
+    const returns = next.startsWith("returns");
+    const selected = returns ? onMain.modelSelection : modelSelection;
+    if (next === "queued before the update") {
+      yield* send("busy", daily);
+      yield* send("next", { dispatchMode: { type: "queue_after_active" } });
+      const queued = (yield* read).runs.find((run) => run.status === "queued")!;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:queued-on-side-session"),
+            type: "run.updated",
+            threadId,
+            runId: queued.id,
+            occurredAt: at,
+            payload: { ...queued, providerThreadId: side.id },
+          },
+        ],
+      });
+      yield* finish("busy");
+      yield* orchestrator.resumeQueuedRuns;
+    } else if (next.includes("from the queue")) {
+      yield* send("busy", daily);
+      yield* send("next", {
+        modelSelection: selected,
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* finish("busy");
+      yield* orchestrator.resumeQueuedRuns;
+    } else {
+      yield* send("next", { modelSelection: selected });
+    }
+
+    const { runs, providerThreads, contextHandoffs } = yield* read;
+    const run = runs.find((candidate) => candidate.userMessageId === "message:next")!;
+    const target = providerThreads.find((candidate) => candidate.id === run.providerThreadId)!;
+    const handoff = contextHandoffs.find((candidate) => candidate.targetRunId === run.id);
+    expect(run.status).toBe("starting");
+    expect(target.providerInstanceId).toBe(selected.instanceId);
+    expect(target.id).not.toBe(side.id);
+    if (returns) {
+      // Its own session kept the main conversation, unless the other one has compacted since.
+      expect(target.id === main.id).toBe(state === "failed reply");
+      expect(target.providerSessionId).not.toBe(side.providerSessionId);
+      if (next !== "returns") expect(handoff?.summaryText).toContain("ANSWER daily");
+      if (state !== "failed reply") {
+        expect(handoff?.summaryText).toContain("ANSWER main");
+        expect(handoff?.summaryText).toContain("ANSWER resend");
+      }
+      return;
+    }
+    if (state === "failed reply" && next.endsWith("shared history")) {
+      // Nothing ran in the schedule's session but the schedule, so native history has it all.
+      expect(target.nativeThreadRef).toEqual(main.nativeThreadRef);
+      expect(handoff).toBeUndefined();
+      return;
+    }
+    expect(target.firstRunOrdinal).toBe(run.ordinal);
+    expect(handoff?.strategy).toBe("full_thread_summary");
+    expect(handoff?.summaryText).toContain("ANSWER main");
+    if (state !== "failed reply") expect(handoff?.summaryText).toContain("ANSWER resend");
+  }).pipe(Effect.provide(layerTest(next.endsWith("shared history")))),
+);
+
+it.effect.each([
+  "immediate",
+  "immediate after a steer into the schedule's own wake",
+  "queued",
+  "queued on the thread's model",
+] as const)(
+  "resumes the conversation natively on an account that shares its history: %s",
+  (delivery) =>
+    Effect.gen(function* () {
+      const { orchestrator, sink, at, read, send, finish, main } = yield* scheduledAfterMain();
+      if (delivery.startsWith("immediate")) {
+        const side = yield* finish("daily");
+        if (delivery !== "immediate") {
+          yield* send("wake", { createdBy: "agent", creationSource: "server" });
+          const { turnItems } = yield* orchestrator.getThreadRecords(threadId, ["turnItems"]);
+          const prompt = turnItems.find(
+            (item) => item.type === "user_message" && item.messageId === "message:wake",
+          )!;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("event:steer"),
+                type: "turn-item.updated",
+                threadId,
+                runId: prompt.runId!,
+                occurredAt: at,
+                payload: {
+                  ...prompt,
+                  id: TurnItemId.make("item:steer"),
+                  messageId: MessageId.make("message:steer"),
+                  inputIntent: "steer",
+                  createdBy: "user",
+                  creationSource: "web",
+                } as typeof prompt,
+              },
+            ],
+          });
+          yield* finish("wake", { on: side, main });
+        }
+        yield* send("next");
+      } else {
+        yield* send("next", {
+          dispatchMode: { type: "queue_after_active" },
+          ...(delivery === "queued" ? {} : { modelSelection: undefined }),
+        });
+        yield* finish("daily");
+        yield* orchestrator.resumeQueuedRuns;
+      }
+      const { runs, providerThreads, contextHandoffs } = yield* read;
+      const run = runs.find((candidate) => candidate.userMessageId === "message:next")!;
+      expect(run.status).toBe("starting");
+      expect(providerThreads.find((row) => row.id === run.providerThreadId)).toMatchObject({
+        providerInstanceId: targetInstanceId,
+        nativeThreadRef: main.nativeThreadRef,
+      });
+      expect(contextHandoffs).toEqual([]);
+    }).pipe(Effect.provide(layerTest(true))),
+);
+
+it.effect.each(["idle compaction", "server wake"] as const)(
+  "%s does not compact the main conversation for a schedule's session",
+  (trigger) =>
+    Effect.gen(function* () {
+      const { orchestrator, send, finish, read } = yield* scheduledAfterMain(modelSelection);
+      const side = yield* finish("daily");
+      yield* TestClock.adjust("70 minutes");
+      const automatic = {
+        modelSelection: undefined,
+        createdBy: "agent",
+        creationSource: "server",
+      } as const;
+      yield* send(
+        "automatic",
+        trigger === "idle compaction"
+          ? { ...automatic, text: "/compact", idleCompaction: "beforeCacheExpires" }
+          : {
+              ...automatic,
+              dispatchMode: { type: "queue_after_active" },
+              notification: {
+                source: { kind: "background_task" },
+                outcome: "updated",
+                summary: "Background activity updated",
+              },
+            },
+      );
+      const { messages, turnItems } = yield* orchestrator.getThreadRecords(threadId, [
+        "messages",
+        "turnItems",
+      ]);
+      expect(messages.filter((message) => message.text === "/compact")).toEqual([]);
+      expect(turnItems.filter((item) => item.type === "system_notice")).toEqual([]);
+      const wake = (yield* read).runs.find((run) => run.userMessageId === "message:automatic");
+      expect(wake?.providerThreadId).toBe(trigger === "server wake" ? side.id : undefined);
+    }).pipe(Effect.provide(layerTest(false))),
 );

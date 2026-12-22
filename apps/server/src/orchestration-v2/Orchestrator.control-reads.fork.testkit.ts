@@ -12,6 +12,7 @@ import {
   ProviderThreadId,
   RouterAccountAlias,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   TIMED_IDLE_COMPACTION_MESSAGE_PREFIX,
   UsageLimitSourceId,
@@ -764,6 +765,72 @@ export function runOrchestratorControlReadsForkSuite<E, S>({
         statements.filter((query) => /_projection_(runs|turn_items)\b/.test(query)),
         [],
       );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("resolves the conversation past a schedule's session from a bounded read", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread:account-after-schedule");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-account-after-schedule"),
+        threadId,
+        projectId: ProjectId.make("project:account"),
+        title: "Daily check",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      for (const key of ["first", "old", "latest", "daily"]) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`after-schedule:${key}`),
+          threadId,
+          messageId: MessageId.make(`after-schedule:${key}`),
+          text: key,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+          ...(key === "daily"
+            ? { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:daily") }
+            : {}),
+        });
+        const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+        const run = runs.find((candidate) => candidate.status === "starting")!;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`after-schedule:${key}:completed`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: run.requestedAt,
+              payload: {
+                ...run,
+                status: "completed",
+                startedAt: run.requestedAt,
+                completedAt: run.requestedAt,
+              },
+            },
+          ],
+        });
+      }
+      const { thread, runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      const main = runs.find((run) => run.ordinal === 1)!.providerThreadId;
+      assert.notEqual(thread.activeProviderThreadId, main);
+      // Unreadable, so reading the whole history fails the lookup.
+      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{}'
+        WHERE thread_id = ${threadId} AND ordinal = 2`;
+      const resolved = yield* orchestrator.resolveMessageProviderThread(threadId, modelSelection);
+      assert.equal(resolved?.id, main);
     }).pipe(Effect.provide(layerTest)),
   );
 

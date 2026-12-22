@@ -116,6 +116,10 @@ A loop failure holds the queue and new automation, including agent sends and Sen
 
 Committed provider handoffs never appear pending. Switches preserve queued input, permissions and separate provider credentials. Failures are visible without lost or duplicate continuations.
 
+### scheduled-side-conversation
+
+A schedule's fresh-session run is a side conversation. While the thread has a conversation of its own, immediate and queued messages, and steers that change provider, continue that one and never resume the schedule's session. If it is on another provider it is handed over in full once. Accounts that share history resume it natively, unless an older version ran messages in the schedule's session that it has not seen. Then it is handed over in full too. A steer into the running schedule, notices and wakes stay in their own session. Results of tasks a schedule delegated return to its session while the thread is on that provider. Otherwise [completion binding](#completion-binding) decides. Automatic compaction never compacts the conversation because a schedule's session went idle, woke or ended a turn.
+
 ### prompt-cache-reuse
 
 Warm context survives account moves, teardown, resume, compaction, waits and restarts wherever reusable. Live prefixes, runtime instructions and MCP tool lists stay stable and ordered. Live settings changes never rebuild providers or interrupt turns. Warm idle Claude sessions stay open except when available memory falls below the configured threshold. An idle thread in the waiting tier keeps its provider loaded for at least one hour after it goes idle, whatever its compaction settings. Other threads close on the provider's normal timer. Explicit closes and the Claude low-memory release still apply. Codex has no low-memory release, so its waiting threads keep their memory for the full hour. Starting sessions never close for reclamation. Idle compaction requires a warm account and an enabled waiting, open or settled tier. It occurs before expiry and preserves settlement. Long foreground Claude children continue in the background in time for the parent to retain its cache.

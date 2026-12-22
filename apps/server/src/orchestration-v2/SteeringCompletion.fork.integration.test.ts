@@ -1521,6 +1521,7 @@ const switchedParentFixture = Effect.fn("switchedParentFixture")(function* (
   name: string,
   targetDriver: string,
   canRestart = false,
+  firstTurnDelegates = true,
 ) {
   const third = {
     instanceId: ProviderInstanceId.make("third"),
@@ -1549,7 +1550,7 @@ const switchedParentFixture = Effect.fn("switchedParentFixture")(function* (
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
     const threadId = yield* harness.startFirstTurn;
     const taskId = NodeId.make("task:switched-parent");
-    yield* seedRemoteTasks(harness.started[0]!, [taskId]);
+    if (firstTurnDelegates) yield* seedRemoteTasks(harness.started[0]!, [taskId]);
     const dispatch = (command: Parameters<typeof orchestrator.dispatch>[0]) =>
       orchestrator.dispatch(command).pipe(Effect.andThen(worker.drain()));
     const completeTask = (id: NodeId) =>
@@ -1590,6 +1591,24 @@ const switchedParentFixture = Effect.fn("switchedParentFixture")(function* (
           creationSource: "web",
         }),
       complete: completeTask(taskId),
+      /** Runs a fresh-session schedule as turn `index`, which can delegate `task`, and ends it. */
+      runSchedule: Effect.fnUntraced(function* (index: number, task?: NodeId) {
+        yield* dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`daily:${index}`),
+          threadId,
+          messageId: MessageId.make(`message:daily:${index}`),
+          text: "daily check",
+          attachments: [],
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("task:daily"),
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "server",
+        });
+        if (task !== undefined) yield* seedRemoteTasks(harness.started[index]!, [task]);
+        yield* finishBatchFixtureTurn(harness, threadId, index);
+      }),
       // What the continuation worker sends for the one offer.
       wake: Effect.suspend(() => {
         assert.lengthOf(offers, 1);
@@ -1801,6 +1820,82 @@ it.effect("a delegated result follows its parent to a third provider a steer mov
         yield* parent.complete;
         yield* parent.wake;
         yield* parent.assertDeliveredOnce({ wakesAt: 3, on: third.instanceId, handoffs: 2 });
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.effect("a schedule's delegated result returns to its own session, not the conversation", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* switchedParentFixture("schedule", "claudeAgent", false, false);
+      const { harness } = fixture;
+      yield* Effect.gen(function* () {
+        const parent = yield* fixture.setup;
+        yield* finishBatchFixtureTurn(harness, parent.threadId, 0);
+        yield* parent.select("away", fixture.target);
+        yield* parent.runSchedule(1, parent.taskId);
+        // The conversation moves to the schedule's provider with a handoff that covers its run.
+        yield* parent.chat();
+        yield* finishBatchFixtureTurn(harness, parent.threadId, 2);
+        yield* parent.complete;
+        yield* parent.wake;
+        const [schedule, conversation, wake] = harness.started
+          .slice(1)
+          .map((turn) => turn.providerThread.id);
+        assert.notEqual(conversation, schedule);
+        assert.equal(wake, schedule);
+        yield* parent.assertDeliveredOnce({
+          wakesAt: 3,
+          on: fixture.target.instanceId,
+          handoffs: 1,
+        });
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.effect("a wake for a schedule's session is not handed what ran on another provider since", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* switchedParentFixture("two schedules", "claudeAgent", false, false);
+      const { harness } = fixture;
+      yield* Effect.gen(function* () {
+        const parent = yield* fixture.setup;
+        yield* finishBatchFixtureTurn(harness, parent.threadId, 0);
+        yield* parent.runSchedule(1, parent.taskId);
+        yield* parent.select("away", fixture.target);
+        yield* parent.runSchedule(2);
+        yield* parent.select("back", runSelection);
+        yield* parent.complete;
+        yield* parent.wake;
+        assert.equal(harness.started[3]!.providerThread.id, harness.started[1]!.providerThread.id);
+        yield* parent.assertDeliveredOnce({ wakesAt: 3, on: instanceId, handoffs: 0 });
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.effect("a schedule's result follows once a wake took the thread back to its conversation", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* switchedParentFixture("schedule then back", "claudeAgent");
+      const { harness, offers } = fixture;
+      yield* Effect.gen(function* () {
+        const parent = yield* fixture.setup;
+        yield* finishBatchFixtureTurn(harness, parent.threadId, 0);
+        yield* parent.select("away", fixture.target);
+        const scheduledTask = NodeId.make("task:from-the-schedule");
+        yield* parent.runSchedule(1, scheduledTask);
+        yield* parent.select("back", runSelection);
+        yield* parent.complete;
+        yield* parent.wake;
+        assert.equal(harness.started[2]!.providerThread.id, harness.started[0]!.providerThread.id);
+        // The handoff that covers the schedule's run is what lets its result go there too.
+        yield* parent.assertDeliveredOnce({ wakesAt: 2, on: instanceId, handoffs: 1 });
+        yield* parent.completeTask(scheduledTask);
+        assert.lengthOf(offers, 2);
+        assert.isEmpty(yield* parent.heldItems);
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),

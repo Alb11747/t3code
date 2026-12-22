@@ -13,6 +13,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderTurnId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -101,7 +102,10 @@ const makeThread = Effect.fnUntraced(function* (options: {
     event,
     projection,
     runOf,
-    send: (id: string, fields: { readonly starts?: boolean; readonly text?: string } = {}) =>
+    send: (
+      id: string,
+      fields: { readonly starts?: boolean; readonly text?: string; readonly schedule?: true } = {},
+    ) =>
       orchestrator
         .dispatch({
           type: "message.dispatch",
@@ -111,6 +115,9 @@ const makeThread = Effect.fnUntraced(function* (options: {
           text: fields.text ?? id,
           attachments: [],
           dispatchMode: { type: fields.starts ? "start_immediately" : "queue_after_active" },
+          ...(fields.schedule === true
+            ? { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:daily") }
+            : {}),
           createdBy: "user",
           creationSource: "web",
         })
@@ -429,6 +436,20 @@ it.effect.each([
     const first = yield* thread.send("first", { starts: true });
     yield* thread.send("second");
     expect((yield* thread.end(first, end))?.userMessageId).toBe("second");
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+// The `/compact` would reach the main conversation, whose size the schedule's says nothing about.
+it.effect("does not compact the main conversation for a schedule's own session", () =>
+  Effect.gen(function* () {
+    const thread = yield* makeThread({});
+    const first = yield* thread.send("first", { starts: true });
+    yield* thread.end(first, { usedTokens: 1_000, nothingStarts: true });
+    const daily = yield* thread.send("daily", { starts: true, schedule: true });
+    yield* thread.send("second");
+    const second = yield* thread.end(daily, { usedTokens: 310_000 });
+    expect(second?.userMessageId).toBe("second");
+    expect(second?.providerThreadId).toBe(first.providerThreadId);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
