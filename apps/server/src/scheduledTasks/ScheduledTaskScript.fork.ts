@@ -209,7 +209,7 @@ function parseOptions(value: unknown): ModelSelection["options"] | string {
 }
 
 /** A slug on the current instance, or `{ instanceId?, model, options? }`; checked, never trusted. */
-function resolveScriptModel(value: unknown, models: ScriptModels): ModelSelection | string {
+export function resolveScriptModel(value: unknown, models: ScriptModels): ModelSelection | string {
   const choice = typeof value === "string" ? { model: value } : value;
   if (typeof choice !== "object" || choice === null || Array.isArray(choice))
     return "`model` must be a model slug or { instanceId, model, options }.";
@@ -450,6 +450,47 @@ const iso = (value: DateTime.DateTime | null | undefined) =>
 const parseState = (stateJson: string | null): unknown =>
   stateJson === null ? {} : Option.getOrElse(decodeJson(stateJson), () => ({}));
 
+// A provider behind a hub reports the windows of whichever hub account served its last turn,
+// so the hub's accounts replace it, as on `t3_usage`. When they cannot be read it stays,
+// marked, so a usage gate never loses the only reading it had.
+export const scriptUsageAccounts = (
+  providerList: ReadonlyArray<ServerProvider>,
+  snapshots: ReadonlyArray<UsageLimitSourceSnapshot>,
+) => {
+  const native = providerList.flatMap((provider) =>
+    provider.enabled && provider.usageLimits && hubSourceOf(provider, snapshots) === null
+      ? [
+          {
+            source: "native" as const,
+            sourceId: null,
+            sourceLabel: provider.displayName ?? provider.instanceId,
+            instanceId: provider.instanceId,
+            driver: provider.driver,
+            email: provider.auth.email ?? null,
+            plan: null,
+            subscriptionEndsAt: null,
+            ...(behindHub(provider) ? { hubAccountsUnavailable: true } : {}),
+            ...provider.usageLimits,
+          },
+        ]
+      : [],
+  );
+  const hubs = snapshots.flatMap((source) =>
+    source.accounts.map((account) => ({
+      source: "cliproxy" as const,
+      sourceId: source.id,
+      sourceLabel: source.label,
+      instanceId: null,
+      driver: account.driver,
+      email: account.email ?? null,
+      plan: account.plan ?? null,
+      subscriptionEndsAt: account.subscriptionEndsAt ?? null,
+      ...account.usageLimits,
+    })),
+  );
+  return [...native, ...hubs];
+};
+
 /** Fork: builds `ctx` and runs scripts. The default exists so tests can omit it. */
 export class ScheduledTaskScripts extends Context.Reference<{
   readonly evaluate: (input: ScriptEvaluateInput) => Effect.Effect<ScriptEvaluation>;
@@ -476,47 +517,6 @@ export const layer = Layer.effect(
     const processRunner = yield* ProcessRunner.ProcessRunner;
     const random = yield* SecureRandom.SecureRandom;
     const settings = yield* ServerSettings.ServerSettingsService;
-
-    // A provider behind a hub reports the windows of whichever hub account served its last turn,
-    // so the hub's accounts replace it, as on `t3_usage`. When they cannot be read it stays,
-    // marked, so a usage gate never loses the only reading it had.
-    const usageAccounts = (
-      providerList: ReadonlyArray<ServerProvider>,
-      snapshots: ReadonlyArray<UsageLimitSourceSnapshot>,
-    ) => {
-      const native = providerList.flatMap((provider) =>
-        provider.enabled && provider.usageLimits && hubSourceOf(provider, snapshots) === null
-          ? [
-              {
-                source: "native" as const,
-                sourceId: null,
-                sourceLabel: provider.displayName ?? provider.instanceId,
-                instanceId: provider.instanceId,
-                driver: provider.driver,
-                email: provider.auth.email ?? null,
-                plan: null,
-                subscriptionEndsAt: null,
-                ...(behindHub(provider) ? { hubAccountsUnavailable: true } : {}),
-                ...provider.usageLimits,
-              },
-            ]
-          : [],
-      );
-      const hubs = snapshots.flatMap((source) =>
-        source.accounts.map((account) => ({
-          source: "cliproxy" as const,
-          sourceId: source.id,
-          sourceLabel: source.label,
-          instanceId: null,
-          driver: account.driver,
-          email: account.email ?? null,
-          plan: account.plan ?? null,
-          subscriptionEndsAt: account.subscriptionEndsAt ?? null,
-          ...account.usageLimits,
-        })),
-      );
-      return [...native, ...hubs];
-    };
 
     // Small on purpose: what a script needs to pick a model, joined to usage by `hub.sourceId`.
     const providerContext = (
@@ -689,7 +689,7 @@ export const layer = Layer.effect(
         model: models.current,
         providers: providerContext(providerList, snapshots, disabledForProject),
         state: parseState(input.stateJson),
-        usage: { accounts: usageAccounts(providerList, snapshots) },
+        usage: { accounts: scriptUsageAccounts(providerList, snapshots) },
         thread: thread === null ? null : threadFields,
         webhook: input.webhook,
       };

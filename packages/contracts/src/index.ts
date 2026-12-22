@@ -30,6 +30,7 @@ export * from "./codexPromptPrediction.fork.ts";
 export * from "./liveProviderConfig.fork.ts";
 export * from "./usageResetSnooze.fork.ts";
 export * from "./threadAccount.fork.ts";
+export * from "./agentWork.fork.ts";
 export * from "./runUsage.fork.ts";
 export * from "./threadReportTo.fork.ts";
 export * from "./promptAssist.fork.ts";

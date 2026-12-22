@@ -2422,6 +2422,7 @@ export function ThreadsSettingsPanel() {
     true,
   );
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
+  const mixedAgentWorkHook = useScopedSettingsMixed(["agentWorkHook"]);
   const mixedTextGenerationModel = useScopedSettingsMixed(["textGenerationModelSelection"]);
 
   return (
@@ -2592,6 +2593,27 @@ export function ThreadsSettingsPanel() {
                   updateSettings({ agentsCanAllowCodexCredits: Boolean(checked) })
                 }
                 aria-label={gt`Let agents allow paid Codex credits for a thread`}
+              />
+            }
+          />
+        )}
+        {!isProjectScope && (
+          <SettingsRow
+            serverScoped
+            {...setting("agent-work-hook")}
+            description={gt`A JavaScript file on this server's machine that decides whether an agent or a schedule may start work on a model. Messages you send in the app and notices about finished work always run. Leave empty to turn it off.`}
+            settingKeys={["agentWorkHook"]}
+            control={
+              <DraftInput
+                size="sm"
+                className="w-full sm:w-72"
+                dir="ltr"
+                value={mixedAgentWorkHook ? "" : settings.agentWorkHook}
+                onCommit={(next) => updateSettings({ agentWorkHook: next })}
+                normalizeDraft={resolvePastedPath}
+                placeholder={mixedAgentWorkHook ? gt`Mixed` : ""}
+                spellCheck={false}
+                aria-label={gt`Work hook file`}
               />
             }
           />

@@ -583,6 +583,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["Codex subscription paid credits agent mcp"],
   },
   {
+    id: "agent-work-hook",
+    title: msg("Work hook file"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["JavaScript script rules refuse model quota usage agent schedule"],
+  },
+  {
     id: "working-shelf",
     title: msg("Working section"),
     to: "/settings/general",

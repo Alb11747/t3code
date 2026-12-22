@@ -42,6 +42,7 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ThreadAccounts from "../../../usage/ThreadAccountService.fork.ts";
+import { CurrentAgentWork, rejectionReasonOf } from "../../../workHook/agentWork.fork.ts";
 import * as DateTime from "effect/DateTime";
 import { isModelFamilyAlias } from "@t3tools/shared/latestModel";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -734,6 +735,7 @@ const launchesThread = McpToolAccess.startsThreads(
           ? {}
           : { workflowRun: input.workflowRun }),
       }).pipe(
+        Effect.provideService(CurrentAgentWork, input.work),
         Effect.mapError((error) => {
           if (error._tag === "AttachmentClaimError") {
             return new OrchestratorMcpFailure({
@@ -753,6 +755,10 @@ const launchesThread = McpToolAccess.startsThreads(
               code: "invalid_request",
               message: error.cause.message,
             });
+          }
+          const reason = rejectionReasonOf(error);
+          if (reason !== undefined) {
+            return new OrchestratorMcpFailure({ code: "invalid_request", message: reason });
           }
           return unavailable();
         }),

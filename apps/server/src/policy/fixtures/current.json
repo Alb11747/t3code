@@ -5,6 +5,7 @@
   "settings": {
     "addProjectBaseDirectory": { "value": "", "locked": true },
     "agentFeedback": { "value": { "mode": "off" }, "locked": true },
+    "agentWorkHook": { "value": "", "locked": true },
     "agentsCanAllowCodexCredits": { "value": false, "locked": true },
     "agentsCanRedeemResetCredits": { "value": false, "locked": true },
     "autoPullWatchedOnly": { "value": false, "locked": true },

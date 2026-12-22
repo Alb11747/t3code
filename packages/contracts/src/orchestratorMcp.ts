@@ -9,6 +9,7 @@ import {
   OrchestratorMcpThreadAccountHold,
   OrchestratorMcpThreadStall,
 } from "./claudeKeepWarm.fork.ts";
+import { OrchestratorMcpAgentWork } from "./agentWork.fork.ts";
 import { AccountName, UsageWindowKey } from "./threadAccount.fork.ts";
 import { RunUsageSummary } from "./runUsage.fork.ts";
 import { CompactionLimits } from "./compactionLimits.fork.ts";
@@ -388,6 +389,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   ),
   title: Schema.optional(OrchestratorMcpTitle),
   role: Schema.optional(OrchestratorMcpTaskRole),
+  work: OrchestratorMcpAgentWork,
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
@@ -615,6 +617,7 @@ export const OrchestratorMcpThreadDelegateInput = Schema.Struct({
   target: OrchestratorMcpDelegateTaskInput.fields.target,
   title: OrchestratorMcpDelegateTaskInput.fields.title,
   role: OrchestratorMcpDelegateTaskInput.fields.role,
+  work: OrchestratorMcpDelegateTaskInput.fields.work,
   isolation: OrchestratorMcpDelegateTaskInput.fields.isolation,
   notifyParent: OrchestratorMcpDelegateTaskInput.fields.notifyParent,
   clientRequestId: OrchestratorMcpDelegateTaskInput.fields.clientRequestId,
@@ -662,6 +665,7 @@ export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
   prompt: Schema.optional(OrchestratorMcpPrompt),
   title: Schema.optional(OrchestratorMcpTitle),
   target: Schema.optional(OrchestratorMcpTarget),
+  work: OrchestratorMcpAgentWork,
   runtimeMode: Schema.optional(OrchestratorMcpRuntimeMode),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
   reportTo: OrchestratorMcpReportTo,
@@ -1111,6 +1115,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   contextPolicy: Schema.optional(AgentMessageContextPolicy),
   maxPendingMessages: Schema.optional(CompactionMaxPendingMessages),
   mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+  work: OrchestratorMcpAgentWork,
   freshContext: Schema.optional(
     Schema.Boolean.annotate({
       description:

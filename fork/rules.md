@@ -174,6 +174,16 @@ A moved Claude conversation needs a new process. While the old one runs backgrou
 
 An unenforceable explicit wait fails before dispatch.
 
+### work-hook
+
+The user's hook file decides whether an agent or a schedule may start work on a model. T3 has no such rules of its own and changes nothing without a file. Only the user can set the file.
+
+A message a person sends in the app never reaches the hook, and neither does a turn it was joined to. The CLI's thread commands and outside MCP clients count as agents, because an agent can use them too. A resume counts as the turn it goes on with. Notices are never asked: a refused notice would count as delivered, and a child's finished result would be lost. Compactions are not asked.
+
+A refusal comes before anything is created and again at each turn's start. A refused turn fails with the hook's text. It is never held, never resumes by itself after a reset and never holds the messages behind it. Another model replaces the chosen one only for a new thread that is not a fork and names no account. Anywhere else the refusal names that model.
+
+A missing, broken, slow or endless hook lets the work start and says why in the first thread it happens in, once per cause until the file changes. It never blocks the server or another thread's turn. What an agent says about its work is a claim. Only T3 decides whether the quoted request exists and a person wrote it.
+
 ### start-account
 
 The result of starting an agent thread names the account that serves it only from the router's record of a placed request or from a provider's sole account, never from a prediction. A different account than the call asked for is stated first, not reported as a plain success. A start waiting for its account names it and when it is expected to continue. An account that is unknown or could not be read is reported as unknown and told to the calling thread once confirmed. Only a different account may wake that thread. Reading the account never fails a start and delays it by at most about three seconds.

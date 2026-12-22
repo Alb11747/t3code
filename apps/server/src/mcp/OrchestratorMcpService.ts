@@ -237,6 +237,7 @@ import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlTo
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import { CurrentAgentWork } from "../workHook/agentWork.fork.ts";
 import * as FamilyAliases from "./modelFamilyAliases.fork.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
@@ -3959,6 +3960,7 @@ const make = Effect.gen(function* () {
                 }),
           })
           .pipe(
+            Effect.provideService(CurrentAgentWork, input.work),
             Effect.mapError((error) =>
               error._tag === "ThreadManagementProviderInstanceDisabledError"
                 ? threadManagementFailure(error)
@@ -5454,6 +5456,7 @@ const make = Effect.gen(function* () {
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })
                 .pipe(
+                  Effect.provideService(CurrentAgentWork, request.work),
                   Effect.mapError((error) =>
                     failure(
                       "orchestration_error",
@@ -5522,6 +5525,7 @@ const make = Effect.gen(function* () {
                     dispatchMode: { type: "start_immediately" },
                   })
                   .pipe(
+                    Effect.provideService(CurrentAgentWork, request.work),
                     Effect.provideService(DispatchModeLimit, {
                       runtimeMode: currentParent.runtimeMode,
                       interactionMode: currentParent.interactionMode,
@@ -6068,6 +6072,7 @@ const make = Effect.gen(function* () {
           creationSource: "mcp",
         })
         .pipe(
+          Effect.provideService(CurrentAgentWork, input.work),
           Effect.mapError((error) =>
             isThreadManagementError(error)
               ? threadManagementFailure(error)

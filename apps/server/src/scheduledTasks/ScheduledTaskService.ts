@@ -108,6 +108,7 @@ import * as TaskScripts from "./ScheduledTaskScript.fork.ts";
 import * as LatestModel from "./latestModel.fork.ts";
 import { ClaudeKeepWarm } from "../provider/ClaudeKeepWarm.fork.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { rejectionReasonOf } from "../workHook/agentWork.fork.ts";
 import { withLocalTracing } from "@t3tools/shared/relayTracing";
 import { routineSpan } from "@t3tools/shared/observability";
 
@@ -467,7 +468,7 @@ function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   if (isThreadLaunchError(failure) && typeof failure.cause === "string") {
     return failure.cause;
   }
-  return errorMessage(failure);
+  return rejectionReasonOf(failure) ?? errorMessage(failure);
 }
 
 /** A thread that moved to another environment refuses every later run here too. */

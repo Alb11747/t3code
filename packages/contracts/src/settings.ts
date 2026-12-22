@@ -2038,6 +2038,8 @@ export const ServerSettings = Schema.Struct({
    */
   agentsCanRedeemResetCredits: Schema.optionalKey(Schema.Boolean),
   agentsCanAllowCodexCredits: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Fork: the JavaScript file that decides whether an agent may start work on a model; "" is off. */
+  agentWorkHook: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   textGenerators: Schema.Record(ProviderInstanceId, TextGeneratorConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -2854,6 +2856,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   agentsCanRedeemResetCredits: Schema.optionalKey(Schema.Boolean),
   agentsCanAllowCodexCredits: Schema.optionalKey(Schema.Boolean),
+  agentWorkHook: Schema.optionalKey(TrimmedString),
   // Merge per entry like usageLimitSources; null removes an entry.
   textGenerators: Schema.optionalKey(
     Schema.Record(
@@ -2937,7 +2940,9 @@ export function requiredScopesForServerSettingsPatch(
       key === "secretProviders" ||
       key === "autoUpdateProviders" ||
       // A server is a command T3 runs for every agent, like a provider binary.
-      key === "mcpServers"
+      key === "mcpServers" ||
+      // Fork: code T3 runs, too.
+      key === "agentWorkHook"
     ) {
       changesProviders = true;
     } else {

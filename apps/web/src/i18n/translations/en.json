@@ -12767,5 +12767,7 @@
   "4b40e480a2e8f2d4": "Subscribers",
   "321634503a7cc415": "Blocked",
   "16e6c9bc4afc197b": "Unsubscribe",
-  "389335b858ece1a0": "Waiting threads have a watched PR or issue, awaited work, a scheduled task or webhook, a Needs you mark, or a pending question, machine link, guest message, or proposed plan."
+  "389335b858ece1a0": "Waiting threads have a watched PR or issue, awaited work, a scheduled task or webhook, a Needs you mark, or a pending question, machine link, guest message, or proposed plan.",
+  "272d02da5a8d298b": "Work hook file",
+  "8b92c72ff9c8623c": "A JavaScript file on this server's machine that decides whether an agent or a schedule may start work on a model. Messages you send in the app and notices about finished work always run. Leave empty to turn it off."
 }

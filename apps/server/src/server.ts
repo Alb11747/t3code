@@ -179,6 +179,7 @@ import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIng
 import * as ThreadUsageCheck from "./usage/ThreadUsageCheck.fork.ts";
 import * as TurnNotices from "./orchestration-v2/turnNotices.fork.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
+import * as AgentWorkHook from "./workHook/AgentWorkHook.fork.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
@@ -292,6 +293,7 @@ import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestS
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
 import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
+import * as MessageSearch from "./orchestration-v2/MessageSearch.fork.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
@@ -737,6 +739,11 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
       Layer.provide(
         Layer.mergeAll(ProjectionStoreV2.layer, ProjectStore.layer, ProcessRunner.layer),
       ),
+    ),
+  ),
+  Layer.provide(
+    AgentWorkHook.layer.pipe(
+      Layer.provide(Layer.merge(ProjectionStoreV2.layer, MessageSearch.layer)),
     ),
   ),
   Layer.provide(ProviderUsageAnalytics.layer),
