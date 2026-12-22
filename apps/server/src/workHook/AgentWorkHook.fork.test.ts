@@ -1,0 +1,325 @@
+// oxlint-disable effecttsgo/node-builtin-import -- the hook is a real file on disk.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import {
+  type AgentWork,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  type ServerProvider,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as MessageSearch from "../orchestration-v2/MessageSearch.fork.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { layerNoSources } from "../usage/UsageLimitSources.fork.testkit.ts";
+import { AgentWorkHook, type AgentWorkQuestion } from "./agentWork.fork.ts";
+import * as AgentWorkHookLive from "./AgentWorkHook.fork.ts";
+
+const instanceId = ProviderInstanceId.make("antigravity");
+const projectId = ProjectId.make("project:1");
+const threadId = ThreadId.make("thread:person");
+const personQuote = "please have Neon check this plan";
+const serverQuote = "go on with the review by Neon";
+
+const question: AgentWorkQuestion = {
+  trigger: "agent",
+  projectId,
+  thread: { id: null, title: "Check the plan", isNew: true },
+  modelSelection: { instanceId, model: "gemini-4-neon" },
+  accountChoice: null,
+  messages: [{}],
+  replaceableIn: "full-access",
+};
+
+/** A thread with a message a person typed and one that T3 wrote in the person's name. */
+const layerMessages = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const occurredAt = DateTime.formatIso(now);
+    yield* projects.apply({
+      sequence: 0,
+      eventId: EventId.make("event:project"),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      occurredAt,
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      type: "project.created",
+      payload: {
+        projectId,
+        title: "Project",
+        workspaceRoot: "/work/project",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: occurredAt,
+        updatedAt: occurredAt,
+      },
+    });
+    const event = { threadId, providerInstanceId: instanceId, occurredAt: now };
+    yield* projections.apply({
+      ...event,
+      id: EventId.make("event:thread"),
+      type: "thread.created",
+      payload: {
+        createdBy: "user",
+        creationSource: "web",
+        id: threadId,
+        projectId,
+        title: "Thread",
+        providerInstanceId: instanceId,
+        modelSelection: { instanceId, model: "gemini-4-neon" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        linkedPullRequest: null,
+        branchPullRequest: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+    });
+    const messages = [
+      { creationSource: "web", text: `Fix the tests, then ${personQuote}. Thanks!` },
+      { creationSource: "server", text: `Now ${serverQuote}.` },
+    ] as const;
+    for (const message of messages) {
+      yield* projections.apply({
+        ...event,
+        id: EventId.make(`event:${message.creationSource}`),
+        type: "message.updated",
+        payload: {
+          ...message,
+          createdBy: "user",
+          id: MessageId.make(`message:${message.creationSource}`),
+          threadId,
+          runId: null,
+          nodeId: null,
+          role: "user",
+          attachments: [],
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+    }
+  }),
+).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(MessageSearch.layer, ProjectionStore.layer, ProjectStore.layer),
+  ),
+  Layer.provide(NodeCrypto.layerDigest),
+  Layer.provide(SqlitePersistence.layerMemory),
+);
+
+/** The live hook over one Antigravity account with this much of its weekly quota used. */
+const layerHook = (path: string, usedPercent = 10, resetsInHours = 72) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const provider = {
+        instanceId,
+        driver: "antigravity",
+        enabled: true,
+        installed: true,
+        auth: {},
+        models: [
+          { slug: "gemini-4-neon", name: "Gemini 4 Neon", capabilities: null },
+          { slug: "gemini-4-flash", name: "Gemini 4 Flash", capabilities: null },
+        ],
+        supportedRuntimeModes: ["full-access"],
+        usageLimits: {
+          checkedAt: DateTime.formatIso(now),
+          windows: [
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Gemini · Weekly",
+              usedPercent,
+              resetsAt: DateTime.formatIso(DateTime.add(now, { hours: resetsInHours })),
+            },
+          ],
+        },
+      } as unknown as ServerProvider;
+      return AgentWorkHookLive.layer.pipe(
+        Layer.provide([
+          ProviderRegistryMock.layer([provider]),
+          layerNoSources,
+          ServerSettings.layerTest({
+            agentWorkHook: path,
+            providerInstances: { [instanceId]: { driver: "antigravity" as never, enabled: true } },
+          }),
+          layerMessages,
+          NodeServices.layer,
+        ]),
+      );
+    }),
+  );
+
+const writeHook = (source: string) =>
+  Effect.promise(async () => {
+    const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-work-hook-"));
+    const path = NodePath.join(folder, "hook.mjs");
+    await NodeFSP.writeFile(path, source);
+    return path;
+  });
+
+const ask = (changes: Partial<AgentWorkQuestion> = {}) =>
+  Effect.gen(function* () {
+    return yield* (yield* AgentWorkHook).ask({ ...question, ...changes });
+  });
+
+describe("AgentWorkHook", () => {
+  it.live.each([
+    ["nothing", "undefined", {}],
+    ["true", "true", {}],
+    ["false", "false", { refusal: expect.stringContaining("gave no reason") }],
+    [
+      "a refusal",
+      '{ allow: false, reason: "Keep it." }',
+      { refusal: "The user's work hook refused this on gemini-4-neon: Keep it." },
+    ],
+    [
+      "another model",
+      '{ model: "gemini-4-flash" }',
+      { modelSelection: { instanceId, model: "gemini-4-flash" } },
+    ],
+    ["the same model", '{ model: "gemini-4-neon" }', {}],
+    [
+      "other options for the same model",
+      '{ model: { model: "gemini-4-neon", options: { effort: "low" } } }',
+      {
+        modelSelection: {
+          instanceId,
+          model: "gemini-4-neon",
+          options: [{ id: "effort", value: "low" }],
+        },
+      },
+    ],
+    ["an unknown model", '{ model: "gone" }', { problem: expect.stringContaining('"gone"') }],
+    ["a number", "7", { problem: expect.stringContaining("must return") }],
+    ["a function", "() => {}", { problem: expect.stringContaining("could not be cloned") }],
+  ])("takes %s as an answer", ([, answer, verdict]) =>
+    Effect.gen(function* () {
+      const path = yield* writeHook(`export default () => (${answer});`);
+      expect(yield* ask().pipe(Effect.provide(layerHook(path)))).toEqual(verdict);
+    }),
+  );
+
+  it.live("names the other model in a refusal when the chosen one cannot be replaced", () =>
+    Effect.gen(function* () {
+      const path = yield* writeHook(
+        'export default () => ({ model: "gemini-4-flash", reason: "Quota is low." });',
+      );
+      yield* Effect.gen(function* () {
+        const expected = {
+          refusal: expect.stringContaining("Quota is low. Use gemini-4-flash on antigravity"),
+        };
+        expect(yield* ask({ replaceableIn: null })).toEqual(expected);
+        expect(yield* ask({ replaceableIn: "auto" })).toEqual(expected);
+      }).pipe(Effect.provide(layerHook(path)));
+    }),
+  );
+
+  it.live("lets every waiting call pass when the hook never answers", () =>
+    Effect.gen(function* () {
+      const path = yield* writeHook(
+        "export default ({ thread }) => { if (thread.title === 'endless') for (;;); return false; };",
+      );
+      yield* Effect.gen(function* () {
+        const endless = { thread: { ...question.thread, title: "endless" } };
+        const verdicts = yield* Effect.all([ask(endless), ask()], { concurrency: 2 });
+        const late = { problem: expect.stringContaining("within 2 seconds") };
+        expect(verdicts).toEqual([late, late]);
+        // The next call gets a fresh worker.
+        expect(yield* ask()).toHaveProperty("refusal");
+      }).pipe(Effect.provide(layerHook(path)));
+    }),
+  );
+
+  it.live("lets the work go ahead on a broken file, and takes a changed one at once", () =>
+    Effect.gen(function* () {
+      const path = yield* writeHook('throw new Error("bad rules");');
+      yield* Effect.gen(function* () {
+        const hook = yield* AgentWorkHook;
+        const { problem = "" } = yield* ask();
+        expect(problem).toContain("bad rules");
+        expect([hook.firstReport(problem), hook.firstReport(problem)]).toEqual([true, false]);
+
+        yield* Effect.promise(() => NodeFSP.writeFile(path, "export default 1;"));
+        expect(yield* ask()).toEqual({
+          problem: expect.stringContaining("exports no default function"),
+        });
+        expect(hook.firstReport(problem)).toBe(true);
+
+        yield* Effect.promise(() => NodeFSP.writeFile(path, "export default () => false;"));
+        expect(yield* ask()).toHaveProperty("refusal");
+
+        yield* Effect.promise(() => NodeFSP.rm(path));
+        expect(yield* ask()).toEqual({ problem: expect.stringContaining("no file") });
+      }).pipe(Effect.provide(layerHook(path)));
+    }),
+  );
+
+  const example = NodeURL.fileURLToPath(
+    new URL("../../../../fork/examples/work-hook.mjs", import.meta.url),
+  );
+  const plan: AgentWork = { kind: "plan", importance: "normal" };
+  const askedFor = (request: string): AgentWork => ({ ...plan, importance: "low", request });
+  it.live.each<[string, number, number, AgentWork | undefined, boolean]>([
+    ["anything above 50%", 40, 72, undefined, true],
+    ["an ordinary review at 40%", 60, 72, { kind: "review", importance: "normal" }, false],
+    ["a plan at 40%", 60, 72, plan, true],
+    ["a plan at 20%", 80, 72, plan, false],
+    ["an important plan at 20%", 80, 72, { ...plan, importance: "high" }, true],
+    ["an important plan at 5%", 95, 72, { ...plan, importance: "high" }, false],
+    ["what a person asked for at 5%", 95, 72, askedFor(personQuote), true],
+    ["an invented request at 5%", 95, 72, askedFor("no such message was ever sent"), false],
+    ["a quote that could be from anywhere at 5%", 95, 72, askedFor("tests"), false],
+    ["a request T3 wrote itself at 5%", 95, 72, askedFor(serverQuote), false],
+    ["anything in the last hour", 95, 0.5, undefined, true],
+  ])("the example decides about %s", ([, used, hours, agentWork, allowed]) =>
+    Effect.gen(function* () {
+      const messages = [agentWork === undefined ? {} : { agentWork }];
+      const verdicts = [
+        yield* ask({ messages }),
+        yield* ask({
+          messages,
+          thread: { ...question.thread, id: threadId, isNew: false },
+          replaceableIn: null,
+        }),
+      ];
+      for (const verdict of verdicts) {
+        expect(verdict).toEqual(
+          allowed ? {} : { refusal: expect.stringContaining(`${100 - used}% of its weekly`) },
+        );
+      }
+    }).pipe(Effect.provide(layerHook(example, used, hours))),
+  );
+});

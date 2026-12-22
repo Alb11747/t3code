@@ -105,6 +105,7 @@ import {
 } from "./BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
+import { AgentWorkHook, askBeforeTurn } from "../workHook/agentWork.fork.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
@@ -569,6 +570,7 @@ export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
     const launches = yield* DelegateLaunches.DelegateLaunches;
+    const workHook = yield* AgentWorkHook;
     const eventSink = yield* EventSink.EventSinkV2;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
@@ -914,6 +916,10 @@ export const layer: Layer.Layer<
           | Pick<
               Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
               "type" | "title" | "input" | "output" | "exitCode"
+            >
+          | Pick<
+              Extract<OrchestrationV2TurnItem, { type: "system_notice" }>,
+              "type" | "title" | "message" | "level"
             >;
         readonly providerThreadUpdate?: OrchestrationV2ProviderThread;
         readonly expectedCodexHoldToken?: string | null;
@@ -1024,6 +1030,82 @@ export const layer: Layer.Layer<
     );
     // Fork name for the same write.
     const settleRunBeforeStart = writeBeforeStart;
+
+    /** The same write for a caller that has not read the run; nothing once the run moved on. */
+    const writeToStartingRun = Effect.fn("ProviderTurnStartService.writeToStartingRun")(function* ({
+      threadId,
+      runId,
+      ...write
+    }: Pick<Parameters<typeof writeBeforeStart>[0], "signal" | "status" | "item"> & {
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+    }) {
+      const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
+      const run = projection.runs.find((candidate) => candidate.id === runId);
+      if (run?.status !== "starting") return;
+      const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
+      const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
+      if (rootNode === undefined || attempt === undefined) {
+        return yield* new ProviderTurnStartRunStateMissingError({ runId });
+      }
+      yield* writeBeforeStart({
+        ...write,
+        run,
+        rootNode,
+        attempt,
+        turnItems: projection.turnItems,
+        now: yield* DateTime.now,
+        providerInstanceId: run.providerInstanceId,
+        itemProviderThreadId: run.providerThreadId,
+      });
+    });
+
+    /** Asks the owner's work hook about an agent's turn; true when it refused and the run ended. */
+    const refusedByWorkHook = Effect.fn("ProviderTurnStartService.refusedByWorkHook")(function* (
+      threadId: ThreadId,
+      runId: RunId,
+    ) {
+      const verdict = yield* askBeforeTurn(
+        workHook,
+        projectionStore.getThreadRecords,
+        threadId,
+        runId,
+      );
+      if (verdict?.refusal !== undefined) {
+        yield* writeToStartingRun({
+          threadId,
+          runId,
+          signal: "work-hook-refused",
+          status: "failed",
+          item: {
+            type: "error",
+            title: "Refused by the work hook",
+            // Any other class holds the messages queued behind this run or resumes it by itself.
+            failure: makeProviderFailure({
+              class: "validation_error",
+              code: "work_hook_refused",
+              message: verdict.refusal,
+            }),
+          },
+        });
+        return true;
+      }
+      if (verdict?.problem !== undefined && workHook.firstReport(verdict.problem)) {
+        yield* writeToStartingRun({
+          threadId,
+          runId,
+          signal: "work-hook-problem",
+          status: "starting",
+          item: {
+            type: "system_notice",
+            title: "Work hook did not run",
+            message: verdict.problem,
+            level: "warning",
+          },
+        });
+      }
+      return false;
+    });
 
     /**
      * Moves the provider thread onto a compaction prepared while it worked. A compaction run then
@@ -5005,6 +5087,8 @@ export const layer: Layer.Layer<
           startingRun = run;
         };
         return yield* Effect.gen(function* () {
+          // Before the launch queue and the checkout lease, so a slow hook holds up nobody else.
+          if (yield* refusedByWorkHook(input.threadId, input.runId)) return;
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           let { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);

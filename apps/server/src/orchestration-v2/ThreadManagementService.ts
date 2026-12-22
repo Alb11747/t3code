@@ -109,6 +109,7 @@ import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import { ClaudeKeepWarm } from "../provider/ClaudeKeepWarm.fork.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { AgentWorkHook, askBeforeDispatch } from "../workHook/agentWork.fork.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routerWorkQuotaPending } from "./RouterQuotaPause.fork.ts";
@@ -782,6 +783,7 @@ const make = Effect.gen(function* () {
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
   const keepWarm = yield* ClaudeKeepWarm;
+  const workHook = yield* AgentWorkHook;
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -1002,7 +1004,20 @@ const make = Effect.gen(function* () {
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
     const result = ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
-      Effect.andThen(orchestrator.dispatch(command)),
+      Effect.andThen(
+        askBeforeDispatch(command, workHook, {
+          hasReceipt: hasReceipt(command.commandId),
+          readThread: (threadId) =>
+            orchestrator.getThreadRecords(threadId, []).pipe(Effect.map(({ thread }) => thread)),
+          rejected: (cause) =>
+            new Orchestrator.OrchestratorCommandRejectedError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause,
+            }),
+        }),
+      ),
+      Effect.flatMap(orchestrator.dispatch),
     );
     if (!observe || command.type !== "thread.visit" || !command.opened) return result;
     return result.pipe(
