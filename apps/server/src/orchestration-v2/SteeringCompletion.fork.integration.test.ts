@@ -6039,7 +6039,7 @@ it.effect.each([
       yield* worker.drain();
       assert.equal(started.length, 2);
       assert.equal(started[1]?.message.messageId, messageId);
-      if (mailbox) assert.include(started[1]?.message.text ?? "", String(taskId));
+      if (mailbox) assert.include(started[1]?.message.text ?? "", `(…${taskId.slice(-4)})`);
       else assert.equal(started[1]?.message.text, "fix the popover");
       assert.deepEqual(started[1]?.message.attachments, [imageAttachment]);
       assert.equal(steered.length, mailbox ? 0 : 1);
