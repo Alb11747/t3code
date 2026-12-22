@@ -193,7 +193,7 @@ describe("usage recovery checks", () => {
             }),
             Layer.succeed(Orchestrator.OrchestratorV2, {
               ...engine,
-              streamDomainEvents: Stream.never,
+              streamReactorEvents: () => Stream.never,
               autoArmLimitRecovery: () =>
                 Effect.sync(() => {
                   rescheduled = true;
@@ -357,7 +357,7 @@ describe("usage recovery checks", () => {
             }),
             Layer.succeed(Orchestrator.OrchestratorV2, {
               ...engine,
-              streamDomainEvents: Stream.never,
+              streamReactorEvents: () => Stream.never,
               autoArmLimitRecovery: ({ limitRecovery }) =>
                 Ref.update(events, (all) => [
                   ...all,

@@ -346,9 +346,10 @@ export const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (
       },
     }),
     Layer.mock(Orchestrator.OrchestratorV2)({
-      streamDomainEvents: Stream.fromPubSub(domainEvents).pipe(
-        Stream.tap((event) => Queue.offer(observedEvents, event.id)),
-      ),
+      streamReactorEvents: () =>
+        Stream.fromPubSub(domainEvents).pipe(
+          Stream.tap((event) => Queue.offer(observedEvents, event.id)),
+        ),
       dispatch,
     }),
     Layer.mock(TerminalManager.TerminalManager)({
