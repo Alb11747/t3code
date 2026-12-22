@@ -207,7 +207,7 @@ describe("keepWarmHoldActions", () => {
       });
       expect(actions.runNow).toBeNull();
       expect(actions.allowFallback).toBe(true);
-      expect(actions.switchAccount).toBe("picker");
+      expect(actions.switchAccount).toBe(true);
     }
   });
 
@@ -256,23 +256,21 @@ describe("keepWarmHoldActions", () => {
     });
   });
 
-  it("shows a warm stall's switch only when another account can take the conversation", () => {
+  // The router's own switch waits for a new user prompt, so it never moved a turn that stalled
+  // between tool calls and then blamed the other accounts (2026-12-18).
+  it("lets the user pick another account for a warm stall, even one with no known room", () => {
     const warm = { account: HELD, resetAt: pinHold.resetAt, releaseAt: pinHold.releaseAt };
-    expect(actionsFor(warm).switchAccount).toBe("router");
-    expect(actionsFor(warm, accountState(100)).switchAccount).toBeNull();
-    expect(actionsFor(warm, accountState(null)).switchAccount).toBeNull();
-    expect(actionsFor(warm, null).switchAccount).toBeNull();
-    // A bound conversation needs the picker, which any other account can take.
-    expect(actionsFor(warm, accountState(100, "account-0000000000000001")).switchAccount).toBe(
-      "picker",
-    );
+    expect(actionsFor(warm).switchAccount).toBe(true);
+    expect(actionsFor(warm, accountState(100)).switchAccount).toBe(true);
+    expect(actionsFor(warm, accountState(null)).switchAccount).toBe(false);
+    expect(actionsFor(warm, null).switchAccount).toBe(false);
   });
 
   it("leaves a way out when a pin hold has nothing else to offer", () => {
     const stuck = actionsFor({ ...pinHold, resetUnknown: true }, accountState(null));
     expect(stuck).toMatchObject({
       runNow: null,
-      switchAccount: null,
+      switchAccount: false,
       allowFallback: false,
       pause: false,
       snooze: false,

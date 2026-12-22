@@ -36,8 +36,6 @@ const POLL_INTERVAL = "30 seconds";
 const READ_TTL_MS = 10_000;
 // A poll can land between two router picks. Give the next poll time to see the retry.
 export const QUOTA_PIN_HOLD_GRACE_MS = 45_000;
-// The router re-places a switched conversation's held requests within milliseconds of the command.
-const SWITCH_SETTLE = "1 second";
 
 // Fork: `quotaWaitSince` comes from the router host's clock and the turn start from this one's;
 // a T3 on another machine can run seconds ahead, which made a turn's own first hold look older.
@@ -226,14 +224,10 @@ export class ClaudeKeepWarm extends Context.Reference<{
     readonly promptCacheTtlMs: number;
     readonly promptCacheExpiresAt: string;
   } | null>;
-  /**
-   * Stops holding the session until `until`, or with `switchAccount` moves it to another account
-   * instead, failing when none can take it; a null `until` lets the proxy hold it again.
-   */
+  /** Stops holding the session until `until`; a null `until` lets the proxy hold it again. */
   readonly release: (
     session: string,
     until: string | null,
-    switchAccount?: boolean,
   ) => Effect.Effect<void, UsageLimitSourceError>;
 }>("t3/provider/ClaudeKeepWarm", {
   defaultValue: () => ({
@@ -683,7 +677,6 @@ export const make = Effect.gen(function* () {
   const release = Effect.fn("ClaudeKeepWarm.release")(function* (
     session: string,
     until: string | null,
-    switchAccount?: boolean,
   ) {
     const configs = yield* sources;
     if (configs.length === 0) {
@@ -694,7 +687,7 @@ export const make = Effect.gen(function* () {
       (config) =>
         (until === null
           ? api.restoreKeepWarm(config, [session])
-          : api.releaseKeepWarm(config, [session], until, switchAccount)
+          : api.releaseKeepWarm(config, [session], until)
         ).pipe(Effect.result),
       { concurrency: "unbounded" },
     );
@@ -703,39 +696,6 @@ export const make = Effect.gen(function* () {
     if (failure !== undefined && results.every((result) => result._tag === "Failure")) {
       return yield* failure.failure;
     }
-    if (until === null || !switchAccount) return;
-    // The router accepts a switch before it knows whether an account can take the conversation,
-    // so a request it still holds afterwards could not move.
-    const accepted = configs.filter((_, index) => results[index]?._tag === "Success");
-    yield* Effect.sleep(SWITCH_SETTLE);
-    const held = yield* Effect.forEach(accepted, (config) => api.keepWarmHolds(config), {
-      concurrency: "unbounded",
-    }).pipe(
-      Effect.map((perSource) =>
-        perSource.some(({ holds }) =>
-          holds.some((hold) => hold.session === session && hold.kind !== "pin"),
-        ),
-      ),
-      Effect.result,
-    );
-    cached = null;
-    if (held._tag === "Success" && !held.success) return;
-    // Unmoved or unconfirmed: withdraw it, so the conversation cannot move later unasked.
-    const withdrawals = yield* Effect.forEach(
-      accepted,
-      (config) => api.restoreKeepWarm(config, [session]).pipe(Effect.result),
-      { concurrency: "unbounded" },
-    );
-    return yield* new UsageLimitSourceError({
-      detail: [
-        held._tag === "Success"
-          ? "No other Claude account can take this conversation right now."
-          : "Could not confirm that the conversation switched accounts.",
-        ...(withdrawals.some((result) => result._tag === "Failure")
-          ? ["The switch could not be cancelled, so the conversation may still move later."]
-          : []),
-      ].join(" "),
-    });
   });
 
   const forget = Effect.sync(() => {

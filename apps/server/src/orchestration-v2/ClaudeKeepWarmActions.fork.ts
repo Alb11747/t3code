@@ -25,6 +25,9 @@ import * as ThreadAccountService from "../usage/ThreadAccountService.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 const HOUR_MS = 60 * 60 * 1_000;
+// The router applies its own switch only at a new user prompt, never to a waiting tool result.
+const CHOOSE_SWITCH_ACCOUNT =
+  "Choose the account to switch to: pick one in the account picker, or pass `account`.";
 
 const releaseExpiry = Effect.fn("ClaudeKeepWarmActions.releaseExpiry")(function* (
   input: ClaudeKeepWarmActionInput,
@@ -211,11 +214,7 @@ export const make = Effect.gen(function* () {
       case "release":
         return yield* failWith({ message: "The router does not support reset-scoped releases." });
       case "switch":
-        yield* keepWarm
-          .release(turn.session, turn.hold.resetAt, true)
-          .pipe(Effect.mapError(failWith));
-        yield* session.show(turn, null);
-        return;
+        return yield* failWith({ message: CHOOSE_SWITCH_ACCOUNT });
       case "restore":
         yield* keepWarm.release(turn.session, null).pipe(Effect.mapError(failWith));
         yield* session.restore(turn);
@@ -366,9 +365,7 @@ export const make = Effect.gen(function* () {
         yield* session.pause(turn, turn.hold).pipe(Effect.mapError(failWith));
         return;
       case "switch":
-        return yield* refuse(
-          "Choose the account to switch to: pick one in the account picker, or pass `account`.",
-        );
+        return yield* refuse(CHOOSE_SWITCH_ACCOUNT);
       case "restore":
         return yield* refuse(
           capped || reserved

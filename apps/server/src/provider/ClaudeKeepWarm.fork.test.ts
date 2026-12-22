@@ -17,7 +17,6 @@ import {
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
@@ -644,48 +643,13 @@ it.effect("runs keep-warm actions against the stalled turn", () => {
     );
     assert.instanceOf(restored, ClaudeKeepWarmActionError);
 
-    // A switch succeeds once the router no longer holds the conversation.
-    const switchAccount = Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(
-        Effect.result(actions.run({ threadId: stalledThread, action: "switch" })),
-      );
-      yield* TestClock.adjust("1 second");
-      return yield* Fiber.join(fiber);
-    });
-    const held = control.body;
-    control.body = { held: [] };
-    assert.isTrue(Result.isSuccess(yield* switchAccount));
-    assert.deepInclude(requests.at(-2), {
-      method: "POST",
-      body: { sessions: ["root"], expires_at: hold.resetAt, switch: true },
-    });
-    assert.deepEqual(stalled.shown.at(-1), null);
-
-    // Still held afterwards: no account could take it, so the switch is withdrawn.
-    control.body = held;
-    yield* TestClock.adjust("30 seconds");
-    const full = yield* switchAccount;
-    assert.equal(
-      Result.isFailure(full) && full.failure.detail,
-      "No other Claude account can take this conversation right now.",
-    );
-    assert.deepInclude(requests.at(-1), { method: "DELETE", body: { sessions: ["root"] } });
-    assert.deepEqual(stalled.shown.at(-1), hold);
-
-    // A switch the router cannot confirm or cancel says so instead of reporting success.
-    control.status = 500;
-    control.failDelete = true;
-    const unconfirmed = yield* switchAccount;
-    assert.equal(
-      Result.isFailure(unconfirmed) && unconfirmed.failure.detail,
-      "Could not confirm that the conversation switched accounts. The switch could not be cancelled, so the conversation may still move later.",
-    );
-    control.status = 200;
-
-    // The router's 409: the conversation has no hold it may move.
-    control.conflict = true;
+    // The router's own switch waits for a new prompt, so a turn waiting between tool calls would
+    // never move. Only a named account moves it (2026-12-18).
+    const posts = requests.length;
     const refused = yield* Effect.flip(actions.run({ threadId: stalledThread, action: "switch" }));
-    assert.equal(refused.detail, "This conversation cannot switch accounts right now.");
+    assert.include(refused.detail, "Choose the account to switch to");
+    assert.lengthOf(requests, posts);
+    control.conflict = true;
     // A release the router refuses reopens the stall instead of leaving it marked released.
     yield* Effect.flip(actions.run({ threadId: stalledThread, action: "release" }));
     assert.deepEqual(stalled.shown.slice(-2), [

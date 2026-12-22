@@ -127,7 +127,6 @@ function StallActions({
   const { snoozeThread, unsnoozeThread } = useThreadActions();
   const [pending, setPending] = useState(false);
   const snoozed = snoozedUntil !== null && Date.parse(snoozedUntil) === Date.parse(hold.resetAt);
-  // Fork: the composer's account picker, which a bound conversation needs to move at all.
   const threadRef = scopeThreadRef(environmentId, threadId);
   const shell = useQuietThreadShell(threadRef);
   const accounts = useThreadAccountState({
@@ -262,7 +261,7 @@ function StallActions({
   const compactTargets = canSetAccount ? actions.compactAndSwitch : [];
   const pinLike = hold.kind === "pin" || hold.protectedReserve || hold.reason === "short_cap";
   // A pin hold keeps Pause on the banner unless an account switch takes the spot.
-  const pauseInMenu = actions.pause && (!pinLike || actions.switchAccount !== null);
+  const pauseInMenu = actions.pause && (!pinLike || actions.switchAccount);
   const runNow = hold.activeRelease ? (
     <Button size="xs" variant="ghost" disabled={disabled} onClick={() => void act("restore")}>
       <T>Restore hold</T>
@@ -297,32 +296,10 @@ function StallActions({
   return (
     <>
       {runNow}
-      {actions.switchAccount === "picker" ? (
+      {actions.switchAccount ? (
         <Button size="xs" variant="ghost" disabled={disabled} onClick={chooseAccount}>
           <T>Switch account…</T>
         </Button>
-      ) : actions.switchAccount === "router" ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                size="xs"
-                variant="ghost"
-                disabled={disabled}
-                onClick={() => void act("switch")}
-              >
-                <T>Switch account</T>
-              </Button>
-            }
-          />
-          <TooltipPopup side="top">
-            <T>
-              Moves this thread to another account. Its context is written to that account's cache
-              once (cold cache write). A conversation bound to its account also drops its earlier
-              thinking.
-            </T>
-          </TooltipPopup>
-        </Tooltip>
       ) : null}
       {actions.allowFallback ? (
         <Tooltip>
@@ -358,11 +335,7 @@ function StallActions({
           <T>Stop turn</T>
         </Button>
       ) : null}
-      {actions.snooze ||
-      pauseInMenu ||
-      actions.compact ||
-      actions.chooseAccount ||
-      compactTargets.length > 0 ? (
+      {actions.snooze || pauseInMenu || actions.compact || compactTargets.length > 0 ? (
         <Menu>
           <MenuTrigger
             disabled={disabled}
@@ -371,11 +344,6 @@ function StallActions({
             <EllipsisIcon />
           </MenuTrigger>
           <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
-            {actions.chooseAccount ? (
-              <MenuItem onClick={chooseAccount}>
-                <T>Choose account…</T>
-              </MenuItem>
-            ) : null}
             {actions.compact ? (
               <MenuItem onClick={() => void act("compact")}>
                 {compactionNote ? (

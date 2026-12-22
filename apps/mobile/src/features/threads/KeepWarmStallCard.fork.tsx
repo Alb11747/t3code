@@ -71,7 +71,7 @@ export function KeepWarmStallCard({
   const [error, setError] = useState<string | null>(null);
   const [showMore, setShowMore] = useState(false);
   const [choosingCompactTarget, setChoosingCompactTarget] = useState(false);
-  // Fork: the thread settings sheet holds the account picker a bound conversation needs to move.
+  // The thread settings sheet holds the account picker.
   const navigation = useNavigation();
   const accounts = useEnvironmentQuery<ThreadAccountState, unknown>(
     serverEnvironment.threadAccountState({
@@ -213,13 +213,8 @@ export function KeepWarmStallCard({
   const compactTargets = canSetAccount ? actions.compactAndSwitch : [];
   const pinLike = hold.kind === "pin" || hold.protectedReserve || hold.reason === "short_cap";
   // A pin hold keeps Pause on the card unless an account switch takes the spot.
-  const pauseInMore = actions.pause && (!pinLike || actions.switchAccount !== null);
-  const hasMore =
-    actions.snooze ||
-    pauseInMore ||
-    actions.compact ||
-    actions.chooseAccount ||
-    compactTargets.length > 0;
+  const pauseInMore = actions.pause && (!pinLike || actions.switchAccount);
+  const hasMore = actions.snooze || pauseInMore || actions.compact || compactTargets.length > 0;
   const runNow = () => {
     const runNowOption = actions.runNow;
     if (runNowOption === null) return;
@@ -259,16 +254,14 @@ export function KeepWarmStallCard({
             onPress={runNow}
           />
         )}
-        {actions.switchAccount === null ? null : (
+        {actions.switchAccount ? (
           <Button
-            label={actions.switchAccount === "picker" ? gt`Switch account…` : gt`Switch account`}
+            label={gt`Switch account…`}
             tone="secondary"
             disabled={disabled}
-            onPress={() =>
-              actions.switchAccount === "picker" ? chooseAccount() : void act("switch")
-            }
+            onPress={chooseAccount}
           />
-        )}
+        ) : null}
         {actions.allowFallback ? (
           <Button
             label={gt`Allow fallback until reset`}
@@ -296,9 +289,6 @@ export function KeepWarmStallCard({
         ) : null}
         {!hasMore ? null : showMore ? (
           <>
-            {actions.chooseAccount ? (
-              <Button label={gt`Choose account…`} tone="secondary" onPress={chooseAccount} />
-            ) : null}
             {actions.compact ? (
               <Button
                 label={gt`Compact`}
@@ -367,13 +357,6 @@ export function KeepWarmStallCard({
             Lets the router use another account until this account resets (for an hour when the
             reset is unknown), then the thread waits for it again. Switching accounts writes the
             context to a new cache.
-          </T>
-        </Text>
-      ) : actions.switchAccount === "router" ? (
-        <Text className="text-xs text-foreground-muted">
-          <T>
-            Switching writes the context to the other account's cache once (cold cache write). A
-            conversation bound to its account also drops its earlier thinking.
           </T>
         </Text>
       ) : null}

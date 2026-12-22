@@ -23761,8 +23761,6 @@
   "0671f892f8e0b46b": "Switch account…",
   "2f513713b744ca19": "Pause until reset",
   "f2f23e07cf6ed0fc": "Switch account",
-  "b2afeab6b76bb6cd": "Moves this thread to another account. Its context is written to that account's cache once (cold cache write). A conversation bound to its account also drops its earlier thinking.",
-  "c455f4894c1cf246": "Choose account…",
   "4c44b3387b645081": "Compact",
   "f87ef993ffdaa685": "Pending and queued messages",
   "a4ae325a6fc1abeb": "Pending messages",

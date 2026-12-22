@@ -1173,24 +1173,13 @@ export const makeCliproxyApi = Effect.gen(function* () {
     };
   });
 
-  /**
-   * Forwards the sessions' held requests now and stops holding them until `expiresAt`. With
-   * `switchAccount` (quota router 0.23.0) the router instead moves each conversation's held
-   * requests to another account once one can take them, or answers 409 when the conversation has
-   * no hold it may move; older routers treat it as a plain release.
-   */
+  /** Forwards the sessions' held requests now and stops holding them until `expiresAt`. */
   const releaseKeepWarm = Effect.fn("CliproxyApi.releaseKeepWarm")(function* (
     config: CliproxyHub,
     sessions: ReadonlyArray<string>,
     expiresAt: string,
-    switchAccount = false,
   ) {
-    yield* management(
-      config,
-      "control/keep-warm",
-      { sessions, expires_at: expiresAt, ...(switchAccount ? { switch: true } : {}) },
-      { conflict: "This conversation cannot switch accounts right now." },
-    );
+    yield* management(config, "control/keep-warm", { sessions, expires_at: expiresAt });
   });
 
   // Undoes `releaseKeepWarm`: the sessions' later requests can be held again.

@@ -347,10 +347,11 @@ export type KeepWarmRunNow =
 /** The actions a stall banner or card offers for a live (not released) hold. */
 export interface KeepWarmHoldActions {
   readonly runNow: KeepWarmRunNow | null;
-  /** `picker` opens the account picker; `router` asks the router to move the conversation. */
-  readonly switchAccount: "picker" | "router" | null;
-  /** A warm stall's secondary "Choose account…", next to a router switch. */
-  readonly chooseAccount: boolean;
+  /**
+   * Opens the account picker. The router's own switch waits for a new user prompt, and a waiting
+   * turn is almost always between tool calls, so only a chosen account moves it.
+   */
+  readonly switchAccount: boolean;
   /** Stop waiting for the pinned account until its reset (the `stop_waiting` action). */
   readonly allowFallback: boolean;
   readonly pause: boolean;
@@ -394,27 +395,17 @@ export function keepWarmHoldActions(input: {
         : resetAhead
           ? { kind: "until_reset" }
           : null;
-  const hasChoice = hasHoldAccountChoice(accounts ?? undefined, hold.account);
-  const hasAlternative =
-    model !== null && hasHoldAccountAlternative(accounts ?? undefined, hold.account, model, now);
-  const switchAccount = pinLike
-    ? hasChoice
-      ? "picker"
-      : null
-    : accounts?.owner
-      ? hasChoice
-        ? "picker"
-        : null
-      : (hold.account === undefined ? hasChoice : hasAlternative)
-        ? "router"
-        : null;
-  const allowFallback = waitsForPin && !accounts?.owner && hasAlternative;
+  const switchAccount = hasHoldAccountChoice(accounts ?? undefined, hold.account);
+  const allowFallback =
+    waitsForPin &&
+    !accounts?.owner &&
+    model !== null &&
+    hasHoldAccountAlternative(accounts ?? undefined, hold.account, model, now);
   // A pause resumes at the reset, so it needs a known one; the server refuses it otherwise.
   const pause = hold.resetUnknown !== true;
   return {
     runNow,
     switchAccount,
-    chooseAccount: !pinLike && switchAccount === "router" && hasChoice,
     allowFallback,
     pause,
     snooze: hold.resetUnknown !== true,
@@ -429,11 +420,7 @@ export function keepWarmHoldActions(input: {
         : [],
     // Until account state loads, a switch or fallback may still appear; don't flash Stop turn.
     stopTurn:
-      accounts !== undefined &&
-      runNow === null &&
-      switchAccount === null &&
-      !allowFallback &&
-      !pause,
+      accounts !== undefined && runNow === null && !switchAccount && !allowFallback && !pause,
   };
 }
 
