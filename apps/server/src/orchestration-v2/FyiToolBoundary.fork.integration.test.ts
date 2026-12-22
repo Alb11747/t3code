@@ -202,6 +202,7 @@ const withRunningTurn = <A, E>(
                     renameSession: () => Effect.void,
                     backgroundTasks: () => Effect.succeed(false),
                     mcpServerStatus: Effect.succeed([]),
+                    hasListeningServer: Effect.succeed(false),
                     readMcpResource: () => Effect.die("unexpected MCP resource read"),
                     callMcpTool: () => Effect.die("unexpected MCP tool call"),
                     mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),

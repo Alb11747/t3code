@@ -6562,6 +6562,7 @@ export const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(
             renameSession: () => Effect.void,
             backgroundTasks: () => Effect.succeed(false),
             mcpServerStatus: Effect.succeed([]),
+            hasListeningServer: Effect.succeed(false),
             readMcpResource: () => Effect.die("unexpected MCP resource read"),
             callMcpTool: () => Effect.die("unexpected MCP tool call"),
             mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
@@ -7011,6 +7012,7 @@ export const makeWakeHarnessWithOptions = (options?: {
                   }).pipe(Effect.andThen(() => options?.renameSession?.(title) ?? Effect.void)),
                 backgroundTasks: options?.backgroundTasks ?? (() => Effect.succeed(false)),
                 mcpServerStatus: options?.mcp?.mcpServerStatus ?? Effect.succeed([]),
+                hasListeningServer: Effect.succeed(false),
                 readMcpResource: () => Effect.die("unexpected MCP resource read"),
                 callMcpTool: () => Effect.die("unexpected MCP tool call"),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
@@ -7048,6 +7050,7 @@ export const makeWakeHarnessWithOptions = (options?: {
                 }).pipe(Effect.andThen(() => options?.renameSession?.(title) ?? Effect.void)),
               backgroundTasks: options?.backgroundTasks ?? (() => Effect.succeed(false)),
               mcpServerStatus: options?.mcp?.mcpServerStatus ?? Effect.succeed([]),
+              hasListeningServer: Effect.succeed(false),
               readMcpResource:
                 options?.mcp?.readMcpResource ?? (() => Effect.die("unexpected MCP resource read")),
               callMcpTool:

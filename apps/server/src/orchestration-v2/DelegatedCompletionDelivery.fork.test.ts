@@ -171,7 +171,7 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
       const deferredTaskId = testCase.inlineFirst ? secondTaskId : firstTaskId;
       assert.include(
         message.text,
-        `Delegated task ${deferredTaskId} (Inspect regression) in child thread thread:inline-budget-child:${deferredTaskId} [${testCase.inlineFirst ? "cancelled" : "failed"}]`,
+        `Delegated task "Inspect regression" [${testCase.inlineFirst ? "cancelled" : "failed"}] in child thread thread:inline-budget-child:${deferredTaskId} (…${deferredTaskId.slice(-4)})`,
       );
       assert.include(message.text, `Use task_status with taskId ${deferredTaskId}`);
       assert.deepEqual(message.delegatedCompletion?.taskIds, [firstTaskId, secondTaskId]);
@@ -2108,7 +2108,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         );
         assert.include(
           notice?.text ?? "",
-          "[completed; background work still running: `vp run dev` (command)]:\nThe rebuild passed.",
+          `[completed; background work still running: \`vp run dev\` (command)] in child thread ${released.childThreadId} (…${released.id.slice(-4)}):\nThe rebuild passed.`,
         );
       }),
     );
@@ -3648,13 +3648,16 @@ it.layer(layerTest)("unread FYIs at delegated completion", (it) => {
         )?.text ?? "";
       assert.include(
         text,
-        `[completed; the child had 1 unread FYI in its inbox at completion]:\nfyi-timed reply`,
+        `[completed; the child had 1 unread FYI in its inbox at completion] in child thread ${timed.childThreadId} (…${timed.taskId.slice(-4)}):\nfyi-timed reply`,
       );
       assert.include(
         text,
-        `[completed; the child had 25 unread FYIs in its inbox at completion]:\nfyi-many reply`,
+        `[completed; the child had 25 unread FYIs in its inbox at completion] in child thread ${many.childThreadId} (…${many.taskId.slice(-4)}):\nfyi-many reply`,
       );
-      assert.include(text, `[completed]:\nfyi-consumed reply`);
+      assert.include(
+        text,
+        `[completed] in child thread ${consumed.childThreadId} (…${consumed.taskId.slice(-4)}):\nfyi-consumed reply`,
+      );
     }),
   );
 });

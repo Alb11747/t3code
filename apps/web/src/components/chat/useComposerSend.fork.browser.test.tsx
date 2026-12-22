@@ -198,6 +198,7 @@ function setup(
     hasPendingAttachments: () => false,
     validateProviderInput: () => true,
     resetCursorState: () => {},
+    getAttachmentTargetKey: () => composerTargetKey(target),
   };
   const input: SendInput = {
     onForkLatest: undefined,

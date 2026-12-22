@@ -191,7 +191,7 @@ export function runRemoteDelegationForkSuite({
             yield* Ref.set(thread.laterReply, "The slow suite passes too.");
             yield* Deferred.succeed(thread.laterFinished, undefined);
             yield* Ref.set(thread.queuedReply, "The flaky suite passes.");
-            yield* Deferred.succeed(thread.queuedStarted, undefined);
+            yield* Deferred.succeed(thread.queuedStarted, "started");
             yield* Deferred.succeed(thread.queuedFinished, undefined);
             expect(yield* taskResult(a, taskId)).toMatchObject({
               status: "completed",
@@ -271,7 +271,7 @@ export function runRemoteDelegationForkSuite({
           yield* Ref.set(thread.queuedReply, queuedReply);
           yield* Ref.set(thread.restart, { of, reply: restartReply });
           yield* Deferred.succeed(thread.laterFinished, undefined);
-          yield* Deferred.succeed(thread.queuedStarted, undefined);
+          yield* Deferred.succeed(thread.queuedStarted, "started");
           yield* Deferred.succeed(thread.queuedFinished, undefined);
           expect(yield* taskResult(a, followUpId)).toMatchObject({
             status: "completed",
