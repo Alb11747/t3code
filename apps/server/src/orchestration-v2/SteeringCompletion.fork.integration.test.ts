@@ -4664,6 +4664,47 @@ it.effect("restarts the turn for a slash command sent as an explicit restart", (
   }),
 );
 
+// regression: on 2026-12-22 a restart stopped a Claude turn and the oldest waiting message ran instead.
+it.effect.each(["user", "agent"] as const)(
+  "a %s's restart runs before agents' messages that were already waiting",
+  (createdBy) =>
+    Effect.gen(function* () {
+      const harness = yield* nextTurnSelectionHarness(`restart-first-${createdBy}`, {
+        providerDriver: ProviderDriverKind.make("claudeAgent"),
+        settingsLayer: claudeSteerSettings("upstream"),
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* harness.startFirstTurn;
+        const message = (text: string) => ({
+          type: "message.dispatch" as const,
+          commandId: CommandId.make(`send:${text}`),
+          threadId,
+          messageId: MessageId.make(`message:${text}`),
+          text,
+          attachments: [],
+        });
+        for (const text of ["waiting first", "waiting second"])
+          yield* orchestrator.dispatch({
+            ...message(text),
+            dispatchMode: { type: "queue_after_active" },
+            nowDelivery: true,
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+        yield* orchestrator.dispatch({
+          ...message("restart"),
+          dispatchMode: { type: "restart_active", targetRunId: harness.started[0]!.runId },
+          createdBy,
+          creationSource: createdBy === "user" ? "web" : "mcp",
+        });
+        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        assert.lengthOf(harness.interrupted, 1);
+        assert.equal(harness.started[1]?.message.messageId, MessageId.make("message:restart"));
+      }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
 it.effect("promotes a queued goal by stopping the running turn", () =>
   Effect.scoped(
     Effect.gen(function* () {

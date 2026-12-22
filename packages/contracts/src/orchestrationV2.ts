@@ -1130,6 +1130,8 @@ export const OrchestrationV2Run = Schema.Struct({
   delegatedCompletion: Schema.optional(OrchestrationV2DelegatedCompletionCohort),
   workspacePreparation: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
   workspaceBasePinned: Schema.optional(Schema.Literal(true)),
+  /** Fork: a restart stopped the running turn for this message, so it starts before waiting ones. */
+  startsNext: Schema.optional(Schema.Literal(true)),
   /** Preserves steering intent when a message queues until a turn can receive it. */
   deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer"])),
   /** The compaction delaying this steer. It may join the next turn without interrupting it. */

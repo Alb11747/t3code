@@ -32,7 +32,7 @@ A steer never becomes an ordinary queued turn. Pending steers remain distinct in
 
 ### queue-order
 
-Explicit Queue stays separate from the active turn, including during steering. Order survives holds, restarts and model or provider switches except for user reordering, promotion or cancellation. Queued human and scheduled prompts each get their own turn. Compatible agent reports may share a turn with original bodies, senders and history intact. Linked forwarding preserves sender and delivery intent.
+Explicit Queue stays separate from the active turn, including during steering. Order survives holds, restarts and model or provider switches except for user reordering, promotion or cancellation. A message sent as an explicit restart starts before every message already waiting. Queued human and scheduled prompts each get their own turn. Compatible agent reports may share a turn with original bodies, senders and history intact. Linked forwarding preserves sender and delivery intent.
 
 ### thread-addressing
 

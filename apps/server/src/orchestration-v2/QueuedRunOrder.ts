@@ -120,7 +120,10 @@ export function queuedRunPriorities(
         run.manualContinuationOfRunId !== undefined ||
         run.restartContinuationOfRunId !== undefined ||
         run.usageLimitContinuationOfRunId !== undefined ||
-        (run.queuePosition === 1 && message !== undefined && parseGoalCommand(message) !== null)
+        // Moving a message above a restart's by hand takes its turn away.
+        (run.queuePosition === 1 &&
+          (run.startsNext === true ||
+            (message !== undefined && parseGoalCommand(message) !== null)))
       )
         return 2;
       return nowIds.has(run.id) || triggers.has(run.id) ? 1 : 0;
@@ -156,7 +159,8 @@ export function queuedRunsInDeliveryOrder(
       .map((message) => message.id),
   );
   const steeringRunIds = queuedSteeringRunIds(projection.runs);
-  const hasNewNow = agentNowArriving || queued.some((run) => run.nowDelivery === true);
+  const hasNewNow =
+    agentNowArriving || queued.some((run) => run.nowDelivery === true || run.startsNext === true);
   const tiers = hasNewNow ? queuedRunPriorities(projection) : undefined;
   const priority = (run: OrchestrationV2Run) =>
     tiers?.priority(run) ??

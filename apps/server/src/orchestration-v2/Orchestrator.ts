@@ -12401,6 +12401,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { queueIntent: command.queueIntent }
           : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
+        ...(queuedRunStop?.skipsHeldQueue === true ? { startsNext: true as const } : {}),
         ...(startupClaudeSteer ? { startupSteerAtToolBoundary: deliverAtToolBoundary } : {}),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||

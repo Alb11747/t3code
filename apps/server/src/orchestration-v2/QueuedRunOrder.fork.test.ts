@@ -321,6 +321,35 @@ it.each([
   ]).toEqual(joins);
 });
 
+it.each([
+  { older: "an agent's message", run: { nowDelivery: true }, message: {}, restartAt: 1 },
+  {
+    older: "a report",
+    run: {},
+    message: { notification: { source: { kind: "reporting_thread" } } },
+    restartAt: 1,
+  },
+  { older: "a message moved above it", run: { nowDelivery: true }, message: {}, restartAt: 2 },
+])("a restart's message keeps its place beside $older", ({ run, message, restartAt }) => {
+  const runs = [
+    { id: "older", queuePosition: 3 - restartAt, ...run },
+    { id: "restart", queuePosition: restartAt, startsNext: true },
+  ].map((row, index) => ({
+    ...row,
+    userMessageId: row.id,
+    status: "queued",
+    ordinal: index + 1,
+    requestedAt: DateTime.makeUnsafe(index),
+  }));
+  const messages = [
+    { id: "older", text: "Older", ...message },
+    { id: "restart", text: "Restart" },
+  ];
+  expect(queuedRunsInDeliveryOrder({ runs, messages } as never)[0]?.id).toBe(
+    restartAt === 1 ? "restart" : "older",
+  );
+});
+
 it("breaks a same-millisecond tie between a message and a completion by commit order", () => {
   const projection = {
     messages: [
