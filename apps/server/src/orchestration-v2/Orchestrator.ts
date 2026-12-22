@@ -150,7 +150,7 @@ import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullR
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import { withoutParentSpan } from "../serverActivation.ts";
+import { forkParked, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -25054,8 +25054,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Stream.runForEach((stored) =>
         threadReactions.run(stored.event.threadId, handleRunUpdate(stored)),
       ),
-      withoutParentSpan,
-      Effect.forkScoped,
+      // Fork: recovery ends the starts it finds, so a turn this sends meanwhile could be cut off.
+      forkParked,
     );
 
   const deliverStartupQueuedMessages = Effect.fn("Orchestrator.deliverStartupQueuedMessages")(
@@ -25213,6 +25213,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadReactions.run(stored.event.threadId, deliverStartupQueuedMessages(stored)),
     ),
     withoutParentSpan,
+    // Fork: not parked, because it only steers a live session and recovery has none.
     Effect.forkScoped,
   );
 
@@ -25250,8 +25251,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         parentUpdates.run(threadId, updateDelegatedParentTask(threadId)),
       ),
     ),
-    withoutParentSpan,
-    Effect.forkScoped,
+    forkParked,
   );
 
   // Recovery leaves a steer the provider had not read pending, and no run update follows it. Runs

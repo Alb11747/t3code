@@ -19,6 +19,7 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import type * as Orchestrator from "./Orchestrator.ts";
+import { forkParked } from "../serverActivation.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 import {
@@ -607,7 +608,8 @@ export const layer = Layer.effectDiscard(
         ),
       ),
       Effect.forever,
-      Effect.forkScoped,
+      // Fork: a turn sent during recovery could be cut off, as in Orchestrator's run updates.
+      forkParked,
     );
   }),
 );

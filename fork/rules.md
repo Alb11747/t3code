@@ -68,7 +68,7 @@ Failure, Stop, pending requests, background work, snoozes and pins prevent autom
 
 ### restart-delivery
 
-Interrupted agents remain visible after a crash or restart. Safe work resumes automatically. Otherwise the owner receives an alert or the thread shows an error. Undelivered queued messages resume in order, including those in a delegated thread. Stop, usage, provider failure, failed compaction and uncertain provider acceptance holds remain in force.
+Interrupted agents remain visible after a crash or restart. Safe work resumes automatically. Otherwise the owner receives an alert or the thread shows an error. Undelivered queued messages resume in order, including those in a delegated thread. A turn started during a restart is not cancelled as leftover work, and each result found by then is sent once. Stop, usage, provider failure, failed compaction and uncertain provider acceptance holds remain in force.
 
 Batched FYIs stay with a verified continuation of the same prompt. Declined recovery or uncertain delivery leaves unconfirmed messages available for inspection without loss or automatic replay. Outstanding deadlines survive restart. Only startup losses within five minutes count together. Exhausted recovery warns the thread and parent.
 
