@@ -274,9 +274,9 @@ it("shows model mentions in a queued message as chips", async () => {
     queuedRuns: [
       {
         run: { id: RunId.make("run:mention"), userMessageId: "message:mention" },
+        ...queuedDelivery,
         text: "Compare with model:codex/gpt-6.1 next",
         attachments: [],
-        stopBlocksPromotion: false,
       },
     ],
   };
