@@ -51,26 +51,38 @@ export function runCliproxyApiForkSuite({
     }),
   );
 
-  it.effect("keeps the plan observation time across a failed profile and quota poll", () =>
+  it.effect("rereads the plan hourly and keeps it across a failed profile and quota poll", () =>
     Effect.gen(function* () {
-      const observed = "2026-12-02T00:00:00.000Z";
-      yield* TestClock.setTime(Date.parse(observed));
+      yield* TestClock.setTime(Date.parse("2026-12-02T00:00:00.000Z"));
       let unavailable = false;
+      let plan = "claude_pro";
+      let profileReads = 0;
       const test = fixture({
         accounts: [{ ...accounts[0]!, provider: "claude" }],
-        upstream: (request) =>
-          unavailable
-            ? { status: 503, body: {} }
-            : {
-                status: 200,
-                body: request.url?.endsWith("/oauth/profile")
-                  ? { organization: { organization_type: "claude_pro" } }
-                  : { five_hour: { utilization: 10 } },
-              },
+        upstream: (request) => {
+          const profile = request.url?.endsWith("/oauth/profile") === true;
+          if (profile) profileReads += 1;
+          if (unavailable) return { status: 503, body: {} };
+          return {
+            status: 200,
+            body: profile
+              ? { organization: { organization_type: plan } }
+              : { five_hour: { utilization: 10 } },
+          };
+        },
       });
       const api = yield* test.api;
       yield* api.readAccounts(config);
       yield* api.planReadsSettled;
+
+      const observed = "2026-12-02T01:00:00.000Z";
+      yield* TestClock.setTime(Date.parse(observed));
+      plan = "claude_max";
+      yield* api.readAccounts(config);
+      yield* api.planReadsSettled;
+      const { accounts: upgraded } = yield* api.readAccounts(config);
+      expect(upgraded[0]).toMatchObject({ plan: "Claude Max", planObservedAt: observed });
+      expect(profileReads).toBe(2);
 
       unavailable = true;
       const quotaTime = "2026-12-02T07:00:00.000Z";
@@ -80,7 +92,7 @@ export function runCliproxyApiForkSuite({
 
       const { accounts: result } = yield* api.readAccounts(config);
       expect(result[0]).toMatchObject({
-        plan: "Claude Pro",
+        plan: "Claude Max",
         planObservedAt: observed,
         usageLimits: { checkedAt: quotaTime, unavailable: { reason: "probeFailed" } },
       });

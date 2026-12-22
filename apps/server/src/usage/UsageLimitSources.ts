@@ -205,8 +205,9 @@ function keepLastGoodReadings(
         );
         if (keepsLapse(last, account)) return { ...account, subscriptionLapsed: true };
         if (!last || last.usageLimits.unavailable) return account;
-        // Only the reading is lent; an unread model list stays unknown.
-        return { ...last, models: account.models };
+        // Only the reading is lent; an unread model list stays unknown, and the plan is read apart.
+        const { models, plan = last.plan, planObservedAt = last.planObservedAt } = account;
+        return { ...last, models, plan, planObservedAt };
       }),
     };
   });
