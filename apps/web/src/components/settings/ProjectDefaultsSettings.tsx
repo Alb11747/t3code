@@ -33,7 +33,6 @@ import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettin
 import type { ProjectSettingsCategory } from "./ProjectSettingsPanel";
 import { ProjectSourceControlAccountRow } from "./SourceControlAccountSettings";
 import { useSearchableSetting } from "./settingsSearch";
-import { ProjectAutoCompactLimitsRow } from "./ProjectAutoCompactLimitsRow.fork";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
@@ -371,7 +370,6 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           {modelRow}
           {fallbackRow}
           {workspaceRow}
-          {isProjectScope ? <ProjectAutoCompactLimitsRow /> : null}
         </>
       ) : category === "general" ? (
         <>

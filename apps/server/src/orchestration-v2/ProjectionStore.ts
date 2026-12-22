@@ -77,6 +77,7 @@ import type {
   RunAttemptId,
 } from "@t3tools/contracts";
 import {
+  IDLE_COMPACTION_MESSAGE_PREFIX,
   IDLE_COMPACTION_TEXT,
   CodexUsageHold,
   DelegateStartHold,
@@ -1924,6 +1925,7 @@ type ShellThreadRow = {
   readonly latest_run_status: string | null;
   readonly latest_run_requested_at: string | null;
   readonly latest_run_started_at: string | null;
+  readonly latest_run_message_id: string | null;
   readonly latest_run_completed_at: string | null;
   readonly latest_run_stop_requested: number;
   readonly latest_run_background_wake: number;
@@ -1942,6 +1944,7 @@ type ShellThreadRow = {
   readonly blocking_run_id: string | null;
   readonly blocking_run_requested_at: string | null;
   readonly blocking_run_started_at: string | null;
+  readonly blocking_run_message_id: string | null;
   readonly blocking_run_completed_at: string | null;
   readonly blocking_run_stop_requested: number;
   readonly blocking_run_background_wake: number;
@@ -2814,6 +2817,7 @@ export function threadShellFromProjection(
     ...threadErrorSummary(
       latestRootProviderFailure(latestRun, projection.turnItems),
       providerSession?.lastError ?? null,
+      latestRun?.userMessageId,
     ),
     pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
@@ -7635,6 +7639,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
                 : sql`t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            -- Fork: T3's own compaction leaves no work to resume (usageLimitBlockedRun).
+            AND json_extract(r.payload_json, '$.userMessageId') NOT LIKE ${`${IDLE_COMPACTION_MESSAGE_PREFIX}%`}
             AND (
               ${validReset} IS NOT NULL
               OR (${refusedContinuation} AND c3.run_id IS NULL)
@@ -13349,6 +13355,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               presented.status AS latest_run_status,
               presented.requested_at AS latest_run_requested_at,
               json_extract(presented.payload_json, '$.startedAt') AS latest_run_started_at,
+              json_extract(presented.payload_json, '$.userMessageId') AS latest_run_message_id,
               presented.completed_at AS latest_run_completed_at,
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
@@ -13416,6 +13423,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               blocked.run_id AS blocking_run_id,
               blocked.requested_at AS blocking_run_requested_at,
               json_extract(blocked.payload_json, '$.startedAt') AS blocking_run_started_at,
+              json_extract(blocked.payload_json, '$.userMessageId') AS blocking_run_message_id,
               blocked.completed_at AS blocking_run_completed_at,
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
@@ -14497,6 +14505,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             threadErrorSummary(
               blockingFailure?.type === "error" ? blockingFailure.failure : null,
               row.last_error,
+              row.blocking_run_message_id,
             ).lastErrorClass === "usage_limit";
           if (blocksQueue && blockingFailure !== null) {
             terminalFailureItem = blockingFailure;
@@ -14590,6 +14599,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ...threadErrorSummary(
             terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
             row.last_error,
+            // The blocking run replaces this one only for a limit that is not T3's own.
+            latestRunId === row.latest_run_id ? row.latest_run_message_id : null,
           ),
           pendingRuntimeRequest,
           latestUserMessageAt:

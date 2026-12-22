@@ -210,6 +210,8 @@ import {
   type ThreadId,
   resolveIdleCompaction,
   isDelegatedAppThread,
+  type CompactionLimit,
+  DEFAULT_COMPACTION_REMINDER_TOKENS,
 } from "@t3tools/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
@@ -278,7 +280,6 @@ import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryCl
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { resolveAutoCompactLimit } from "../../provider/autoCompactLimit.fork.ts";
 import { liveInstanceSettings } from "../../provider/liveInstanceSettings.fork.ts";
 import { prepareCompactionNotice } from "./compactionReminder.fork.ts";
 import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.fork.ts";
@@ -419,7 +420,6 @@ function claudePromptCacheTtlMs(
 
 // Claude Code accepts auto-compact windows from 100,000 tokens and caps one at the model's context.
 const CLAUDE_MIN_AUTO_COMPACT_WINDOW = 100_000;
-const CLAUDE_DEFAULT_ADVISORY_COMPACTION_THRESHOLD = 200_000;
 // Claude Code's upper bound for the window, used only when the model's own window is unknown.
 const CLAUDE_MAX_AUTO_COMPACT_WINDOW = 1_000_000;
 
@@ -428,10 +428,10 @@ const CLAUDE_MAX_AUTO_COMPACT_WINDOW = 1_000_000;
  * model's window means the model's own maximum.
  */
 export function claudeAutoCompactWindow(
-  limit: number | undefined,
+  limit: CompactionLimit | undefined,
   contextWindow: number | null,
 ): number | undefined {
-  if (limit === undefined) return undefined;
+  if (limit === undefined || limit === "off") return undefined;
   const max = contextWindow ?? CLAUDE_MAX_AUTO_COMPACT_WINDOW;
   return Math.max(
     CLAUDE_MIN_AUTO_COMPACT_WINDOW,
@@ -7444,23 +7444,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     adapterOptions.instanceId,
     adapterOptions.settings,
   );
-  const threadAutoCompactLimit = Effect.fn("ClaudeAdapter.threadAutoCompactLimit")(
-    function* (turnInput: {
-      readonly modelSelection: ModelSelection;
-      readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
-    }) {
-      const { autoCompactLimits } = yield* liveSettings;
-      return resolveAutoCompactLimit(turnInput.runtimePolicy.autoCompactLimit, autoCompactLimits, [
-        resolveClaudeModelSlug(modelCatalog, turnInput.modelSelection.model),
-        turnInput.modelSelection.model,
-      ]);
-    },
-  );
-  const threadAutoCompactWindow = (turnInput: Parameters<typeof threadAutoCompactLimit>[0]) =>
-    threadAutoCompactLimit(turnInput).pipe(
-      Effect.map((limit) =>
-        claudeAutoCompactWindow(limit, claudeContextWindow(turnInput.modelSelection)),
-      ),
+  const threadAutoCompactWindow = (turnInput: {
+    readonly modelSelection: ModelSelection;
+    readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
+  }) =>
+    claudeAutoCompactWindow(
+      turnInput.runtimePolicy.compactionLimits?.provider,
+      claudeContextWindow(turnInput.modelSelection),
     );
   const continuationRequests = adapterOptions.continuationRequests ?? {
     offer: () => Effect.void,
@@ -17935,7 +17925,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           let compiledSelection = compileClaudeModelSelection(
             turnInput.modelSelection,
             catalog,
-            yield* threadAutoCompactWindow(turnInput),
+            threadAutoCompactWindow(turnInput),
           );
           // Fork: a new auto-compact window alone never replaces a process running background
           // work; it keeps the live window until a later turn can reopen the query.
@@ -18058,7 +18048,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             compiledSelection = compileClaudeModelSelection(
               turnInput.modelSelection,
               catalog,
-              yield* threadAutoCompactWindow(turnInput),
+              threadAutoCompactWindow(turnInput),
             );
           }
 
@@ -18149,8 +18139,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const noticeInput = {
                   usedTokens: context.input.providerThread.contextUsage?.usedTokens,
                   threshold:
-                    (yield* threadAutoCompactLimit(context.input)) ??
-                    CLAUDE_DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
+                    context.input.runtimePolicy.compactionLimits?.reminder ??
+                    DEFAULT_COMPACTION_REMINDER_TOKENS.claudeAgent,
                   idleBeforeMessageMs,
                 };
                 const notices = yield* (

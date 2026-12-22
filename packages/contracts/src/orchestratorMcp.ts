@@ -11,7 +11,7 @@ import {
 } from "./claudeKeepWarm.fork.ts";
 import { AccountName, UsageWindowKey } from "./threadAccount.fork.ts";
 import { RunUsageSummary } from "./runUsage.fork.ts";
-import { CodexNativeAutoCompactLimit } from "./codexNativeAutoCompactLimit.fork.ts";
+import { CompactionLimits } from "./compactionLimits.fork.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -141,20 +141,13 @@ export const OrchestratorMcpLaunchAccountFields = {
   ),
 };
 
-/** Fork: older environments read only the `autoCompactLimit` alias; forwarding rewrites it. */
-export const OrchestratorMcpCompactionThreshold = Schema.optional(
-  PositiveInt.annotate({
-    description: "Tokens. Codex: a reminder only. Claude: also Claude Code's auto-compact point.",
-  }),
-);
+/** Fork: what each limit does, for every tool that takes them. */
+export const COMPACTION_LIMITS_DESCRIPTION =
+  'Context sizes in tokens, or "off". `reminder` only tells the agent. `autoCompact` compacts after a turn ends. `provider` is Claude Code\'s or Codex\'s own limit and can compact mid-turn, so keep it above `autoCompact`; "off" leaves the provider\'s default.';
 
-export const OrchestratorMcpAutoCompactLimit = Schema.optional(
-  PositiveInt.annotate({ description: "Alias of compactionThreshold." }),
-);
-
-export const OrchestratorMcpCodexNativeAutoCompactLimit = Schema.optional(
-  CodexNativeAutoCompactLimit.annotate({
-    description: "Codex only: native `model_auto_compact_token_limit`; Codex may cap it.",
+export const OrchestratorMcpCompactionLimits = Schema.optional(
+  CompactionLimits.annotate({
+    description: `${COMPACTION_LIMITS_DESCRIPTION} Omitted ones follow the environment's compactionRules setting.`,
   }),
 );
 
@@ -169,7 +162,7 @@ export const OrchestratorMcpBooleanOrOnce = Schema.Union([
 
 export const OrchestratorMcpCompactAfterIdle = Schema.optional(
   OrchestratorMcpBooleanOrOnce.annotate({
-    description: "Deprecated and ignored. See compactionThreshold and codexNativeAutoCompactLimit.",
+    description: "Deprecated and ignored. See compactionLimits.",
   }),
 );
 
@@ -316,9 +309,7 @@ export const OrchestratorMcpTarget = Schema.Struct({
     }),
   ),
   ...OrchestratorMcpLaunchAccountFields,
-  compactionThreshold: OrchestratorMcpCompactionThreshold,
-  autoCompactLimit: OrchestratorMcpAutoCompactLimit,
-  codexNativeAutoCompactLimit: OrchestratorMcpCodexNativeAutoCompactLimit,
+  compactionLimits: OrchestratorMcpCompactionLimits,
   planUsageOnly: Schema.optional(
     Schema.Boolean.annotate({
       description:
@@ -1393,7 +1384,9 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
     /** Fork: launches take `account`; absent from environments that would ignore it. */
     launchAccount: Schema.optional(Schema.Boolean),
     planUsageOnly: Schema.optional(Schema.Boolean),
-    /** Fork: threads take `codexNativeAutoCompactLimit`; absent where it would be ignored. */
+    /** Fork: threads take `compactionLimits`; absent where they would be ignored. */
+    compactionLimits: Schema.optional(Schema.Boolean),
+    /** Fork: the old name of `compactionLimits.provider`, still taken from older environments. */
     codexNativeAutoCompactLimit: Schema.optional(Schema.Boolean),
   }),
 });

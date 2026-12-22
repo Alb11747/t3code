@@ -1,8 +1,9 @@
-import type {
-  OrchestrationV2LimitRecovery,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
+import {
+  isIdleCompactionMessageId,
+  type OrchestrationV2LimitRecovery,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { isUndeliveredInboxRun } from "./orchestrationV2Timeline.ts";
@@ -49,9 +50,17 @@ export function latestRootProviderFailureItem(
 export function threadErrorSummary(
   failure: OrchestrationV2ProviderFailure | null,
   sessionError: string | null,
+  /** The failed run's message. A limit on T3's own compaction leaves no work to resume. */
+  userMessageId: string | null = null,
 ) {
+  const ownCompactionLimit =
+    failure?.class === "usage_limit" &&
+    userMessageId !== null &&
+    isIdleCompactionMessageId(userMessageId);
   const currentFailure =
-    sessionError !== null && sessionError !== failure?.message ? null : failure;
+    ownCompactionLimit || (sessionError !== null && sessionError !== failure?.message)
+      ? null
+      : failure;
   return {
     usageLimitResetAt:
       currentFailure?.class === "usage_limit" ? (currentFailure.resetAt ?? null) : null,
@@ -112,7 +121,11 @@ export function usageLimitBlockedRun(
 ): OrchestrationV2Run | null {
   const executed = latestExecutedRun(runs);
   if (executed?.status !== "failed") return null;
-  const summary = threadErrorSummary(latestRootProviderFailure(executed, turnItems), sessionError);
+  const summary = threadErrorSummary(
+    latestRootProviderFailure(executed, turnItems),
+    sessionError,
+    executed.userMessageId,
+  );
   return summary.lastErrorClass === "usage_limit" ? executed : null;
 }
 

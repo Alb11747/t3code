@@ -3,6 +3,7 @@ import {
   AuthProvidersManageScope,
   type EnvironmentId,
   type ProviderInstanceId,
+  type ResolvedCompactionLimits,
   type ServerProvider,
   type ServerProviderUsageWindow,
   type UsageLimitSourceSnapshots,
@@ -33,6 +34,12 @@ import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/contex
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
+import {
+  autoCompactOutOfReach,
+  compactionPoint,
+  CompactionLimitHelp,
+  shownCompactionLimits,
+} from "./ThreadCompactionLimits.fork";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
@@ -73,12 +80,8 @@ export interface ThreadDetailsUsageInput {
   readonly model: string | null;
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
-  /** Fork: Claude's requested compaction threshold for this thread; null follows the model. */
-  readonly autoCompactLimit?: number | null;
-  /** Fork: Codex's requested native auto-compact limit for this thread; null: Codex's own. */
-  readonly codexNativeAutoCompactLimit?: number | null;
-  /** Fork: Codex's requested compaction reminder threshold, which compacts nothing itself. */
-  readonly codexCompactionReminder?: number | null;
+  /** Fork: the limits the thread's context acts on; null where they are unknown. */
+  readonly compactionLimits?: ResolvedCompactionLimits | null;
 }
 
 export type UsageTone = "error" | "warning" | null;
@@ -99,10 +102,7 @@ export function ThreadDetailsUsage({
   model,
   sources,
   cwd,
-}: Omit<
-  ThreadDetailsUsageInput,
-  "contextWindow" | "autoCompactLimit" | "codexNativeAutoCompactLimit" | "codexCompactionReminder"
-> & {
+}: Omit<ThreadDetailsUsageInput, "contextWindow" | "compactionLimits"> & {
   readonly environmentId: EnvironmentId;
   readonly cwd: string | null;
 }) {
@@ -360,30 +360,32 @@ function UsageAccessRow({
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
 export function ThreadDetailsContext({
   usage,
-  autoCompactLimit = null,
-  codexNativeAutoCompactLimit = null,
-  codexCompactionReminder = null,
+  compactionLimits = null,
 }: {
   readonly usage: ContextWindowSnapshot;
-  readonly autoCompactLimit?: number | null;
-  readonly codexNativeAutoCompactLimit?: number | null;
-  readonly codexCompactionReminder?: number | null;
+  readonly compactionLimits?: ResolvedCompactionLimits | null;
 }) {
+  const gt = useGT();
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
       ? Math.round(Math.max(0, Math.min(100, usage.usedPercentage)))
       : null;
-  // A provider-reported point wins over Codex's requested limit, which Codex may cap.
-  const threshold =
-    autoCompactLimit ?? usage.autoCompactThreshold ?? codexNativeAutoCompactLimit ?? null;
-  const requestedLimit = autoCompactLimit ?? codexNativeAutoCompactLimit;
+  const threshold = compactionPoint(compactionLimits, usage.autoCompactThreshold ?? null);
+  const outOfReach = autoCompactOutOfReach(compactionLimits, {
+    autoCompactThreshold: usage.autoCompactThreshold ?? null,
+    maxTokens,
+  });
+  const limitLabels = {
+    reminder: gt({ context: "context window row label" })`Reminder`,
+    autoCompact: gt({ context: "context window row label" })`Auto-compact`,
+    provider: gt({ context: "context window row label" })`Provider limit`,
+  };
   const { inputTokens = null, cachedInputTokens = null, outputTokens = null } = usage;
   const tick =
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
       : null;
-  const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
   const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
@@ -439,34 +441,32 @@ export function ThreadDetailsContext({
             </>
           }
         />
-        {requestedLimit !== null ? (
+        {shownCompactionLimits(compactionLimits).map(([name, limit]) => (
           <UsageRow
-            label={gt({ context: "context window row label" })`Auto-compact`}
+            key={name}
+            label={limitLabels[name]}
             fill={null}
-            tone={null}
-            value={gt`requested ${{ tokens: formatContextWindowTokens(requestedLimit, locale) }}`}
+            tone={
+              (name === "provider" && compactionLimits?.providerCompactsFirst) ||
+              (name === "autoCompact" && outOfReach)
+                ? "warning"
+                : null
+            }
+            value={
+              limit.effective === "off"
+                ? gt({ context: "a limit that is turned off" })`off`
+                : formatContextWindowTokens(limit.effective, locale)
+            }
             tooltip={
-              <span className="text-foreground">
-                {autoCompactLimit !== null
-                  ? gt`${{ tokens: autoCompactLimit.toLocaleString(locale) }} tokens requested for this thread. Claude Code compacts near it, and the agent is reminded to compact there.`
-                  : gt`${{ tokens: requestedLimit.toLocaleString(locale) }} tokens requested for this thread. Codex applies it once no work is running and may cap it, so compaction can start earlier.`}
-              </span>
+              <CompactionLimitHelp
+                name={name}
+                limit={limit}
+                providerCompactsFirst={compactionLimits?.providerCompactsFirst === true}
+                outOfReach={outOfReach}
+              />
             }
           />
-        ) : null}
-        {codexCompactionReminder !== null ? (
-          <UsageRow
-            label={gt({ context: "context window row label" })`Reminder`}
-            fill={null}
-            tone={null}
-            value={gt`requested ${{ tokens: formatContextWindowTokens(codexCompactionReminder, locale) }}`}
-            tooltip={
-              <span className="text-foreground">
-                {gt`${{ tokens: codexCompactionReminder.toLocaleString(locale) }} tokens requested for this thread. The agent is reminded to compact there; Codex does not compact at it.`}
-              </span>
-            }
-          />
-        ) : null}
+        ))}
       </div>
     </ThreadDetailsSection>
   );

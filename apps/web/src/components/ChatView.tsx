@@ -417,6 +417,7 @@ import {
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
+import { threadCompactionLimits } from "./chat/ThreadCompactionLimits.fork";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
   offersWorkspaceModes,
@@ -5035,16 +5036,14 @@ export default function ChatView(props: ChatViewProps) {
                     model: activeUsageModel,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
-                    // Fork: Codex only reminds at the threshold, shown apart from its native limit.
-                    ...((activeProviderStatus?.driver ?? activeProviderThread?.driver) === "codex"
-                      ? {
-                          autoCompactLimit: null,
-                          codexNativeAutoCompactLimit:
-                            serverProjection?.thread.codexNativeAutoCompactLimit ?? null,
-                          codexCompactionReminder:
-                            serverProjection?.thread.autoCompactLimit ?? null,
-                        }
-                      : { autoCompactLimit: serverProjection?.thread.autoCompactLimit ?? null }),
+                    compactionLimits:
+                      serverProjection == null
+                        ? null
+                        : threadCompactionLimits(
+                            serverProjection.thread,
+                            activeProviderStatus,
+                            serverConfig,
+                          ),
                   }}
                   taskList={detailsTaskList}
                 />

@@ -16,41 +16,64 @@ const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box");
 const boxThread = ThreadId.make("thread:box-auto");
 
+const layerForwarding = (peers: Pick<PeerMcpClient.PeerMcpClient["Service"], "call">) =>
+  PeerForwarding.layer.pipe(
+    Layer.provide(Layer.mock(PeerMcpClient.PeerMcpClient)(peers)),
+    Layer.provide(
+      Layer.mock(PeerLinks.PeerLinks)({ disabled: undefined, get: () => Effect.succeedNone }),
+    ),
+    Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+    Layer.provide(NodeCrypto.layer),
+  );
+
+const scope: McpInvocationContext.McpInvocationScope = {
+  environmentId: laptop.environmentId,
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 0,
+  requestNamespace: "client:laptop",
+  thread: undefined,
+  client: undefined,
+};
+
+it.effect.each([true, undefined])(
+  "asks a linked environment whether it keeps compaction limits (%s)",
+  (compactionLimits) =>
+    Effect.gen(function* () {
+      const called: Array<string> = [];
+      const forwarding = yield* PeerForwarding.PeerForwarding.pipe(
+        Effect.provide(
+          layerForwarding({
+            call: ({ tool }) => {
+              called.push(tool);
+              return Effect.succeed({ features: { compactionLimits } } as never);
+            },
+          }),
+        ),
+      );
+      const answer = yield* forwarding
+        .requireCompactionLimits(scope, box.environmentId)
+        .pipe(Effect.match({ onFailure: ({ message }) => message, onSuccess: () => "kept" }));
+      if (compactionLimits) expect(answer).toBe("kept");
+      else expect(answer).toContain("would ignore compactionLimits");
+      expect(called).toEqual(["orchestrator_capabilities"]);
+    }),
+);
+
 it.effect("names a retry key when a link loses the answer to a send that may have run", () =>
   Effect.gen(function* () {
     const forwardedIds: Array<unknown> = [];
     const forwarding = yield* PeerForwarding.PeerForwarding.pipe(
       Effect.provide(
-        PeerForwarding.layer.pipe(
-          Layer.provide(
-            Layer.mock(PeerMcpClient.PeerMcpClient)({
-              call: (input) => {
-                if (input.arguments.message === "Once.")
-                  expect(input.arguments).toMatchObject({ priority: "fyi", expireAfterMinutes: 3 });
-                forwardedIds.push(input.arguments.clientRequestId);
-                return Effect.fail(PeerMcpClient.transportFailure.replyLost);
-              },
-            }),
-          ),
-          Layer.provide(
-            Layer.mock(PeerLinks.PeerLinks)({
-              disabled: undefined,
-              get: () => Effect.succeedNone,
-            }),
-          ),
-          Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
-          Layer.provide(NodeCrypto.layer),
-        ),
+        layerForwarding({
+          call: (input) => {
+            if (input.arguments.message === "Once.")
+              expect(input.arguments).toMatchObject({ priority: "fyi", expireAfterMinutes: 3 });
+            forwardedIds.push(input.arguments.clientRequestId);
+            return Effect.fail(PeerMcpClient.transportFailure.replyLost);
+          },
+        }),
       ),
     );
-    const scope: McpInvocationContext.McpInvocationScope = {
-      environmentId: laptop.environmentId,
-      capabilities: new Set(["orchestration"]),
-      issuedAt: 0,
-      requestNamespace: "client:laptop",
-      thread: undefined,
-      client: undefined,
-    };
     const send = (clientRequestId?: string) =>
       forwarding
         .call(scope, OrchestratorToolkit.tools.t3_thread_send, box.environmentId, {

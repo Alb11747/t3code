@@ -115,6 +115,7 @@ import { getProviderReinstallCommand } from "./providerStatus";
 import { providerClients } from "./providerDriverMeta";
 import { useSearchableSetting } from "./settingsSearch";
 import { CompactIdleThreadsRow } from "./SettingsPanels";
+import { CompactionRulesRow } from "./CompactionRulesRow.fork";
 import {
   backgroundActivityOverrideSettings,
   buildProviderInstanceUpdatePatch,
@@ -1270,6 +1271,7 @@ export function EnvironmentProviderSettings({
           }
         />
         <CompactIdleThreadsRow />
+        <CompactionRulesRow />
       </SettingsSection>
 
       {isAddInstanceDialogOpen && !readOnly ? (

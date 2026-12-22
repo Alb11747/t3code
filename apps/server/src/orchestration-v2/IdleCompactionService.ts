@@ -9,9 +9,11 @@ import {
   pendingGuestMessageCount,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
-  resolveProjectAutoCompactLimit,
+  effectiveCompactionLimits,
+  type CompactionRules,
   scheduledTaskThreadMode,
   storedIdleCompactionTiersOf,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type PrepareRestartInput,
   type PrepareRestartResult,
@@ -82,6 +84,23 @@ export class IdleCompactionService extends Context.Service<
     ) => Effect.Effect<PrepareRestartResult, PrepareRestartError>;
   }
 >()("t3/orchestration-v2/IdleCompactionService") {}
+
+function lowestCompactionLimit(
+  thread: OrchestrationV2AppThread,
+  rules: CompactionRules,
+): number | undefined {
+  const { instanceId: providerInstanceId, model } = thread.modelSelection;
+  const { autoCompact, provider } = effectiveCompactionLimits({
+    thread,
+    rules,
+    driver: "claudeAgent",
+    providerInstanceId,
+    model,
+    models: [],
+  });
+  const limits = [autoCompact, provider].filter((limit) => limit !== "off");
+  return limits.length === 0 ? undefined : Math.min(...limits);
+}
 
 function canAddIdleWake(event: OrchestrationV2DomainEvent): boolean {
   switch (event.type) {
@@ -270,14 +289,13 @@ export const make = Effect.gen(function* () {
       });
       if (window === null || window.runId !== runId) return skip("not_eligible");
 
-      // Where this thread compacts on its own: measured, else its limit or its project's (only
-      // Claude threads get here), else Claude's window; the instance's per-model map is not read.
-      // A set limit gets no 100K floor: one at or under the compacted size drops the continuation
+      // Where this thread compacts on its own: measured, else the lower of the limits that compact
+      // (only Claude threads get here; a rule naming a model alias is not matched), else Claude's
+      // window. A set limit gets no 100K floor: one at or under the compacted size drops the continuation
       // term, and one past the model's window only makes idle compaction rarer, so neither churns.
       const compactsAtTokens =
         (yield* projections.getLastCompactionTokens(threadId)) ??
-        records.thread.autoCompactLimit ??
-        resolveProjectAutoCompactLimit(current, records.thread.projectId, "claudeAgent") ??
+        lowestCompactionLimit(records.thread, current.compactionRules) ??
         IDLE_COMPACTION_DEFAULT_COMPACTS_AT_TOKENS;
       const tiers = idleCompactionTiersOf(
         current,

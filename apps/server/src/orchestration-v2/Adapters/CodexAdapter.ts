@@ -20,12 +20,7 @@ import {
   revertCodexThreadAfterTurn,
   revertCodexThreadFromKnownTurns,
 } from "../../provider/CodexThreadRevert.ts";
-import { resolveAutoCompactLimit } from "../../provider/autoCompactLimit.fork.ts";
-import { liveInstanceSettings } from "../../provider/liveInstanceSettings.fork.ts";
-import {
-  DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
-  prepareCompactionNotice,
-} from "./compactionReminder.fork.ts";
+import { prepareCompactionNotice } from "./compactionReminder.fork.ts";
 import * as CompactionLoop from "./CodexCompactionLoop.fork.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
@@ -93,6 +88,7 @@ import {
   type ServerProviderModel,
   ThreadId,
   type TurnItemId,
+  DEFAULT_COMPACTION_REMINDER_TOKENS,
 } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
@@ -2028,6 +2024,14 @@ function codexMcpServerNames(config: {
   };
 }
 
+/** Fork: absent leaves Codex's configured or model default in place. */
+const codexNativeCompactLimit = (
+  policy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined,
+): number | undefined => {
+  const limit = policy?.compactionLimits?.provider;
+  return limit === "off" ? undefined : limit;
+};
+
 /** Fork: the native auto-compact limit a thread config sends; null when it leaves Codex's own. */
 export function nativeCompactLimitFromConfig(config: unknown): number | null {
   if (typeof config !== "object" || config === null) return null;
@@ -2083,6 +2087,7 @@ export function codexThreadRuntimeParams(input: {
             omit_tools_from: ["code_mode", "deferred"],
           },
         };
+  const nativeCompactLimit = codexNativeCompactLimit(input.runtimePolicy);
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
@@ -2093,8 +2098,9 @@ export function codexThreadRuntimeParams(input: {
         ? {}
         : input.lateBackgroundCompaction &&
             input.mcpServerNames?.defaultCompactLimit === true &&
-            // Fork: a per-thread native limit replaces the default the late start relies on.
-            input.runtimePolicy?.codexNativeAutoCompactLimit === undefined
+            // Fork: a provider limit replaces the default the late start relies on. A high one would
+            // still allow 85%, but T3 does not know the model's window, and 65% only starts sooner.
+            nativeCompactLimit === undefined
           ? CODEX_LATE_BACKGROUND_COMPACTION_CONFIG
           : CODEX_BACKGROUND_COMPACTION_CONFIG),
       ...(input.reasoningEffort === undefined
@@ -2102,9 +2108,9 @@ export function codexThreadRuntimeParams(input: {
         : { model_reasoning_effort: input.reasoningEffort }),
       // Fork: Codex reads it only when it loads the thread; the adapter reloads an idle thread
       // whose loaded value differs. Without one, Codex's config or model default applies.
-      ...(input.runtimePolicy?.codexNativeAutoCompactLimit === undefined
+      ...(nativeCompactLimit === undefined
         ? {}
-        : { model_auto_compact_token_limit: input.runtimePolicy.codexNativeAutoCompactLimit }),
+        : { model_auto_compact_token_limit: nativeCompactLimit }),
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
       ...(threadId === null
         ? {}
@@ -2647,13 +2653,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     settings,
     adapterOptions.instanceId,
     adapterOptions.settings.promptSuggestions,
-  );
-  // Fork: keys the registry leaves out of its rebuild comparison (`withoutLiveProviderConfig`).
-  const liveSettings = liveInstanceSettings(
-    settings,
-    CodexSettings,
-    adapterOptions.instanceId,
-    adapterOptions.settings,
   );
   const hubModelAliases = yield* HubModelAliases.HubModelAliases;
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
@@ -10388,7 +10387,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const loadedLimit = loadedNativeCompactLimit.get(threadId);
           const limitChanged =
             loadedLimit !== undefined &&
-            loadedLimit !== (turnInput.runtimePolicy.codexNativeAutoCompactLimit ?? null) &&
+            loadedLimit !== (codexNativeCompactLimit(turnInput.runtimePolicy) ?? null) &&
             !(yield* nativeThreadBusy(threadId));
           // Reloading without the server list would lose the user's disabled MCP overrides.
           if (
@@ -10648,11 +10647,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         idleBeforeMessageMs: idleMs,
                         usedTokens: turnInput.providerThread.contextUsage?.usedTokens,
                         threshold:
-                          resolveAutoCompactLimit(
-                            turnInput.runtimePolicy.autoCompactLimit,
-                            (yield* liveSettings).autoCompactLimits,
-                            [turnInput.modelSelection.model],
-                          ) ?? DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
+                          turnInput.runtimePolicy.compactionLimits?.reminder ??
+                          DEFAULT_COMPACTION_REMINDER_TOKENS.codex,
                       });
                 const preparedInput =
                   prepared === undefined ||

@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  DEFAULT_COMPACTION_RULES,
   type OrchestrationV2AppThread,
   ProjectId,
   ProviderDriverKind,
@@ -21,17 +22,19 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 const projectId = ProjectId.make("project:compact-default");
 const otherProjectId = ProjectId.make("project:other");
 const claude = ProviderInstanceId.make("claudeWork");
+const claudeDriver = ProviderDriverKind.make("claudeAgent");
 const codex = ProviderInstanceId.make("codex");
 
 const layer = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(AgentSourceControlEnvironment.layerNone),
   Layer.provide(
     ServerSettings.layerTest({
-      // The environment-wide copy must not outrank an instance's per-model map.
-      defaultAutoCompactLimits: { codex: 900_000 },
-      projectSettingsOverrides: {
-        [projectId]: { defaultAutoCompactLimits: { claudeAgent: 400_000 } },
-      },
+      compactionRules: [
+        ...DEFAULT_COMPACTION_RULES,
+        { match: { projectId, driver: claudeDriver }, limits: { provider: 450_000 } },
+        { match: { projectId, threadType: "coordinator" }, limits: { provider: 500_000 } },
+        { match: { model: "astra" }, limits: { reminder: 150_000 } },
+      ],
     }),
   ),
   Layer.provide(
@@ -43,8 +46,12 @@ const layer = RuntimePolicy.layerFromProjectStore.pipe(
     Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
       getInstance: (instanceId) =>
         Effect.succeed({
-          driverKind: ProviderDriverKind.make(instanceId === claude ? "claudeAgent" : "codex"),
-          snapshot: { getSnapshot: Effect.succeed({}) },
+          driverKind: instanceId === claude ? claudeDriver : ProviderDriverKind.make("codex"),
+          snapshot: {
+            getSnapshot: Effect.succeed({
+              models: [{ slug: "gpt-6.3-astra", aliases: ["astra"] }],
+            }),
+          },
         } as unknown as ProviderInstance),
       listInstances: Effect.succeed([]),
       listUnavailable: Effect.succeed([]),
@@ -55,71 +62,88 @@ const layer = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(Layer.mock(ProjectStore.ProjectStoreV2)({})),
 );
 
-const thread = (input: {
-  readonly projectId: ProjectId;
-  readonly instanceId: ProviderInstanceId;
-  readonly autoCompactLimit?: number;
-  readonly codexNativeAutoCompactLimit?: number | null;
-}) =>
+const thread = (instanceId: ProviderInstanceId, fields: Partial<OrchestrationV2AppThread> = {}) =>
   ({
     id: ThreadId.make("thread:compact-default"),
-    projectId: input.projectId,
-    providerInstanceId: input.instanceId,
-    modelSelection: { instanceId: input.instanceId, model: "model" },
+    projectId: otherProjectId,
+    providerInstanceId: instanceId,
+    modelSelection: { instanceId, model: "model" },
+    lineage: { relationshipToParent: null },
     runtimeMode: "full-access",
     interactionMode: "default",
     // A worktree path skips the project lookup, which this test does not cover.
     worktreePath: "/worktree",
-    ...(input.autoCompactLimit === undefined ? {} : { autoCompactLimit: input.autoCompactLimit }),
-    ...(input.codexNativeAutoCompactLimit === undefined
-      ? {}
-      : { codexNativeAutoCompactLimit: input.codexNativeAutoCompactLimit }),
+    ...fields,
   }) as unknown as OrchestrationV2AppThread;
 
-it.layer(layer)("RuntimePolicyV2 project compaction default", (it) => {
-  it.effect("uses the thread's limit, then its project's for the driver, then none", () =>
-    Effect.gen(function* () {
-      const policy = yield* RuntimePolicy.RuntimePolicyV2;
-      const limitFor = (input: Parameters<typeof thread>[0]) =>
-        policy
-          .resolve({ thread: thread(input), modelSelection: thread(input).modelSelection })
-          .pipe(Effect.map((resolved) => resolved.autoCompactLimit));
+const resolve = (input: OrchestrationV2AppThread, includeWorkspace?: boolean) =>
+  Effect.gen(function* () {
+    const policy = yield* RuntimePolicy.RuntimePolicyV2;
+    const resolved = yield* policy.resolve({
+      thread: input,
+      modelSelection: input.modelSelection,
+      ...(includeWorkspace === undefined ? {} : { includeWorkspace }),
+    });
+    const { reminder, autoCompact, provider } = resolved.compactionLimits ?? {};
+    return [reminder, autoCompact, provider];
+  });
 
-      assert.equal(
-        yield* limitFor({ projectId, instanceId: claude, autoCompactLimit: 250_000 }),
-        250_000,
+it.layer(layer)("RuntimePolicyV2 compaction limits", (it) => {
+  it.effect("takes a thread type's provider limit on Claude and Codex, and no other thread's", () =>
+    Effect.gen(function* () {
+      const coordinator = { routerCoordinator: true };
+      for (const instance of [claude, codex]) {
+        assert.deepEqual(
+          yield* resolve(thread(instance, coordinator)),
+          [200_000, 300_000, 400_000],
+        );
+      }
+      assert.deepEqual(yield* resolve(thread(claude)), [200_000, "off", "off"]);
+      assert.deepEqual(yield* resolve(thread(codex)), [120_000, "off", "off"]);
+      // The turn-end check reads the policy without its workspace.
+      assert.deepEqual(
+        yield* resolve(thread(codex, coordinator), false),
+        [200_000, 300_000, 400_000],
       );
-      // Any instance of the driver inherits it.
-      assert.equal(yield* limitFor({ projectId, instanceId: claude }), 400_000);
-      // No project value for Codex, and the environment-wide one is ignored.
-      assert.isUndefined(yield* limitFor({ projectId, instanceId: codex }));
-      assert.isUndefined(yield* limitFor({ projectId: otherProjectId, instanceId: claude }));
     }),
   );
 
-  it.effect("passes only the thread's own Codex native limit, with no default", () =>
+  it.effect("uses the most specific rule for each limit, and a model by its alias", () =>
     Effect.gen(function* () {
-      const policy = yield* RuntimePolicy.RuntimePolicyV2;
-      const resolve = (input: Parameters<typeof thread>[0]) =>
-        policy.resolve({ thread: thread(input), modelSelection: thread(input).modelSelection });
-      const limited = yield* resolve({
-        projectId,
-        instanceId: codex,
-        codexNativeAutoCompactLimit: 300_000,
-      });
-      assert.equal(limited.codexNativeAutoCompactLimit, 300_000);
-      assert.isUndefined(limited.autoCompactLimit);
-      const cleared = yield* resolve({
-        projectId,
-        instanceId: codex,
-        codexNativeAutoCompactLimit: null,
-      });
-      assert.notProperty(cleared, "codexNativeAutoCompactLimit");
-      // A project's threshold default never becomes Codex's native limit.
-      assert.notProperty(
-        yield* resolve({ projectId, instanceId: claude }),
-        "codexNativeAutoCompactLimit",
+      assert.deepEqual(yield* resolve(thread(claude, { projectId })), [200_000, "off", 450_000]);
+      assert.deepEqual(
+        yield* resolve(thread(claude, { projectId, routerCoordinator: true })),
+        [200_000, 300_000, 500_000],
       );
+      const modelSelection = { instanceId: codex, model: "gpt-6.3-astra" };
+      assert.deepEqual(yield* resolve(thread(codex, { modelSelection })), [150_000, "off", "off"]);
+    }),
+  );
+
+  it.effect("carries an older thread's one number to Claude as its provider limit too", () =>
+    Effect.gen(function* () {
+      const older = (autoCompactLimit: number | null) =>
+        resolve(thread(claude, { autoCompactLimit, routerCoordinator: true }));
+      assert.deepEqual(yield* older(250_000), [250_000, "off", 250_000]);
+      assert.deepEqual(yield* older(null), [200_000, 300_000, 400_000]);
+    }),
+  );
+
+  // Incident: a Codex thread's 200k reminder became Claude's 200k compaction limit when the thread
+  // moved to Claude, which compacted it three times in 50 minutes, each in the middle of a turn.
+  it.effect("keeps all three limits from Codex to Claude and back", () =>
+    Effect.gen(function* () {
+      const saved = { reminder: 200_000, autoCompact: 300_000, provider: 400_000 };
+      for (const instance of [codex, claude, codex]) {
+        assert.deepEqual(
+          yield* resolve(thread(instance, { compactionLimits: saved })),
+          [200_000, 300_000, 400_000],
+        );
+      }
+      const older = { autoCompactLimit: 200_000, codexNativeAutoCompactLimit: 300_000 };
+      for (const instance of [codex, claude]) {
+        assert.deepEqual(yield* resolve(thread(instance, older)), [200_000, "off", 300_000]);
+      }
     }),
   );
 });

@@ -55,7 +55,8 @@ import { ChatAttachment } from "./chatAttachment.ts";
 import { CodexAdmissionContext } from "./providerUsageLimits.ts";
 import { ClaudeKeepWarmHold } from "./claudeKeepWarm.fork.ts";
 import { ThreadAccountChoice } from "./threadAccount.fork.ts";
-import { CodexNativeAutoCompactLimit } from "./codexNativeAutoCompactLimit.fork.ts";
+import { CompactionLimits, CompactionLimitsPatch } from "./compactionLimits.fork.ts";
+import { isTurnEndCompactionMessageId } from "./idleCompactionRun.fork.ts";
 import { ThreadReportTo } from "./threadReportTo.fork.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { ThreadContextNote, ThreadContextNoteUpdate } from "./threadContextNote.fork.ts";
@@ -684,13 +685,13 @@ export const OrchestrationV2AppThread = Schema.Struct({
     Schema.Record(ProviderThreadId, Schema.Record(TrimmedNonEmptyString, IsoDateTime)),
   ),
   compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
-  /**
-   * Fork: the compaction threshold (`compactionThreshold` to agents), set by agents; null follows
-   * the model's default. Claude also auto-compacts at it; Codex only reminds the agent.
-   */
+  /** Fork: the limits this thread sets itself; read them with `resolveCompactionLimits`. */
+  compactionLimits: Schema.optional(CompactionLimits),
+  /** Fork: only read, by `savedCompactionLimits`, on threads saved before `compactionLimits`. */
   autoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
-  /** Fork: Codex's native `model_auto_compact_token_limit` for this thread; null: Codex's own. */
-  codexNativeAutoCompactLimit: Schema.optional(Schema.NullOr(CodexNativeAutoCompactLimit)),
+  codexNativeAutoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
+  /** Fork: the schedule that created the thread, not one that only posts to it. */
+  scheduledTaskId: Schema.optional(ScheduledTaskId),
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
@@ -913,8 +914,10 @@ export function parseGoalCommand(message: {
 /** Why T3 Code sent this `/compact` on its own, or undefined for one someone asked for. */
 export function idleCompactionOf(
   message: CompactionMessageFields,
-): OrchestrationV2IdleCompaction | "afterIdle" | undefined {
+): OrchestrationV2IdleCompaction | "afterIdle" | "turnEnd" | undefined {
   if (!isCompactionCommandMessage(message)) return undefined;
+  // Fork: sent as "onReturn", since older clients cannot read another wire value.
+  if (message.id !== undefined && isTurnEndCompactionMessageId(message.id)) return "turnEnd";
   if (message.idleCompaction !== undefined) return message.idleCompaction;
   if (message.createdBy !== "agent" || message.creationSource !== "server") return undefined;
   // The synthetic ID keeps timed compaction readable on clients with the older wire enum.
@@ -3838,8 +3841,8 @@ export const OrchestrationV2Command = Schema.Union([
     foldChildren: Schema.optional(Schema.Boolean),
     planUsageOnly: Schema.optional(Schema.Boolean),
     compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
-    autoCompactLimit: Schema.optional(PositiveInt),
-    codexNativeAutoCompactLimit: Schema.optional(CodexNativeAutoCompactLimit),
+    compactionLimits: Schema.optional(CompactionLimits),
+    scheduledTaskId: Schema.optional(ScheduledTaskId),
     branch: Schema.NullOr(GitRefName),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     toolOverrides: Schema.optional(ThreadToolOverrides),
@@ -4027,10 +4030,7 @@ export const OrchestrationV2Command = Schema.Union([
       Schema.NullOr(Schema.Union([Schema.Boolean, Schema.Literal("once")])),
     ),
     compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
-    /** Fork: null returns the thread to its model's default. */
-    autoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
-    /** Fork: null returns the thread to Codex's configured or model default. */
-    codexNativeAutoCompactLimit: Schema.optional(Schema.NullOr(CodexNativeAutoCompactLimit)),
+    compactionLimits: Schema.optional(CompactionLimitsPatch),
     /** Fork: marks or clears the thread as a coordinator for the quota router. */
     routerCoordinator: Schema.optional(Schema.Boolean),
     /** Fork: null stops reporting. */
@@ -4433,8 +4433,7 @@ export const OrchestrationV2Command = Schema.Union([
     accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
     planUsageOnly: Schema.optional(Schema.Boolean),
     compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
-    autoCompactLimit: Schema.optional(PositiveInt),
-    codexNativeAutoCompactLimit: Schema.optional(CodexNativeAutoCompactLimit),
+    compactionLimits: Schema.optional(CompactionLimits),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     // Absent inherits the parent thread's own delegation policy.

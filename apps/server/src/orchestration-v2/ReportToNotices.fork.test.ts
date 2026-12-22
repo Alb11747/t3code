@@ -519,6 +519,105 @@ it.effect.each(["turn", "settle"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
+/** The compaction T3 starts at the end of `work`'s turn. */
+const compactAfter = Effect.fnUntraced(function* (work: OrchestrationV2Run) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const messageId = MessageId.make(`idle-compact:turn-end:${work.id}`);
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make("dispatch:turn-end"),
+    messageId,
+    threadId: childId,
+    text: "/compact",
+    attachments: [],
+    idleCompaction: "onReturn",
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "agent",
+    creationSource: "server",
+  });
+  return (yield* childRuns).find((run) => run.userMessageId === messageId)!;
+});
+
+const answerIn = Effect.fnUntraced(function* (run: OrchestrationV2Run, text: string) {
+  const now = yield* DateTime.now;
+  yield* (yield* EventSink.EventSinkV2).write({
+    events: [
+      {
+        id: EventId.make(`answer:${run.id}`),
+        type: "message.updated",
+        threadId: run.threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: {
+          id: MessageId.make(`answer:${run.id}`),
+          threadId: run.threadId,
+          runId: run.id,
+          nodeId: run.rootNodeId,
+          role: "assistant",
+          text,
+          attachments: [],
+          streaming: false,
+          createdBy: "agent",
+          creationSource: "provider",
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    ],
+  });
+});
+
+it.effect.each([
+  ["turn", "completed"],
+  ["settle", "completed"],
+  ["turn", "failed"],
+  ["settle", "failed"],
+] as const)(
+  "reports a turn that T3 compacts after, and not the compaction, in %s mode (%s)",
+  ([on, outcome]) =>
+    Effect.gen(function* () {
+      const notices = yield* ReportToNotices.ReportToNotices;
+      yield* setup({ threadId: ownerId, on });
+      yield* send(childId, "work");
+      const [work] = yield* childRuns;
+      const ended = yield* endRun(work!, "completed");
+      const compaction = yield* compactAfter(work!);
+      // The compaction already runs when the reaction to the turn's end reads the thread.
+      yield* notices.handle(ended);
+      const reports = yield* ownerNotices;
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.text).toContain(
+        on === "settle"
+          ? "finished a turn with no more work ready to run."
+          : "which reports to you, finished a turn.]",
+      );
+
+      yield* notices.handle(yield* endRun(compaction, outcome));
+      yield* notices.recover();
+      expect(yield* ownerNotices).toHaveLength(1);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+// Claude can read a finished background task's notification while it compacts, and answers it there.
+it.effect.each(["live", "recovery"] as const)(
+  "reports what an agent answered during T3's compaction (%s)",
+  (path) =>
+    Effect.gen(function* () {
+      const notices = yield* ReportToNotices.ReportToNotices;
+      yield* setup({ threadId: ownerId, on: "settle" });
+      yield* send(childId, "work");
+      const [work] = yield* childRuns;
+      yield* notices.handle(yield* endRun(work!, "completed"));
+      const compaction = yield* compactAfter(work!);
+      yield* answerIn(compaction, "The build finished: all green.");
+      const ended = yield* endRun(compaction, "completed");
+      yield* path === "live" ? notices.handle(ended) : notices.recover();
+      const reports = yield* ownerNotices;
+      expect(reports).toHaveLength(2);
+      expect(reports[1]?.text).toContain("The build finished: all green.");
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each(["live", "recovery"] as const)(
   "keeps one FYI when a queued follow-up is cancelled (%s)",
   (path) =>

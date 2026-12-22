@@ -11,6 +11,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TURN_END_COMPACTION_MESSAGE_PREFIX,
   TurnItemId,
 } from "@t3tools/contracts";
 import {
@@ -167,6 +168,22 @@ it("keeps a delegated child's report across its idle compaction", () => {
     delegatedTaskProgress({ ...projection, runs: [report, failedTurn] }).resultRun?.id,
     failedTurn.id,
   );
+});
+
+it("does not hold a delegated child's report for the compaction after its turn", () => {
+  const { projection, report, compaction } = child();
+  const compacting = { ...compaction, status: "running" as const, completedAt: null };
+  const afterTurn = {
+    ...compacting,
+    userMessageId: MessageId.make(`${TURN_END_COMPACTION_MESSAGE_PREFIX}${report.id}`),
+  };
+  const progress = (run: OrchestrationV2Run) =>
+    delegatedTaskProgress({ ...projection, runs: [report, run] });
+  assert.equal(progress(afterTurn).state, "result_available");
+  assert.equal(progress(afterTurn).resultRun?.id, report.id);
+  assert.equal(delegatedTaskResultRun([report, afterTurn])?.id, report.id);
+  // One before a cache expires runs while the child waits for work of its own.
+  assert.equal(progress(compacting).state, "working");
 });
 
 // A parent's passive FYI queued behind a delegated child's report kept the child "working",

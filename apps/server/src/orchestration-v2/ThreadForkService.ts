@@ -146,10 +146,12 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         });
       }
       // The remote parent delegated the source thread, not its forks.
-      // Nor is a fork a step of the run its source was one of, or part of its move.
+      // Nor is a fork a step of the run its source was one of, part of its move, or made by the
+      // schedule that made the source.
       const {
         delegatedFrom: _delegatedFrom,
         workflowRun: _workflowRun,
+        scheduledTaskId: _scheduledTaskId,
         handoff: _handoff,
         movedSubagentBranches: _movedSubagentBranches,
         // The source's rewind is not the fork's to wait on.

@@ -61,6 +61,34 @@ export function runRemoteDelegationForkSuite({
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  // An older T3 Code drops the limits it does not know, so the call would seem to have set them.
+  it.effect("sends compaction limits only to an environment that says it keeps them", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread, undefined, undefined, { capabilitiesFail: true });
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        const { environmentId } = box;
+        const delegate = (limits: object) =>
+          a.call("delegate_task", {
+            task: "Run the suite on the box.",
+            target: { environmentId, ...limits },
+          });
+        expect((yield* delegate({ compactionLimits: { autoCompact: 300_000 } })).isError).toBe(
+          true,
+        );
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+        expect((yield* delegate({})).isError).toBe(false);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("a task whose thread there still runs background work reports its later turn", () =>
     Effect.scoped(
       Effect.gen(function* () {

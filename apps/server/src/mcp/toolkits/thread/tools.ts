@@ -29,7 +29,9 @@ import {
   AccountName,
   ThreadAccountError,
   clampedPositiveInt,
-  CodexNativeAutoCompactLimit,
+  COMPACTION_LIMITS_DESCRIPTION,
+  CompactionLimitsPatch,
+  ResolvedCompactionLimits,
   OrchestratorMcpBooleanOrOnce,
   OrchestratorMcpCompactAfterIdle,
   OrchestratorMcpConfigureCoordinator,
@@ -223,11 +225,10 @@ const threadConfiguration = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   compactBeforeCacheExpires: CompactBeforeCacheExpiresValue,
   compactAfterIdle: OrchestratorMcpCompactAfterIdle,
-  // Fork: optional so a read forwarded to an older environment still decodes.
+  compactionLimits: Schema.optional(ResolvedCompactionLimits),
+  // Fork: only an older linked environment answers with these two.
   compactionThreshold: Schema.optional(Schema.NullOr(PositiveInt)),
-  /** Fork: alias of compactionThreshold for agents and clients that read the old name. */
-  autoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
-  codexNativeAutoCompactLimit: Schema.optional(Schema.NullOr(CodexNativeAutoCompactLimit)),
+  codexNativeAutoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
   planUsageOnly: Schema.optional(Schema.Boolean),
   codexFunding: Schema.optional(CodexFunding),
   codexQuotaWait: Schema.optional(CodexQuotaWait),
@@ -265,7 +266,7 @@ const CompactBeforeCacheExpires = CompactBeforeCacheExpiresValue.annotate({
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `compactionThreshold`, `codexNativeAutoCompactLimit`, `coordinator`, or `autoSettle`. Set `reportTo` to route notices to another thread (null stops). `environmentId` selects the thread being configured. For a linked reportTo owner, pass its thread link or its thread id and `reportToEnvironmentId`. Set `reportOn: \"never\"` for lineage and sidebar nesting with no notices. Omit `threadId` for this thread. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it. A switch applies at once and rewrites the context cache once; to compact on the warm account first instead, use t3_thread_stall_action `compact` with `account`. Moving off an `owner` account drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
+    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `compactionLimits`, `coordinator`, or `autoSettle`. Set `reportTo` to route notices to another thread (null stops). `environmentId` selects the thread being configured. For a linked reportTo owner, pass its thread link or its thread id and `reportToEnvironmentId`. Set `reportOn: \"never\"` for lineage and sidebar nesting with no notices. Omit `threadId` for this thread. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it. A switch applies at once and rewrites the context cache once; to compact on the warm account first instead, use t3_thread_stall_action `compact` with `account`. Moving off an `owner` account drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -285,19 +286,9 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
     ),
     compactBeforeCacheExpires: Schema.optional(CompactBeforeCacheExpires),
     compactAfterIdle: OrchestratorMcpCompactAfterIdle,
-    compactionThreshold: Schema.optional(
-      Schema.NullOr(PositiveInt).annotate({
-        description:
-          "Tokens. Codex: a reminder only. Claude: also Claude Code's auto-compact point. Null: default.",
-      }),
-    ),
-    autoCompactLimit: Schema.optional(
-      Schema.NullOr(PositiveInt).annotate({ description: "Alias of compactionThreshold." }),
-    ),
-    codexNativeAutoCompactLimit: Schema.optional(
-      Schema.NullOr(CodexNativeAutoCompactLimit).annotate({
-        description:
-          "Codex only: native `model_auto_compact_token_limit`; Codex may cap it. Applies when no work runs. Null: Codex's own.",
+    compactionLimits: Schema.optional(
+      CompactionLimitsPatch.annotate({
+        description: `${COMPACTION_LIMITS_DESCRIPTION} Omitted ones stay; null returns one to the environment's compactionRules setting. Applies from the next turn. A read shows each limit's effective value and source.`,
       }),
     ),
     coordinator: OrchestratorMcpConfigureCoordinator,

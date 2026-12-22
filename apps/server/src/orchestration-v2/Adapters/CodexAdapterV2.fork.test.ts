@@ -12,7 +12,7 @@ describe("CodexAdapterV2 thread config", () => {
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: null,
-        autoCompactLimit: 250_000,
+        compactionLimits: { reminder: 250_000, autoCompact: 300_000, provider: "off" },
       },
     });
     assert.isUndefined(config.model_auto_compact_token_limit);
@@ -20,7 +20,7 @@ describe("CodexAdapterV2 thread config", () => {
     assert.equal(config.model_post_turn_compact_threshold_percent, 0);
   });
 
-  it("sends only the separate native limit as model_auto_compact_token_limit", () => {
+  it("sends only the provider limit as model_auto_compact_token_limit", () => {
     const { config } = CodexAdapterV2.codexThreadRuntimeParams({
       threadId: null,
       mcpSession: undefined,
@@ -31,8 +31,7 @@ describe("CodexAdapterV2 thread config", () => {
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: null,
-        autoCompactLimit: 120_000,
-        codexNativeAutoCompactLimit: 300_000,
+        compactionLimits: { reminder: 120_000, autoCompact: 250_000, provider: 300_000 },
       },
     });
     assert.equal(config.model_auto_compact_token_limit, 300_000);

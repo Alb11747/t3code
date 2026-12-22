@@ -102,9 +102,11 @@ export function makeSubagentChildThread(input: {
     accountChoice: suggestedAccountChoice(input.parentThread, input.providerInstanceId),
     accountMovedAt: null,
     accountMovedAtByProviderThread: undefined,
-    // Fork: a coordinator's auto-compact limit is its own; a child gets one only when asked.
+    // Fork: a thread's own compaction limits stay with it; a child follows the rules unless asked.
+    compactionLimits: undefined,
     autoCompactLimit: null,
     codexNativeAutoCompactLimit: null,
+    scheduledTaskId: undefined,
     // Fork: so are its idle-compaction overrides; a child follows the tiers unless asked.
     compactBeforeCacheExpires: null,
     compactOnceRequestedAt: null,
@@ -515,7 +517,9 @@ export function delegatedTaskProgress(
       !isPassiveInboxRun(run),
   );
   const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
-  const active = workRuns.some((run) => !terminal(run.status) && !held(run));
+  const active = workRuns.some(
+    (run) => !terminal(run.status) && !held(run) && !isUnfinishedIdleCompactionRun(run),
+  );
   // Held wakes wait on nobody, but a held message the user wrote is the child's next work.
   const userRunIds = new Set(
     projection.messages.flatMap((message) =>

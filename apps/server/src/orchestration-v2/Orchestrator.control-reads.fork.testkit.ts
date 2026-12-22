@@ -15,6 +15,7 @@ import {
   ThreadId,
   TIMED_IDLE_COMPACTION_MESSAGE_PREFIX,
   UsageLimitSourceId,
+  type CompactionLimitsPatch,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -480,52 +481,37 @@ export function runOrchestratorControlReadsForkSuite<E, S>({
         modelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
-        autoCompactLimit: 250_000,
-        codexNativeAutoCompactLimit: 300_000,
+        compactionLimits: { reminder: 250_000, provider: 300_000 },
         branch: null,
         worktreePath: null,
         createdBy: "agent",
         creationSource: "mcp",
       });
-      const limit = Effect.map(
+      const saved = Effect.map(
         projections.getThread(threadId),
-        (thread) => thread.autoCompactLimit,
+        (thread) => thread.compactionLimits,
       );
-      const nativeLimit = Effect.map(
-        projections.getThread(threadId),
-        (thread) => thread.codexNativeAutoCompactLimit,
-      );
-      assert.equal(yield* limit, 250_000);
-      assert.equal(yield* nativeLimit, 300_000);
-      const setLimit = (step: string, autoCompactLimit: number | null) =>
+      assert.deepEqual(yield* saved, { reminder: 250_000, provider: 300_000 });
+      const update = (
+        step: string,
+        change: { readonly compactionLimits: CompactionLimitsPatch } | { readonly title: string },
+      ) =>
         orchestrator.dispatch({
           type: "thread.metadata.update",
           commandId: CommandId.make(`auto-compact-limit-${step}`),
           threadId,
-          autoCompactLimit,
+          ...change,
         });
-      yield* setLimit("raise", 400_000);
-      assert.equal(yield* limit, 400_000);
-      // An unrelated metadata change keeps it.
-      yield* orchestrator.dispatch({
-        type: "thread.metadata.update",
-        commandId: CommandId.make("auto-compact-limit-title"),
-        threadId,
-        title: "Renamed",
-      });
-      assert.equal(yield* limit, 400_000);
-      // The threshold and Codex's native limit change independently.
-      assert.equal(yield* nativeLimit, 300_000);
-      yield* orchestrator.dispatch({
-        type: "thread.metadata.update",
-        commandId: CommandId.make("auto-compact-limit-native-clear"),
-        threadId,
-        codexNativeAutoCompactLimit: null,
-      });
-      assert.isNull(yield* nativeLimit);
-      assert.equal(yield* limit, 400_000);
-      yield* setLimit("clear", null);
-      assert.isNull(yield* limit);
+      yield* update("raise", { compactionLimits: { reminder: 400_000, autoCompact: "off" } });
+      const raised = { reminder: 400_000, autoCompact: "off" as const, provider: 300_000 };
+      assert.deepEqual(yield* saved, raised);
+      // An unrelated metadata change keeps them.
+      yield* update("title", { title: "Renamed" });
+      assert.deepEqual(yield* saved, raised);
+      yield* update("clear-provider", { compactionLimits: { provider: null } });
+      assert.deepEqual(yield* saved, { reminder: 400_000, autoCompact: "off" });
+      yield* update("clear", { compactionLimits: { reminder: null, autoCompact: null } });
+      assert.deepEqual(yield* saved, {});
     }).pipe(Effect.provide(layerTest)),
   );
 

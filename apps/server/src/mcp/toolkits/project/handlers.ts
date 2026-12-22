@@ -59,11 +59,6 @@ import {
 } from "../../delegatedTaskModes.ts";
 import { resolveReportTo } from "../../reportTo.fork.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import {
-  readProjectAutoCompactLimits,
-  saveProjectAutoCompactLimits,
-} from "./autoCompactLimits.fork.ts";
-import { compactionThresholdOf } from "../../compactionLimits.fork.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
@@ -671,7 +666,6 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
-      const compactionThreshold = yield* compactionThresholdOf(input);
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -694,10 +688,9 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(input.compactAfterIdle === undefined
           ? {}
           : { compactAfterIdle: input.compactAfterIdle }),
-        ...(compactionThreshold === undefined ? {} : { autoCompactLimit: compactionThreshold }),
-        ...(input.codexNativeAutoCompactLimit === undefined
+        ...(input.compactionLimits === undefined
           ? {}
-          : { codexNativeAutoCompactLimit: input.codexNativeAutoCompactLimit }),
+          : { compactionLimits: input.compactionLimits }),
         ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
         ...(input.coordinator === true ? { routerCoordinator: true } : {}),
         ...(reportTo === undefined ? {} : { reportTo }),
@@ -1027,7 +1020,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     // registered workspace is still refused.
     { linkedCallers: "allowed" },
   ),
-  t3_project_update: McpToolAccess.writesEnvironment(({ autoCompactLimits, ...input }) =>
+  t3_project_update: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const projects = yield* Project.ProjectService;
       const requested = input.defaultModelSelection;
@@ -1042,17 +1035,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           commandId: yield* newCommandId(),
         })
         .pipe(Effect.mapError(projectFailure));
-      // Saved after the project update; the schema already enforces the floor, so only a
-      // settings write failure can fail here, after the project's own fields were saved.
-      if (autoCompactLimits !== undefined)
-        yield* saveProjectAutoCompactLimits(input.projectId, autoCompactLimits);
-      const saved = yield* readProjectAutoCompactLimits(input.projectId).pipe(
-        Effect.mapError(unavailable),
-      );
-      return {
-        ...(yield* withSavedProjectSettings)(updated),
-        ...(saved === undefined ? {} : { autoCompactLimits: saved }),
-      };
+      return (yield* withSavedProjectSettings)(updated);
     }),
   ),
   t3_project_delete: McpToolAccess.writesEnvironment((input) =>

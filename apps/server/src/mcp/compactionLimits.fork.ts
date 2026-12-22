@@ -1,37 +1,87 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { type OrchestrationV2AppThread, resolveCompactionLimits } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
-// Fork: agents name the advisory threshold `compactionThreshold`; `autoCompactLimit` stays a
-// compatible alias and is the stored and wire name, so older peers and events still decode it.
-export const compactionThresholdOf = <T>(input: {
-  readonly compactionThreshold?: T | undefined;
-  readonly autoCompactLimit?: T | undefined;
-}): Effect.Effect<T | undefined, OrchestratorMcpFailure> =>
-  input.compactionThreshold !== undefined &&
-  input.autoCompactLimit !== undefined &&
-  input.compactionThreshold !== input.autoCompactLimit
-    ? Effect.fail(
-        new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            "compactionThreshold and its alias autoCompactLimit disagree. Pass only compactionThreshold.",
-        }),
-      )
-    : Effect.succeed(
-        input.compactionThreshold === undefined
-          ? input.autoCompactLimit
-          : input.compactionThreshold,
-      );
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 
-/** Rewrites `compactionThreshold` to the alias an older peer also reads before forwarding. */
-export const withWireCompactionThreshold = Effect.fnUntraced(function* <P>(params: P) {
-  if (typeof params !== "object" || params === null || !("compactionThreshold" in params)) {
-    return params;
-  }
-  const { compactionThreshold: _canonical, ...rest } = params as P & {
-    readonly compactionThreshold?: unknown;
-    readonly autoCompactLimit?: unknown;
+type Arguments = Record<string, unknown>;
+
+/**
+ * Older linked environments, and agents repeating an older call, send `compactionThreshold` (or
+ * its alias `autoCompactLimit`) and `codexNativeAutoCompactLimit`. The first becomes only the
+ * reminder: on Claude it was also a provider limit, which nobody asks for by that name now.
+ */
+function upgradeFields(input: Arguments): Arguments {
+  const {
+    compactionThreshold,
+    autoCompactLimit,
+    codexNativeAutoCompactLimit: provider,
+    ...rest
+  } = input;
+  // Null clears a limit, so only a missing name falls through to its alias.
+  const reminder = compactionThreshold === undefined ? autoCompactLimit : compactionThreshold;
+  if (reminder === undefined && provider === undefined) return input;
+  return {
+    ...rest,
+    compactionLimits: {
+      ...(reminder === undefined ? {} : { reminder }),
+      ...(provider === undefined ? {} : { provider }),
+      ...(Predicate.isObject(rest.compactionLimits) ? rest.compactionLimits : {}),
+    },
   };
-  const value = yield* compactionThresholdOf(params as typeof rest & typeof params);
-  return (value === undefined ? rest : { ...rest, autoCompactLimit: value }) as P;
+}
+
+const upgradeTarget = (input: Arguments): Arguments =>
+  Predicate.isObject(input.target)
+    ? { ...input, target: upgradeFields(input.target as Arguments) }
+    : input;
+
+/** Renames the older limits where tools take them: the call, its `target`, or each thread's. */
+export function upgradeCompactionArguments(input: Arguments): Arguments {
+  const upgraded = upgradeTarget(upgradeFields(input));
+  return Array.isArray(upgraded.threads)
+    ? {
+        ...upgraded,
+        threads: upgraded.threads.map((thread: unknown) =>
+          Predicate.isObject(thread) ? upgradeTarget(thread as Arguments) : thread,
+        ),
+      }
+    : upgraded;
+}
+
+const AnyArguments = Schema.Record(Schema.String, Schema.Unknown);
+
+/** Runs before `accepted`, which refuses argument names the tool does not advertise. */
+export const withOlderCompactionArguments = (accepted: typeof AnyArguments) =>
+  AnyArguments.pipe(
+    Schema.decodeTo(
+      accepted,
+      SchemaTransformation.transform({
+        decode: upgradeCompactionArguments,
+        encode: (input: Arguments) => input,
+      }),
+    ),
+  );
+
+/** Each limit as the thread saved it, as it applies, and where it comes from. */
+export const readThreadCompactionLimits = Effect.fn("Mcp.readThreadCompactionLimits")(function* (
+  thread: OrchestrationV2AppThread,
+) {
+  const { compactionRules, providerInstances } = yield* (yield* ServerSettingsService).getSettings;
+  const { instanceId, model } = thread.modelSelection;
+  const provider = (yield* (yield* ProviderRegistry.ProviderRegistry).getProviders).find(
+    (candidate) => candidate.instanceId === instanceId,
+  );
+  return resolveCompactionLimits({
+    thread,
+    rules: compactionRules,
+    // A built-in instance needs no settings entry; its ID is its driver.
+    driver: provider?.driver ?? providerInstances[instanceId]?.driver ?? instanceId,
+    providerInstanceId: instanceId,
+    model,
+    models: provider?.models ?? [],
+  });
 });

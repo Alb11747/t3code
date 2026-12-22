@@ -14967,5 +14967,6 @@
   "8f08e9fbbdb96089": "Waiting to launch · worktree in use",
   "ef007dea7ffb9a08": "Waiting to launch · other agents starting first",
   "fa54712e268b2556": "Waiting to launch",
-  "2af4918c9623b577": [["count"], " waiting to launch"]
+  "2af4918c9623b577": [["count"], " waiting to launch"],
+  "7a9fa9ad630503ff": "Auto-compacted after the turn"
 }

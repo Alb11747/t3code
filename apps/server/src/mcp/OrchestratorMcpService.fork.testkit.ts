@@ -2,6 +2,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ScheduledTask,
   type ServerProvider,
+  type CompactionLimits,
 } from "@t3tools/contracts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -963,24 +964,13 @@ export function runProviderResolutionCases({
           'No account on that hub is named "nobody@example.com". Nothing was created.',
         );
         assert.deepEqual(yield* Ref.get(dispatched), []);
-        const conflicting = yield* service
-          .delegateTask(scope, {
-            task: "Summarize the diff.",
-            target: { compactionThreshold: 250_000, autoCompactLimit: 200_000 },
-            clientRequestId: "delegate-threshold-conflict",
-          })
-          .pipe(Effect.flip);
-        assert.equal(conflicting.code, "invalid_request");
-        assert.deepEqual(yield* Ref.get(dispatched), []);
 
         yield* service.delegateTask(scope, {
           task: "Summarize the diff.",
           target: {
             account: "spare@example.com",
             waitWhenOut: true,
-            compactionThreshold: 250_000,
-            autoCompactLimit: 250_000,
-            codexNativeAutoCompactLimit: 300_000,
+            compactionLimits: { reminder: 250_000, autoCompact: "off", provider: 300_000 },
             compactAfterIdle: "once",
           },
           clientRequestId: "delegate-account",
@@ -991,15 +981,16 @@ export function runProviderResolutionCases({
         });
         const [explicit, omitted] = (yield* Ref.get(dispatched)) as ReadonlyArray<{
           readonly accountChoice?: unknown;
-          readonly autoCompactLimit?: number;
-          readonly codexNativeAutoCompactLimit?: number;
+          readonly compactionLimits?: CompactionLimits;
           readonly compactAfterIdle?: boolean | "once" | null;
         }>;
-        // The child gets its own limit only when asked; it never inherits the parent's.
-        assert.equal(explicit?.autoCompactLimit, 250_000);
-        assert.notProperty(omitted, "autoCompactLimit");
-        assert.equal(explicit?.codexNativeAutoCompactLimit, 300_000);
-        assert.notProperty(omitted, "codexNativeAutoCompactLimit");
+        // The child gets its own limits only when asked; it never inherits the parent's.
+        assert.deepEqual(explicit?.compactionLimits, {
+          reminder: 250_000,
+          autoCompact: "off",
+          provider: 300_000,
+        });
+        assert.notProperty(omitted, "compactionLimits");
         assert.equal(explicit?.compactAfterIdle, "once");
         assert.notProperty(omitted, "compactAfterIdle");
         assert.deepEqual(explicit?.accountChoice, {

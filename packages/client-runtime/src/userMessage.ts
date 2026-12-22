@@ -27,6 +27,7 @@ import { msg } from "gt-i18n";
 export const IDLE_COMPACTING_LABELS = {
   beforeCacheExpires: msg("Compacting before the cache expires…"),
   onReturn: msg("Compacting…"),
+  turnEnd: msg("Compacting…"),
   afterIdle: msg("Compacting…"),
 } satisfies Record<NonNullable<ReturnType<typeof idleCompactionOf>>, string>;
 
@@ -34,6 +35,7 @@ export const IDLE_COMPACTING_LABELS = {
 export const IDLE_COMPACTION_TITLES = {
   beforeCacheExpires: msg("Auto-compacted before cache expiry"),
   onReturn: msg("Context compacted before sending"),
+  turnEnd: msg("Auto-compacted after the turn"),
   afterIdle: msg("Context compacted"),
 } satisfies Record<NonNullable<ReturnType<typeof idleCompactionOf>>, string>;
 

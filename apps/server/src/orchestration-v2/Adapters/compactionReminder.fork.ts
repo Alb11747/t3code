@@ -1,8 +1,6 @@
 import type { ProviderTurnNoticeInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 
-export const DEFAULT_ADVISORY_COMPACTION_THRESHOLD = 120_000;
-
 export interface CompactionReminder {
   readonly usedTokens: number | undefined;
   readonly threshold: number;
@@ -27,8 +25,12 @@ export function formatCompactionReminder({
   ].join(" ");
 }
 
-export const prepareCompactionNotice = (context: ProviderTurnNoticeInput) =>
-  Effect.succeed({
-    text: formatCompactionReminder(context),
-    markSubmitted: Effect.void,
-  });
+export const prepareCompactionNotice = ({ threshold, ...context }: ProviderTurnNoticeInput) =>
+  Effect.succeed(
+    threshold === "off"
+      ? undefined
+      : {
+          text: formatCompactionReminder({ ...context, threshold }),
+          markSubmitted: Effect.void,
+        },
+  );

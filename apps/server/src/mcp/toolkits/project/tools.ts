@@ -22,9 +22,7 @@ import {
   OrchestratorMcpClientRequestId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
-  OrchestratorMcpAutoCompactLimit,
-  OrchestratorMcpCodexNativeAutoCompactLimit,
-  OrchestratorMcpCompactionThreshold,
+  OrchestratorMcpCompactionLimits,
   OrchestratorMcpCompactAfterIdle,
   OrchestratorMcpLaunchCoordinator,
   OrchestratorMcpFoldChildren,
@@ -57,10 +55,6 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import {
-  ProjectAutoCompactLimitsParameter,
-  ProjectAutoCompactLimitsResult,
-} from "./autoCompactLimits.fork.ts";
 
 const shared = {
   success: Project,
@@ -119,10 +113,8 @@ const ProjectUpdateTool = Tool.make("t3_project_update", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
     ...ProjectUpdatePayload.fields,
-    autoCompactLimits: ProjectAutoCompactLimitsParameter,
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
   }),
-  success: Schema.Struct({ ...Project.fields, autoCompactLimits: ProjectAutoCompactLimitsResult }),
   dependencies: [...shared.dependencies, ProviderRegistry.ProviderRegistry],
 }).annotate(Tool.Destructive, true);
 const ProjectDeleteTool = Tool.make("t3_project_delete", {
@@ -201,9 +193,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     generateTitle: Schema.optional(Schema.Boolean),
     modelSelection: Schema.optional(McpModelSelection),
     ...OrchestratorMcpLaunchAccountFields,
-    compactionThreshold: OrchestratorMcpCompactionThreshold,
-    autoCompactLimit: OrchestratorMcpAutoCompactLimit,
-    codexNativeAutoCompactLimit: OrchestratorMcpCodexNativeAutoCompactLimit,
+    compactionLimits: OrchestratorMcpCompactionLimits,
     planUsageOnly: Schema.optional(Schema.Boolean),
     compactAfterIdle: OrchestratorMcpCompactAfterIdle,
     coordinator: OrchestratorMcpLaunchCoordinator,

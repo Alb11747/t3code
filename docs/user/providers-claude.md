@@ -28,7 +28,16 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 
 ## Compact long conversations
 
-- **Auto-compact threshold**: Set **Auto-compact after** (`100000`–`1000000` tokens) in the Claude instance settings to trigger summarization earlier without changing the model's context window.
+- **Compaction limits** in **Settings → Providers → Advanced** decide how large a thread's context may get, on Claude and Codex. Each rule covers the threads you choose by type, provider, model or project, and can set three sizes:
+  - **Reminder** tells the agent its context is large. Nothing is compacted.
+  - **Auto-compact** compacts the thread once the agent has ended its turn. Messages you queued wait for it and then run.
+  - **Provider limit** is where Claude Code or Codex compacts by itself, even in the middle of a turn. Keep it above **Auto-compact**.
+
+  For each size, the rule that describes a thread most closely wins. Coordinators and threads that report to another thread start with 200,000, 300,000 and 400,000 tokens. Other threads only get the reminder. Agents can set the limits of a single thread, and thread details show the ones in effect. Some models compact by themselves before 300,000 tokens. Thread details warn about it, and a rule for that model with a lower **Auto-compact** size fixes it.
+
+  A provider limit from a rule replaces **Auto-compact after** in a Claude instance and `model_auto_compact_token_limit` in Codex's own configuration, also the one coordinators and threads that report to another thread start with.
+
+- **Auto-compact threshold**: Without a provider limit, set **Auto-compact after** (`100000`–`1000000` tokens) in the Claude instance settings to trigger summarization earlier without changing the model's context window.
 - **Background compaction** in **Settings → Labs** lets T3 prepare a summary on a copy of the conversation. Each summary [counts toward Claude usage](https://code.claude.com/docs/en/settings-reference#precomputecompactionenabled), even if you never use it. Set `"precomputeCompactionEnabled": false` in Claude's settings to skip background summaries while keeping automatic and manual compaction. While a server the agent started is running, such as a dev server or a database, Claude compacts the conversation in place, because switching to the copy would stop that server.
 - **Manual compaction**: Send `/compact` in chat.
 

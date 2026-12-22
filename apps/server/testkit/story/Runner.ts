@@ -1,5 +1,6 @@
 import {
   CommandId,
+  type CompactionRules,
   MessageId,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
@@ -56,7 +57,10 @@ export interface StoryOptions extends Pick<
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
-  readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
+  readonly settings?: {
+    readonly backgroundCompactionEnabled?: boolean;
+    readonly compactionRules?: CompactionRules;
+  };
 }
 
 export interface StoryRunner<Key extends string> {

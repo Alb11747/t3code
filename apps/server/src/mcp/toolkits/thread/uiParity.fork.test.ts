@@ -427,6 +427,48 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
     }),
   );
 
+  it.effect("sets each compaction limit on its own, and shows where its value comes from", () =>
+    Effect.gen(function* () {
+      const configure = (compactionLimits: unknown) =>
+        call("t3_thread_configure", { compactionLimits }).pipe(Effect.map(succeeded));
+      const read = () =>
+        call("t3_thread_configure", {}).pipe(
+          Effect.map((result) => resultOf(result).value.compactionLimits),
+        );
+      const reminderDefault = { effective: 120_000, source: "default" };
+      const off = { effective: "off", source: "default" };
+      expect(yield* read()).toEqual({
+        reminder: reminderDefault,
+        autoCompact: off,
+        provider: off,
+        providerCompactsFirst: false,
+      });
+
+      expect(yield* configure({ autoCompact: 300_000, provider: 250_000 })).toBe("ok");
+      expect(yield* configure({ reminder: "off" })).toBe("ok");
+      expect(yield* read()).toEqual({
+        reminder: { saved: "off", effective: "off", source: "thread" },
+        autoCompact: { saved: 300_000, effective: 300_000, source: "thread" },
+        provider: { saved: 250_000, effective: 250_000, source: "thread" },
+        providerCompactsFirst: true,
+      });
+
+      // An older linked environment still sends the old name, which sets only the reminder.
+      expect(succeeded(yield* call("t3_thread_configure", { compactionThreshold: 150_000 }))).toBe(
+        "ok",
+      );
+      expect(yield* configure({ autoCompact: null, provider: null })).toBe("ok");
+      expect(yield* read()).toEqual({
+        reminder: { saved: 150_000, effective: 150_000, source: "thread" },
+        autoCompact: off,
+        provider: off,
+        providerCompactsFirst: false,
+      });
+      expect(yield* configure({ reminder: null })).toBe("ok");
+      expect(yield* read()).toMatchObject({ reminder: reminderDefault });
+    }),
+  );
+
   it.effect("switches accounts at once and leaves compact-then-move to the stall action", () =>
     Effect.gen(function* () {
       const accountThreadId = ThreadId.make("thread:ui-parity-account");

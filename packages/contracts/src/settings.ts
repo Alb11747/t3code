@@ -2,10 +2,7 @@ import { ReadAloudPreference } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import { CodexPromptPredictionSetting } from "./codexPromptPrediction.fork.ts";
 import { FyiFlushDelays } from "./fyiFlush.fork.ts";
-import {
-  DefaultAutoCompactLimits,
-  DefaultAutoCompactLimitsSetting,
-} from "./projectAutoCompactLimits.fork.ts";
+import { CompactionRules, StoredCompactionRules } from "./compactionLimits.fork.ts";
 import {
   AuthOrchestrationOperateScope,
   AuthAccessWriteScope,
@@ -792,15 +789,6 @@ export function makeProviderSettingsSchema<const Fields extends Schema.Struct.Fi
   );
 }
 
-/**
- * Fork: per-model auto-compaction limits in tokens, edited in settings.json; a thread's own limit
- * wins. The server checks each entry where it applies, so one bad value cannot disable the instance.
- */
-const AutoCompactLimits = Schema.Record(Schema.String, Schema.Unknown).pipe(
-  Schema.withDecodingDefault(Effect.succeed({})),
-  Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
-);
-
 export const CodexSettings = makeProviderSettingsSchema(
   {
     setupMode: Schema.optionalKey(Schema.Literals(["managed", "existing"])).pipe(
@@ -852,7 +840,6 @@ export const CodexSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
-    autoCompactLimits: AutoCompactLimits,
     // Retired Codex idle timer preferences. Preserve decoding of existing configs.
     idleCompactionEnabled: Schema.optionalKey(Schema.Boolean).pipe(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
@@ -1082,7 +1069,6 @@ export const ClaudeSettings = makeProviderSettingsSchema(
         },
       }),
     ),
-    autoCompactLimits: AutoCompactLimits,
     steerDelivery: Schema.Literals(["upstream", "toolBoundary"]).pipe(
       Schema.withDecodingDefault(Effect.succeed("upstream" as const)),
       Schema.annotateKey({
@@ -1504,7 +1490,6 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "mcpServers",
   "disabledSkills",
   "fyiFlushDelays",
-  "defaultAutoCompactLimits",
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
@@ -1550,7 +1535,6 @@ export const ProjectSettingsOverrides = Schema.Struct({
   mcpServers: ForwardCompatibleOptional(McpServerProjectOverrides),
   disabledSkills: ForwardCompatibleOptional(DisabledSkillsProjectOverride),
   fyiFlushDelays: Schema.optionalKey(FyiFlushDelays),
-  defaultAutoCompactLimits: Schema.optionalKey(DefaultAutoCompactLimits),
 } satisfies Record<ProjectScopedServerSettingKey | "providerInstances", unknown>);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
@@ -1734,7 +1718,8 @@ export const ServerSettings = Schema.Struct({
   /** Holds an OS sleep inhibitor while any run is active; closing a laptop lid still sleeps it. */
   keepAwakeWhileAgentsWork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   fyiFlushDelays: FyiFlushDelays.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-  defaultAutoCompactLimits: DefaultAutoCompactLimitsSetting,
+  /** Fork: which threads get which compaction limits; a thread's own limit wins. */
+  compactionRules: StoredCompactionRules,
   /** New T3 Connect device keys wait for approval from someone already trusted here. */
   requireConnectDeviceApproval: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -2651,7 +2636,7 @@ export const ServerSettingsPatch = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   fyiFlushDelays: Schema.optionalKey(FyiFlushDelays),
-  defaultAutoCompactLimits: Schema.optionalKey(DefaultAutoCompactLimits),
+  compactionRules: Schema.optionalKey(CompactionRules),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),

@@ -5,7 +5,7 @@ import {
   OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
-  resolveProjectAutoCompactLimit,
+  effectiveCompactionLimits,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -82,22 +82,6 @@ export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePol
   "t3/orchestration-v2/RuntimePolicy/RuntimePolicyV2",
 ) {}
 
-// Fork: every provider start, resume and fork resolves this policy, so the limit reaches them all.
-// A thread without its own limit takes its project's default for the provider's driver.
-const threadAutoCompactLimit = (
-  thread: OrchestrationV2AppThread,
-  projectLimit: number | undefined,
-) => {
-  const limit = thread.autoCompactLimit ?? projectLimit;
-  return {
-    ...(limit === undefined ? {} : { autoCompactLimit: limit }),
-    // Codex's native limit has no project or provider default here; without one Codex uses its own.
-    ...(thread.codexNativeAutoCompactLimit == null
-      ? {}
-      : { codexNativeAutoCompactLimit: thread.codexNativeAutoCompactLimit }),
-  };
-};
-
 export function providerRuntimeMode(
   runtimeMode: RuntimeMode,
   supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined,
@@ -170,10 +154,29 @@ export const layerFromProjectStore: Layer.Layer<
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
-        const supportedRuntimeModes =
+        const snapshot = instance === undefined ? undefined : yield* instance.snapshot.getSnapshot;
+        // Fork: every provider start, resume and fork resolves this policy, as do T3's own
+        // compactions, so one reading of the rules reaches them all.
+        const compactionLimits =
           instance === undefined
             ? undefined
-            : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
+            : yield* serverSettings.getSettings.pipe(
+                Effect.map((settings) =>
+                  effectiveCompactionLimits({
+                    thread: input.thread,
+                    rules: settings.compactionRules,
+                    driver: instance.driverKind,
+                    providerInstanceId: input.modelSelection.instanceId,
+                    model: input.modelSelection.model,
+                    models: snapshot?.models ?? [],
+                  }),
+                ),
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not read the compaction rules.", cause).pipe(
+                    Effect.as(undefined),
+                  ),
+                ),
+              );
         const cwd =
           input.thread.worktreePath ??
           (yield* projects.get(input.thread.projectId).pipe(
@@ -200,10 +203,14 @@ export const layerFromProjectStore: Layer.Layer<
             ),
           ));
         const policy = {
-          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
+          runtimeMode: providerRuntimeMode(
+            input.thread.runtimeMode,
+            snapshot?.supportedRuntimeModes,
+          ),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+          ...(compactionLimits === undefined ? {} : { compactionLimits }),
         };
         if (input.includeWorkspace === false)
           return ProviderAdapter.ProviderAdapterRuntimePolicy.make(policy);
@@ -220,23 +227,6 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
-        const projectAutoCompactLimit =
-          instance === undefined || input.thread.autoCompactLimit != null
-            ? undefined
-            : yield* serverSettings.getSettings.pipe(
-                Effect.map((settings) =>
-                  resolveProjectAutoCompactLimit(
-                    settings,
-                    input.thread.projectId,
-                    instance.driverKind,
-                  ),
-                ),
-                Effect.catch((cause) =>
-                  Effect.logWarning("Could not read the project's compaction limit.", cause).pipe(
-                    Effect.as(undefined),
-                  ),
-                ),
-              );
         // A GitHub token set on the provider instance itself names who that agent is.
         const instanceSetsToken = yield* serverSettings.getSettings.pipe(
           Effect.map((settings) =>
@@ -251,7 +241,6 @@ export const layerFromProjectStore: Layer.Layer<
           ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
           ...(Object.keys(environment).length === 0 ? {} : { environment }),
-          ...threadAutoCompactLimit(input.thread, projectAutoCompactLimit),
           ...(input.thread.planUsageOnly ? { planUsageOnly: true } : {}),
         });
       }),

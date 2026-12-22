@@ -54,12 +54,12 @@ const completedRun: OrchestrationV2Run = {
   contextHandoffId: null,
 };
 
-const projection = (autoCompactLimit?: number): OrchestrationV2ThreadProjection => ({
+const projection = (provider?: number): OrchestrationV2ThreadProjection => ({
   thread: {
     id: threadId,
     projectId: ProjectId.make("project"),
     title: "Coordinator",
-    ...(autoCompactLimit === undefined ? {} : { autoCompactLimit }),
+    ...(provider === undefined ? {} : { compactionLimits: { provider } }),
     createdBy: "user",
     creationSource: "web",
     providerInstanceId: instanceId,

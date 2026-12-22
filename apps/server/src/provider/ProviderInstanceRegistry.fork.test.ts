@@ -85,11 +85,6 @@ describe("ProviderInstanceRegistry live-read config keys", () => {
     { driver: "claudeAgent", name: "idleCompaction", change: { idleCompaction: "off" } },
     {
       driver: "claudeAgent",
-      name: "autoCompactLimits",
-      change: { autoCompactLimits: { "claude-opus-5-5": 500_000 } },
-    },
-    {
-      driver: "claudeAgent",
       name: "question waits",
       change: { questionMinWaitMinutes: 2, questionMaxWaitMinutes: 30 },
     },
@@ -99,11 +94,6 @@ describe("ProviderInstanceRegistry live-read config keys", () => {
       change: { autoCompactWindow: "300000" },
     },
     { driver: "codex", name: "promptSuggestions", change: { promptSuggestions: true } },
-    {
-      driver: "codex",
-      name: "autoCompactLimits",
-      change: { autoCompactLimits: { "gpt-sol": 200_000 } },
-    },
   ])("keeps a $driver instance and its turns running when $name changes", ({ driver, change }) =>
     Effect.gen(function* () {
       const driverKind = ProviderDriverKind.make(driver);

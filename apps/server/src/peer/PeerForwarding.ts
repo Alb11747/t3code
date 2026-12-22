@@ -91,7 +91,7 @@ export class PeerForwarding extends Context.Service<
       scope: Scope,
       environmentId: EnvironmentId,
     ) => Effect.Effect<void, OrchestratorMcpFailure>;
-    readonly requireCodexNativeAutoCompactLimit: (
+    readonly requireCompactionLimits: (
       scope: Scope,
       environmentId: EnvironmentId,
     ) => Effect.Effect<void, OrchestratorMcpFailure>;
@@ -374,7 +374,7 @@ const make = Effect.gen(function* () {
   const requireFeature = (
     scope: Scope,
     environmentId: EnvironmentId,
-    feature: "launchAccount" | "planUsageOnly" | "codexNativeAutoCompactLimit",
+    feature: "launchAccount" | "planUsageOnly" | "compactionLimits",
     option: string,
   ) =>
     requireEnabled.pipe(
@@ -413,15 +413,9 @@ const make = Effect.gen(function* () {
       (scope: Scope, environmentId: EnvironmentId) =>
         requireFeature(scope, environmentId, "planUsageOnly", "planUsageOnly"),
     ),
-    requireCodexNativeAutoCompactLimit: Effect.fn(
-      "PeerForwarding.requireCodexNativeAutoCompactLimit",
-    )((scope: Scope, environmentId: EnvironmentId) =>
-      requireFeature(
-        scope,
-        environmentId,
-        "codexNativeAutoCompactLimit",
-        "codexNativeAutoCompactLimit",
-      ),
+    requireCompactionLimits: Effect.fn("PeerForwarding.requireCompactionLimits")(
+      (scope: Scope, environmentId: EnvironmentId) =>
+        requireFeature(scope, environmentId, "compactionLimits", "compactionLimits"),
     ),
     reportingThreads: Effect.fn("PeerForwarding.reportingThreads")(
       function* (scope, ownerThreadId) {

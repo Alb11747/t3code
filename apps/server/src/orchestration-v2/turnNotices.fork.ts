@@ -36,12 +36,13 @@ interface ShownNotices {
 
 function contextNotice(context: ProviderTurnNoticeInput, previous: ShownNotices["context"]) {
   const { usedTokens, threshold } = context;
+  if (threshold === "off") return;
   const grew =
     usedTokens !== undefined &&
     (usedTokens >= threshold ||
       usedTokens - (previous?.usedTokens ?? 0) >= threshold * CONTEXT_NOTICE_MIN_GROWTH_FRACTION);
   if (previous === undefined || grew) {
-    return formatCompactionReminder(context);
+    return formatCompactionReminder({ ...context, threshold });
   }
 }
 

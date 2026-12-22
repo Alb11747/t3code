@@ -12316,7 +12316,6 @@ describe("CodexAdapter post-settle continuation", () => {
           {
             settings: {
               ...DEFAULT_CODEX_SETTINGS,
-              autoCompactLimits: { [CODEX_TEST_MODEL_SELECTION.model]: 250_000 },
             },
           },
         );
@@ -13329,7 +13328,7 @@ describe("CodexAdapter post-settle continuation", () => {
         },
         providerThreadTurns: [firstTurn, secondTurn],
         modelSelection: CODEX_TEST_MODEL_SELECTION,
-        runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, autoCompactLimit: 250_000 },
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
       });
 
       assert.lengthOf(resumeRequests, 2);

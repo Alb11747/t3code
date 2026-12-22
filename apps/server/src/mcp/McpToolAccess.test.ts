@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  CompactionLimits,
   NodeId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -641,6 +642,7 @@ const linkedProbe = {
     threadId: Schema.optional(ThreadId),
     runtimeMode: Schema.optional(RuntimeMode),
     interactionMode: Schema.optional(ProviderInteractionMode),
+    compactionLimits: Schema.optional(CompactionLimits),
   }),
 };
 const LinkedProbeToolkit = Toolkit.make(
@@ -662,15 +664,18 @@ const makeLinkedProbeServer = () => {
     PeerMcpClient.PeerMcpClient,
     PeerMcpClient.PeerMcpClient.of({
       call: (input) =>
-        // oxlint-disable-next-line t3code/no-inline-schema-compile -- each tool call carries its own response schema
-        Schema.decodeEffect(input.success)({
-          // Fork: a copied thread link reaches the linked environment unchanged.
-          ran:
-            input.arguments.threadId === literalPeerAliasLink ||
-            input.arguments.threadId === hostedPeerLink
-              ? input.arguments.threadId
-              : `${input.tool} in ${input.environmentId}`,
-        }).pipe(Effect.orDie),
+        // Fork: this environment does not say which settings it keeps.
+        input.tool === "orchestrator_capabilities"
+          ? Effect.fail(PeerMcpClient.transportFailure.replyLost)
+          : // oxlint-disable-next-line t3code/no-inline-schema-compile -- each tool call carries its own response schema
+            Schema.decodeEffect(input.success)({
+              // Fork: a copied thread link reaches the linked environment unchanged.
+              ran:
+                input.arguments.threadId === literalPeerAliasLink ||
+                input.arguments.threadId === hostedPeerLink
+                  ? input.arguments.threadId
+                  : `${input.tool} in ${input.environmentId}`,
+            }).pipe(Effect.orDie),
     }),
   );
   const layerPeerForwarding = PeerForwarding.layer.pipe(
@@ -717,6 +722,13 @@ it.layer(makeLinkedProbeServer())("linked tool access", (it) => {
     // The caller is checked here before anything goes.
     ["writes", readOnlyClient, { environmentId: box }, "capability_denied"],
     ["writes", supervised, { environmentId: box }, "writes in environment-box"],
+    // Fork: a setting an older environment would drop is not sent to one that cannot tell.
+    [
+      "writes",
+      supervised,
+      { environmentId: box, compactionLimits: { autoCompact: 300_000 } },
+      "orchestration_error",
+    ],
     ["writes_with_capability", readOnlyClient, { environmentId: box }, "capability_denied"],
     [
       "starts_threads",

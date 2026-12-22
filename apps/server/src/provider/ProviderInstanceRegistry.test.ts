@@ -105,7 +105,6 @@ const makeCodexConfig = (overrides: Partial<CodexSettings>): CodexSettings => ({
   promptSuggestions: false,
   launchArgs: "",
   customModels: [],
-  autoCompactLimits: {},
   ...overrides,
 });
 
@@ -116,7 +115,6 @@ const makeClaudeConfig = (overrides: Partial<ClaudeSettings>): ClaudeSettings =>
   customModels: [],
   launchArgs: "",
   autoCompactWindow: "",
-  autoCompactLimits: {},
   steerDelivery: "upstream",
   questionMinWaitMinutes: 5,
   questionMaxWaitMinutes: 60,

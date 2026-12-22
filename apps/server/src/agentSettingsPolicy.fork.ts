@@ -12,15 +12,18 @@ import {
   type ProviderInstanceConfig,
   type ServerSettings,
   type UsageLimitSourceConfig,
+  MIN_COMPACTION_RULE_TOKENS,
+  compactionRuleBelowMinimum,
   containsSecretReference,
-  MIN_PROJECT_AUTO_COMPACT_LIMIT,
+  decodeCompactionRules,
 } from "@t3tools/contracts";
+import * as Result from "effect/Result";
 
 /** `internal`: maintained by T3 itself. `theme`: written by `t3_theme_set`, which validates it. */
 type Owner = "agent" | "user" | "internal" | "theme";
 type Node =
   | Owner
-  | { readonly agent: (value: unknown) => string | undefined }
+  | { readonly agent: (value: unknown, current: unknown) => string | undefined }
   | { readonly fields: Readonly<Record<string, Node>> }
   | { readonly each: (key: string, current: unknown) => Node };
 
@@ -29,23 +32,21 @@ type Exhaustive<T> = { readonly [K in keyof T]-?: Node };
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-const tokenLimit: Node = {
-  agent: (value) =>
-    value === null || (typeof value === "number" && Number.isSafeInteger(value) && value > 0)
-      ? undefined
-      : "must be a positive whole number of tokens, or null to remove it",
-};
-const autoCompactLimits: Node = { each: () => tokenLimit };
-const projectAutoCompactLimits: Node = {
-  each: () => ({
-    agent: (value) =>
-      value === null ||
-      (typeof value === "number" &&
-        Number.isSafeInteger(value) &&
-        value >= MIN_PROJECT_AUTO_COMPACT_LIMIT)
-        ? undefined
-        : `must be a whole number of tokens of at least ${MIN_PROJECT_AUTO_COMPACT_LIMIT}, or null to remove it`,
-  }),
+// Settings skip a saved rule they cannot read, so a mistyped one is refused here instead.
+const compactionRules: Node = {
+  agent: (value, current) => {
+    if (value === null) return undefined;
+    const decoded = decodeCompactionRules(value);
+    if (Result.isFailure(decoded))
+      return `must be a list of {match, limits}: ${decoded.failure.message}`;
+    // One converted from an older limit can be lower, and must not block a change beside it.
+    const saved = Array.isArray(current) ? current : [];
+    return decoded.success.some(
+      (rule) => compactionRuleBelowMinimum(rule) && !saved.some((kept) => jsonEqual(kept, rule)),
+    )
+      ? `must keep autoCompact and provider "off" or at ${MIN_COMPACTION_RULE_TOKENS} tokens or more in a new or changed rule`
+      : undefined;
+  },
 };
 
 const CODEX: Exhaustive<CodexSettings> = {
@@ -58,7 +59,6 @@ const CODEX: Exhaustive<CodexSettings> = {
   customModels: "agent",
   // The composer prediction service spends no Codex usage, unlike the Labs suggestion.
   promptSuggestions: "agent",
-  autoCompactLimits,
   // Retired user preferences, still decoded from existing configs.
   idleCompactionEnabled: "user",
   idleCompactionMinutes: "user",
@@ -71,7 +71,6 @@ const CLAUDE: Exhaustive<ClaudeSettings> = {
   launchArgs: "user",
   customModels: "agent",
   autoCompactWindow: "agent",
-  autoCompactLimits,
   steerDelivery: "agent",
   questionMinWaitMinutes: "agent",
   questionMaxWaitMinutes: "agent",
@@ -280,8 +279,7 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   disabledSkills: "user",
   // When timed FYIs (failure, hold and usage notices) wake an owner; questions stay immediate.
   fyiFlushDelays: "agent",
-  // Only a project's override is used (projectAutoCompactLimits.fork.ts); the top level does nothing.
-  defaultAutoCompactLimits: "internal",
+  compactionRules,
 };
 
 // A project's override of a key belongs to whoever owns the key itself.
@@ -292,7 +290,6 @@ function projectOverrides(): Exhaustive<ProjectSettingsOverrides> {
   return {
     ...shared,
     providerInstances: { each: () => ({ fields: { enabled: "user" } }) },
-    defaultAutoCompactLimits: projectAutoCompactLimits,
   };
 }
 
@@ -377,7 +374,7 @@ export function checkAgentSettingsPatch(current: unknown, patch: unknown): Agent
       return;
     }
     if ("agent" in node) {
-      const reason = node.agent(value);
+      const reason = node.agent(value, currentValue);
       if (reason !== undefined) invalid.push({ path, reason });
       return;
     }

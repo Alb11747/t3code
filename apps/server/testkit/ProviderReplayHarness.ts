@@ -3,6 +3,7 @@ import type { ServerEnvironmentIdPersistenceError } from "../src/environment/Ser
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { effectiveCompactionLimits } from "@t3tools/contracts";
 import type {
   ManagedPolicyDocument,
   ProviderDriverKind,
@@ -320,13 +321,26 @@ export function layerWithRegistry<Error>(
       const workspace = yield* checkpointWorkspace(
         scenario.name.replace(/[^a-z0-9_-]+/gi, "-"),
       ).pipe(Effect.orDie);
+      const settings = yield* ServerSettings.ServerSettingsService;
       return {
         resolve: (input) =>
-          Effect.succeed({
-            runtimeMode: input.thread.runtimeMode,
-            interactionMode: input.thread.interactionMode,
-            cwd: input.thread.worktreePath ?? workspace,
-          }),
+          settings.getSettings.pipe(
+            Effect.orDie,
+            Effect.map(({ compactionRules }) => ({
+              runtimeMode: input.thread.runtimeMode,
+              interactionMode: input.thread.interactionMode,
+              cwd: input.thread.worktreePath ?? workspace,
+              // Fork: an instance the replay names after its driver has that driver's limits.
+              compactionLimits: effectiveCompactionLimits({
+                thread: input.thread,
+                rules: compactionRules,
+                driver: input.modelSelection.instanceId,
+                providerInstanceId: input.modelSelection.instanceId,
+                model: input.modelSelection.model,
+                models: [],
+              }),
+            })),
+          ),
       };
     }),
   );

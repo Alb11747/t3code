@@ -67,7 +67,6 @@ import {
   remoteQuestionPrefix,
 } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
-import { compactionThresholdOf } from "../mcp/compactionLimits.fork.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -474,11 +473,9 @@ const make = Effect.gen(function* () {
       }
       if (target.account) yield* forwarding.requireLaunchAccount(scope, target.environmentId);
       if (target.planUsageOnly) yield* forwarding.requirePlanUsageOnly(scope, target.environmentId);
-      if (target.codexNativeAutoCompactLimit !== undefined) {
-        yield* forwarding.requireCodexNativeAutoCompactLimit(scope, target.environmentId);
+      if (target.compactionLimits !== undefined) {
+        yield* forwarding.requireCompactionLimits(scope, target.environmentId);
       }
-      // Older environments read only the alias.
-      const compactionThreshold = yield* compactionThresholdOf(target);
       // One key for the launch there and the record here, so a retry finds both.
       // Both are scoped to the provider session, as every key a caller passes is:
       // the forwarder scopes the launch's, and the record's names it.
@@ -493,10 +490,9 @@ const make = Effect.gen(function* () {
           ...(target.compactAfterIdle === undefined
             ? {}
             : { compactAfterIdle: target.compactAfterIdle }),
-          ...(compactionThreshold === undefined ? {} : { autoCompactLimit: compactionThreshold }),
-          ...(target.codexNativeAutoCompactLimit === undefined
+          ...(target.compactionLimits === undefined
             ? {}
-            : { codexNativeAutoCompactLimit: target.codexNativeAutoCompactLimit }),
+            : { compactionLimits: target.compactionLimits }),
           ...(target.planUsageOnly === undefined ? {} : { planUsageOnly: target.planUsageOnly }),
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),

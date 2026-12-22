@@ -22,6 +22,7 @@ import {
   type ResolvedProviderInstanceEnvironment,
   RunId,
   ThreadId,
+  type CompactionLimit,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -2505,16 +2506,13 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
   );
 
   // Incident: 2026-12-09 main coordinator settings update. An agent's t3_settings_update to the
-  // Claude instance rebuilt it and interrupted every live Claude turn. Keys the registry now
-  // leaves out of that comparison must reach the running adapter from the saved settings.
-  it.effect("reads the saved per-model auto-compact limit without a rebuild", () =>
+  // Claude instance rebuilt it and interrupted every live Claude turn. Limits reach the running
+  // adapter with each turn's policy instead of its built config.
+  it.effect("takes a limit from the turn's policy without a rebuild", () =>
     Effect.gen(function* () {
-      const model = CLAUDE_TEST_MODEL_SELECTION.model;
-      const harness = yield* makeWakeHarnessWithOptions({
-        settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactLimits: { [model]: 150_000 } },
-      });
+      const harness = yield* makeWakeHarnessWithOptions({ settings: DEFAULT_CLAUDE_SETTINGS });
       const now = yield* DateTime.now;
-      let threshold: number | undefined;
+      let threshold: CompactionLimit | undefined;
       yield* harness.runtime.startTurn({
         ...makeClaudeTestTurnInput({
           threadId: harness.threadId,
@@ -2526,6 +2524,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           providerTurnOrdinal: 1,
           modelSelection: { ...CLAUDE_TEST_MODEL_SELECTION, options: [] },
         }),
+        runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, compactionLimits: { reminder: 120_000 } },
         threadIdleBeforeMessageMs: null,
         prepareTurnNotices: (notice) =>
           Effect.sync(() => {
@@ -2554,14 +2553,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          ServerSettingsService.layerTest({
-            providerInstances: {
-              [ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID]: {
-                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
-                config: { autoCompactLimits: { [CLAUDE_TEST_MODEL_SELECTION.model]: 120_000 } },
-              },
-            },
-          }),
+          ServerSettingsService.layerTest(),
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
@@ -4116,32 +4108,46 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
   it.effect.each([
     {
       name: "default",
-      explicit: undefined,
+      limits: undefined,
       nativeWindow: "",
       window: undefined,
       threshold: 200_000,
     },
     {
-      name: "explicit thread limit",
-      explicit: 150_000,
+      name: "separate limits",
+      limits: { reminder: 200_000, autoCompact: 300_000, provider: 400_000 },
       nativeWindow: "",
-      window: "183000",
+      window: "433000",
+      threshold: 200_000,
+    },
+    {
+      name: "a reminder alone",
+      limits: { reminder: 150_000, provider: "off" },
+      nativeWindow: "193000",
+      window: "193000",
       threshold: 150_000,
     },
     {
+      name: "no reminder and a limit past the model's window",
+      limits: { reminder: "off", provider: 2_000_000 },
+      nativeWindow: "",
+      window: "1000000",
+      threshold: "off",
+    },
+    {
       name: "explicit provider window",
-      explicit: undefined,
+      limits: undefined,
       nativeWindow: "193000",
       window: "193000",
       threshold: 200_000,
     },
-  ])("reports the Claude advisory threshold and SDK window for $name", (entry) =>
+  ] as const)("reports the Claude advisory threshold and SDK window for $name", (entry) =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({
         settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactWindow: entry.nativeWindow },
       });
       const now = yield* DateTime.now;
-      let threshold: number | undefined;
+      let threshold: CompactionLimit | undefined;
       yield* harness.runtime.startTurn({
         ...makeClaudeTestTurnInput({
           threadId: harness.threadId,
@@ -4158,7 +4164,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         }),
         runtimePolicy: {
           ...CLAUDE_TEST_RUNTIME_POLICY,
-          ...(entry.explicit === undefined ? {} : { autoCompactLimit: entry.explicit }),
+          ...(entry.limits === undefined ? {} : { compactionLimits: entry.limits }),
         },
         threadIdleBeforeMessageMs: null,
         prepareTurnNotices: (input) =>
@@ -4206,17 +4212,13 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
 
   it.effect("gives reused Claude queries only the current turn's reminder", () =>
     Effect.gen(function* () {
-      const harness = yield* makeWakeHarnessWithOptions({
-        settings: {
-          ...DEFAULT_CLAUDE_SETTINGS,
-          autoCompactLimits: { [CLAUDE_TEST_MODEL_SELECTION.model]: 150_000 },
-        },
-      });
+      const harness = yield* makeWakeHarnessWithOptions({ settings: DEFAULT_CLAUDE_SETTINGS });
       const now = yield* DateTime.now;
       const firstUsage = "Usage: Claude (as of 2026-12-05T09:00Z) Max 5h 31%";
       const secondUsage = "Usage: Claude (as of 2026-12-05T09:01Z) Max 5h 32%";
-      const turn = (ordinal: number) =>
-        makeClaudeTestTurnInput({
+      const threshold = 150_000;
+      const turn = (ordinal: number) => ({
+        ...makeClaudeTestTurnInput({
           threadId: harness.threadId,
           providerThread: harness.providerThread,
           now,
@@ -4225,7 +4227,9 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           attachments: [],
           providerTurnOrdinal: ordinal,
           modelSelection: { ...CLAUDE_TEST_MODEL_SELECTION, options: [] },
-        });
+        }),
+        runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, compactionLimits: { reminder: threshold } },
+      });
       const submit = (
         hooks: NonNullable<ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["hooks"]>,
         prompt: string,
@@ -4252,7 +4256,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         threadIdleBeforeMessageMs: null,
         prepareTurnNotices: (context) =>
           Effect.succeed({
-            text: `${formatCompactionReminder(context)}\n${firstUsage}`,
+            text: `${formatCompactionReminder({ ...context, threshold })}\n${firstUsage}`,
             markSubmitted: Effect.void,
           }),
       });
@@ -4275,7 +4279,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         threadIdleBeforeMessageMs: 42_999,
         prepareTurnNotices: (context) =>
           Effect.succeed({
-            text: `${formatCompactionReminder(context)}\n${secondUsage}`,
+            text: `${formatCompactionReminder({ ...context, threshold })}\n${secondUsage}`,
             markSubmitted: Effect.void,
           }),
       });
@@ -4307,7 +4311,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       });
       yield* harness.runtime.startTurn({
         ...turn(3),
-        runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, autoCompactLimit: 100_000 },
+        runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, compactionLimits: { reminder: 100_000 } },
         threadIdleBeforeMessageMs: 0,
       });
       assert.deepEqual(yield* submit(harness.getOpenedOptions()!.hooks!, "Request 3"), {

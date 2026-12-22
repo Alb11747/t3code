@@ -2008,9 +2008,12 @@ export const t3Default = (
             runtimeMode: "full-access",
             interactionMode: "default",
             compactBeforeCacheExpires: null,
-            compactionThreshold: null,
-            autoCompactLimit: null,
-            codexNativeAutoCompactLimit: null,
+            compactionLimits: {
+              reminder: { effective: 200_000, source: "default" },
+              autoCompact: { effective: "off", source: "default" },
+              provider: { effective: "off", source: "default" },
+              providerCompactsFirst: false,
+            },
             reportTo: null,
             foldChildren: true,
           }

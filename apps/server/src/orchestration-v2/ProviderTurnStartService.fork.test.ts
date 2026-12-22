@@ -230,6 +230,24 @@ effectIt.effect("keeps a held default run held on a new reset-less limit at its 
   }),
 );
 
+effectIt.effect.each(["until-reset", "default"] as const)(
+  "skips T3's turn-end compaction while Codex has no usage left (%s)",
+  (quotaWait) =>
+    Effect.gen(function* () {
+      const { start, read, started } = yield* prepareStart({
+        // Its text would fail this empty thread before admission.
+        messageId: MessageId.make("idle-compact:turn-end:run"),
+        quotaWait,
+        check: () => Effect.succeed({ status: "limited", resetAt: null }),
+      });
+      yield* start;
+      // Never started, so the turn before it stays the latest and the queue goes on.
+      expect(yield* read).toMatchObject({ status: "cancelled", startedAt: null });
+      expect((yield* read).codexUsageHold ?? null).toBeNull();
+      expect(started).toHaveLength(0);
+    }),
+);
+
 effectIt.effect("releases a plan-only hold when its windowless backend flag expires", () =>
   Effect.gen(function* () {
     const now = Date.parse("2026-12-02T12:00:00Z");

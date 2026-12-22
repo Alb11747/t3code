@@ -17,6 +17,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   TIMED_IDLE_COMPACTION_MESSAGE_PREFIX,
+  isTurnEndCompactionMessageId,
   CommandId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   findProviderHandoffAtRewindBoundary,
@@ -1843,6 +1844,22 @@ export const layer: Layer.Layer<
       };
       // The route a refusal before acceptance holds against, so a restored hold can match it.
       let admittedCodexContext: CodexAdmissionContext | undefined;
+      // T3's own compaction never waits for quota or fails on it. Cancelled before it starts, it
+      // leaves the turn before it as the latest, and the queue goes on.
+      const skipTurnEndCompaction = Effect.fnUntraced(function* () {
+        yield* settleRunBeforeStart({
+          run,
+          rootNode,
+          attempt,
+          turnItems: projection.turnItems,
+          signal: "turn-end-compaction-skipped",
+          status: "cancelled",
+          now: yield* DateTime.now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: null,
+        });
+      });
+      const turnEndCompaction = isTurnEndCompactionMessageId(run.userMessageId);
       // What Codex admission checked, compared once with the session the start actually gets.
       let admittedCodexRoute:
         | {
@@ -1889,6 +1906,7 @@ export const layer: Layer.Layer<
                 route: admittedRoute,
                 ...(admittedCredential ? { credential: admittedCredential } : {}),
               };
+        if (turnEndCompaction && admission.kind !== "allow") return yield* skipTurnEndCompaction();
         if (admission.kind === "hold") {
           const codexWakeRevision = input.codexWakeRevision ?? 0;
           const delay: CodexAdmissionDelay = {
@@ -1988,6 +2006,7 @@ export const layer: Layer.Layer<
           ...(routerCoordinator ? { coordinator: true } : {}),
         });
         if (reading.status === "limited") {
+          if (turnEndCompaction) return yield* skipTurnEndCompaction();
           yield* settleRunBeforeStart({
             run,
             rootNode,

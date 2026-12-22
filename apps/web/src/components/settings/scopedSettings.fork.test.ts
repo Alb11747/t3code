@@ -1,4 +1,5 @@
 import {
+  DEFAULT_COMPACTION_RULES,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
@@ -49,20 +50,13 @@ const group: SidebarProjectSnapshot = {
   archived: false,
 };
 
-describe("project compaction defaults", () => {
-  it("replaces the per-provider map, so clearing one provider removes it", () => {
-    const server = environment({
-      projectSettingsOverrides: {
-        [projectId]: { defaultAutoCompactLimits: { claudeAgent: 400_000, codex: 300_000 } },
-      },
-    });
-    const scope = resolveSettingsScope({ project: group.projectKey }, [group], [server]);
-    const plan = planScopedSettingsPatch(scope, [server], {
-      defaultAutoCompactLimits: { claudeAgent: 400_000 },
-    });
-    expect(plan.serverWrites.map((write) => write.patch.projectSettingsOverrides)).toEqual([
-      { [projectId]: { defaultAutoCompactLimits: { claudeAgent: 400_000 } } },
-    ]);
+describe("compaction rules", () => {
+  it("saves the whole list, so a deleted rule stays deleted", () => {
+    const rule = { match: { threadType: "regular" as const }, limits: { autoCompact: 350_000 } };
+    const server = environment({ compactionRules: [...DEFAULT_COMPACTION_RULES, rule] });
+    const scope = resolveSettingsScope({ machine: environmentId }, [group], [server]);
+    const plan = planScopedSettingsPatch(scope, [server], { compactionRules: [rule] });
+    expect(plan.serverWrites.map((write) => write.patch)).toEqual([{ compactionRules: [rule] }]);
   });
 });
 

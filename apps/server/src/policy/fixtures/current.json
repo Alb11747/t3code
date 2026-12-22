@@ -30,6 +30,7 @@
     "codexPaused": { "value": false, "locked": true },
     "codexPlanUsageOnly": { "value": true, "locked": true },
     "compactSnoozedThreads": { "value": false, "locked": true },
+    "compactionRules": { "value": [], "locked": true },
     "continueThreadsAfterServerUpdate": { "value": true, "locked": true },
     "defaultAppearance": { "value": "", "locked": true },
     "defaultAppearanceSetAt": { "value": "", "locked": true },

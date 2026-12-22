@@ -48,6 +48,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as MessageSearch from "../orchestration-v2/MessageSearch.fork.ts";
+import { withOlderCompactionArguments } from "./compactionLimits.fork.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -748,7 +749,7 @@ const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
   Toolkit.make(
     ...Object.values(toolkit.tools).map((tool) =>
       tool.setParameters(
-        advertisedArgumentsOnly(tool).pipe(
+        withOlderCompactionArguments(advertisedArgumentsOnly(tool)).pipe(
           Schema.decodeTo(Schema.toCodecJson(tool.parametersSchema)),
         ),
       ),

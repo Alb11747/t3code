@@ -884,6 +884,16 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "compaction-rules",
+    title: msg("Compaction limits"),
+    to: "/settings/providers",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("claude codex context tokens reminder auto-compact provider limit rules"),
+      msg("coordinator owner subagent scheduled thread model project"),
+    ],
+  },
+  {
     id: "idle-compaction-waiting",
     title: msg("Compact waiting threads"),
     to: "/settings/providers",

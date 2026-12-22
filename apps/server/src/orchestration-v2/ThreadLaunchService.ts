@@ -12,6 +12,7 @@ import {
   TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
   WORKTREE_SETUP_STAGE_ORDER,
   type ChatAttachment,
+  type CompactionLimits,
   type MessageId,
   type ModelSelection,
   type OrchestrationV2Actor,
@@ -145,10 +146,7 @@ export interface ThreadLaunchInput {
   /** Fork: false shows the threads that report to this one at top level in the sidebar. */
   readonly foldChildren?: boolean;
   readonly compactAfterIdle?: OrchestrationV2AppThread["compactAfterIdle"];
-  /** Fork: the compaction threshold (`compactionThreshold` to agents). */
-  readonly autoCompactLimit?: number;
-  /** Fork: Codex's native `model_auto_compact_token_limit` for the new thread. */
-  readonly codexNativeAutoCompactLimit?: number;
+  readonly compactionLimits?: CompactionLimits;
   readonly planUsageOnly?: boolean;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -1834,12 +1832,9 @@ const make = Effect.gen(function* () {
               ...(input.compactAfterIdle === undefined
                 ? {}
                 : { compactAfterIdle: input.compactAfterIdle }),
-              ...(input.autoCompactLimit === undefined
+              ...(input.compactionLimits === undefined
                 ? {}
-                : { autoCompactLimit: input.autoCompactLimit }),
-              ...(input.codexNativeAutoCompactLimit === undefined
-                ? {}
-                : { codexNativeAutoCompactLimit: input.codexNativeAutoCompactLimit }),
+                : { compactionLimits: input.compactionLimits }),
               ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
             })
           : threads.dispatch({
@@ -1860,12 +1855,12 @@ const make = Effect.gen(function* () {
               ...(input.compactAfterIdle === undefined
                 ? {}
                 : { compactAfterIdle: input.compactAfterIdle }),
-              ...(input.autoCompactLimit === undefined
+              ...(input.compactionLimits === undefined
                 ? {}
-                : { autoCompactLimit: input.autoCompactLimit }),
-              ...(input.codexNativeAutoCompactLimit === undefined
+                : { compactionLimits: input.compactionLimits }),
+              ...(input.initialMessage?.scheduledTaskId === undefined
                 ? {}
-                : { codexNativeAutoCompactLimit: input.codexNativeAutoCompactLimit }),
+                : { scheduledTaskId: input.initialMessage.scheduledTaskId }),
               ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
               branch: initialBranch,
               worktreePath: initialWorktreePath,

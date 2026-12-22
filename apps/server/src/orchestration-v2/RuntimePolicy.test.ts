@@ -1,4 +1,3 @@
-import { runAutoCompactLimit } from "./RuntimePolicy.fork.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -45,7 +44,6 @@ function makeThread(input: {
   readonly now: DateTime.Utc;
   readonly worktreePath: string | null;
   readonly runtimeMode?: RuntimeMode;
-  readonly autoCompactLimit?: number | null;
 }): OrchestrationV2AppThread {
   const threadId = ThreadId.make("thread:runtime-policy");
   return {
@@ -57,7 +55,6 @@ function makeThread(input: {
     providerInstanceId,
     modelSelection,
     runtimeMode: input.runtimeMode ?? "full-access",
-    ...(input.autoCompactLimit === undefined ? {} : { autoCompactLimit: input.autoCompactLimit }),
     interactionMode: "default",
     branch: null,
     worktreePath: input.worktreePath,
@@ -307,7 +304,6 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
     }),
   );
-  runAutoCompactLimit({ it, makeThread, modelSelection });
 
   it.effect("carries tracked folders only for a thread in the project's own checkout", () =>
     Effect.gen(function* () {
@@ -386,9 +382,3 @@ it.layer(
     }),
   );
 });
-
-export type ForkFixtures = {
-  it: import("@effect/vitest").Vitest.MethodsNonLive<Layer.Success<typeof layerTest>>;
-  makeThread: typeof makeThread;
-  modelSelection: typeof modelSelection;
-};

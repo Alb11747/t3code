@@ -47,7 +47,7 @@ import {
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";
 import { reportOnChoiceOf, resolveReportTo } from "../../reportTo.fork.ts";
-import { compactionThresholdOf } from "../../compactionLimits.fork.ts";
+import { readThreadCompactionLimits } from "../../compactionLimits.fork.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -391,9 +391,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       input.modelSelection === undefined &&
       input.compactBeforeCacheExpires === undefined &&
       input.compactAfterIdle === undefined &&
-      input.compactionThreshold === undefined &&
-      input.autoCompactLimit === undefined &&
-      input.codexNativeAutoCompactLimit === undefined &&
+      input.compactionLimits === undefined &&
       input.planUsageOnly === undefined &&
       input.codexFunding === undefined &&
       input.codexQuotaWait === undefined &&
@@ -428,9 +426,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             ? ("once" as const)
             : (thread.compactBeforeCacheExpires ?? null),
           compactAfterIdle: thread.compactAfterIdle ?? null,
-          compactionThreshold: thread.autoCompactLimit ?? null,
-          autoCompactLimit: thread.autoCompactLimit ?? null,
-          codexNativeAutoCompactLimit: thread.codexNativeAutoCompactLimit ?? null,
+          compactionLimits: yield* readThreadCompactionLimits(thread).pipe(
+            Effect.mapError(unavailable),
+          ),
           planUsageOnly: shell.planUsageOnly ?? false,
           ...(shell.codexFunding === undefined ? {} : { codexFunding: shell.codexFunding }),
           ...(shell.codexQuotaWait === undefined ? {} : { codexQuotaWait: shell.codexQuotaWait }),
@@ -480,7 +478,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
-        const compactionThreshold = yield* compactionThresholdOf(input);
         if (input.codexFunding === "allow-credits") {
           const settings = yield* (yield* ServerSettingsService).getSettings.pipe(
             Effect.mapError(unavailable),
@@ -614,8 +611,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         if (
           input.compactBeforeCacheExpires !== undefined ||
           input.compactAfterIdle !== undefined ||
-          compactionThreshold !== undefined ||
-          input.codexNativeAutoCompactLimit !== undefined ||
+          input.compactionLimits !== undefined ||
           input.planUsageOnly !== undefined ||
           input.codexFunding !== undefined ||
           input.codexQuotaWait !== undefined ||
@@ -634,12 +630,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ...(input.compactAfterIdle === undefined
                 ? {}
                 : { compactAfterIdle: input.compactAfterIdle }),
-              ...(compactionThreshold === undefined
+              ...(input.compactionLimits === undefined
                 ? {}
-                : { autoCompactLimit: compactionThreshold }),
-              ...(input.codexNativeAutoCompactLimit === undefined
-                ? {}
-                : { codexNativeAutoCompactLimit: input.codexNativeAutoCompactLimit }),
+                : { compactionLimits: input.compactionLimits }),
               ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
               ...(input.codexFunding === undefined ? {} : { codexFunding: input.codexFunding }),
               ...(input.codexQuotaWait === undefined
@@ -691,7 +684,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return {
           sequence: yield* required(
             sequence,
-            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `compactionThreshold`, `codexNativeAutoCompactLimit`, `coordinator`, `autoSettle`, `reportTo` or `account",
+            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `compactionLimits`, `coordinator`, `autoSettle`, `reportTo` or `account",
           ),
           ...(modelSelection === undefined ? {} : { modelSelection }),
           ...(accountWarning === undefined ? {} : { accountWarning }),

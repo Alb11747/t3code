@@ -1,4 +1,7 @@
-import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  latestExecutedRun,
+  latestRootProviderFailure,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import { routerWorkQuotaNotice, routerWorkQuotaReset } from "./RouterQuotaPause.fork.ts";
 import { delegatedOwner } from "./DelegatedRunOwner.fork.ts";
 import {
@@ -21,6 +24,7 @@ import {
   type ThreadId,
   type ThreadReportTo,
   TurnItemId,
+  isIdleCompactionMessageId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -90,11 +94,15 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 const RESULT_INLINE_BYTES = 16 * 1024;
 const ACTIVE_RUN_STATUSES = ["queued", "preparing", "starting", "running", "waiting"] as const;
 
+/** T3's own compaction is no work of the thread's; see `isQuietCompaction` for the exception. */
+const isCompaction = (run: OrchestrationV2Run) => isIdleCompactionMessageId(run.userMessageId);
+
 function isReportableRun(run: OrchestrationV2Run) {
   return (
-    run.status === "failed" ||
-    run.status === "interrupted" ||
-    (run.status === "completed" && run.startedAt !== null)
+    (!isCompaction(run) || run.status === "completed") &&
+    (run.status === "failed" ||
+      run.status === "interrupted" ||
+      (run.status === "completed" && run.startedAt !== null))
   );
 }
 const ANSWERABLE_KINDS = new Set(["user_input"]);
@@ -350,7 +358,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.tapError(() => failed("T3 Code could not confirm delivery.")));
   });
 
-  const resultText = Effect.fnUntraced(function* (threadId: ThreadId, run: OrchestrationV2Run) {
+  const resultOf = Effect.fnUntraced(function* (threadId: ThreadId, run: OrchestrationV2Run) {
     const records = yield* projections.getThreadRecords(
       threadId,
       ["messages", "turnItems", "providerTurns"],
@@ -362,8 +370,18 @@ const make = Effect.gen(function* () {
         providerTurnAttemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
       },
     );
-    return subagentResultForRun(records, run).text;
+    return subagentResultForRun(records, run);
   });
+  const resultText = (threadId: ThreadId, run: OrchestrationV2Run) =>
+    resultOf(threadId, run).pipe(Effect.map(({ text }) => text));
+
+  /** Claude can read a background task's notification while it compacts, and answers it there. */
+  const isQuietCompaction = (run: OrchestrationV2Run) =>
+    !isCompaction(run)
+      ? Effect.succeed(false)
+      : run.status !== "completed"
+        ? Effect.succeed(true)
+        : resultOf(run.threadId, run).pipe(Effect.map(({ messageId }) => messageId === null));
 
   const initiatingPrompt = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
     const { messages } = yield* projections.getThreadRecords(run.threadId, ["messages"], {
@@ -406,6 +424,7 @@ const make = Effect.gen(function* () {
         : undefined;
     const context = yield* reportingThread(run.threadId, reset !== undefined);
     if (context === undefined) return;
+    if (yield* isQuietCompaction(run)) return;
     const { thread, reportTo } = context;
     const reportOn = reportTo.on ?? DEFAULT_THREAD_REPORT_ON;
     if (
@@ -430,7 +449,9 @@ const make = Effect.gen(function* () {
         runStatuses: [...ACTIVE_RUN_STATUSES],
         inboxRuns: "hide",
       });
-      const pending = runs.filter((candidate) => candidate.id !== run.id);
+      const pending = runs.filter(
+        (candidate) => candidate.id !== run.id && !isCompaction(candidate),
+      );
       const moving = pending.filter((candidate) => candidate.queueHeld !== true);
       if (reportTo.on === "settle" && moving.length > 0) return;
       const result = yield* resultText(thread.id, run);
@@ -507,16 +528,32 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const onQueueCancelled = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
-    if (run.startedAt !== null) return;
-    const context = yield* reportingThread(run.threadId);
-    if (context?.reportTo.on !== "settle") return;
-    const { runs } = yield* projections.getThreadRecords(run.threadId, ["runs"], {
+  /** The thread's latest executed run; T3's own quiet compaction after it does not hide it. */
+  const latestReportableRun = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
       includeLatestExecutedRun: true,
       runStatuses: [],
     });
     const last = runs.at(-1);
-    if (last !== undefined) yield* onRunEnded(last);
+    if (last === undefined || !(yield* isQuietCompaction(last))) return last;
+    const recent = yield* projections.getThreadRecords(threadId, ["runs"], {
+      latestRunLimit: 20,
+      inboxRuns: "hide",
+    });
+    const quiet = new Set([last.id]);
+    for (;;) {
+      const run = latestExecutedRun(recent.runs.filter(({ id }) => !quiet.has(id)));
+      if (run === null || !(yield* isQuietCompaction(run))) return run;
+      quiet.add(run.id);
+    }
+  });
+
+  const onQueueCancelled = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    if (run.startedAt !== null) return;
+    const context = yield* reportingThread(run.threadId);
+    if (context?.reportTo.on !== "settle") return;
+    const last = yield* latestReportableRun(run.threadId);
+    if (last != null) yield* onRunEnded(last);
   });
 
   const onSettled = Effect.fnUntraced(function* (
@@ -913,22 +950,19 @@ const make = Effect.gen(function* () {
                 afterOrdinal = last.ordinal;
               }
             } else {
-              const { runs } = yield* projections.getThreadRecords(thread.id, ["runs"], {
-                includeLatestExecutedRun: true,
-                runStatuses: [],
-              });
-              for (const run of runs) {
+              const run = yield* latestReportableRun(thread.id);
+              if (
+                run != null &&
                 // Quota-pause failures can still report to a lineage-only owner.
-                if (reportTo?.on === "never" && run.status !== "failed") continue;
+                (reportTo?.on !== "never" || run.status === "failed") &&
                 // Reports skipped by the legacy default are not missed FYIs.
-                if (
+                !(
                   reportTo?.on === undefined &&
                   run.status === "interrupted" &&
                   run.startedAt === null
                 )
-                  continue;
+              )
                 yield* keepGoing(onRunEnded(run));
-              }
             }
             if (reportTo?.on === DEFAULT_THREAD_REPORT_ON && thread.settledAt !== null) {
               const lastSettlement = yield* eventStore

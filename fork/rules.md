@@ -90,7 +90,17 @@ Prerequisites survive restart. A continuation starts at most once. Automatic dis
 
 ### compaction-notice
 
-Advisory thresholds inform without forcing compaction. A Codex native limit change reloads a loaded thread only at a turn start with no active turn, pending request or retained background work; until then the thread keeps its loaded limit. Linked environments that would ignore the native limit refuse it. Unavailable usage is unknown, never zero by default. At or above 200k tokens on cold Claude, agent sends require an explicit compact or keep choice. Ordinary server notices and delegated wakes on those idle conversations compact first unless idle compaction is disabled for the provider or thread.
+The reminder informs without forcing compaction. Unavailable usage is unknown, never zero by default. At or above 200k tokens on cold Claude, agent sends require an explicit compact or keep choice. Ordinary server notices and delegated wakes on those idle conversations compact first unless idle compaction is disabled for the provider or thread.
+
+### compaction-limits
+
+A reminder never becomes a provider limit, whatever provider, model or older client the value came through. Every limit keeps its saved value and meaning across provider and model switches, including when the model's own limit is lower. A thread saved before the three limits behaves as it did until someone changes one of them: its number stays the reminder, and on Claude also the provider limit unless it had a Codex limit of its own.
+
+Auto-compact runs once per finished turn and never interrupts one. It waits for no timer and never starts on a thread that is not ending a turn or starting its queue, so an idle Codex thread is never compacted for being idle. It is skipped when the turn was stopped or failed, when the context size is unknown, when the provider has compacted since the last reading, and when the thread has settled, is moving, or waits on an approval or another answer that only its open turn can take. A question answered by an ordinary message does not skip it. Queued messages and late steers start once after it, whatever its result. Only a person's Stop holds them. It leaves the thread's settled or snoozed state alone and is never repeated after a restart.
+
+T3's own compaction is nobody's work. A usage limit it meets holds no message, waits for no reset, resumes nothing later and shows no offer to resume. The next message meets the limit itself and keeps its own recovery. While Codex is paused or out of quota the turn-end compaction is skipped. A delegated child's result does not wait for it, and owners hear nothing of it, except an answer the agent gave during one that completed.
+
+A changed provider limit reaches a loaded conversation only at a turn start with no active turn, pending request or retained background work. A limit that resolves to the same value never restarts a provider process. Linked environments that would ignore a limit refuse it.
 
 ### compaction-loop
 

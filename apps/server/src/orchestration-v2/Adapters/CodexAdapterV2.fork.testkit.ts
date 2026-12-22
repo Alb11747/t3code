@@ -3412,7 +3412,7 @@ export function runCodexBackgroundForkSuite({
         const limited = makeTurn("limited", BG_PROMPT);
         yield* harness.runtime.startTurn({
           ...limited,
-          runtimePolicy: { ...limited.runtimePolicy, codexNativeAutoCompactLimit: 300_000 },
+          runtimePolicy: { ...limited.runtimePolicy, compactionLimits: { provider: 300_000 } },
         });
         yield* harness.awaitTerminal(1);
         yield* harness.runtime.startTurn(makeTurn("cleared", "Cleared"));
@@ -3566,7 +3566,7 @@ export function runCodexBackgroundForkSuite({
         const limited = makeTurn("limited", BG_PROMPT);
         yield* harness.runtime.startTurn({
           ...limited,
-          runtimePolicy: { ...limited.runtimePolicy, codexNativeAutoCompactLimit: 300_000 },
+          runtimePolicy: { ...limited.runtimePolicy, compactionLimits: { provider: 300_000 } },
         });
         yield* harness.awaitTerminal(1);
         const marked = makeTurn("marked", "Marked");
@@ -3574,7 +3574,7 @@ export function runCodexBackgroundForkSuite({
           ...marked,
           runtimePolicy: {
             ...marked.runtimePolicy,
-            codexNativeAutoCompactLimit: 300_000,
+            compactionLimits: { provider: 300_000 },
             routerDelegate: true,
             routerWorker: true,
           },

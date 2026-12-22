@@ -1,37 +1,48 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import { compactionThresholdOf, withWireCompactionThreshold } from "./compactionLimits.fork.ts";
+import { upgradeCompactionArguments } from "./compactionLimits.fork.ts";
 
-describe("compactionThreshold alias", () => {
-  it.effect("accepts either name, or both when they agree, and keeps null as a clear", () =>
-    Effect.gen(function* () {
-      assert.equal(yield* compactionThresholdOf({ compactionThreshold: 150_000 }), 150_000);
-      assert.equal(yield* compactionThresholdOf({ autoCompactLimit: 150_000 }), 150_000);
-      assert.equal(
-        yield* compactionThresholdOf({ compactionThreshold: 150_000, autoCompactLimit: 150_000 }),
-        150_000,
-      );
-      assert.isNull(yield* compactionThresholdOf({ compactionThreshold: null }));
-      assert.isUndefined(yield* compactionThresholdOf({}));
-      const failure = yield* Effect.flip(
-        compactionThresholdOf({ compactionThreshold: 150_000, autoCompactLimit: 200_000 }),
-      );
-      assert.equal(failure.code, "invalid_request");
-    }),
-  );
+// Older linked environments still send these names, and so do agents repeating an older call.
+describe("older compaction limit arguments", () => {
+  it("reads the threshold, under either name, as the reminder alone", () => {
+    for (const name of ["compactionThreshold", "autoCompactLimit"]) {
+      assert.deepEqual(upgradeCompactionArguments({ threadId: "t", [name]: 150_000 }), {
+        threadId: "t",
+        compactionLimits: { reminder: 150_000 },
+      });
+    }
+  });
 
-  it.effect("forwards the alias an older environment reads", () =>
-    Effect.gen(function* () {
-      assert.deepEqual<unknown>(
-        yield* withWireCompactionThreshold({
-          threadId: "t",
-          compactionThreshold: null,
-          codexNativeAutoCompactLimit: 300_000,
-        }),
-        { threadId: "t", autoCompactLimit: null, codexNativeAutoCompactLimit: 300_000 },
-      );
-      const untouched = { threadId: "t", autoCompactLimit: 150_000 };
-      assert.strictEqual(yield* withWireCompactionThreshold(untouched), untouched);
-    }),
-  );
+  it("reads Codex's native limit as the provider's, and keeps null as a clear", () => {
+    assert.deepEqual(
+      upgradeCompactionArguments({
+        compactionThreshold: null,
+        codexNativeAutoCompactLimit: 300_000,
+      }),
+      { compactionLimits: { reminder: null, provider: 300_000 } },
+    );
+  });
+
+  it("upgrades a delegation's target and each created thread's", () => {
+    const target = { environmentId: "e", autoCompactLimit: 150_000 };
+    const upgraded = { environmentId: "e", compactionLimits: { reminder: 150_000 } };
+    assert.deepEqual(upgradeCompactionArguments({ task: "x", target }), {
+      task: "x",
+      target: upgraded,
+    });
+    assert.deepEqual(upgradeCompactionArguments({ threads: [{ target }, { prompt: "y" }] }), {
+      threads: [{ target: upgraded }, { prompt: "y" }],
+    });
+  });
+
+  it("lets a new value win and leaves other calls alone", () => {
+    assert.deepEqual(
+      upgradeCompactionArguments({
+        compactionThreshold: 150_000,
+        compactionLimits: { reminder: 200_000, autoCompact: "off" },
+      }),
+      { compactionLimits: { reminder: 200_000, autoCompact: "off" } },
+    );
+    const untouched = { threadId: "t", compactionLimits: { provider: 400_000 } };
+    assert.strictEqual(upgradeCompactionArguments(untouched), untouched);
+  });
 });

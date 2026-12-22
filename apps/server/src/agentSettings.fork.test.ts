@@ -1,20 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as AgentSettings from "./agentSettings.fork.ts";
 import { checkAgentSettingsPatch } from "./agentSettingsPolicy.fork.ts";
-import {
-  readProjectAutoCompactLimits,
-  saveProjectAutoCompactLimits,
-} from "./mcp/toolkits/project/autoCompactLimits.fork.ts";
 import * as Settings from "./serverSettings.ts";
 
 // Encoded settings as settings.json holds them; only the keys the rows touch.
 const current = {
   providerInstances: {
-    codex: { driver: "codex", config: { binaryPath: "codex", autoCompactLimits: {} } },
-    work: { driver: "claudeAgent", config: { autoCompactLimits: { opus: 300000 } } },
+    codex: { driver: "codex", config: { binaryPath: "codex", customModels: [] } },
+    work: { driver: "claudeAgent", config: { steerDelivery: "toolBoundary" } },
   },
   projectSettingsOverrides: {
     risky: { defaultRuntimeMode: "full-access", defaultAutoPull: true },
@@ -37,19 +33,25 @@ describe("agent settings policy", () => {
     ["an agent leaf", { defaultAutoPull: true }],
     ["a model order", { providerModelPreferences: { codex: { modelOrder: ["gpt-luna"] } } }],
     [
-      "a token limit for one model",
-      { providerInstances: { codex: { config: { autoCompactLimits: { "gpt-5.1": 200000 } } } } },
+      "compaction rules",
+      {
+        compactionRules: [
+          { match: { model: "gpt-5.1", threadType: "owner" }, limits: { autoCompact: 200000 } },
+          { match: {}, limits: { reminder: 90000, provider: "off" } },
+        ],
+      },
     ],
+    ["the default compaction rules again", { compactionRules: null }],
     [
-      "removing a map that holds only agent values",
-      { providerInstances: { work: { config: { autoCompactLimits: null } } } },
+      "removing a config that holds only agent values",
+      { providerInstances: { work: { config: null } } },
     ],
     // Merging into an entry keeps its other keys, so resending the user's values changes nothing.
     [
       "an entry resent with its user values unchanged",
       {
         providerInstances: {
-          codex: { driver: "codex", config: { binaryPath: "codex", autoCompactLimits: { a: 1 } } },
+          codex: { driver: "codex", config: { binaryPath: "codex", customModels: ["a"] } },
         },
       },
     ],
@@ -158,68 +160,56 @@ describe("agent settings policy", () => {
     ).toEqual(["providerModelPreferences"]);
   });
 
-  it("rejects a project compaction default below the 200k floor", () => {
-    expect(
-      outcome({
-        projectSettingsOverrides: { plain: { defaultAutoCompactLimits: { codex: 150000 } } },
-      }).invalid,
-    ).toEqual(["projectSettingsOverrides.plain.defaultAutoCompactLimits.codex"]);
-    expect(
-      outcome({
-        projectSettingsOverrides: { plain: { defaultAutoCompactLimits: { codex: 200000 } } },
-      }),
-    ).toEqual({ denied: [], invalid: [] });
+  it.each([
+    ["below the 200k floor", { match: {}, limits: { provider: 150000 } }],
+    ["with a match field nothing reads", { match: { branch: "main" }, limits: {} }],
+    ["with a limit that is not a token count", { match: {}, limits: { reminder: "200k" } }],
+  ])("rejects a compaction rule %s", (_name, rule) => {
+    expect(outcome({ compactionRules: [rule] }).invalid).toEqual(["compactionRules"]);
   });
 
-  it("rejects a token limit that is not a positive whole number", () => {
-    expect(
-      outcome({ providerInstances: { codex: { config: { autoCompactLimits: { luna: "200k" } } } } })
-        .invalid,
-    ).toEqual(["providerInstances.codex.config.autoCompactLimits.luna"]);
+  it("keeps a saved compaction rule below the 200k floor, and refuses a new or changed one", () => {
+    const low = { match: { model: "opus" }, limits: { provider: 150000 } };
+    const invalid = (rules: ReadonlyArray<unknown>) =>
+      checkAgentSettingsPatch({ compactionRules: [low] }, { compactionRules: rules }).invalid;
+    const added = { match: { threadType: "owner" }, limits: { autoCompact: 300000 } };
+    expect(invalid([low, added])).toEqual([]);
+    expect(invalid([{ ...low, limits: { provider: 160000 } }, added])).toHaveLength(1);
+    expect(invalid([low, { match: {}, limits: { autoCompact: 150000 } }])).toHaveLength(1);
   });
 });
 
 describe("agent settings service", () => {
-  it.effect("sets a default instance's token limit on a fresh install", () =>
+  it.effect("sets a default instance's option on a fresh install", () =>
     Effect.gen(function* () {
-      const changed = yield* AgentSettings.update({
-        providerInstances: { codex: { config: { autoCompactLimits: { "gpt-luna": 200000 } } } },
-      });
-      expect(changed).toEqual({
-        providerInstances: { codex: { config: { autoCompactLimits: { "gpt-luna": 200000 } } } },
-      });
+      const patch = {
+        providerInstances: { claudeAgent: { config: { autoCompactWindow: "300000" } } },
+      };
+      expect(yield* AgentSettings.update(patch)).toEqual(patch);
       const saved = yield* (yield* Settings.ServerSettingsService).getSettings;
-      expect(saved.providerInstances[ProviderInstanceId.make("codex")]).toMatchObject({
-        driver: "codex",
-        config: { autoCompactLimits: { "gpt-luna": 200000 } },
+      expect(saved.providerInstances[ProviderInstanceId.make("claudeAgent")]).toMatchObject({
+        driver: "claudeAgent",
+        config: { autoCompactWindow: "300000" },
       });
     }).pipe(Effect.provide(Settings.layerTest())),
   );
 
-  it.effect(
-    "merges a project's compaction defaults per provider and keeps its other overrides",
-    () =>
-      Effect.gen(function* () {
-        const project = ProjectId.make("project:compact");
-        const settings = yield* Settings.ServerSettingsService;
-        yield* settings.updateSettings({
-          projectSettingsOverrides: { [project]: { defaultAutoPull: true } },
-        });
-        yield* saveProjectAutoCompactLimits(project, { claudeAgent: 400000, codex: 300000 });
-        yield* saveProjectAutoCompactLimits(project, { codex: null });
-        expect(yield* readProjectAutoCompactLimits(project)).toEqual({ claudeAgent: 400000 });
-        expect((yield* settings.getSettings).projectSettingsOverrides[project]).toMatchObject({
-          defaultAutoPull: true,
-        });
-        yield* saveProjectAutoCompactLimits(project, null);
-        expect(yield* readProjectAutoCompactLimits(project)).toBeUndefined();
-        const entry = (yield* settings.getSettings).projectSettingsOverrides[project];
-        expect(entry).toEqual({ defaultAutoPull: true });
-        const error = yield* saveProjectAutoCompactLimits(project, { codex: 100000 }).pipe(
-          Effect.flip,
-        );
-        expect(error.code).toBe("invalid_request");
-      }).pipe(Effect.provide(Settings.layerTest())),
+  it.effect("saves compaction rules and refuses the old limits' names", () =>
+    Effect.gen(function* () {
+      const compactionRules = [
+        { match: { projectId: "project:compact", driver: "codex" }, limits: { reminder: 300000 } },
+      ];
+      yield* AgentSettings.update({ compactionRules });
+      const saved = yield* (yield* Settings.ServerSettingsService).getSettings;
+      expect(saved.compactionRules).toEqual(compactionRules);
+      for (const patch of [
+        { defaultAutoCompactLimits: { codex: 300000 } },
+        { providerInstances: { codex: { config: { autoCompactLimits: { luna: 300000 } } } } },
+      ]) {
+        const error = yield* AgentSettings.update(patch).pipe(Effect.as("saved"), Effect.flip);
+        expect(error._tag).toBe("AgentSettingsError");
+      }
+    }).pipe(Effect.provide(Settings.layerTest())),
   );
 
   it.effect("changes nothing and tells the agent to ask the user when a key is the user's", () =>

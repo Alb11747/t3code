@@ -56,8 +56,13 @@ import {
   type GuestMessageId,
   isCompactionCommandMessage,
   TIMED_IDLE_COMPACTION_MESSAGE_PREFIX,
+  keepCompactionLimitsMeaning,
+  patchCompactionLimits,
   isDelegatedAppThread,
+  IDLE_COMPACTION_TEXT,
   isIdleCompactionMessageId,
+  isTurnEndCompactionMessageId,
+  TURN_END_COMPACTION_MESSAGE_PREFIX,
   isUnfinishedIdleCompactionRun,
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
@@ -153,6 +158,11 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { forkParked, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import {
+  canCompactAtTurnEnd,
+  contextTokensAtRunEnd,
+  TURN_END_WINDOW,
+} from "./TurnEndCompaction.fork.ts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import {
@@ -2222,6 +2232,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runtimePolicy
       .resolve({ thread, modelSelection, includeWorkspace: false })
       .pipe(Effect.map((policy) => policy.cwd));
+  /** A removed instance has no adapter; the ID of a built-in one is its driver. */
+  const driverOf = (instanceId: ProviderInstanceId) =>
+    providerAdapters.get(instanceId).pipe(
+      Effect.map((adapter): string => adapter.driver),
+      Effect.orElseSucceed((): string => instanceId),
+    );
+  /** Fork: what a thread's older compaction limits do depends on the provider it leaves. */
+  const beforeProviderSwitch = (thread: OrchestrationV2AppThread) =>
+    driverOf(thread.providerInstanceId).pipe(
+      Effect.map((driver) => ({ ...thread, ...keepCompactionLimitsMeaning(thread, driver) })),
+    );
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   // Usage snapshots repeat the running turn. Once the queue is empty, only parking
@@ -4027,6 +4048,91 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // notifications until the rewind waiter has reacquired the thread lock.
   const rewindStarts = new Map<ThreadId, { runId: RunId; selected: boolean }>();
 
+  /** Resolved each turn, so a changed rule applies from the next one. */
+  const autoCompactTokens = (thread: OrchestrationV2AppThread) =>
+    runtimePolicy
+      .resolve({ thread, modelSelection: thread.modelSelection, includeWorkspace: false })
+      .pipe(Effect.map((policy) => policy.compactionLimits?.autoCompact ?? "off"));
+
+  /**
+   * Fork: compacts a thread whose latest run ended past its auto-compact limit, before `next`
+   * starts. True once the compaction holds the thread; its own end starts the queue. A failure to
+   * start one never holds the queue back.
+   */
+  const compactAtTurnEnd = Effect.fn("Orchestrator.compactAtTurnEnd")(
+    function* (
+      projection: OrchestrationV2ThreadProjection,
+      ended: OrchestrationV2Run,
+      next?: OrchestrationV2Run,
+    ) {
+      const { thread } = projection;
+      if (!canCompactAtTurnEnd(projection, ended, next)) return false;
+      const limit = yield* autoCompactTokens(thread);
+      if (limit === "off") return false;
+      const { turnItems } = yield* projectionStore.getThreadRecords(thread.id, ["turnItems"], {
+        turnItemTypes: ["compaction"],
+        turnItemStatuses: ["completed"],
+        turnItemRunId: ended.id,
+      });
+      const tokens = contextTokensAtRunEnd(ended, projection.providerTurns, turnItems);
+      if (tokens === undefined || tokens < limit) return false;
+      const { replayed } = yield* dispatchWithReceiptEffect({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:system:turn-end-compact:${ended.id}`),
+        threadId: thread.id,
+        messageId: MessageId.make(`${TURN_END_COMPACTION_MESSAGE_PREFIX}${ended.id}`),
+        text: IDLE_COMPACTION_TEXT,
+        attachments: [],
+        idleCompaction: "onReturn",
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      // A replay is this turn's compaction, already over: the queue goes on.
+      return replayed !== true;
+    },
+    (effect, { thread }) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Failed to compact a thread after its turn", {
+                threadId: thread.id,
+                cause,
+              }).pipe(Effect.as(false)),
+        ),
+      ),
+  );
+
+  /** The same check where the ended run leaves nothing queued to start. */
+  const compactIdleAfterRun = Effect.fn("Orchestrator.compactIdleAfterRun")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+  ) {
+    const { thread } = yield* projectionStore.getThreadRecords(threadId, []);
+    // Most threads have no limit, and end their turns without the larger read.
+    if ((yield* autoCompactTokens(thread)) === "off") return;
+    const projection = yield* readCommandProjection(threadId, {
+      recentCommandRuns: { omitOlderCompletedRuns: true, keepRunIds: [runId] },
+    });
+    const ended = latestExecutedRun(projection.runs);
+    if (
+      ended?.id !== runId ||
+      ended.completedAt === null ||
+      // A later update to a finished run is no turn end, and must not wake an idle thread.
+      DateTime.isLessThan(
+        ended.completedAt,
+        DateTime.subtractDuration(yield* DateTime.now, TURN_END_WINDOW),
+      ) ||
+      projection.runs.some(isActiveRun) ||
+      // The queue start just left this one for a reason, such as a usage limit. A held message
+      // is no reason: it can stay for days, and would turn auto-compact off without a word.
+      nextQueuedRun(projection) !== undefined
+    )
+      return;
+    yield* compactAtTurnEnd(projection, ended);
+  });
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -4304,6 +4410,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const providerFailed =
         failureClass !== undefined &&
+        // Fork: T3 chose to compact, so its failure costs the queue nothing. The next message meets
+        // a usage limit by itself, and recovers with the right prompt.
+        !(failedRun !== null && isIdleCompactionMessageId(failedRun.userMessageId)) &&
         failureClass !== "validation_error" &&
         failedRun?.providerInstanceId === queuedRun.providerInstanceId;
       if (worktreeMissing || instanceDisabled || providerFailed) {
@@ -4357,6 +4466,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         )
           return;
       }
+      if (
+        endedRunId !== undefined &&
+        failedRun?.id === endedRunId &&
+        options?.userStarted !== true &&
+        (yield* compactAtTurnEnd(projection, failedRun, queuedRun))
+      )
+        return;
       if (storedQueuedRun.maxPendingMessages !== undefined) {
         const problem = yield* readCompactionBacklogError(
           projectionStore,
@@ -5097,7 +5213,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   providerInstanceId: queuedRun.providerInstanceId,
                   occurredAt: now,
                   payload: {
-                    ...projection.thread,
+                    ...(yield* beforeProviderSwitch(projection.thread)),
                     providerInstanceId: queuedRun.providerInstanceId,
                     modelSelection: queuedRun.modelSelection,
                     updatedAt: now,
@@ -6408,12 +6524,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.compactAfterIdle === undefined
         ? {}
         : { compactAfterIdle: command.compactAfterIdle }),
-      ...(command.autoCompactLimit === undefined
+      ...(command.compactionLimits === undefined
         ? {}
-        : { autoCompactLimit: command.autoCompactLimit }),
-      ...(command.codexNativeAutoCompactLimit === undefined
+        : { compactionLimits: command.compactionLimits }),
+      ...(command.scheduledTaskId === undefined
         ? {}
-        : { codexNativeAutoCompactLimit: command.codexNativeAutoCompactLimit }),
+        : { scheduledTaskId: command.scheduledTaskId }),
       ...initialPlanUsagePolicy(codex, command.planUsageOnly),
       branch: command.branch,
       worktreePath: command.worktreePath,
@@ -7573,13 +7689,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
+    const threadDriver = yield* driverOf(thread.providerInstanceId);
     const codexUsageAlias =
       command.type === "thread.metadata.update" &&
       command.planUsageOnly !== undefined &&
-      Option.exists(
-        yield* providerAdapters.get(thread.providerInstanceId).pipe(Effect.option),
-        (adapter) => adapter.driver === "codex",
-      );
+      threadDriver === "codex";
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -7807,12 +7921,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.compactAfterIdle === undefined
               ? {}
               : { compactAfterIdle: command.compactAfterIdle }),
-            ...(command.autoCompactLimit === undefined
+            ...(command.compactionLimits === undefined
               ? {}
-              : { autoCompactLimit: command.autoCompactLimit }),
-            ...(command.codexNativeAutoCompactLimit === undefined
-              ? {}
-              : { codexNativeAutoCompactLimit: command.codexNativeAutoCompactLimit }),
+              : patchCompactionLimits(thread, threadDriver, command.compactionLimits)),
             ...(command.planUsageOnly === undefined || codexUsageAlias
               ? {}
               : { planUsageOnly: command.planUsageOnly }),
@@ -8266,6 +8377,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "provider.switch":
           return {
             ...thread,
+            ...keepCompactionLimitsMeaning(thread, threadDriver),
             providerInstanceId: command.modelSelection.instanceId,
             modelSelection: command.modelSelection,
             updatedAt: now,
@@ -9744,7 +9856,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: input.modelSelection.instanceId,
           occurredAt: now,
           payload: {
-            ...input.projection.thread,
+            ...(yield* beforeProviderSwitch(input.projection.thread)),
             providerInstanceId: input.modelSelection.instanceId,
             modelSelection: input.modelSelection,
             updatedAt: now,
@@ -10121,7 +10233,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: input.modelSelection.instanceId,
         occurredAt: now,
         payload: {
-          ...input.projection.thread,
+          ...(yield* beforeProviderSwitch(input.projection.thread)),
           providerInstanceId: input.modelSelection.instanceId,
           modelSelection: input.modelSelection,
           updatedAt: now,
@@ -10855,8 +10967,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ?.delegatedTaskId ??
       // Fork: T3's idle compaction belongs to the task whose run it follows, so a restart, cancel
       // or wake after it still finds that task.
-      (command.idleCompaction === "beforeCacheExpires" &&
-      isIdleCompactionMessageId(command.messageId)
+      (isIdleCompactionMessageId(command.messageId)
         ? lastStartedOrPendingRun(projection.runs)?.delegatedTaskId
         : projection.runs.find((run) =>
             taskSourceRunId === undefined
@@ -12539,7 +12650,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: {
-          ...projection.thread,
+          ...(yield* beforeProviderSwitch(projection.thread)),
           providerInstanceId: modelSelection.instanceId,
           modelSelection,
           updatedAt: now,
@@ -14421,12 +14532,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.compactAfterIdle === undefined
           ? {}
           : { compactAfterIdle: command.compactAfterIdle }),
-        ...(command.autoCompactLimit === undefined
+        ...(command.compactionLimits === undefined
           ? {}
-          : { autoCompactLimit: command.autoCompactLimit }),
-        ...(command.codexNativeAutoCompactLimit === undefined
-          ? {}
-          : { codexNativeAutoCompactLimit: command.codexNativeAutoCompactLimit }),
+          : { compactionLimits: command.compactionLimits }),
         ...initialPlanUsagePolicy(targetAdapter.driver === "codex", command.planUsageOnly),
       };
       const task: OrchestrationV2Subagent = {
@@ -21487,6 +21595,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // timer keeps their process pinned.
           if (
             progress.state !== "result_available" ||
+            // The compaction after the result's turn still needs the process.
+            child.runs.some(isActiveRun) ||
             child.providerThreads.some((thread) => (thread.pendingBackgroundTasks ?? []).length > 0)
           )
             return;
@@ -24022,6 +24132,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.inboxOnly !== true &&
       command.restartContinuationOfRunId === undefined &&
       command.steerFollowUpOfRunId === undefined &&
+      // Fork: sent while the queue is being started, to go ahead of it.
+      !isTurnEndCompactionMessageId(command.messageId) &&
       (command.dispatchMode.type === "start_immediately" ||
         command.dispatchMode.type === "queue_after_active" ||
         command.dispatchMode.type === "defer_start" ||
@@ -24968,6 +25080,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     endedRunId: run.id,
                     ...(run.status === "failed" ? { failedRunId: run.id } : {}),
                   });
+                  if (run.status === "completed") yield* compactIdleAfterRun(threadId, run.id);
                 }),
               ),
             ),
