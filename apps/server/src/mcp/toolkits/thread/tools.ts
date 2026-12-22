@@ -255,6 +255,8 @@ const threadConfiguration = Schema.Struct({
         account: AccountName,
         next: Schema.optional(Schema.Boolean),
         owner: Schema.optional(Schema.Boolean),
+        /** Served the thread's latest completed request within the last hour. */
+        current: Schema.optional(Schema.Boolean),
       }),
     ),
   ),

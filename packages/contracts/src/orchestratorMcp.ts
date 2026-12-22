@@ -483,10 +483,24 @@ const OrchestratorMcpRouterHold = Schema.Struct({
   action: ClaudeKeepWarmAction,
 });
 
+/**
+ * Fork: the account a newly started thread runs on, by email and plan. Absent when T3 cannot tell,
+ * after a failed start, for a message to an existing thread, and from older environments.
+ */
+const OrchestratorMcpStartAccount = Schema.Struct({
+  /** Null until the router has confirmed it. */
+  serving: Schema.NullOr(Schema.String),
+  /** The account this call asked for. */
+  requested: Schema.optional(Schema.String),
+  /** The account a held thread waits for; `until` says when it is expected to continue. */
+  waitingFor: Schema.optional(Schema.String),
+});
+
 export const OrchestratorMcpRunStartOutcome = Schema.Union([
   Schema.Struct({
     state: Schema.Literals(["started", "failed", "still-starting"]),
     reason: Schema.String,
+    account: Schema.optional(OrchestratorMcpStartAccount),
   }),
   Schema.Struct({
     state: Schema.Literal("held"),
@@ -494,6 +508,7 @@ export const OrchestratorMcpRunStartOutcome = Schema.Union([
     until: Schema.NullOr(IsoDateTime),
     hold: Schema.optional(OrchestratorMcpRouterHold),
     next: Schema.optional(Schema.String),
+    account: Schema.optional(OrchestratorMcpStartAccount),
   }),
 ]);
 export type OrchestratorMcpRunStartOutcome = typeof OrchestratorMcpRunStartOutcome.Type;

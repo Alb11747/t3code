@@ -1,17 +1,29 @@
 import type { RemoteDelegationFixtures } from "./RemoteDelegation.test.ts";
 import { NodeHttpServer } from "@effect/platform-node";
-import { CommandId, EventId, NodeId, RunId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EventId,
+  NodeId,
+  type OrchestratorMcpRunStartOutcome,
+  RouterAccountAlias,
+  RunId,
+  UsageLimitSourceId,
+} from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { isStartAccountNoticeId } from "../orchestration-v2/StartAccountNotice.fork.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { layerLinkingEnvironment, linkTo } from "./PeerLinks.testkit.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
@@ -22,6 +34,7 @@ export function runRemoteDelegationForkSuite({
   makeLaptop,
   seedParent,
   delegateToBox,
+  setupDelegation,
   taskResult,
   parentThreadId,
   boxLaterRunId,
@@ -428,5 +441,85 @@ export function runRemoteDelegationForkSuite({
           });
         }),
       ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("a linked start names a wrong account to the caller once the machine there knows", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const max = "max@example.com (Max 5x)";
+        const pro = "pro@example.com (Pro)";
+        const account = (routerAlias: string, email: string, plan: string) => ({
+          routerAlias,
+          email,
+          plan,
+          driver: "claudeAgent",
+        });
+        // Once: a later jump would time out the connection the follower opens after the call.
+        const passWait = yield* Effect.yieldNow.pipe(
+          Effect.andThen(TestClock.adjust("3 seconds")),
+          Effect.provideService(Clock.Clock, yield* Clock.Clock),
+          Effect.cached,
+        );
+        const { a } = yield* setupDelegation({
+          box: {
+            accounts: {
+              launchChoice: ({ instanceId, stall }) =>
+                Effect.succeed({
+                  sourceId: UsageLimitSourceId.make("hub"),
+                  account: RouterAccountAlias.make("account-1111111111111111"),
+                  stall,
+                  instanceId,
+                }),
+              // The machine there asks again each second until its wait ends.
+              serving: ({ requested }) =>
+                Effect.succeed({
+                  serving: null,
+                  requested: requested === undefined ? undefined : max,
+                }).pipe(Effect.tap(() => Effect.forkDetach(passWait))),
+              state: () =>
+                Effect.succeed({
+                  accounts: [
+                    account("account-1111111111111111", "max@example.com", "Max 5x"),
+                    account("account-2222222222222222", "pro@example.com", "Pro"),
+                  ],
+                  next: null,
+                  owner: null,
+                } as never),
+              preview: () => Effect.succeed({ current: "account-2222222222222222" } as never),
+            },
+          },
+        });
+        const started = yield* a.call("delegate_task", {
+          task: "Run the full suite on the box.",
+          target: { environmentId: box.environmentId, account: "max@example.com" },
+          mode: "async",
+        });
+        expect(started.isError).toBe(false);
+        const { startOutcome } = started.structuredContent as {
+          startOutcome: OrchestratorMcpRunStartOutcome;
+        };
+        expect(startOutcome).toMatchObject({ account: { serving: null, requested: max } });
+        expect(startOutcome.reason).toContain("Its account is not known yet. T3 messages you");
+        const notice = yield* a.orchestrator
+          .streamStoredEventsFrom({
+            threadId: parentThreadId,
+            afterSequence: 0,
+            eventType: "message.updated",
+          })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "message.updated" && isStartAccountNoticeId(event.payload.id),
+            ),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+        yield* TestClock.adjust("2 seconds");
+        const received = Option.getOrThrow(yield* Fiber.join(notice)).event;
+        expect(received.type === "message.updated" && received.payload.text).toContain(
+          `runs on ${pro}, not on the ${max} you asked for`,
+        );
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 }

@@ -8,6 +8,7 @@ import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.t
 import { coalesceInboxReports, compareInboxArrival } from "./ReportInboxBatch.fork.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import { isDelegatedUsageNoticeId } from "./HoldNotice.fork.ts";
+import { isStartAccountNoticeId } from "./StartAccountNotice.fork.ts";
 
 // Commands and skills need their own prompt. Attachments and composer context belong only to
 // their original message. QueuedRunOrder checks constraints that belong to the run.
@@ -51,6 +52,7 @@ export function isBatchableAgentMessage(message: OrchestrationV2ConversationMess
       (notification?.source.kind === "command" && notification.outcome !== "updated") ||
       // Fork: usage notices to a delegated owner wait as timed FYIs and join any turn.
       (notification?.source.kind === "delegated_task" && isDelegatedUsageNoticeId(message.id)) ||
+      isStartAccountNoticeId(message.id) ||
       message.delegatedCompletion !== undefined) &&
     message.scheduledTaskId === undefined &&
     hasBatchableText(message)

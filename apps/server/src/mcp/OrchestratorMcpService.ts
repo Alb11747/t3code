@@ -99,6 +99,7 @@ import {
   withDelegateStartOutcome,
   isTerminalTaskStatus,
 } from "./RunStartOutcome.fork.ts";
+import { followStartAccount, withStartAccount } from "./StartAccount.fork.ts";
 import {
   ClaudeKeepWarm,
   routerHoldFollowsTurn,
@@ -4792,9 +4793,30 @@ const make = Effect.gen(function* () {
                 threadId: childThreadId,
                 runId: childRunId,
                 ...(waitMs === undefined ? {} : { waitMs }),
-              });
+              }).pipe(
+                Effect.flatMap((outcome) =>
+                  withStartAccount(threadAccounts, {
+                    threadId: childThreadId,
+                    outcome,
+                    requested: input.target?.account,
+                    once: input.mode === "wait",
+                  }),
+                ),
+              );
+            const follow = (outcome: OrchestratorMcpRunStartOutcome | undefined) =>
+              followStartAccount(
+                threadAccounts,
+                threadManagement,
+                {
+                  callerId: scope.thread.threadId,
+                  threadId: childThreadId,
+                  runId: childRunId,
+                  link: threadLinkFor(scope, childThreadId, input.title),
+                },
+                outcome,
+              );
             if (input.mode === "wait") {
-              return yield* awaitTask(
+              const result = yield* awaitTask(
                 scope,
                 taskId,
                 started.key,
@@ -4802,8 +4824,10 @@ const make = Effect.gen(function* () {
                 restore,
                 readStart,
               );
+              const startOutcome = yield* follow(result.startOutcome);
+              return startOutcome === undefined ? result : { ...result, startOutcome };
             }
-            const startOutcome = yield* restore(readStart());
+            const startOutcome = yield* follow(yield* restore(readStart()));
             const result = yield* restore(readTask(scope, taskId, false, true));
             return withDelegateStartOutcome(result, startOutcome);
           }),
@@ -4894,7 +4918,15 @@ const make = Effect.gen(function* () {
                     : yield* observeRunStart(threadManagement, {
                         threadId: childThreadId,
                         runId: childRunId,
-                      });
+                      }).pipe(
+                        Effect.flatMap((outcome) =>
+                          withStartAccount(threadAccounts, {
+                            threadId: childThreadId,
+                            outcome,
+                            requested: input.target?.account,
+                          }),
+                        ),
+                      );
                 return {
                   taskId,
                   childThreadId,
@@ -5554,25 +5586,27 @@ const make = Effect.gen(function* () {
         );
         const threads = yield* Effect.forEach(
           created,
-          (thread) =>
-            thread.runId === null
-              ? Effect.succeed(thread)
-              : observeRunReceipt(threadManagement, {
-                  threadId: thread.threadId,
-                  runId: thread.runId,
-                }).pipe(
-                  Effect.map((observed) =>
-                    observed === undefined
-                      ? thread
-                      : {
-                          ...thread,
-                          ...(observed.startOutcome === undefined
-                            ? {}
-                            : { startOutcome: observed.startOutcome }),
-                          status: runReceiptStatus(observed.status, observed.startOutcome),
-                        },
-                  ),
-                ),
+          Effect.fnUntraced(function* (thread, index) {
+            const { threadId, runId } = thread;
+            if (runId === null) return thread;
+            const observed = yield* observeRunReceipt(threadManagement, { threadId, runId });
+            if (observed === undefined) return thread;
+            const startOutcome = yield* followStartAccount(
+              threadAccounts,
+              threadManagement,
+              { callerId: scope.thread.threadId, threadId, runId, link: thread.link },
+              yield* withStartAccount(threadAccounts, {
+                threadId,
+                outcome: observed.startOutcome,
+                requested: input.threads[index]?.target?.account,
+              }),
+            );
+            return {
+              ...thread,
+              ...(startOutcome === undefined ? {} : { startOutcome }),
+              status: runReceiptStatus(observed.status, startOutcome),
+            };
+          }),
           { concurrency: "unbounded" },
         );
         return { threads };

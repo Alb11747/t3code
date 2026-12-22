@@ -275,6 +275,7 @@ import {
   reportToDeliveryFailureEvent,
   reportToMessageDeliveryFailure,
 } from "./ReportToDeliveryFailure.fork.ts";
+import { isStartAccountNoticeId } from "./StartAccountNotice.fork.ts";
 import {
   activeCodexHoldNotice,
   CODEX_HOLD_KEY,
@@ -11555,7 +11556,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (id) =>
               projection.subagents.find((task) => task.id === id)?.completionWake === "always",
           )
-        : noticeKind === "delegated_task" || launchNotice || goalNotice)
+        : noticeKind === "delegated_task" ||
+          launchNotice ||
+          goalNotice ||
+          (isStartAccountNoticeId(command.messageId) && command.inboxOnly !== true))
     ) {
       const active = projection.runs.find((run) => run.status === "running");
       const providerThread = projection.providerThreads.find(

@@ -36,6 +36,8 @@ export function runHandlersForkSuite({ clientLaunchHarness }: HandlersFixtures) 
           runtimeModeCeiling: "auto",
           launched: [],
           initialRun: { id: runId, status: before },
+          serving: ({ evidence }) =>
+            Effect.succeed({ serving: evidence === "started" ? "pro@example.com" : null }),
           startupQueries: {
             getThreadEventSequence: () => Effect.succeed(0),
             getThreadRecords: () =>
@@ -93,7 +95,7 @@ export function runHandlersForkSuite({ clientLaunchHarness }: HandlersFixtures) 
         expect((yield* Fiber.join(receipt)).at(-1)?.result).toMatchObject({
           runId,
           status: after,
-          startOutcome: { state: "started" },
+          startOutcome: { state: "started", account: { serving: "pro@example.com" } },
         });
       }),
   );

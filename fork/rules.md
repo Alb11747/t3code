@@ -150,6 +150,10 @@ T3 owns each thread's account and wait preference. Changes increase its version.
 
 An unenforceable explicit wait fails before dispatch.
 
+### start-account
+
+The result of starting an agent thread names the account that serves it only from the router's record of a placed request or from a provider's sole account, never from a prediction. A different account than the call asked for is stated first, not reported as a plain success. A start waiting for its account names it and when it is expected to continue. An account that is unknown or could not be read is reported as unknown and told to the calling thread once confirmed. Only a different account may wake that thread. Reading the account never fails a start and delays it by at most about three seconds.
+
 ### cache-waits
 
 Warm turns can move or stall, never enter a cold hold. Stalls retain cache with hourly refreshes and warn that moving rewrites context cold. Cold turns can be held, never stalled. Holds receive no refreshes and may offer account switching. A waiting turn whose cache cools becomes held. A hold release follows its thread to a new session with its original end, tier and ceiling, and never revives after a restore or expiry. All surfaces use these terms consistently. Neither implies exhaustion.

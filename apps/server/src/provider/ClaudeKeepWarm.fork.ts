@@ -825,7 +825,7 @@ export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
 export function routerHoldOutcome(
   threadId: ThreadId,
   hold: ClaudeKeepWarmHold,
-): Required<Extract<OrchestratorMcpRunStartOutcome, { state: "held" }>> {
+): Required<Omit<Extract<OrchestratorMcpRunStartOutcome, { state: "held" }>, "account">> {
   const wait = claudeWaitOf(hold);
   // Older environments decode `kind` as a closed literal set, so it keeps its old values.
   const kind =

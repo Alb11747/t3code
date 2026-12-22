@@ -1390,6 +1390,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
         : undefined;
     return {
       ...(recovered ? { recovered } : {}),
+      // Fork: no account can take the request now; `account` is where it waits.
+      ...(pick.value.blocked === true ? { blocked: true as const } : {}),
       account: pick.value.account ?? null,
       ...(Option.isSome(codexAdmission) ? { codexAdmission: codexAdmission.value } : {}),
       ...(Option.isSome(codexQuota) ? { codexQuota: codexQuota.value } : {}),

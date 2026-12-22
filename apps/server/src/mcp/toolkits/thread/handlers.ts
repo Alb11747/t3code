@@ -417,6 +417,20 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const chosenAccount = chosen ? (yield* threadAccounts.describeChoice(chosen)).name : null;
         const pendingAccount =
           accounts === null ? null : yield* threadAccounts.pendingMove(thread.id);
+        // Shares the router read `state` made.
+        const current =
+          accounts === null
+            ? null
+            : yield* threadAccounts
+                .preview({
+                  threadId: thread.id,
+                  modelSelection: thread.modelSelection,
+                  kind: "next",
+                })
+                .pipe(
+                  Effect.map((next) => next?.current ?? null),
+                  Effect.orElseSucceed(() => null),
+                );
         return {
           threadId: thread.id,
           modelSelection: thread.modelSelection,
@@ -465,6 +479,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                             account.routerAlias,
                           ...(accounts.next === account.routerAlias ? { next: true } : {}),
                           ...(accounts.owner === account.routerAlias ? { owner: true } : {}),
+                          ...(current === account.routerAlias ? { current: true } : {}),
                         },
                       ],
                 ),

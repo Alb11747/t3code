@@ -59,6 +59,11 @@ import {
 } from "../../delegatedTaskModes.ts";
 import { resolveReportTo } from "../../reportTo.fork.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import {
+  followLinkedStartAccount,
+  followStartAccount,
+  withStartAccount,
+} from "../../StartAccount.fork.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
@@ -755,11 +760,25 @@ const launchesThread = McpToolAccess.startsThreads(
         run === undefined
           ? undefined
           : yield* observeRunReceipt(context.threads, { threadId: thread.id, runId: run.id });
-      const startOutcome = startupOutcomeInEnvironment(
-        observed?.startOutcome,
-        scope.client?.linked === true ? scope.environmentId : undefined,
-      );
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
+      const accounts = yield* ThreadAccounts.ThreadAccounts;
+      // A linked caller's own machine follows an account not known yet.
+      const startOutcome =
+        run === undefined
+          ? undefined
+          : yield* followStartAccount(
+              accounts,
+              context.threads,
+              { callerId: caller?.id, threadId: thread.id, runId: run.id, link },
+              startupOutcomeInEnvironment(
+                yield* withStartAccount(accounts, {
+                  threadId: thread.id,
+                  outcome: observed?.startOutcome,
+                  requested: requestedAccount,
+                }),
+                scope.client?.linked === true ? scope.environmentId : undefined,
+              ),
+            );
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
         yield* notifyWhenLaunchEnds({
           callerId: caller.id,
@@ -801,6 +820,18 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             },
             environmentId,
           );
+        const startOutcome =
+          caller === undefined || Option.isNone(forwarding)
+            ? launched.startOutcome
+            : yield* followLinkedStartAccount(
+                forwarding.value,
+                scope,
+                environmentId,
+                threads,
+                { ...launched, callerId: caller.id },
+                launched.startOutcome,
+              );
+        const result = startOutcome === undefined ? launched : { ...launched, startOutcome };
         // A task or a workflow step there belongs to its run here, not to a group.
         if (
           caller === undefined ||
@@ -808,7 +839,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           input.delegatedFrom !== undefined ||
           input.workflowRun !== undefined
         )
-          return launched;
+          return result;
         // The machine there refuses while its Thread groups is off, and an older one has no such tool.
         yield* SpawnGroup.groupSpawnedThread(
           scope,
@@ -822,7 +853,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             }),
           `${environmentId}:${launched.threadId}`,
         );
-        return launched;
+        return result;
       }).pipe(Effect.orElseSucceed(() => launched)),
   ),
   t3_thread_import: McpToolAccess.startsThreads(

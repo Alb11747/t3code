@@ -79,6 +79,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
+import { ThreadAccounts } from "../usage/ThreadAccountService.fork.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
@@ -260,6 +261,7 @@ interface BoxOptions {
   readonly capabilitiesFail?: boolean;
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
+  readonly accounts?: Partial<(typeof ThreadAccounts)["Service"]>;
 }
 
 const serveBox = (
@@ -938,6 +940,9 @@ const boxToolkitLayer = (
           }),
         ),
       ),
+    ),
+    Layer.provide(
+      Layer.succeed(ThreadAccounts, { ...ThreadAccounts.defaultValue(), ...options?.accounts }),
     ),
     Layer.provide(layerBoxSupport),
     Layer.provide(layerBoxCore),
@@ -1947,6 +1952,7 @@ const remoteDelegationFixtures = {
   makeLaptop,
   seedParent,
   delegateToBox,
+  setupDelegation,
   taskResult,
   parentThreadId,
   boxLaterRunId,

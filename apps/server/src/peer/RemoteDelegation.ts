@@ -67,6 +67,7 @@ import {
   remoteQuestionPrefix,
 } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import { followLinkedStartAccount } from "../mcp/StartAccount.fork.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -600,9 +601,17 @@ const make = Effect.gen(function* () {
         });
       }
       yield* followOne(scope.thread.threadId, taskId).pipe(Effect.forkIn(followers));
+      const startOutcome = yield* followLinkedStartAccount(
+        forwarding,
+        scope,
+        target.environmentId,
+        threads,
+        { ...launched, callerId: scope.thread.threadId },
+        launched.startOutcome,
+      );
       return {
         taskId,
-        ...(launched.startOutcome === undefined ? {} : { startOutcome: launched.startOutcome }),
+        ...(startOutcome === undefined ? {} : { startOutcome }),
         // A retry can return an existing task, whose original mode is unknown here.
         ...(runtimeMode === undefined
           ? {

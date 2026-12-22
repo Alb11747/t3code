@@ -117,6 +117,21 @@ const accountName = (
       ? account.email
       : `${account.email} (${account.plan})`;
 
+const accountEmail = (name: string) => name.split(" (")[0]!.toLowerCase();
+
+/**
+ * Whether the account shown as `name` is the one a caller called `asked`: its name, email or the
+ * part before the `@`. A plan label can change, so an email decides unless `asked` is still
+ * listed, where two accounts share one.
+ */
+export const isAskedAccount = (asked: string, name: string, listed: ReadonlyArray<string>) => {
+  const wanted = asked.toLowerCase();
+  if (name.toLowerCase() === wanted) return true;
+  if (listed.some((entry) => entry.toLowerCase() === wanted)) return false;
+  const email = accountEmail(name);
+  return email === accountEmail(asked) || email.split("@")[0] === wanted;
+};
+
 type NamedAccount = Pick<UsageLimitSourceAccount, "email" | "plan" | "routerAlias" | "driver">;
 
 const accountNameWithProvider = (account: NamedAccount) => {
@@ -268,6 +283,28 @@ const usageSummary = (limits: ServerProviderUsageLimits) => ({
     : {}),
 });
 
+/**
+ * What T3 may take as proof of a new thread's account. `none`: its request may not be placed yet,
+ * so only a provider's sole account is certain. `started`: output arrived, so the owner the router
+ * bound before sending the request is final. `response`: the account of the latest completed
+ * response, which a thread old or urgent enough for the router to manage has from its placement.
+ */
+export type ServingEvidence = "none" | "started" | "response";
+
+export interface ServingAccount {
+  /** Null until the router confirms it. */
+  readonly serving: string | null;
+  readonly requested?: string | undefined;
+  readonly waitingFor?: string | undefined;
+  /** `waitingFor` is the router's forecast, not a hold; `until` says when it expects room. */
+  readonly forecast?: true | undefined;
+  readonly until?: string | undefined;
+  /** The account it runs on, or waits for, is not the one asked for. */
+  readonly other?: true | undefined;
+  /** The router keeps no record of the account for this provider's conversations. */
+  readonly untracked?: true;
+}
+
 /** Fork: which quota-router account a thread, or new threads of a provider, use. */
 export class ThreadAccounts extends Context.Reference<{
   readonly forkSourceOwner: (
@@ -328,6 +365,17 @@ export class ThreadAccounts extends Context.Reference<{
     threadId: ThreadId,
     window?: UsageWindowKey,
   ) => Effect.Effect<{ readonly resetsAt: string }, ThreadAccountError>;
+  /**
+   * The account that serves a new thread, from the router's record and never from its prediction.
+   * Null when nothing here names it. `requested` is the caller's name for the account it asked for,
+   * `heldOn` the email or alias a router hold names.
+   */
+  readonly serving: (input: {
+    readonly threadId: ThreadId;
+    readonly evidence: ServingEvidence;
+    readonly requested?: string | undefined;
+    readonly heldOn?: string | undefined;
+  }) => Effect.Effect<ServingAccount | null, ThreadAccountError>;
   /** A stored choice's account as its hub's router names it now, with its name for agents. */
   readonly describeChoice: (
     choice: ThreadAccountChoice,
@@ -349,6 +397,7 @@ export class ThreadAccounts extends Context.Reference<{
       Effect.fail(new UsageLimitSourceError({ detail: "Reset credits are unavailable." })),
     redeem: () => Effect.fail(fail("Reset credits are unavailable.")),
     usageResetAt: () => Effect.fail(fail("Usage resets are unavailable.")),
+    serving: () => Effect.succeed(null),
     describeChoice: (choice) => Effect.succeed({ account: choice.account, name: choice.account }),
   }),
 }) {}
@@ -589,6 +638,141 @@ export const make = Effect.gen(function* () {
       compactFirst: true,
       compactsHeld: true,
     } as ThreadAccountState;
+  });
+
+  const serving = Effect.fn("ThreadAccounts.serving")(function* (
+    input: Parameters<(typeof ThreadAccounts)["Service"]["serving"]>[0],
+    listed = false,
+  ): Effect.fn.Return<ServingAccount | null, ThreadAccountError> {
+    const { modelSelection } = yield* threadOf(input.threadId);
+    const provider = (yield* providers.getProviders).find(
+      (candidate) => candidate.instanceId === modelSelection.instanceId,
+    );
+    if (provider === undefined) return null;
+    if (!behindHub(provider)) {
+      const { email, label } = provider.auth;
+      if (email === undefined) return null;
+      const own = accountName({ email, plan: label }) ?? email;
+      return {
+        serving: own,
+        ...(input.requested !== undefined && !isAskedAccount(input.requested, own, [])
+          ? { other: true }
+          : {}),
+      };
+    }
+    const source = hubSourceOf(provider, yield* sources.current);
+    if (source === null) return null;
+    const accounts = (yield* accountsOf(source)).filter(
+      (account) => account.driver === provider.driver,
+    );
+    const listing = accountNamesIn(accounts);
+    const nameOf = (account: UsageLimitSourceAccount) =>
+      listing(account) ?? account.routerAlias ?? account.id;
+    const rename = yield* sources.routerAlias(source.id);
+    const { requested: call } = input;
+    // An account that left the listing since the start is still told apart from another by email.
+    const requested =
+      call === undefined
+        ? undefined
+        : yield* named(
+            accounts,
+            rename(call),
+            (entry) => entry,
+            "on this thread's CLI Proxy hub",
+          ).pipe(Effect.orElseSucceed(() => undefined));
+    const asked = call === undefined ? {} : { requested: requested ? nameOf(requested) : call };
+    const isOther = (account: UsageLimitSourceAccount) =>
+      call !== undefined &&
+      (requested === undefined
+        ? !isAskedAccount(call, nameOf(account), accounts.map(nameOf))
+        : account !== requested);
+    const target = yield* resolveTarget(modelSelection.instanceId);
+    if (target === null) {
+      const [only] = accounts;
+      // The one asked for may still hold the thread, so only output proves it runs on the other.
+      if (
+        only === undefined ||
+        accounts.length > 1 ||
+        (isOther(only) && input.evidence !== "started")
+      )
+        return call === undefined ? null : { serving: null, ...asked };
+      return { serving: nameOf(only), ...asked, ...(isOther(only) ? { other: true } : {}) };
+    }
+    const readListing = api
+      .control(target.source.id, target.hub)
+      .pipe(Effect.timeout(PREVIEW_TIMEOUT), Effect.ignore);
+    // The router binds and records accounts for Claude conversations only (router 0.73).
+    if (target.routerProvider !== "claude") return { serving: null, ...asked, untracked: true };
+    const heldOn =
+      input.heldOn === undefined
+        ? []
+        : accounts.filter(
+            (account) =>
+              account.email === input.heldOn || account.routerAlias === rename(input.heldOn!),
+          );
+    if (input.heldOn !== undefined) {
+      if (heldOn.length === 0 && !input.heldOn.includes("@")) {
+        if (listed) return { serving: null, ...asked };
+        yield* readListing;
+        return yield* serving(input, true);
+      }
+      return {
+        serving: null,
+        ...asked,
+        // Accounts can share the email a hold names, which then says all T3 knows.
+        waitingFor: (heldOn.length === 1 && nameOf(heldOn[0]!)) || input.heldOn,
+        ...(call !== undefined &&
+        (heldOn.length === 0
+          ? // A hold can name an account the listing drops, as a disabled one.
+            !isAskedAccount(requested ? nameOf(requested) : call, input.heldOn, [])
+          : heldOn.every(isOther))
+          ? { other: true as const }
+          : {}),
+      };
+    }
+    const pick = yield* sharedPick(
+      target,
+      { session: yield* sessionOf(input.threadId, modelSelection), model: modelSelection.model },
+      "next",
+      !listed,
+    );
+    const alias = yield* aliasIn(target);
+    const holder = pick?.owner ?? pick?.current ?? (pick?.blocked ? pick.account : null);
+    if (holder != null && alias(holder) === null && !listed) {
+      // T3 started while the router was restarting, so it computed the account aliases itself
+      // (Dec 22: a router deploy). Reading the listing maps them to the router's.
+      yield* readListing;
+      return yield* serving(input, true);
+    }
+    const placed =
+      input.evidence === "none"
+        ? null
+        : ((input.evidence === "started" ? alias(pick?.owner) : null) ?? alias(pick?.current));
+    const account = accounts.find(
+      (candidate) => placed !== null && candidate.routerAlias === placed,
+    );
+    if (account !== undefined) {
+      return {
+        serving: nameOf(account),
+        ...asked,
+        ...(isOther(account) ? { other: true as const } : {}),
+      };
+    }
+    // Claude retries a request the router turns away for quota, which shows as no hold. `blocked`
+    // is the router's forecast, which a running thread can meet too, so only one that has not
+    // started may be waiting for it.
+    const waits =
+      input.evidence === "none" &&
+      requested !== undefined &&
+      pick?.blocked === true &&
+      alias(pick.account) === requested.routerAlias;
+    return {
+      serving: null,
+      ...asked,
+      ...(waits
+        ? { waitingFor: asked.requested, forecast: true, until: pick.resetsAt ?? undefined }
+        : {}),
+    };
   });
 
   // A pin listed for an older provider thread still names this thread.
@@ -1770,6 +1954,7 @@ export const make = Effect.gen(function* () {
     redeem: (input: ThreadAccountRedeemInput) => asThreadAccountError(redeem(input)),
     usageResetAt: (threadId: ThreadId, window?: UsageWindowKey) =>
       asThreadAccountError(usageResetAt(threadId, window)),
+    serving: (input: Parameters<typeof serving>[0]) => asThreadAccountError(serving(input)),
     describeChoice,
   } satisfies (typeof ThreadAccounts)["Service"];
 });

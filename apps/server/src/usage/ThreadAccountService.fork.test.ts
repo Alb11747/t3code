@@ -87,6 +87,11 @@ const withCodex = snapshots.map((source) => ({
 
 function testLayer(input: {
   readonly owner?: string | null;
+  readonly current?: string | null;
+  readonly blockedUntil?: string;
+  readonly soleAccount?: boolean;
+  // Runs when the router's controls are read, as its account listing arrives.
+  readonly onControl?: () => void;
   // Read at each router pick, for an owner that changes between calls.
   readonly ownerRef?: { current: string | null };
   readonly model?: string;
@@ -146,7 +151,9 @@ function testLayer(input: {
       ] as ReadonlyArray<UsageLimitSourceSnapshot>)
     : input.codex
       ? withCodex
-      : snapshots;
+      : input.soleAccount
+        ? snapshots.map((source) => ({ ...source, accounts: source.accounts.slice(0, 1) }))
+        : snapshots;
   const sources = [
     ...current,
     ...(input.quotaSource ? [input.quotaSource] : []),
@@ -198,11 +205,12 @@ function testLayer(input: {
           return {
             account: request.kind === "compaction" ? OTHER : OWNER,
             owner: input.ownerRef ? input.ownerRef.current : (input.owner ?? null),
-            resetsAt: null,
+            resetsAt: input.blockedUntil ?? null,
+            ...(input.blockedUntil === undefined ? {} : { blocked: true as const }),
             basis: "warm",
             // Older routers ignore `kind` and do not echo it.
             kind: input.oldRouter ? null : (request.kind ?? "next"),
-            current: OWNER,
+            current: input.current === undefined ? OWNER : input.current,
             switchBelowContextTokens: null,
           };
         }),
@@ -211,7 +219,11 @@ function testLayer(input: {
         Effect.sync(() => void input.controls?.push({ hub: hub.url, unpin: sessions })).pipe(
           Effect.andThen(input.unpinError ? Effect.fail(input.unpinError) : Effect.void),
         ),
-      control: () => Effect.succeed(input.control ?? {}),
+      control: () =>
+        Effect.sync(() => {
+          input.onControl?.();
+          return input.control ?? {};
+        }),
       margin: (_hub, margin) => Effect.sync(() => void input.controls?.push({ margin })),
       consumeResetCredit: (credit) =>
         Effect.sync(() => {
@@ -1790,6 +1802,148 @@ describe("ThreadAccountService.preview", () => {
       expect(usage.thread && "afterCompaction" in usage.thread).toBe(false);
     }).pipe(Effect.provide(testLayer({ oldRouter: true }))),
   );
+});
+
+describe("ThreadAccountService.serving", () => {
+  const spare = "spare@example.com (Pro)";
+  it.effect.each([
+    {
+      name: "the owner once output arrived",
+      router: { owner: OTHER, current: null },
+      ask: { evidence: "started", requested: "spare@example.com" },
+      expected: { serving: spare, requested: spare },
+    },
+    {
+      name: "another account than the one asked for",
+      router: { owner: OTHER },
+      ask: { evidence: "started", requested: "work@example.com" },
+      expected: { serving: spare, requested: "work@example.com", other: true },
+    },
+    {
+      name: "no owner as proof that a response completed",
+      router: { owner: OTHER, current: null },
+      ask: { evidence: "response" },
+      expected: { serving: null },
+    },
+    {
+      name: "the account of a completed response",
+      router: {},
+      ask: { evidence: "started" },
+      expected: { serving: "work@example.com" },
+    },
+    {
+      name: "a held thread's account without asking the router",
+      router: { owner: OWNER },
+      ask: { evidence: "none", requested: "spare", heldOn: "work@example.com" },
+      expected: {
+        serving: null,
+        requested: spare,
+        waitingFor: "work@example.com",
+        other: true,
+      },
+      reads: 0,
+    },
+    {
+      name: "a quota wait on the account it is pinned to",
+      router: { current: null, blockedUntil: "2026-11-14T17:00:00.000Z" },
+      ask: { evidence: "none", requested: "work@example.com" },
+      expected: {
+        serving: null,
+        requested: "work@example.com",
+        waitingFor: "work@example.com",
+        forecast: true,
+        until: "2026-11-14T17:00:00.000Z",
+      },
+    },
+    {
+      name: "no wait for a started thread whose next request has no room",
+      router: { current: null, blockedUntil: "2026-11-14T17:00:00.000Z" },
+      ask: { evidence: "started", requested: "work@example.com" },
+      expected: { serving: null, requested: "work@example.com" },
+    },
+    {
+      name: "a hold on an alias T3 cannot place as unknown, not as another account",
+      router: {},
+      ask: { evidence: "none", requested: "work@example.com", heldOn: "account-9999999999999999" },
+      expected: { serving: null, requested: "work@example.com" },
+      reads: 0,
+    },
+    {
+      name: "another account when the one asked for left the hub",
+      router: { owner: OTHER },
+      ask: { evidence: "started", requested: "gone@example.com (Max)" },
+      expected: { serving: spare, requested: "gone@example.com (Max)", other: true },
+    },
+    {
+      name: "a hold on the account asked for after it left the hub",
+      router: {},
+      ask: { evidence: "none", requested: "gone@example.com (Max)", heldOn: "gone@example.com" },
+      expected: {
+        serving: null,
+        requested: "gone@example.com (Max)",
+        waitingFor: "gone@example.com",
+      },
+      reads: 0,
+    },
+    {
+      name: "the only account left as another one than asked for",
+      router: { soleAccount: true },
+      ask: { evidence: "started", requested: "gone@example.com" },
+      expected: { serving: "work@example.com", requested: "gone@example.com", other: true },
+      reads: 0,
+    },
+    {
+      name: "the only account left as unknown before the start",
+      router: { soleAccount: true },
+      ask: { evidence: "none", requested: "gone@example.com" },
+      expected: { serving: null, requested: "gone@example.com" },
+      reads: 0,
+    },
+    {
+      name: "that Codex threads have no recorded account",
+      router: { codex: true },
+      ask: { evidence: "started", requested: "codex2@example.com" },
+      expected: { serving: null, requested: "codex2@example.com", untracked: true },
+      reads: 0,
+    },
+  ] as const)("reports $name", ({ router, ask, expected, ...rest }) => {
+    const picks: Array<unknown> = [];
+    return Effect.gen(function* () {
+      const service = yield* ThreadAccountService.make;
+      expect(yield* service.serving({ threadId, ...ask })).toEqual(expected);
+      expect(picks).toHaveLength("reads" in rest ? rest.reads : 1);
+    }).pipe(Effect.provide(testLayer({ ...router, picks })));
+  });
+
+  it.effect("learns the router's aliases when it names an account T3 cannot place", () => {
+    const renamed: Record<string, string> = {};
+    const current = "account-9999999999999999";
+    return Effect.gen(function* () {
+      const service = yield* ThreadAccountService.make;
+      expect(yield* service.serving({ threadId, evidence: "response" })).toEqual({
+        serving: "work@example.com",
+      });
+    }).pipe(
+      Effect.provide(
+        testLayer({ current, renamed, onControl: () => void (renamed[OWNER] = current) }),
+      ),
+    );
+  });
+});
+
+it.each([
+  ["max@example.com (Max 5x)", "max@example.com (Max 20x)", ["max@example.com (Max 20x)"], true],
+  ["max", "max@example.com (Max 5x)", ["max@example.com (Max 5x)"], true],
+  // Two accounts under one email: the one asked for is still listed beside the other.
+  [
+    "max@example.com (Max 5x)",
+    "max@example.com (Team)",
+    ["max@example.com (Max 5x)", "max@example.com (Team)"],
+    false,
+  ],
+  ["max@example.com", "pro@example.com (Pro)", ["pro@example.com (Pro)"], false],
+])("matches the asked account %s against %s", (asked, name, listed, same) => {
+  expect(ThreadAccountService.isAskedAccount(asked, name, listed)).toBe(same);
 });
 
 describe("accountNamesIn", () => {

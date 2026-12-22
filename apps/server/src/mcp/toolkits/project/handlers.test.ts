@@ -61,6 +61,7 @@ const clientLaunchDependencies = (input: {
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
   readonly launchChoice?: (typeof ThreadAccounts.ThreadAccounts)["Service"]["launchChoice"];
+  readonly serving?: (typeof ThreadAccounts.ThreadAccounts)["Service"]["serving"];
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
   readonly initialRun?: Pick<OrchestrationV2Run, "id" | "status">;
@@ -294,6 +295,7 @@ const clientLaunchDependencies = (input: {
     Layer.succeed(ThreadAccounts.ThreadAccounts, {
       ...ThreadAccounts.ThreadAccounts.defaultValue(),
       ...(input.launchChoice === undefined ? {} : { launchChoice: input.launchChoice }),
+      ...(input.serving === undefined ? {} : { serving: input.serving }),
     }),
     DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
   );

@@ -1,4 +1,5 @@
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
+import { startAccountNoticeId } from "./StartAccountNotice.fork.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -946,6 +947,45 @@ it.effect.each([
           assert.equal(replay.delivery, "queued");
           yield* finishBatchFixtureTurn(harness, threadId, previousTurns);
           assert.lengthOf(harness.started, previousTurns + 1);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
+it.effect(
+  "a started thread's account steers its running caller only when it is the wrong one",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* nextTurnSelectionHarness("start-account-notice");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* harness.startFirstTurn;
+          const notice = (text: string, inboxOnly?: true) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`command:${text}`),
+              messageId: MessageId.make(startAccountNoticeId(text)),
+              threadId,
+              text,
+              inboxOnly,
+              notification: { source: { kind: "system" }, outcome: "updated", summary: text },
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: "agent",
+              creationSource: "server",
+            });
+          yield* notice("Runs on the account you asked for.", true);
+          yield* notice("Runs on another account.");
+          yield* worker.drain();
+          assert.deepEqual(harness.steered, ["Runs on another account."]);
+
+          yield* finishBatchFixtureTurn(harness, threadId, 0);
+          assert.lengthOf(harness.started, 1);
+          yield* sendBatchFixture(threadId, "Next prompt", "agent", true);
+          yield* worker.drain();
+          assert.include(harness.started[1]?.message.text, "Runs on the account you asked for.");
         }).pipe(Effect.provide(harness.layer));
       }),
     ),

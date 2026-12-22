@@ -2210,6 +2210,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             assert.deepEqual(result.startOutcome, {
               state: "started",
               reason: "The turn has already completed.",
+              account: { serving: "pro@example.com" },
             });
             assert.equal(acknowledgements, 1);
           }
@@ -2279,7 +2280,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     };
                   }),
               }),
-          }),
+          }).pipe(
+            Layer.provide(
+              Layer.succeed(ThreadAccountService.ThreadAccounts, {
+                ...ThreadAccountService.ThreadAccounts.defaultValue(),
+                serving: () => Effect.succeed({ serving: "pro@example.com" }),
+              }),
+            ),
+          ),
         ),
       );
     }),

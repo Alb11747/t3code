@@ -1067,6 +1067,7 @@ export function runProviderResolutionCases({
                     ? Effect.fail(new ThreadAccountError({ detail: "No such account." }))
                     : Effect.succeed(choice);
                 }),
+              serving: ({ requested }) => Effect.succeed({ serving: null, requested }),
             }),
           ),
         ),
@@ -1132,6 +1133,12 @@ export function runProviderResolutionCases({
         assert.equal(chosen?.messages.length, 1);
         assert.isUndefined(automatic?.thread.accountChoice);
         assert.equal(hub.resolved, 1);
+        assert.deepEqual(
+          first.threads.map(({ startOutcome }) =>
+            startOutcome?.state === "failed" ? undefined : startOutcome?.account,
+          ),
+          [{ serving: null, requested: "spare@example.com" }, { serving: null }],
+        );
 
         hub.renamed = true;
         assert.deepEqual(
