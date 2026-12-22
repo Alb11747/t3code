@@ -219,18 +219,23 @@ export function queuedStartOutcome(
   return undefined;
 }
 
-export function holdActionInEnvironment(next: string, environment: string | undefined): string {
-  return environment === undefined || next.startsWith("In linked environment ")
-    ? next
-    : `In linked environment ${JSON.stringify(environment)}, act from a thread hosted there. ${next}`;
+export function holdActionInEnvironment(
+  next: string,
+  environmentId: string | undefined,
+  label?: string,
+): string {
+  if (environmentId === undefined || next.startsWith("In linked environment")) return next;
+  const name = label === undefined ? "" : ` ${JSON.stringify(label)}`;
+  return `In linked environment${name}, pass environmentId ${JSON.stringify(environmentId)}. ${next}`;
 }
 
 export function startupOutcomeInEnvironment(
   outcome: OrchestratorMcpRunStartOutcome | undefined,
-  environment: string | undefined,
+  environmentId: string | undefined,
+  label?: string,
 ): OrchestratorMcpRunStartOutcome | undefined {
   return outcome?.state === "held" && outcome.next !== undefined
-    ? { ...outcome, next: holdActionInEnvironment(outcome.next, environment) }
+    ? { ...outcome, next: holdActionInEnvironment(outcome.next, environmentId, label) }
     : outcome;
 }
 
@@ -251,7 +256,8 @@ export function withDelegateStartOutcome(
   result: OrchestratorMcpDelegateTaskResult,
   observed: OrchestratorMcpRunStartOutcome | undefined,
 ): OrchestratorMcpDelegateTaskResult {
-  const startOutcome = startupOutcomeInEnvironment(observed, result.remoteChild?.label);
+  const { environmentId, label } = result.remoteChild ?? {};
+  const startOutcome = startupOutcomeInEnvironment(observed, environmentId, label);
   if (startOutcome === undefined) return result;
   const terminal = isTerminalTaskStatus(result.status);
   const holdNext = startOutcome.state === "held" ? startOutcome.next : undefined;

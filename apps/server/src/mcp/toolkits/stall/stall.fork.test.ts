@@ -1,3 +1,4 @@
+import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
@@ -8,15 +9,26 @@ import {
   ThreadId,
   type ClaudeKeepWarmHold,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { McpSchema, McpServer } from "effect/ai";
+import { McpSchema, McpServer, Toolkit } from "effect/ai";
 
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
+import {
+  descriptorOf,
+  layerLinkingEnvironment,
+  linkTo,
+  servePeer,
+} from "../../../peer/PeerLinks.testkit.ts";
 import * as ClaudeKeepWarm from "../../../provider/ClaudeKeepWarm.fork.ts";
 import * as ThreadAccountService from "../../../usage/ThreadAccountService.fork.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as StallHandlers from "./handlers.fork.ts";
 import { StallToolkit } from "./tools.fork.ts";
@@ -67,17 +79,27 @@ const declaredFailure = (result: McpSchema.CallToolResult) => {
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
 
-const layer = (
+const onlyThisThread = Layer.effect(
+  ThreadManagementService.ThreadManagementService,
+  Effect.map(ThreadManagementService.ThreadManagementService, (live) => ({
+    ...live,
+    getThreadShell: (id: ThreadId) =>
+      id === threadId ? live.getThreadShell(id) : Effect.succeed(null),
+  })),
+).pipe(Layer.provide(McpToolAccessTestkit.liveThreadsLayer));
+
+type Refresh = Effect.Success<
+  NonNullable<(typeof ClaudeKeepWarm.ClaudeKeepWarm)["Service"]["refresh"]>
+>;
+
+const registration = (
   held: ClaudeKeepWarmHold | null,
   released: Array<[string, string | null]>,
-  refresh?: Effect.Success<
-    NonNullable<(typeof ClaudeKeepWarm.ClaudeKeepWarm)["Service"]["refresh"]>
-  >,
+  refresh?: Refresh,
 ) =>
   McpHttpServer.toolkitRegistration(StallToolkit, StallHandlers.layer).pipe(
-    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(NodeCrypto.layer),
-    Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+    Layer.provide(onlyThisThread),
     Layer.provide(
       Layer.mock(Orchestrator.OrchestratorV2)({
         getThreadRecords: () => Effect.succeed({ attempts: [] } as never),
@@ -113,6 +135,9 @@ const layer = (
       }),
     ),
   );
+
+const layer = (...fixture: Parameters<typeof registration>) =>
+  registration(...fixture).pipe(Layer.provideMerge(McpHttpServer.layerInProcessMcpServer));
 
 it.effect.each([
   { name: "default", args: { action: "release" }, until: hold.resetAt },
@@ -164,6 +189,16 @@ it.effect("reports a thread that is not held and refuses clients without orchest
     expect(
       declaredFailure(yield* call({ threadId, action: "pause" }, new Set<never>())),
     ).toMatchObject({ code: "capability_denied" });
+  }).pipe(Effect.provide(layer(null, []))),
+);
+
+it.effect("says that a thread is not here instead of that its hold ended", () =>
+  Effect.gen(function* () {
+    const elsewhere = yield* call({ threadId: "thread:elsewhere", action: "release" });
+    expect(declaredFailure(elsewhere)).toMatchObject({
+      code: "thread_not_found",
+      message: expect.stringContaining("pass its `environmentId`"),
+    });
   }).pipe(Effect.provide(layer(null, []))),
 );
 
@@ -230,3 +265,80 @@ it.effect("runs one hub account's held turns through MCP for the owner only", ()
     ),
   );
 });
+
+const overridableHold: ClaudeKeepWarmHold = {
+  ...hold,
+  kind: "pin",
+  protectedReserve: true,
+  usageHoldOverride: true,
+};
+const NoTools = Toolkit.make();
+
+it.effect.each([
+  {
+    name: "runs there",
+    access: "full-access",
+    box: (released: Array<[string, string | null]>) => registration(overridableHold, released),
+    ran: [["native-session", hold.resetAt]],
+    answer: { threadId, action: "release" },
+  },
+  {
+    name: "says why it was refused there",
+    access: "full-access",
+    box: (released: Array<[string, string | null]>) => registration(null, released),
+    ran: [],
+    answer: {
+      code: "orchestration_error",
+      message: "This thread is no longer held to keep Claude's prompt cache warm.",
+    },
+  },
+  {
+    name: "keeps to the link's access",
+    access: "auto",
+    box: (released: Array<[string, string | null]>) => registration(overridableHold, released),
+    ran: [],
+    answer: { code: "runtime_mode_escalation_denied" },
+  },
+  {
+    name: "names an environment without the tool",
+    access: "full-access",
+    box: () => McpHttpServer.toolkitRegistration(NoTools, McpToolAccess.toLayer(NoTools, {})),
+    ran: [],
+    answer: {
+      code: "invalid_request",
+      message: expect.stringContaining("does not offer t3_thread_stall_action"),
+    },
+  },
+] as const)("a stall action in a linked environment $name", ({ access, box, ran, answer }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const here: Array<[string, string | null]> = [];
+      const there: Array<[string, string | null]> = [];
+      const environment = descriptorOf("environment-box", "Box");
+      const peer = yield* servePeer(environment, box(there));
+      const linking = yield* Layer.build(
+        layerLinkingEnvironment(descriptorOf(scope.environmentId, "Laptop")),
+      );
+      yield* linkTo(Context.get(linking, PeerLinks.PeerLinks), peer, access);
+      const result = yield* call({
+        environmentId: environment.environmentId,
+        threadId,
+        action: "release",
+      }).pipe(
+        Effect.provide(
+          layer(overridableHold, here).pipe(
+            Layer.provide(PeerForwarding.layer),
+            Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+            Layer.provide(Layer.succeedContext(linking)),
+            Layer.fresh,
+          ),
+        ),
+      );
+      expect(result.isError ? declaredFailure(result) : result.structuredContent).toMatchObject(
+        answer,
+      );
+      expect(there).toEqual(ran);
+      expect(here).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);

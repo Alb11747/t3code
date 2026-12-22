@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as ClaudeKeepWarmActions from "../../../orchestration-v2/ClaudeKeepWarmActions.fork.ts";
 import * as ThreadAccountService from "../../../usage/ThreadAccountService.fork.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { readCaller } from "../../threadAccess.ts";
+import { readCaller, threadNotFound, unavailable } from "../../threadAccess.ts";
 import { StallToolkit } from "./tools.fork.ts";
 
 const make = Effect.gen(function* () {
@@ -16,7 +16,18 @@ const make = Effect.gen(function* () {
       // Same grant as the client RPC's operate scope: a credential that can control threads.
       (input) =>
         Effect.gen(function* () {
-          yield* readCaller();
+          const { scope, threads } = yield* readCaller();
+          // A linked environment's thread ID misses here, and must not read as a hold that ended.
+          const target = yield* threads
+            .getThreadShell(input.threadId)
+            .pipe(Effect.mapError(unavailable));
+          if (target === null || target.deletedAt !== null)
+            return yield* threadNotFound(
+              threads,
+              scope,
+              input.threadId,
+              `Thread ${input.threadId} was not found.`,
+            );
           if (input.action !== "release" && ClaudeKeepWarmActions.hasReleaseOptions(input))
             return yield* new ClaudeKeepWarmActionError({
               threadId: input.threadId,

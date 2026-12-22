@@ -4484,7 +4484,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             outcome === "pending" ? "still-starting" : "held",
           );
           if (outcome !== "pending") {
-            assert.include(receipt.next, 'In linked environment "Box"');
+            assert.include(
+              receipt.next,
+              'In linked environment "Box", pass environmentId "environment:mcp-providers-box"',
+            );
             assert.include(receipt.next, "t3_thread_stall_action");
           }
           return;

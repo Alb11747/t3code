@@ -114,6 +114,8 @@ When a usage limit stops a thread and the web or desktop composer shows a model 
 
 `delegate_task`, `t3_thread_launch`, `create_threads` and `t3_thread_delegate` name the account of the new thread in `startOutcome.account`, by email and plan, also on a linked machine. If the router has not confirmed it yet, a later message tells the calling thread, and `t3_thread_configure` marks it as `current`. A server restart ends that watch without a message. The router reports no account for Codex when a hub has several Codex accounts. [Start account](rules.md#start-account)
 
+Agents act on a stalled or held Claude turn with `t3_thread_stall_action`, also on a linked machine by passing its `environmentId`. The link's access applies there. [Waits](rules.md#cache-waits)
+
 ### Task usage for a local tracker
 
 From the repository root, the trusted host companion can run `node apps/server/scripts/task-usage.fork.ts --db /path/to/statev2.sqlite --manifest /path/to/targets.json`. Keep database access on that host. The command reads one SQLite snapshot and prints JSON. It never starts a server or changes funding.

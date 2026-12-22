@@ -21,6 +21,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import { peerErrorMessage, peerFailureText } from "./peerRefusal.fork.ts";
 
 /** The only MCP protocol version a T3 Code `/mcp` registers. */
 const PROTOCOL_VERSION = "2025-06-18";
@@ -357,7 +358,10 @@ const make = Effect.gen(function* () {
       );
       if (body.error !== undefined) {
         return Result.fail(
-          new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: peerErrorMessage(input.tool, body.error.message),
+          }),
         );
       }
       if (body.result === undefined) {
@@ -378,7 +382,7 @@ const make = Effect.gen(function* () {
               })
             : new OrchestratorMcpFailure({
                 code: "orchestration_error",
-                message: text || "The linked environment refused the call.",
+                message: peerFailureText(text) || "The linked environment refused the call.",
               }),
         );
       }
