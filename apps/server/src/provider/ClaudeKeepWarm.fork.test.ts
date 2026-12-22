@@ -25,6 +25,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ClaudeKeepWarmActions from "../orchestration-v2/ClaudeKeepWarmActions.fork.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { routerHolds } from "../usage/cliproxyApi.ts";
 import * as ThreadAccountService from "../usage/ThreadAccountService.fork.ts";
 import * as ClaudeKeepWarm from "./ClaudeKeepWarm.fork.ts";
 
@@ -287,12 +288,6 @@ it.effect("shows the session's newest hold, with one control read per interval",
     );
     const found = yield* keepWarm.find(ThreadId.make(`${threadId}-1`));
     assert.deepEqual(found?.turn.hold, newest);
-    yield* keepWarm.release("root", hold.resetAt);
-    assert.lengthOf(requests, 3);
-    assert.deepInclude(requests.at(-1), {
-      method: "POST",
-      path: "/v0/management/control/keep-warm",
-    });
   }).pipe(Effect.provide(layer), Effect.scoped);
 });
 
@@ -1116,7 +1111,7 @@ it.effect(
       const restored = (yield* stalled.session.turn).hold!;
       assert.isUndefined(restored.activeRelease);
       assert.isUndefined(restored.maxUsedPercent);
-      // Run now straight after Restore hold still knows which router holds the turn.
+      // Run now straight after Turn off still knows which router holds the turn.
       yield* actions.run({ threadId: thread, action: "release", permanent: true });
       assert.deepEqual(
         requests
@@ -1232,6 +1227,71 @@ it.effect("turns Run now off while no turn runs, for every session of that threa
   }).pipe(Effect.provide(Layer.merge(layer, threadSessions("older", "root"))), Effect.scoped);
 });
 
+it.effect("turns Run now off when only the thread's earlier session still has it", () => {
+  const { requests, layer } = fixture({
+    status: 200,
+    body: {
+      usage_override: true,
+      held: [
+        {
+          session: "root",
+          kind: "keep_warm",
+          release_at: hold.releaseAt,
+          reset_at: hold.resetAt,
+        },
+      ],
+      keep_warm_releases: [{ session: "claude:older", permanent: true, override: true }],
+    },
+  });
+  return Effect.gen(function* () {
+    const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const { session } = fakeSession("root", 1);
+    yield* keepWarm.register(session);
+    yield* keepWarm.refresh!;
+    assert.isNotNull((yield* session.turn).hold);
+    const actions = yield* ClaudeKeepWarmActions.make;
+    yield* actions.run({ threadId: ThreadId.make(`${threadId}-1`), action: "restore" });
+    assert.deepInclude(requests.at(-1), { method: "DELETE", body: { sessions: ["older"] } });
+  }).pipe(Effect.provide(Layer.merge(layer, threadSessions("older", "root"))), Effect.scoped);
+});
+
+it("knows a warm stall whose account has nothing left from the router's own row", () => {
+  const spent = (row: { kind?: string; cache?: string; reason?: string; hold?: object }) =>
+    routerHolds({
+      held: [
+        {
+          session: "root",
+          kind: "keep_warm",
+          release_at: hold.releaseAt,
+          reset_at: hold.resetAt,
+          ...row,
+        },
+      ],
+    }).holds[0]?.accountSpent === true;
+  assert.isTrue(spent({ reason: "capped", hold: { kind: "keep_warm", used: 0.996 } }));
+  assert.isTrue(spent({ reason: "no_room", hold: { kind: "physical_exhaustion" } }));
+  // The proxy already left the account out, so a release could only go to another one.
+  assert.isTrue(spent({ reason: "excluded", hold: { kind: "keep_warm", used: 0.4 } }));
+  assert.isFalse(spent({ reason: "capped", hold: { kind: "keep_warm", used: 0.98 } }));
+  assert.isFalse(spent({}));
+  // The router labels every wait of a bound conversation this way, and it cannot move.
+  assert.isFalse(
+    spent({ reason: "account_bound", hold: { kind: "physical_exhaustion", used: 0.57 } }),
+  );
+  // At 100% no refresh can be sent, so the router lists the thread as a pin while its cache lives.
+  assert.isTrue(
+    spent({
+      kind: "pin",
+      cache: "warm",
+      reason: "no_room",
+      hold: { kind: "physical_exhaustion", used: 1 },
+    }),
+  );
+  assert.isFalse(spent({ kind: "pin", cache: "warm", reason: "no_room", hold: { used: 0.6 } }));
+  // A cold hold has no cache to lose.
+  assert.isFalse(spent({ kind: "pin", cache: "cold", hold: { used: 1 } }));
+});
+
 it.effect("runs one hub account's held turns now and reports skips and failures", () => {
   const alias = "account-aaaaaaaaaaaaaaaa";
   const legacyAlias = "account-d35f1b129b54c235";
@@ -1259,8 +1319,6 @@ it.effect("runs one hub account's held turns now and reports skips and failures"
     },
   };
   const { requests, layer } = fixture(control);
-  const instanceId = ProviderInstanceId.make("claude");
-  let accountUsed = 96;
   return Effect.gen(function* () {
     const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
     const sessions = ["ready", "pinned", "other", "unknown-reset", "legacy"].map((session, index) =>
@@ -1317,15 +1375,24 @@ it.effect("runs one hub account's held turns now and reports skips and failures"
       reason: "This pin waits for its spent account. Allow fallback or switch it instead.",
     });
 
-    // At its own limit, a release would make the router move the warm thread and rewrite its cache.
+    // At its own limit, a release can make the router move the warm thread and rewrite its cache.
     // A cold hold has no cache to lose, so it still runs.
-    accountUsed = 100;
     control.usageOverride = true;
-    control.body = {
-      usage_override: true,
-      accounts: [{ account: alias, provider: "claude", auth_index: "7" }],
-      held: [row("other", alias), row("unknown-reset", alias, { kind: "pin" })],
+    const holding = (used: number) => {
+      control.body = {
+        usage_override: true,
+        accounts: [{ account: alias, provider: "claude", auth_index: "7" }],
+        held: [
+          row("other", alias, {
+            kind: used < 1 ? "keep_warm" : "pin",
+            cache: "warm",
+            hold: { used },
+          }),
+          row("unknown-reset", alias, { kind: "pin", hold: { used } }),
+        ],
+      };
     };
+    holding(1);
     const usedUp = yield* actions.releaseAccount({ sourceId: "hub", account: alias });
     assert.deepEqual(usedUp.released, [ThreadId.make(`${threadId}-4`)]);
     assert.deepEqual(
@@ -1333,6 +1400,37 @@ it.effect("runs one hub account's held turns now and reports skips and failures"
       [ThreadId.make(`${threadId}-3`)],
     );
     assert.include(usedUp.skipped[0]?.reason, "at its limit");
+
+    // The same for one thread, even when its account ran out only after the hold was shown.
+    holding(0.96);
+    yield* keepWarm.refresh!;
+    const waiting = (yield* sessions[2]!.session.turn).hold;
+    holding(1);
+    const sent = requests.filter((request) => request.method === "POST").length;
+    const refused = yield* Effect.flip(
+      actions.run({ threadId: ThreadId.make(`${threadId}-3`), action: "release", permanent: true }),
+    );
+    assert.include(refused.detail, "at its limit");
+    // Also while the router lists no row, because it is placing the request again.
+    yield* keepWarm.refresh!;
+    Object.assign(control.body as object, { held: [] });
+    const unlisted = yield* Effect.flip(
+      actions.run({ threadId: ThreadId.make(`${threadId}-3`), action: "release", permanent: true }),
+    );
+    assert.include(unlisted.detail, "at its limit");
+    assert.lengthOf(
+      requests.filter((request) => request.method === "POST"),
+      sent,
+    );
+    holding(0.96);
+    yield* keepWarm.refresh!;
+    assert.deepEqual((yield* sessions[2]!.session.turn).hold, waiting);
+    yield* actions.run({
+      threadId: ThreadId.make(`${threadId}-3`),
+      action: "release",
+      permanent: true,
+    });
+    assert.isTrue((yield* sessions[2]!.session.turn).hold?.released);
 
     const unknownHub = yield* Effect.flip(
       actions.releaseAccount({ sourceId: "elsewhere", account: alias }),
@@ -1344,48 +1442,5 @@ it.effect("runs one hub account's held turns now and reports skips and failures"
     control.status = 503;
     const unread = yield* Effect.flip(actions.releaseAccount({ sourceId: "hub", account: alias }));
     assert.equal(unread.detail, "Could not read this hub's held requests. Nothing was released.");
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        layer,
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          getThreadRecords: () =>
-            Effect.succeed({
-              attempts: [],
-              thread: { modelSelection: { instanceId, model: "claude-sonnet-5-5" } },
-            } as never),
-        }),
-        Layer.succeed(ThreadAccountService.ThreadAccounts, {
-          ...ThreadAccountService.ThreadAccounts.defaultValue(),
-          state: () =>
-            Effect.succeed({
-              instanceId,
-              sourceId: UsageLimitSourceId.make("hub"),
-              owner: null,
-              next: null,
-              accounts: [
-                {
-                  id: "warm",
-                  driver: ProviderDriverKind.make("claudeAgent"),
-                  routerAlias: RouterAccountAlias.make(alias),
-                  email: WARM,
-                  usageLimits: {
-                    checkedAt: hold.releaseAt,
-                    windows: [
-                      {
-                        id: "five_hour",
-                        kind: "session",
-                        label: "5h",
-                        usedPercent: accountUsed,
-                      },
-                    ],
-                  },
-                },
-              ],
-            }),
-        }),
-      ),
-    ),
-    Effect.scoped,
-  );
+  }).pipe(Effect.provide(Layer.merge(layer, threadSessions())), Effect.scoped);
 });

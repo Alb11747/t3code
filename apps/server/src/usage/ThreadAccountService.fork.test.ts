@@ -314,7 +314,6 @@ function testLayer(input: {
     }),
     Layer.succeed(ClaudeKeepWarm.ClaudeKeepWarm, {
       register: () => Effect.void,
-      release: () => Effect.void,
       forget: Effect.void,
       find: () =>
         Effect.succeed(
@@ -1467,6 +1466,25 @@ describe("ThreadAccountService.routing", () => {
             thread: { id: "thread-1", title: "Pinned" },
             session: null,
           },
+          {
+            account: OWNER,
+            kind: "keep_warm",
+            reason: "capped",
+            runNow: true,
+            releaseAt: "2026-11-14T12:30:00.000Z",
+            resetAt: "2026-11-14T15:00:00.000Z",
+            thread: { id: "thread-3", title: "Pinned elsewhere" },
+            session: null,
+          },
+          {
+            account: OWNER,
+            kind: "keep_warm",
+            accountSpent: true,
+            releaseAt: "2026-11-14T12:30:00.000Z",
+            resetAt: "2026-11-14T15:00:00.000Z",
+            thread: null,
+            session: "outside1",
+          },
         ],
         releases: [
           {
@@ -1507,10 +1525,33 @@ describe("ThreadAccountService.routing", () => {
               {
                 session: "native-1",
                 account: OTHER,
+                kind: "pin",
                 reason: "no_room",
                 release_at: "2026-11-14T12:30:00Z",
               },
-              { session: "native-1", account: OTHER, release_at: "2026-11-14T12:31:00Z" },
+              {
+                session: "native-1",
+                account: OTHER,
+                kind: "pin",
+                release_at: "2026-11-14T12:31:00Z",
+              },
+              {
+                session: "claude:native-3",
+                account: OWNER,
+                kind: "keep_warm",
+                reason: "capped",
+                release_at: "2026-11-14T12:30:00Z",
+                reset_at: "2026-11-14T15:00:00Z",
+                hold: { used: 0.96 },
+              },
+              {
+                session: "outside1-session",
+                account: OWNER,
+                kind: "keep_warm",
+                release_at: "2026-11-14T12:30:00Z",
+                reset_at: "2026-11-14T15:00:00Z",
+                hold: { used: 1 },
+              },
             ],
             // Only a release still in force shows; a switch is not one.
             keep_warm_releases: [

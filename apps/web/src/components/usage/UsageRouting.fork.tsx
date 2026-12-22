@@ -20,7 +20,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { accountLabel, accountWindows } from "../chat/threadAccountChoice.fork";
+import { accountLabel } from "../chat/threadAccountChoice.fork";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -257,20 +257,16 @@ function RoutingSection(props: {
             <T>Waiting for quota</T>
           </h3>
           {[...heldByAccount].map(([account, holds]) => {
-            // An account at its own limit runs only a cold thread that may go elsewhere; the server
-            // skips the rest.
-            const usedUp = accountUsedUp(source, account);
-            const runnable = holds.filter(
-              (hold) => !usedUp || (hold.kind !== "keep_warm" && !waitsForAccount(routing, hold)),
-            );
-            const threads = new Set(runnable.flatMap((hold) => hold.thread?.id ?? [])).size;
+            const threads = new Set(
+              holds.flatMap((hold) => (hold.runNow && hold.thread ? [hold.thread.id] : [])),
+            ).size;
             return (
               <div key={account ?? "unknown"} className="flex flex-col">
                 <div className="flex min-h-7 items-center gap-2 text-sm">
                   <span className="min-w-0 flex-1 truncate font-medium">
                     {account === null ? gt`Unknown account` : nameOf(account)}
                   </span>
-                  {usedUp && threads === 0 ? (
+                  {threads === 0 && holds.some((hold) => hold.accountSpent) ? (
                     <span className="text-xs text-muted-foreground">
                       <T>At its limit</T>
                     </span>
@@ -377,23 +373,6 @@ function RoutingSection(props: {
         </div>
       ) : null}
     </section>
-  );
-}
-
-function accountUsedUp(source: UsageLimitSourceSnapshot, alias: string | null): boolean {
-  const account = source.accounts.find((candidate) => candidate.routerAlias === alias);
-  if (account === undefined) return false;
-  const { session, weekly } = accountWindows(account);
-  return (session?.usedPercent ?? 0) >= 100 || (weekly?.usedPercent ?? 0) >= 100;
-}
-
-/** Whether the held thread's own pin waits for its account. */
-function waitsForAccount(
-  routing: NonNullable<ThreadAccountRouting>,
-  hold: NonNullable<NonNullable<ThreadAccountRouting>["held"]>[number],
-): boolean {
-  return routing.pins.some(
-    (pin) => pin.stall && pin.account === hold.account && pin.thread?.id === hold.thread?.id,
   );
 }
 

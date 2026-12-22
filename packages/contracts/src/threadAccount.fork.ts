@@ -227,6 +227,10 @@ const routingNaming = <Account extends Schema.Top>(account: Account) =>
             kind: Schema.String,
             /** The router's reason, verbatim. */
             reason: Schema.optional(Schema.String),
+            /** Run now can send this request on its account. Absent also on older servers. */
+            runNow: Schema.optional(Schema.Literal(true)),
+            /** A warm thread whose account has nothing left. */
+            accountSpent: Schema.optional(Schema.Literal(true)),
             releaseAt: IsoDateTime,
             resetAt: Schema.NullOr(IsoDateTime),
             thread: RoutedThread,

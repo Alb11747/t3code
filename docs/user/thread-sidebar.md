@@ -205,8 +205,8 @@ to let coordinators go first. The account's own limit still applies. If the acco
 runs out while Run now is on, the thread can move to another account, which writes its
 context again. The banner then shows **Run now is on**, and **Turn off** ends it. Between
 turns, turn it off in the hub's [Routing section](./usage.md#choose-a-threads-account).
-A stalled thread on an account at 100% offers no **Run now**, because only a reset or
-another account helps.
+A thread with a warm cache on an account at 100% offers no **Run now**, because only a
+reset or another account helps.
 
 **Switch account…** opens the account picker and sends the whole conversation to the
 account you choose. The menu beside it has more:

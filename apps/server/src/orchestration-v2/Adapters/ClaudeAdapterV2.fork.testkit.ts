@@ -1808,7 +1808,6 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
         register: (session) => Effect.sync(() => void sessions.push(session)),
         find: () => Effect.succeed(null),
-        release: () => Effect.void,
         forget: Effect.void,
       }),
       Effect.provide(
@@ -1965,7 +1964,6 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
           register: (session) => Effect.sync(() => void sessions.push(session)),
           find: () => Effect.succeed(null),
-          release: () => Effect.void,
           forget: Effect.void,
         }),
         Effect.provide(
@@ -2168,7 +2166,6 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
         register: (session) => Effect.sync(() => void sessions.push(session)),
         find: () => Effect.succeed(null),
-        release: () => Effect.void,
         forget: Effect.void,
       }),
       Effect.provide(
@@ -2350,7 +2347,6 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
         register: (session) => Effect.sync(() => void sessions.push(session)),
         find: () => Effect.succeed(null),
-        release: () => Effect.void,
         forget: Effect.void,
       }),
       Effect.provide(

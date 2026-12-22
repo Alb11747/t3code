@@ -5,22 +5,20 @@ import {
   IDLE_COMPACTION_TEXT,
   MessageId,
   hasHoldAccountAlternative,
-  stalledOnUsedUpAccount,
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
   waitsForPinnedAccount,
   type ClaudeKeepWarmAccountReleaseInput,
   type ClaudeKeepWarmAccountReleaseResult,
   type ClaudeKeepWarmActionInput,
-  type ClaudeKeepWarmHold,
   type ThreadId,
-  type UsageLimitSourceAccount,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.fork.ts";
+import { ACCOUNT_SPENT } from "../usage/cliproxyApi.ts";
 import * as ThreadAccountService from "../usage/ThreadAccountService.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
@@ -112,8 +110,10 @@ export const make = Effect.gen(function* () {
       Effect.mapError(failWith),
     );
     const stalled = yield* keepWarm.find(threadId);
-    // Between turns no hold is shown, but a release still covers the next turn.
-    if (stalled === null && input.action === "restore" && keepWarm.endReleases) {
+    const releasedHold = !!(stalled?.turn.hold.released || stalled?.turn.hold.activeRelease);
+    // Between turns no hold is shown, but a release still covers the next turn. A running turn can
+    // also miss one that only the thread's earlier session has.
+    if (input.action === "restore" && !releasedHold && keepWarm.endReleases) {
       const ended = yield* keepWarm
         .endReleases(yield* threadSessions)
         .pipe(Effect.mapError(failWith));
@@ -122,10 +122,11 @@ export const make = Effect.gen(function* () {
     }
     if (
       stalled &&
-      (stalled.turn.hold.activeRelease ||
-        stalled.turn.hold.usageHoldOverride ||
-        stalled.turn.hold.kind !== "pin") &&
-      (input.action === "release" || input.action === "restore")
+      (input.action === "restore" ||
+        (input.action === "release" &&
+          (stalled.turn.hold.activeRelease ||
+            stalled.turn.hold.usageHoldOverride ||
+            stalled.turn.hold.kind !== "pin")))
     ) {
       if (
         !stalled.turn.hold.usageHoldOverride &&
@@ -140,7 +141,7 @@ export const make = Effect.gen(function* () {
           detail: "The router's usage hold override is unavailable.",
         });
       }
-      if (!!(turn.hold.released || turn.hold.activeRelease) !== restoring) {
+      if (releasedHold !== restoring) {
         return yield* new ClaudeKeepWarmActionError({
           threadId,
           detail: restoring
@@ -163,6 +164,8 @@ export const make = Effect.gen(function* () {
         } else yield* session.restore(turn);
         return;
       }
+      // The router lists no row while it re-places a request, so its own check can miss this one.
+      if (turn.hold.accountSpent) return yield* failWith({ message: ACCOUNT_SPENT });
       const overrideUntil = yield* releaseExpiry(input, turn.hold);
       // The reply can end the turn before management returns. Roll the mark back on refusal.
       const mark = {
@@ -204,29 +207,16 @@ export const make = Effect.gen(function* () {
         detail: "This thread is not waiting for its chosen account.",
       });
     }
-    // A released hold only takes `restore`; a live one takes everything else.
-    if (
-      stalled === null ||
-      (stalled.turn.hold.released === true) !== (input.action === "restore")
-    ) {
+    if (stalled === null || stalled.turn.hold.released === true) {
       return yield* new ClaudeKeepWarmActionError({
         threadId,
-        detail:
-          input.action === "restore"
-            ? "This thread's turn was not released from keep-warm holds."
-            : "This thread is no longer held to keep Claude's prompt cache warm.",
+        detail: "This thread is no longer held to keep Claude's prompt cache warm.",
       });
     }
     const { session, turn } = stalled;
     switch (input.action) {
-      case "release":
-        return yield* failWith({ message: "The router does not support reset-scoped releases." });
       case "switch":
         return yield* failWith({ message: CHOOSE_SWITCH_ACCOUNT });
-      case "restore":
-        yield* keepWarm.release(turn.session, null).pipe(Effect.mapError(failWith));
-        yield* session.restore(turn);
-        return;
       case "pause":
         yield* session.pause(turn, turn.hold).pipe(Effect.mapError(failWith));
         return;
@@ -374,12 +364,6 @@ export const make = Effect.gen(function* () {
         return;
       case "switch":
         return yield* refuse(CHOOSE_SWITCH_ACCOUNT);
-      case "restore":
-        return yield* refuse(
-          capped || reserved
-            ? "This thread's hold was not released."
-            : "This thread waits for its chosen account; it was not released.",
-        );
       case "compact":
         return yield* refuse(
           capped
@@ -413,18 +397,6 @@ export const make = Effect.gen(function* () {
         hub?.sourceId === input.sourceId &&
         (hub.alias === input.account || hold.account?.toLowerCase() === named),
     );
-    const now = yield* Clock.currentTimeMillis;
-    // One read serves every turn: they wait on the same hub's account.
-    let accounts: ReadonlyArray<UsageLimitSourceAccount> | undefined;
-    const usedUp = Effect.fnUntraced(
-      function* (threadId: ThreadId, hold: ClaudeKeepWarmHold) {
-        if (hold.kind === "pin") return false;
-        const { modelSelection } = (yield* orchestrator.getThreadRecords(threadId, [])).thread;
-        accounts ??= (yield* threadAccounts.state({ threadId, modelSelection }))?.accounts ?? [];
-        return stalledOnUsedUpAccount(hold, accounts, modelSelection.model, now);
-      },
-      Effect.orElseSucceed(() => false),
-    );
     const released: Array<ThreadId> = [];
     const skipped: Array<{ threadId: ThreadId; reason: string }> = [];
     const failed: Array<{ threadId: ThreadId; detail: string }> = [];
@@ -447,12 +419,8 @@ export const make = Effect.gen(function* () {
         });
         continue;
       }
-      if (yield* usedUp(threadId, hold)) {
-        skipped.push({
-          threadId,
-          reason:
-            "This account is at its limit. Running now would move the thread and rewrite its cache. Switch its account or wait for the reset.",
-        });
+      if (hold.accountSpent) {
+        skipped.push({ threadId, reason: ACCOUNT_SPENT });
         continue;
       }
       const { sourceId: _source, account: _account, ...options } = input;

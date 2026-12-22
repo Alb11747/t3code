@@ -27,6 +27,12 @@ export const ClaudeKeepWarmHold = Schema.Struct({
   /** The router can bypass all usage policies without changing the account pin. */
   usageHoldOverride: Schema.optionalKey(Schema.Literal(true)),
   /**
+   * A warm thread whose account has nothing left, by the router's own live reading. A release lifts
+   * the router's reserves, not that limit, and lets the router move the thread to another account
+   * at once, which rewrites its warm cache. A compaction could not run either.
+   */
+  accountSpent: Schema.optionalKey(Schema.Literal(true)),
+  /**
    * When the hold's cause ends: the account's blocking window resets. A pin hold with no known
    * reset repeats `releaseAt`.
    */
@@ -121,6 +127,12 @@ export const waitsForPinnedAccount = (hold: ClaudeKeepWarmHold): boolean =>
   hold.waitingForAccount === true &&
   !RESERVE_REASONS.has(claudeWaitOf(hold).reason ?? "");
 
+/** Whether Run now can send this hold's requests on the account it waits for. */
+export const canRunNow = (hold: ClaudeKeepWarmHold): boolean =>
+  hold.accountSpent !== true &&
+  !waitsForPinnedAccount(hold) &&
+  (hold.kind !== "pin" || hold.usageHoldOverride === true);
+
 const ROUTER_REASON_TEXT: ReadonlyMap<string, string> = new Map([
   ["protected_reserve", "usage reserve"],
   ["worker_cap", "worker usage reserve"],
@@ -156,36 +168,6 @@ export const isHoldAccount = (
   (account.routerAlias === heldAccount ||
     account.email?.toLowerCase() === heldAccount.toLowerCase());
 
-const modelWindows = (account: UsageLimitSourceAccount, model: string) =>
-  account.usageLimits.windows.filter(
-    (window) =>
-      claudeWindowApplies(window, model) &&
-      (window.modelIds === undefined || window.modelIds.includes(model)),
-  );
-
-/**
- * A warm stall on an account that has used up its own limit. Run now cannot help there: a release
- * lifts the router's reserves, not that limit, and makes the thread priority, which the router then
- * moves to another account at once, rewriting its warm cache. A compaction could not run either.
- */
-export function stalledOnUsedUpAccount(
-  hold: ClaudeKeepWarmHold,
-  accounts: ReadonlyArray<UsageLimitSourceAccount>,
-  model: string,
-  now: number,
-): boolean {
-  const account = accounts.find((candidate) => isHoldAccount(candidate, hold.account));
-  return (
-    hold.kind !== "pin" &&
-    account !== undefined &&
-    modelWindows(account, model).some(
-      (window) =>
-        window.usedPercent >= 100 &&
-        (window.resetsAt === undefined || Date.parse(window.resetsAt) > now),
-    )
-  );
-}
-
 /** A manual switch can pick an account even when its usage reading is unavailable. */
 export function hasHoldAccountChoice(
   state: ThreadAccountState | undefined,
@@ -206,7 +188,11 @@ export function hasHoldAccountAlternative(
   if (!heldAccount) return false;
   return (
     state?.accounts.some((account) => {
-      const windows = modelWindows(account, model);
+      const windows = account.usageLimits.windows.filter(
+        (window) =>
+          claudeWindowApplies(window, model) &&
+          (window.modelIds === undefined || window.modelIds.includes(model)),
+      );
       return (
         !isHoldAccount(account, heldAccount) &&
         (account.models === undefined || account.models.includes(model)) &&

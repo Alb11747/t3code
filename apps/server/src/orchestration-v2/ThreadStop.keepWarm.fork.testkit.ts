@@ -93,7 +93,6 @@ export const verifyKeepWarmCompaction = Effect.fn("verifyKeepWarmCompaction")(fu
     Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
       register: () => Effect.void,
       find: () => Effect.succeed({ session, turn }),
-      release: () => Effect.die("Compaction must read the warm account"),
       forget: Effect.void,
     }),
   );

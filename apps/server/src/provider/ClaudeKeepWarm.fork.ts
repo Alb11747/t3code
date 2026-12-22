@@ -228,18 +228,11 @@ export class ClaudeKeepWarm extends Context.Reference<{
     readonly promptCacheTtlMs: number;
     readonly promptCacheExpiresAt: string;
   } | null>;
-  /** Stops holding the session until `until`; a null `until` lets the proxy hold it again. */
-  readonly release: (
-    session: string,
-    until: string | null,
-  ) => Effect.Effect<void, UsageLimitSourceError>;
 }>("t3/provider/ClaudeKeepWarm", {
   defaultValue: () => ({
     register: () => Effect.void,
     find: () => Effect.succeed(null),
     forget: Effect.void,
-    release: () =>
-      Effect.fail(new UsageLimitSourceError({ detail: "Keep-warm control is unavailable." })),
   }),
 }) {}
 
@@ -254,7 +247,7 @@ export const make = Effect.gen(function* () {
   // hub, since two hubs sharing a management key give different accounts the same alias.
   const accountNames = new Map<string, string>();
   type HubTarget = { readonly sourceId: string; readonly url: string };
-  // By session, not by hold object: Restore hold shows a copy of the hold it ends.
+  // By session, not by hold object: Turning Run now off shows a copy of the hold it ends.
   const reportedHubs = new Map<string, ClaudeKeepWarmHub>();
   const overridden = new Map<string, HubTarget & { readonly expiresAt: string | null }>();
   const nameKey = (config: { readonly url: string }, alias: string) => `${config.url}\n${alias}`;
@@ -708,31 +701,6 @@ export const make = Effect.gen(function* () {
     cached = null;
   });
 
-  // The session's account is unknown here, so each hub records the release.
-  const release = Effect.fn("ClaudeKeepWarm.release")(function* (
-    session: string,
-    until: string | null,
-  ) {
-    const configs = yield* sources;
-    if (configs.length === 0) {
-      return yield* new UsageLimitSourceError({ detail: "No usage limit source is enabled." });
-    }
-    const results = yield* Effect.forEach(
-      configs,
-      (config) =>
-        (until === null
-          ? api.restoreKeepWarm(config, [session])
-          : api.releaseKeepWarm(config, [session], until)
-        ).pipe(Effect.result),
-      { concurrency: "unbounded" },
-    );
-    cached = null;
-    const failure = results.find((result) => result._tag === "Failure");
-    if (failure !== undefined && results.every((result) => result._tag === "Failure")) {
-      return yield* failure.failure;
-    }
-  });
-
   const forget = Effect.sync(() => {
     cached = null;
   });
@@ -816,7 +784,6 @@ export const make = Effect.gen(function* () {
     register,
     find,
     forget,
-    release,
     overrideUsageHold,
     endReleases,
     carryRelease,
@@ -884,7 +851,7 @@ export function routerHoldOutcome(
           ? "account_hold"
           : "keep_warm";
   const action =
-    hold.usageHoldOverride || hold.kind !== "pin"
+    !hold.accountSpent && (hold.usageHoldOverride || hold.kind !== "pin")
       ? "release"
       : kind === "account_hold" && hold.waitingForAccount && hold.account !== undefined
         ? "stop_waiting"
@@ -909,7 +876,9 @@ export function routerHoldOutcome(
     next:
       wait.kind === "held"
         ? `The run is held. To unblock it early, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)}${requirement} }.${fallback}`
-        : `The run is stalled with its prompt cache kept warm and resumes on its own; do not move it to another account, which rewrites its cache cold. To run it now anyway, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)} }.`,
+        : hold.accountSpent
+          ? "The run is stalled with its prompt cache kept warm and resumes on its own at the reset. Its account is at its limit, so only another account could run it sooner, and that rewrites its cache cold."
+          : `The run is stalled with its prompt cache kept warm and resumes on its own; do not move it to another account, which rewrites its cache cold. To run it now anyway, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)} }.`,
   };
 }
 

@@ -175,11 +175,11 @@ const account = (email: string, alias: string, usedPercent: number) => ({
     windows: [{ id: "five_hour", kind: "session" as const, label: "5h", usedPercent }],
   },
 });
-const accountState = (spareUsed: number | null, owner: string | null = null, heldUsed = 100) => ({
+const accountState = (spareUsed: number | null, owner: string | null = null) => ({
   sourceId: UsageLimitSourceId.make("hub"),
   instanceId: ProviderInstanceId.make("claude"),
   accounts: [
-    account(HELD, "account-0000000000000001", heldUsed),
+    account(HELD, "account-0000000000000001", 100),
     ...(spareUsed === null
       ? []
       : [account("spare@example.com", "account-0000000000000002", spareUsed)]),
@@ -230,8 +230,9 @@ describe("keepWarmHoldActions", () => {
     expect(actionsFor({ ...pinHold, routerReason: "worker_cap" }).allowFallback).toBe(false);
   });
 
-  // The router moves a released warm thread off a used-up account at once and rewrites its cache
-  // (its TestCoordinatorMoves_OverrideMovesAtProviderExhaustion, 2026-12-22).
+  // With the reset more than priority_move_after_s away, the router moves a released warm thread
+  // off a used-up account at once and rewrites its cache (its
+  // TestCoordinatorMoves_OverrideMovesAtProviderExhaustion, 2026-12-22).
   it("offers a switch, not Run now, for a warm stall on an account at its limit", () => {
     const warm = {
       account: HELD,
@@ -239,16 +240,15 @@ describe("keepWarmHoldActions", () => {
       resetAt: pinHold.resetAt,
       releaseAt: pinHold.releaseAt,
     };
-    expect(actionsFor(warm, accountState(20, null, 100))).toMatchObject({ runNow: null });
-    expect(actionsFor(warm, accountState(20, null, 96)).runNow).toEqual({
-      kind: "override",
-      untilReset: true,
+    expect(actionsFor({ ...warm, accountSpent: true })).toMatchObject({
+      runNow: null,
+      switchAccount: true,
+      compact: false,
     });
-    // A cold hold keeps no cache, so there Run now may place it anywhere.
-    expect(actionsFor({ ...warm, kind: "pin" }, accountState(20, null, 100)).runNow).not.toBeNull();
+    expect(actionsFor(warm).runNow).toEqual({ kind: "override", untilReset: true });
   });
 
-  it("names a legacy warm release Run until reset, and only with a reset ahead", () => {
+  it("runs a warm stall until its reset on an older router, and only with a reset ahead", () => {
     const warm = { resetAt: pinHold.resetAt, releaseAt: pinHold.releaseAt };
     expect(actionsFor(warm).runNow).toEqual({ kind: "until_reset" });
     expect(actionsFor({ ...warm, resetAt: "2026-11-27T09:00:00.000Z" }).runNow).toBeNull();
@@ -293,7 +293,7 @@ describe("keepWarmHoldActions", () => {
 
   it("offers compact and switch for a large warm stall, to every other account", () => {
     const warm = { account: HELD, resetAt: pinHold.resetAt, releaseAt: pinHold.releaseAt };
-    const hub = { ...accountState(100, null, 96), compactsHeld: true };
+    const hub = { ...accountState(100), compactsHeld: true };
     const offered = (
       hold: Parameters<typeof keepWarmHoldActions>[0]["hold"],
       accounts: Parameters<typeof keepWarmHoldActions>[0]["accounts"],
@@ -311,7 +311,7 @@ describe("keepWarmHoldActions", () => {
     expect(offered(warm, hub, 40_000)).toEqual([]);
     expect(offered(warm, hub, null)).toEqual([]);
     // An older host would switch a held turn at once.
-    expect(offered(warm, accountState(100, null, 96), 150_000)).toEqual([]);
+    expect(offered(warm, accountState(100), 150_000)).toEqual([]);
     // The router sends a warm stall's compaction past its reserve and cap (rule cache-keeping).
     for (const line of [
       { protectedReserve: true as const },
@@ -324,9 +324,7 @@ describe("keepWarmHoldActions", () => {
     // A pin's compaction would wait too, and nothing runs on an account at its own limit.
     expect(offered(pinHold, hub, 150_000)).toEqual([]);
     expect(actionsFor(pinHold, hub).compact).toBe(false);
-    const usedUp = { ...accountState(20, null, 100), compactsHeld: true };
-    expect(offered(warm, usedUp, 150_000)).toEqual([]);
-    expect(actionsFor(warm, usedUp).compact).toBe(false);
+    expect(offered({ ...warm, accountSpent: true }, hub, 150_000)).toEqual([]);
     // A held compaction, such as an earlier move's, is never stopped for another.
     expect(
       keepWarmHoldActions({

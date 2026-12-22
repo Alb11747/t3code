@@ -150,8 +150,9 @@ interface RouterHold {
   readonly protectedReserve?: true;
   readonly waitingForAccount?: true;
   readonly usageHoldOverride?: true;
+  readonly accountSpent?: true;
   readonly session: string;
-  readonly account: string | undefined;
+  readonly account?: string;
   readonly releaseAt: string;
   readonly resetAt: string;
   readonly quotaWaitSince?: string;
@@ -214,11 +215,14 @@ const Control = Schema.Struct({
           reset_at: Schema.optional(Schema.NullOr(Schema.String)),
           window: Schema.optional(Schema.String),
           kind: Schema.optional(Schema.String),
+          /** Whether the session's cache is still live. Absent before router 0.51. */
+          cache: Schema.optional(Schema.String),
           reason: Schema.optional(Schema.String),
           // Shares of the window's limit, from 0 to 1.
           hold: Schema.optional(
             Schema.NullOr(
               Schema.Struct({
+                kind: Schema.optional(Schema.String),
                 used: Schema.optional(Schema.Number),
                 line: Schema.optional(Schema.Number),
               }),
@@ -370,6 +374,100 @@ export const modelAliasMap = (
   }
   return out;
 };
+type ControlState = typeof Control.Type;
+type HeldRow = NonNullable<NonNullable<ControlState["held"]>>[number];
+
+/** Why Run now is refused for a warm thread whose account has nothing left. */
+export const ACCOUNT_SPENT =
+  "This account is at its limit. Run now can't use it, and could move the thread to another account and rewrite its cache. Switch its account or wait for the reset.";
+
+// A spent account takes no cache refresh, so the router lists its warm threads as `pin` too; only
+// `cache` tells. `excluded` means the proxy already left the account out over its limit. A bound
+// conversation's row always says physical_exhaustion, though its account may have room; drop that
+// exception once the router release that removes `account_bound` (after 2026-12-26) is live.
+const isWarmOnSpentAccount = (held: HeldRow): boolean =>
+  (held.kind === "keep_warm" || held.cache === "warm") &&
+  (held.reason === "excluded" ||
+    Math.round((held.hold?.used ?? 0) * 100) >= 100 ||
+    (held.hold?.kind === "physical_exhaustion" && held.reason !== "account_bound"));
+
+/**
+ * Quota-router control: every held row, with the router's kind (router rule stall-or-hold:
+ * `keep_warm` is a stall, `pin` a hold) and reason taken as reported. A pin's hold reports the
+ * session of the pin it follows, a parent's for a subagent.
+ */
+export function routerHolds(control: ControlState): {
+  readonly holds: ReadonlyArray<RouterHold>;
+  readonly unknownKinds: ReadonlySet<string>;
+} {
+  // Go writes RFC3339 with nanoseconds or offsets; clients compare ISO strings.
+  const iso = (value: string | null | undefined) =>
+    value ? Option.getOrNull(Option.map(DateTime.make(value), DateTime.formatIso)) : null;
+  const override = control.usage_override ? { usageHoldOverride: true as const } : {};
+  const stallPinned = new Map(
+    (control.pins ?? [])
+      .filter((pin) => pin.stall === true)
+      .map((pin) => [bare(pin.session), pin.account]),
+  );
+  const unknownKinds = new Set<string>();
+  const holds = (control.held ?? []).flatMap((held): ReadonlyArray<RouterHold> => {
+    const releaseAt = iso(held.release_at);
+    if (releaseAt === null) return [];
+    if (held.kind !== "keep_warm" && held.kind !== "pin") {
+      // A contract break: guessing a kind would label the wait wrongly.
+      unknownKinds.add(held.kind ?? "(none)");
+      return [];
+    }
+    const resetAt = iso(held.reset_at);
+    const since = iso(held.since);
+    const pin = held.kind === "pin";
+    const waitingAccount = stallPinned.get(bare(held.session));
+    const account = held.account ?? (pin ? waitingAccount : undefined);
+    // A pin row dates this turn's wait only for the router's verified root request; any window
+    // counts, so a root row is never outranked by a subagent's newer stall row.
+    const quotaWaitSince = pin ? (held.root_request === true ? since : null) : since;
+    return [
+      {
+        ...(pin ? { kind: "pin" as const } : {}),
+        ...(held.reason ? { routerReason: held.reason } : {}),
+        // Older clients read these two reasons from their own flags.
+        ...(held.reason === "short_cap"
+          ? { reason: "short_cap" as const }
+          : held.reason === "protected_reserve"
+            ? { protectedReserve: true as const }
+            : {}),
+        ...override,
+        ...(isWarmOnSpentAccount(held) ? { accountSpent: true as const } : {}),
+        ...(pin &&
+        waitingAccount !== undefined &&
+        (held.account === undefined || waitingAccount === held.account)
+          ? { waitingForAccount: true as const }
+          : {}),
+        session: held.session,
+        ...(account === undefined ? {} : { account }),
+        releaseAt,
+        resetAt: resetAt ?? releaseAt,
+        ...(quotaWaitSince === null ? {} : { quotaWaitSince }),
+        ...(resetAt === null ? { resetUnknown: true } : {}),
+        ...(held.window === "7d" ? { window: "7d" as const } : {}),
+        // Other reasons send a line that is not a reserve, such as a pace or a physical limit.
+        ...(held.reason !== undefined &&
+        RESERVE_REASONS.has(held.reason) &&
+        held.hold?.used !== undefined &&
+        held.hold.line !== undefined
+          ? {
+              usedPercent: Math.min(100, Math.round(held.hold.used * 100)),
+              limitPercent: Math.min(100, Math.round(held.hold.line * 100)),
+            }
+          : {}),
+        ...(held.root_request === true ? { rootRequest: true as const } : {}),
+        ...(since === null ? {} : { since }),
+      },
+    ];
+  });
+  return { holds, unknownKinds };
+}
+
 const decodeControl = Schema.decodeUnknownEffect(Control);
 const decodeNextPick = Schema.decodeUnknownEffect(NextPick);
 const decodeAuthFileModels = Schema.decodeUnknownEffect(AuthFileModels);
@@ -1090,75 +1188,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ),
     );
   });
-  // Quota-router control: every held row, with the router's kind (router rule stall-or-hold:
-  // `keep_warm` is a stall, `pin` a hold) and reason taken as reported. A pin's hold reports the
-  // session of the pin it follows, a parent's for a subagent. `listing` comes from the same read,
-  // to name the accounts.
+  // The router's holds and releases. `listing` comes from the same read, to name the accounts.
   const keepWarmHolds = Effect.fn("CliproxyApi.keepWarmHolds")(function* (config: CliproxyHub) {
     const control = yield* management(config, "control").pipe(Effect.flatMap(decodeControl));
-    // Go writes RFC3339 with nanoseconds or offsets; clients compare ISO strings.
-    const iso = (value: string | null | undefined) =>
-      value ? Option.getOrNull(Option.map(DateTime.make(value), DateTime.formatIso)) : null;
-    const override = control.usage_override ? { usageHoldOverride: true as const } : {};
-    const stallPinned = new Map(
-      (control.pins ?? [])
-        .filter((pin) => pin.stall === true)
-        .map((pin) => [bare(pin.session), pin.account]),
-    );
-    const unknownKinds = new Set<string>();
-    const holds = (control.held ?? []).flatMap((held): ReadonlyArray<RouterHold> => {
-      const releaseAt = iso(held.release_at);
-      if (releaseAt === null) return [];
-      if (held.kind !== "keep_warm" && held.kind !== "pin") {
-        // A contract break: guessing a kind would label the wait wrongly.
-        unknownKinds.add(held.kind ?? "(none)");
-        return [];
-      }
-      const resetAt = iso(held.reset_at);
-      const since = iso(held.since);
-      const pin = held.kind === "pin";
-      const waitingAccount = stallPinned.get(bare(held.session));
-      // A pin row dates this turn's wait only for the router's verified root request; any window
-      // counts, so a root row is never outranked by a subagent's newer stall row.
-      const quotaWaitSince = pin ? (held.root_request === true ? since : null) : since;
-      return [
-        {
-          ...(pin ? { kind: "pin" as const } : {}),
-          ...(held.reason ? { routerReason: held.reason } : {}),
-          // Older clients read these two reasons from their own flags.
-          ...(held.reason === "short_cap"
-            ? { reason: "short_cap" as const }
-            : held.reason === "protected_reserve"
-              ? { protectedReserve: true as const }
-              : {}),
-          ...override,
-          ...(pin &&
-          waitingAccount !== undefined &&
-          (held.account === undefined || waitingAccount === held.account)
-            ? { waitingForAccount: true as const }
-            : {}),
-          session: held.session,
-          account: held.account ?? (pin ? waitingAccount : undefined),
-          releaseAt,
-          resetAt: resetAt ?? releaseAt,
-          ...(quotaWaitSince === null ? {} : { quotaWaitSince }),
-          ...(resetAt === null ? { resetUnknown: true } : {}),
-          ...(held.window === "7d" ? { window: "7d" as const } : {}),
-          // Other reasons send a line that is not a reserve, such as a pace or a physical limit.
-          ...(held.reason !== undefined &&
-          RESERVE_REASONS.has(held.reason) &&
-          held.hold?.used !== undefined &&
-          held.hold.line !== undefined
-            ? {
-                usedPercent: Math.min(100, Math.round(held.hold.used * 100)),
-                limitPercent: Math.min(100, Math.round(held.hold.line * 100)),
-              }
-            : {}),
-          ...(held.root_request === true ? { rootRequest: true as const } : {}),
-          ...(since === null ? {} : { since }),
-        },
-      ];
-    });
+    const { holds, unknownKinds } = routerHolds(control);
     if (unknownKinds.size > 0) {
       yield* Effect.logWarning("quota router listed held requests without a known kind", {
         kinds: [...unknownKinds],
@@ -1173,16 +1206,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     };
   });
 
-  /** Forwards the sessions' held requests now and stops holding them until `expiresAt`. */
-  const releaseKeepWarm = Effect.fn("CliproxyApi.releaseKeepWarm")(function* (
-    config: CliproxyHub,
-    sessions: ReadonlyArray<string>,
-    expiresAt: string,
-  ) {
-    yield* management(config, "control/keep-warm", { sessions, expires_at: expiresAt });
-  });
-
-  // Undoes `releaseKeepWarm`: the sessions' later requests can be held again.
+  /** Ends the sessions' releases, so their later requests can be held again. */
   const restoreKeepWarm = Effect.fn("CliproxyApi.restoreKeepWarm")(function* (
     config: CliproxyHub,
     sessions: ReadonlyArray<string>,
@@ -1217,6 +1241,13 @@ export const makeCliproxyApi = Effect.gen(function* () {
           detail:
             "The router does not support reset-scoped releases. Update the router and try again.",
         });
+      // This read is the last before the release, so every way to send one is checked here.
+      if (
+        routerHolds(capabilities).holds.some(
+          (hold) => hold.accountSpent && bare(hold.session) === bare(session),
+        )
+      )
+        return yield* new UsageLimitSourceError({ detail: ACCOUNT_SPENT });
     }
     const thread = threadId === undefined ? {} : { threadId };
     const control = yield* (
@@ -1649,7 +1680,6 @@ export const makeCliproxyApi = Effect.gen(function* () {
     consume,
     authFiles,
     keepWarmHolds,
-    releaseKeepWarm,
     overrideUsageHold,
     restoreKeepWarm,
     nextPickReset,

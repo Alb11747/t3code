@@ -108,7 +108,6 @@ const layer = (
                 }
               : null,
           ),
-        release: (session, until) => Effect.sync(() => void released.push([session, until])),
         overrideUsageHold: (turn, until) =>
           Effect.sync(() => void released.push([turn.session, until])),
       }),

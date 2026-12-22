@@ -1,6 +1,7 @@
 import {
   type AccountUsageSummary,
   agentsCanRedeemResetCreditsOf,
+  canRunNow,
   classifyWait,
   CommandId,
   IDLE_COMPACTION_TEXT,
@@ -73,7 +74,7 @@ import {
   controlExpiry,
 } from "../provider/ThreadAccountRouting.fork.ts";
 import * as Settings from "../serverSettings.ts";
-import { routerProviderOf } from "./cliproxyApi.ts";
+import { routerHolds, routerProviderOf } from "./cliproxyApi.ts";
 import { makeAntigravityUsageFreshener } from "./antigravityUsageFreshness.fork.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 import * as UsageResetSnoozeService from "./UsageResetSnoozeService.fork.ts";
@@ -1574,17 +1575,18 @@ export const make = Effect.gen(function* () {
     }
     // A conversation's subagents share its session, so one row per session, account and kind.
     const held = new Map<string, NonNullable<NonNullable<ThreadAccountRouting>["held"]>[number]>();
-    for (const hold of control.held ?? []) {
-      const releaseAt = isoOf(hold.release_at);
-      const kind = hold.kind ?? "pin";
+    for (const hold of routerHolds(control).holds) {
+      const kind = hold.kind ?? "keep_warm";
       const key = `${bareSession(hold.session)}\n${hold.account}\n${kind}`;
-      if (releaseAt === undefined || held.has(key)) continue;
+      if (held.has(key)) continue;
       held.set(key, {
         account: alias(hold.account),
         kind,
-        ...(hold.reason ? { reason: hold.reason } : {}),
-        releaseAt,
-        resetAt: isoOf(hold.reset_at) ?? null,
+        ...(hold.routerReason ? { reason: hold.routerReason } : {}),
+        ...(canRunNow(hold) ? { runNow: true as const } : {}),
+        ...(hold.accountSpent ? { accountSpent: true as const } : {}),
+        releaseAt: hold.releaseAt,
+        resetAt: hold.resetUnknown ? null : hold.resetAt,
         ...routed(hold.session),
       });
     }

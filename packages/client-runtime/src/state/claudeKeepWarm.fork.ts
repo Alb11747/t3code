@@ -1,4 +1,5 @@
 import {
+  canRunNow,
   classifyWait,
   claudeWaitOf,
   type ClaudeWaitKind,
@@ -14,7 +15,6 @@ import {
   type RunId,
   type ThreadAccountState,
   type ThreadId,
-  stalledOnUsedUpAccount,
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
   type UsageLimitSourceAccount,
   waitsForPinnedAccount,
@@ -392,16 +392,13 @@ export function keepWarmHoldActions(input: {
   const { hold, accounts, model, now } = input;
   const resetAhead = hold.resetUnknown !== true && Date.parse(hold.resetAt) > now;
   const waitsForPin = waitsForPinnedAccount(hold);
-  const usedUp =
-    model !== null && stalledOnUsedUpAccount(hold, accounts?.accounts ?? [], model, now);
-  const runNow: KeepWarmRunNow | null =
-    waitsForPin || usedUp || (hold.kind === "pin" && !hold.usageHoldOverride)
-      ? null
-      : hold.usageHoldOverride
-        ? { kind: "override", untilReset: resetAhead }
-        : resetAhead
-          ? { kind: "until_reset" }
-          : null;
+  const runNow: KeepWarmRunNow | null = !canRunNow(hold)
+    ? null
+    : hold.usageHoldOverride
+      ? { kind: "override", untilReset: resetAhead }
+      : resetAhead
+        ? { kind: "until_reset" }
+        : null;
   const switchAccount = hasHoldAccountChoice(accounts ?? undefined, hold.account);
   const allowFallback =
     waitsForPin &&
@@ -410,7 +407,7 @@ export function keepWarmHoldActions(input: {
     hasHoldAccountAlternative(accounts ?? undefined, hold.account, model, now);
   // The router sends a warm stall's compaction past its reserves and caps, though not past the
   // account's own limit. A cold hold's compaction would wait too.
-  const compact = hold.kind !== "pin" && !usedUp;
+  const compact = hold.kind !== "pin" && !hold.accountSpent;
   // A pause resumes at the reset, so it needs a known one; the server refuses it otherwise.
   const pause = hold.resetUnknown !== true;
   return {
