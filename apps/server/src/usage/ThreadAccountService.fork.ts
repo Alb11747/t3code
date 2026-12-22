@@ -1506,9 +1506,21 @@ export const make = Effect.gen(function* () {
         { concurrency: 4 },
       ),
     );
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const liveReleases = (control.keep_warm_releases ?? []).filter(
+      (release) =>
+        release.switch !== true &&
+        (release.permanent === true ||
+          (release.expires_at !== undefined && Date.parse(release.expires_at) > now)),
+    );
     // Pins set outside T3, holds and margins can still name a T3 thread's session.
     const unowned = new Set(
-      [...(control.pins ?? []), ...(control.held ?? []), ...(control.margins ?? [])]
+      [
+        ...(control.pins ?? []),
+        ...(control.held ?? []),
+        ...(control.margins ?? []),
+        ...liveReleases,
+      ]
         .map((entry) => bareSession(entry.session))
         .filter((session) => !owned.has(session)),
     );
@@ -1554,7 +1566,7 @@ export const make = Effect.gen(function* () {
       if (listed.has(session) || !choice) continue;
       pins.push({
         account: alias(choice.account) ?? choice.account,
-        stall: threadAccountChoiceStalls(choice, DateTime.toEpochMillis(yield* DateTime.now)),
+        stall: threadAccountChoiceStalls(choice, now),
         active: false,
         thread: { id: thread.id, title: thread.title },
         session: null,
@@ -1570,9 +1582,31 @@ export const make = Effect.gen(function* () {
       held.set(key, {
         account: alias(hold.account),
         kind,
+        ...(hold.reason ? { reason: hold.reason } : {}),
         releaseAt,
         resetAt: isoOf(hold.reset_at) ?? null,
         ...routed(hold.session),
+      });
+    }
+    // A thread's sessions each carry a copy of its release.
+    const releases = new Map<
+      string,
+      NonNullable<NonNullable<ThreadAccountRouting>["releases"]>[number]
+    >();
+    for (const release of liveReleases) {
+      const named = routed(release.session);
+      const key = named.thread?.id ?? release.session;
+      if (releases.has(key)) continue;
+      const until = release.permanent === true ? undefined : isoOf(release.expires_at);
+      releases.set(key, {
+        ...(until === undefined ? {} : { until }),
+        ...(release.max_used_percent === undefined
+          ? {}
+          : {
+              maxUsedPercent: release.max_used_percent,
+              scope: release.scope === "overall" ? "overall" : "account",
+            }),
+        ...named,
       });
     }
     const margins = (control.margins ?? []).flatMap((margin) => {
@@ -1598,6 +1632,7 @@ export const make = Effect.gen(function* () {
       steers: [],
       pins,
       held: [...held.values()],
+      releases: [...releases.values()],
       margins,
       ends,
     };

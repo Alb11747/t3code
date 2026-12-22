@@ -115,7 +115,13 @@ section listing every pinned thread with its account (**Remove** sets the thread
 Automatic). Pins set outside T3 Code, for example by another tool, are listed by a shortened
 session id and cannot be removed here. A choice marked **stored, not active** is saved in T3 Code
 but has lapsed on the hub; T3 Code applies it again at the thread's next turn. Pins show when
-they expire, and the section also lists requests the router is holding right now and any safety-margin overrides, with when each ends.
+they expire.
+
+**Waiting for quota** lists the threads each account is holding back, why, and when that account
+resets. **Run now** beside an account runs all of its threads that can run, each until its own
+reset. It leaves out threads that wait on an account at 100%, because running those would only move
+them. **Run now is on** lists every thread you let past the router's limits, also while it is idle,
+and **Turn off** ends it. The section also shows any safety-margin overrides and when each ends.
 
 Agents can manage the same routing: ask one which account has quota left, to move a thread to
 another account (it asks you first when that drops the thread's earlier thinking), to let a Claude thread use the router's spare safety margin for a while,

@@ -198,6 +198,10 @@ export class ClaudeKeepWarm extends Context.Reference<{
     release?: import("@t3tools/contracts").ClaudeKeepWarmActionInput,
     threadSessions?: ReadonlyArray<string>,
   ) => Effect.Effect<void | string, UsageLimitSourceError>;
+  /** Ends these sessions' releases on every router, and says how many there were. */
+  readonly endReleases?: (
+    sessions: ReadonlyArray<string>,
+  ) => Effect.Effect<number, UsageLimitSourceError>;
   /**
    * Gives a thread's new session the live release of its previous one, with the same end and
    * limits, because the router knows sessions and not threads. A failure leaves it held as usual.
@@ -543,6 +547,50 @@ export const make = Effect.gen(function* () {
     return null;
   });
 
+  const releasedSessions = Effect.fn("ClaudeKeepWarm.releasedSessions")(function* (
+    config: HubTarget & { readonly managementKey: string },
+    known: ReadonlySet<string>,
+  ) {
+    const { releases } = yield* api.keepWarmHolds(config).pipe(
+      Effect.catchTags({
+        SchemaError: () =>
+          Effect.fail(
+            new UsageLimitSourceError({
+              detail: "The hub returned an unexpected control response.",
+            }),
+          ),
+      }),
+    );
+    return releases.flatMap((entry) => {
+      const session = bare(entry.session);
+      return entry.switch !== true && known.has(session) ? [session] : [];
+    });
+  });
+
+  const endReleases = Effect.fn("ClaudeKeepWarm.endReleases")(function* (
+    sessions: ReadonlyArray<string>,
+  ) {
+    const known = new Set(sessions);
+    if (known.size === 0) return 0;
+    const results = yield* Effect.forEach(
+      yield* sources,
+      (config) =>
+        Effect.gen(function* () {
+          const released = yield* releasedSessions(config, known);
+          if (released.length > 0) yield* api.restoreKeepWarm(config, released);
+          return released.length;
+        }).pipe(Effect.result),
+      { concurrency: "unbounded" },
+    );
+    for (const session of known) overridden.delete(session);
+    cached = null;
+    let ended = 0;
+    for (const result of results) if (result._tag === "Success") ended += result.success;
+    // Another router's failure matters only when no release was found: it may hold the one meant.
+    const failure = results.find((result) => result._tag === "Failure");
+    return ended === 0 && failure !== undefined ? yield* failure.failure : ended;
+  }, holdChecks.withPermit);
+
   const overrideUsageHold = Effect.fn("ClaudeKeepWarm.overrideUsageHold")(function* (
     turn: ClaudeKeepWarmTurn,
     expiresAt: string | null,
@@ -572,20 +620,7 @@ export const make = Effect.gen(function* () {
     if (expiresAt === null && threadSessions.length > 0) {
       // Before this session's own release, so a failure leaves the thread released and retryable.
       const known = new Set(threadSessions);
-      const { releases } = yield* api.keepWarmHolds(config).pipe(
-        Effect.catchTags({
-          SchemaError: () =>
-            Effect.fail(
-              new UsageLimitSourceError({
-                detail: "The hub returned an unexpected control response.",
-              }),
-            ),
-        }),
-      );
-      const copies = releases
-        .filter((entry) => !entry.switch)
-        .map((entry) => bare(entry.session))
-        .filter((other) => other !== session && known.has(other));
+      const copies = (yield* releasedSessions(config, known)).filter((other) => other !== session);
       if (copies.length > 0) yield* api.restoreKeepWarm(config, copies);
     }
     const confirmed = yield* api.overrideUsageHold(
@@ -783,6 +818,7 @@ export const make = Effect.gen(function* () {
     forget,
     release,
     overrideUsageHold,
+    endReleases,
     carryRelease,
     idleCompactionSupport,
     endpointReachable,

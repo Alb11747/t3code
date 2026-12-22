@@ -1,5 +1,6 @@
-import { T, useGT, useLocale } from "gt-react-native";
+import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
+import { waitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
@@ -41,6 +42,7 @@ export function UsageRouting(props: {
 }) {
   const gt = useGT();
   const locale = useLocale();
+  const messages = useMessages();
   const query = useEnvironmentQuery<ThreadAccountRouting, unknown>(
     serverEnvironment.threadAccountRouting({
       environmentId: props.environmentId,
@@ -67,10 +69,9 @@ export function UsageRouting(props: {
     const account = source.accounts.find((candidate) => candidate.routerAlias === alias);
     return account?.email ?? alias;
   };
-  const until = (iso: string | undefined) =>
-    iso
-      ? gt`until ${{ time: new Date(iso).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }) }}`
-      : undefined;
+  const at = (iso: string) =>
+    new Date(iso).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
+  const until = (iso: string | undefined) => (iso ? gt`until ${{ time: at(iso) }}` : undefined);
   const titleOf = (thread: { readonly title: string } | null, session: string | null) =>
     thread ? thread.title || gt`Untitled thread` : `${session}…`;
 
@@ -128,7 +129,7 @@ export function UsageRouting(props: {
       })}
       {routing.held?.length ? (
         <Text className="text-xs text-foreground-muted">
-          <T>Held requests</T>
+          <T>Waiting for quota</T>
         </Text>
       ) : null}
       {routing.held?.map((hold) => (
@@ -137,8 +138,14 @@ export function UsageRouting(props: {
           title={titleOf(hold.thread, hold.session)}
           detail={[
             hold.account ? nameOf(hold.account) : gt`Unknown account`,
-            hold.kind === "keep_warm" ? gt`keeping its cache warm` : gt`waiting for quota`,
-            until(hold.releaseAt),
+            waitLabel(
+              {
+                kind: hold.kind === "keep_warm" ? "stalled" : "held",
+                reason: hold.reason ?? null,
+              },
+              messages,
+            ),
+            hold.resetAt ? gt`resets ${{ time: at(hold.resetAt) }}` : undefined,
           ]}
         />
       ))}

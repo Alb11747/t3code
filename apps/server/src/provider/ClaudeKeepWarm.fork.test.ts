@@ -1205,6 +1205,33 @@ it.effect("gives a thread's new session only the live release of its previous on
   }).pipe(Effect.provide(layer));
 });
 
+it.effect("turns Run now off while no turn runs, for every session of that thread only", () => {
+  const release = (session: string) => ({ session, permanent: true, override: true });
+  const control: { status: number; body: object } = {
+    status: 200,
+    body: {
+      keep_warm_releases: [
+        ...["older", "claude:root", "claude:another-thread"].map(release),
+        { ...release("root"), switch: true },
+      ],
+    },
+  };
+  const { requests, layer } = fixture(control);
+  return Effect.gen(function* () {
+    const actions = yield* ClaudeKeepWarmActions.make;
+    const restore = actions.run({ threadId: ThreadId.make("idle-thread"), action: "restore" });
+    yield* restore;
+    assert.deepInclude(requests.at(-1), {
+      method: "DELETE",
+      body: { sessions: ["older", "root"] },
+    });
+    control.body = { keep_warm_releases: [release("another-thread")] };
+    assert.equal((yield* Effect.flip(restore)).detail, "Run now is not on for this thread.");
+    control.status = 503;
+    assert.include((yield* Effect.flip(restore)).detail, "HTTP 503");
+  }).pipe(Effect.provide(Layer.merge(layer, threadSessions("older", "root"))), Effect.scoped);
+});
+
 it.effect("runs one hub account's held turns now and reports skips and failures", () => {
   const alias = "account-aaaaaaaaaaaaaaaa";
   const legacyAlias = "account-d35f1b129b54c235";

@@ -107,7 +107,19 @@ export const make = Effect.gen(function* () {
       return yield* failWith({
         message: "Choose one release expiry. A usage scope requires a percentage.",
       });
+    const threadSessions = orchestrator.getThreadRecords(threadId, ["attempts"]).pipe(
+      Effect.map(({ attempts }) => attempts.flatMap((attempt) => attempt.nativeThreadId ?? [])),
+      Effect.mapError(failWith),
+    );
     const stalled = yield* keepWarm.find(threadId);
+    // Between turns no hold is shown, but a release still covers the next turn.
+    if (stalled === null && input.action === "restore" && keepWarm.endReleases) {
+      const ended = yield* keepWarm
+        .endReleases(yield* threadSessions)
+        .pipe(Effect.mapError(failWith));
+      if (ended > 0) return;
+      return yield* failWith({ message: "Run now is not on for this thread." });
+    }
     if (
       stalled &&
       (stalled.turn.hold.activeRelease ||
@@ -137,12 +149,8 @@ export const make = Effect.gen(function* () {
         });
       }
       if (restoring) {
-        const { attempts } = yield* orchestrator
-          .getThreadRecords(threadId, ["attempts"])
-          .pipe(Effect.mapError(failWith));
-        const sessions = attempts.flatMap((attempt) => attempt.nativeThreadId ?? []);
         yield* keepWarm
-          .overrideUsageHold(turn, null, undefined, sessions)
+          .overrideUsageHold(turn, null, undefined, yield* threadSessions)
           .pipe(Effect.mapError(failWith));
         if (turn.hold.activeRelease) {
           const {

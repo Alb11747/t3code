@@ -225,8 +225,22 @@ const routingNaming = <Account extends Schema.Top>(account: Account) =>
           Schema.Struct({
             account: Schema.NullOr(account),
             kind: Schema.String,
+            /** The router's reason, verbatim. */
+            reason: Schema.optional(Schema.String),
             releaseAt: IsoDateTime,
             resetAt: Schema.NullOr(IsoDateTime),
+            thread: RoutedThread,
+            session: Schema.NullOr(Schema.String),
+          }),
+        ),
+      ),
+      /** Run now releases in force, one per thread, also while no turn runs. No `until`: no end. */
+      releases: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            until: Schema.optional(IsoDateTime),
+            maxUsedPercent: Schema.optional(Schema.Number),
+            scope: Schema.optional(Schema.Literals(["account", "overall"])),
             thread: RoutedThread,
             session: Schema.NullOr(Schema.String),
           }),

@@ -1,5 +1,6 @@
 import { T, Var, useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
+import { waitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import {
   type AtomCommandResult,
   squashAtomCommandFailure,
@@ -19,10 +20,11 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { accountLabel } from "../chat/threadAccountChoice.fork";
+import { accountLabel, accountWindows } from "../chat/threadAccountChoice.fork";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 // The drivers the quota router routes.
 const ROUTER_DRIVERS: ReadonlyArray<string> = ["claudeAgent", "codex"];
@@ -52,7 +54,10 @@ export function UsageRouting(props: {
   const routing = query.data;
   if (
     !routing ||
-    (routing.pins.length === 0 && !routing.held?.length && !routing.margins?.length)
+    (routing.pins.length === 0 &&
+      !routing.held?.length &&
+      !routing.releases?.length &&
+      !routing.margins?.length)
   ) {
     return null;
   }
@@ -78,6 +83,12 @@ function RoutingSection(props: {
   const releasePermitted = useAtomValue(
     orchestrationEnvironment.claudeKeepWarmAccountRelease.permissionAtom(environmentId),
   );
+  const runThreadAction = useAtomCommand(orchestrationEnvironment.claudeKeepWarmAction, {
+    reportFailure: false,
+  });
+  const threadActionPermitted = useAtomValue(
+    orchestrationEnvironment.claudeKeepWarmAction.permissionAtom(environmentId),
+  );
   // The refresh after a run can still list a request the router is about to forward. Its next hold
   // has another `releaseAt`, so it shows again.
   const [ran, setRan] = useState<ReadonlySet<string>>(new Set());
@@ -86,14 +97,9 @@ function RoutingSection(props: {
     readonly releaseAt: string;
   }) => `${hold.thread?.id}:${hold.releaseAt}`;
   const held = (routing.held ?? []).filter((hold) => !ran.has(holdKey(hold)));
-  // Run now per account counts the T3 threads the hub lists as held there; the server re-reads
-  // the holds and reports exactly what it ran, skipped or failed.
-  const heldByAccount = new Map<string, Set<ThreadId>>();
+  const heldByAccount = new Map<string | null, typeof held>();
   for (const hold of held) {
-    if (hold.account === null || hold.thread === null) continue;
-    const threads = heldByAccount.get(hold.account) ?? new Set<ThreadId>();
-    threads.add(hold.thread.id);
-    heldByAccount.set(hold.account, threads);
+    heldByAccount.set(hold.account, [...(heldByAccount.get(hold.account) ?? []), hold]);
   }
   const nameOf = (alias: string) => {
     const account = source.accounts.find((candidate) => candidate.routerAlias === alias);
@@ -103,6 +109,10 @@ function RoutingSection(props: {
   const until = (iso: string | undefined) =>
     iso
       ? gt`until ${{ time: formatUpcomingTimestamp(iso, timestampFormat, undefined, undefined, messages) }}`
+      : undefined;
+  const resets = (iso: string | null) =>
+    iso
+      ? gt`resets ${{ time: formatUpcomingTimestamp(iso, timestampFormat, undefined, undefined, messages) }}`
       : undefined;
   const sessionTitle = (
     thread: { readonly id: ThreadId; readonly title: string } | null,
@@ -184,6 +194,11 @@ function RoutingSection(props: {
       runSet({ environmentId, input: { threadId, account: null } }),
     );
 
+  const turnOff = (threadId: ThreadId) =>
+    run(gt`Could not turn Run now off`, () =>
+      runThreadAction({ environmentId, input: { threadId, action: "restore" } }),
+    );
+
   return (
     <section className="flex flex-col gap-3 rounded-xl border p-4">
       <h2 className="text-sm font-medium">
@@ -239,41 +254,104 @@ function RoutingSection(props: {
       {held.length > 0 ? (
         <div className="flex flex-col gap-1">
           <h3 className="text-xs text-muted-foreground">
-            <T>Held requests</T>
+            <T>Waiting for quota</T>
           </h3>
-          {[...heldByAccount].map(([account, threads]) => (
+          {[...heldByAccount].map(([account, holds]) => {
+            // An account at its own limit runs only a cold thread that may go elsewhere; the server
+            // skips the rest.
+            const usedUp = accountUsedUp(source, account);
+            const runnable = holds.filter(
+              (hold) => !usedUp || (hold.kind !== "keep_warm" && !waitsForAccount(routing, hold)),
+            );
+            const threads = new Set(runnable.flatMap((hold) => hold.thread?.id ?? [])).size;
+            return (
+              <div key={account ?? "unknown"} className="flex flex-col">
+                <div className="flex min-h-7 items-center gap-2 text-sm">
+                  <span className="min-w-0 flex-1 truncate font-medium">
+                    {account === null ? gt`Unknown account` : nameOf(account)}
+                  </span>
+                  {usedUp && threads === 0 ? (
+                    <span className="text-xs text-muted-foreground">
+                      <T>At its limit</T>
+                    </span>
+                  ) : null}
+                  {account === null || threads === 0 ? null : (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={busy || !releasePermitted}
+                            onClick={() => void runAccount(account)}
+                          >
+                            {threads === 1 ? gt`Run now` : gt`Run all ${{ count: threads }} now`}
+                          </Button>
+                        }
+                      />
+                      <TooltipPopup side="top">
+                        <T>
+                          Skips the router's reserves for these threads, each until its own reset. A
+                          thread can still move to another account once this one runs out.
+                        </T>
+                      </TooltipPopup>
+                    </Tooltip>
+                  )}
+                </div>
+                {holds.map((hold) => (
+                  <RoutingRow
+                    key={`${hold.thread?.id ?? hold.session}:${hold.kind}`}
+                    title={sessionTitle(hold.thread, hold.session)}
+                    detail={[
+                      waitLabel(
+                        {
+                          kind: hold.kind === "keep_warm" ? "stalled" : "held",
+                          reason: hold.reason ?? null,
+                        },
+                        messages,
+                      ),
+                      resets(hold.resetAt),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  />
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+      {routing.releases?.length ? (
+        <div className="flex flex-col gap-1">
+          <h3 className="text-xs text-muted-foreground">
+            <T>Run now is on</T>
+          </h3>
+          {routing.releases.map(({ thread, session, ...release }) => (
             <RoutingRow
-              key={`run-now:${account}`}
-              title={nameOf(account)}
-              detail={
-                threads.size === 1
-                  ? gt`1 held thread on ${{ hub: props.label }}`
-                  : gt`${{ count: threads.size }} held threads on ${{ hub: props.label }}`
-              }
-              action={
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={busy || !releasePermitted}
-                  title={gt`Run every held thread on this account now, until each one's reset. Pins stay.`}
-                  onClick={() => void runAccount(account)}
-                >
-                  <T>Run now</T>
-                </Button>
-              }
-            />
-          ))}
-          {held.map((hold) => (
-            <RoutingRow
-              key={`held:${hold.thread?.id ?? hold.session}:${hold.account}:${hold.kind}`}
-              title={sessionTitle(hold.thread, hold.session)}
+              key={`release:${thread?.id ?? session}`}
+              title={sessionTitle(thread, session)}
               detail={[
-                hold.account ? nameOf(hold.account) : gt`Unknown account`,
-                hold.kind === "keep_warm" ? gt`keeping its cache warm` : gt`waiting for quota`,
-                until(hold.releaseAt),
+                until(release.until) ?? gt`until you turn it off`,
+                release.maxUsedPercent === undefined
+                  ? undefined
+                  : release.scope === "overall"
+                    ? gt`up to ${{ percent: release.maxUsedPercent }}% used across Claude accounts`
+                    : gt`up to ${{ percent: release.maxUsedPercent }}% used`,
               ]
                 .filter(Boolean)
                 .join(" · ")}
+              action={
+                thread ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={busy || !threadActionPermitted}
+                    onClick={() => void turnOff(thread.id)}
+                  >
+                    <T>Turn off</T>
+                  </Button>
+                ) : undefined
+              }
             />
           ))}
         </div>
@@ -299,6 +377,23 @@ function RoutingSection(props: {
         </div>
       ) : null}
     </section>
+  );
+}
+
+function accountUsedUp(source: UsageLimitSourceSnapshot, alias: string | null): boolean {
+  const account = source.accounts.find((candidate) => candidate.routerAlias === alias);
+  if (account === undefined) return false;
+  const { session, weekly } = accountWindows(account);
+  return (session?.usedPercent ?? 0) >= 100 || (weekly?.usedPercent ?? 0) >= 100;
+}
+
+/** Whether the held thread's own pin waits for its account. */
+function waitsForAccount(
+  routing: NonNullable<ThreadAccountRouting>,
+  hold: NonNullable<NonNullable<ThreadAccountRouting>["held"]>[number],
+): boolean {
+  return routing.pins.some(
+    (pin) => pin.stall && pin.account === hold.account && pin.thread?.id === hold.thread?.id,
   );
 }
 

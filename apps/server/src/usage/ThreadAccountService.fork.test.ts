@@ -1461,9 +1461,18 @@ describe("ThreadAccountService.routing", () => {
           {
             account: OTHER,
             kind: "pin",
+            reason: "no_room",
             releaseAt: "2026-11-14T12:30:00.000Z",
             resetAt: null,
             thread: { id: "thread-1", title: "Pinned" },
+            session: null,
+          },
+        ],
+        releases: [
+          {
+            maxUsedPercent: 95,
+            scope: "account",
+            thread: { id: "thread-3", title: "Pinned elsewhere" },
             session: null,
           },
         ],
@@ -1495,8 +1504,19 @@ describe("ThreadAccountService.routing", () => {
             ],
             // A conversation's subagents each hold a request; the section shows the conversation once.
             held: [
-              { session: "native-1", account: OTHER, release_at: "2026-11-14T12:30:00Z" },
+              {
+                session: "native-1",
+                account: OTHER,
+                reason: "no_room",
+                release_at: "2026-11-14T12:30:00Z",
+              },
               { session: "native-1", account: OTHER, release_at: "2026-11-14T12:31:00Z" },
+            ],
+            // Only a release still in force shows; a switch is not one.
+            keep_warm_releases: [
+              { session: "claude:native-3", permanent: true, max_used_percent: 95 },
+              { session: "claude:native-1", switch: true, expires_at: "2099-01-01T00:00:00Z" },
+              { session: "claude:native-1", expires_at: "1969-01-01T00:00:00Z" },
             ],
             margins: [
               {
