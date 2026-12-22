@@ -106,6 +106,8 @@ A completed compaction marker becomes forkable after its run settles. Automatic 
 
 Threads can use Automatic with no preferred account or select a specific account and wait policy. Codex defaults to subscription quota. Pausing new work leaves in-flight requests intact. Return-error mode disables automatic recovery and automatic reset snoozing. [Funding limits](rules.md#routing-and-funding)
 
+When a usage limit stops a thread and the web or desktop composer shows a model on another provider or account, the limit banner adds **Continue on**, which resumes the stopped run there. Another model on the limited account keeps the banner's usual options. Where the composer offers Resume, it also continues on the shown model. [Continuing after a limit](rules.md#limit-continuation)
+
 ### Task usage for a local tracker
 
 From the repository root, the trusted host companion can run `node apps/server/scripts/task-usage.fork.ts --db /path/to/statev2.sqlite --manifest /path/to/targets.json`. Keep database access on that host. The command reads one SQLite snapshot and prints JSON. It never starts a server or changes funding.

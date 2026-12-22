@@ -40,6 +40,10 @@ type RecoveryProps = {
   displayPassed?: boolean;
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
   onUseCredits?: (() => Promise<void>) | undefined;
+  /** Fork: continues the run where the composer now points, away from the limited provider. */
+  continuation?:
+    | { readonly name: string; readonly disabled: boolean; readonly run: () => void }
+    | undefined;
   returnError?: boolean;
 };
 
@@ -171,6 +175,16 @@ function usageLimitRecoveryBannerItem(
   ) : null;
   const actions = (
     <>
+      {props.continuation === undefined ? null : (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={props.continuation.disabled}
+          onClick={props.continuation.run}
+        >
+          {resolve(msg`Continue on ${{ name: props.continuation.name }}`)}
+        </Button>
+      )}
       {recoveryActions}
       {props.onUseCredits === undefined ? null : (
         <CodexHoldButton action="use-credits" run={props.onUseCredits} resolve={resolve} />

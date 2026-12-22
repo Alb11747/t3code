@@ -24365,5 +24365,6 @@
     ["percent"],
     "% used across Claude accounts."
   ],
-  "0d1641244f3c0177": ["Run now applies only up to ", ["percent"], "% used."]
+  "0d1641244f3c0177": ["Run now applies only up to ", ["percent"], "% used."],
+  "a1d3d37446fced0b": ["Continue on ", ["name"]]
 }

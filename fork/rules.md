@@ -124,6 +124,10 @@ Permission to grant credits alone changes no funding. A single-run grant covers 
 
 Native and hub readings of one account count once. Missing or future usage timestamps convey no freshness.
 
+### limit-continuation
+
+Choosing a model on another provider or account in the composer never moves a thread by itself. Continuing a run that a usage limit stopped saves the chosen model for later work that names none, and the new turn continues the same conversation. A message the limited provider took stays in the history and is not requested again. A message it never took becomes the new turn's request. Messages queued earlier keep the model they were sent with.
+
 ### codex-credit-limits
 
 T3 Code, CodexResets and CLIProxyQuotaRouter share thresholds. Plan-only exhaustion requires a fresh backend `rate_limit_reached` for the window or a credit drop across fresh readings of the same account, plan and full window, at most two minutes apart with resets within 60 seconds. A 100% bar alone is insufficient. A drain remains latched until the anchored reset or a fresh verified reading requested after detection for the same account, known plan and window kind shows below 100% with reset no earlier than the anchor minus 60 seconds. Credit-enabled runs still respect backend limits and exhausted paid fallback. Banked reset claims apply only to the weekly window.

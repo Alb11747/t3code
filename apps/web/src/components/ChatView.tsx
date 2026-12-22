@@ -53,6 +53,7 @@ import {
   codexUsageHoldBannerItem,
   useUsageLimitRecoveryBannerItem,
 } from "./chat/UsageLimitRecoveryBanner";
+import { resolveLimitContinuation } from "./chat/limitContinuation.fork";
 import { keepWarmStallBannerItem } from "./chat/KeepWarmStallBanner.fork";
 import {
   activeKeepWarmHold,
@@ -3207,6 +3208,44 @@ export default function ChatView(props: ChatViewProps) {
       activeThreadShell.modelSelection.model,
       serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
     );
+  const limitRecoveryRunId = limitRecoveryRun?.runId ?? null;
+  // While a queued message is edited, the composer's selection belongs to that message.
+  // A thread that cannot hand off locks the composer to its provider and ignores the pick.
+  const limitContinuation =
+    limitRecoveryRunId === null ||
+    serverProjection === null ||
+    !canOperateThread ||
+    missingWorkspace !== null ||
+    queuedRunEdit.isEditing ||
+    pendingHandoffSelection?.instanceId !== activeProviderInstanceId ||
+    threadHandoffSendBlockReason(activeThreadShell, messages) !== null ||
+    !canResumeThread(serverProjection, limitRecoveryRunId, false)
+      ? null
+      : resolveLimitContinuation(
+          providerInstanceEntries,
+          serverProjection.runs.find((run) => run.id === limitRecoveryRunId)?.providerInstanceId,
+          pendingHandoffSelection,
+        );
+  const { onResume, isResuming } = useComposerResume({
+    environmentId,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
+    activeThread,
+    resumableRunId: resumableRunId ?? (limitContinuation === null ? null : limitRecoveryRunId),
+    hasHeldQueuedRuns,
+    canResume: (canResume || limitContinuation !== null) && missingWorkspace === null,
+    isSendBusy,
+    isRevertingCheckpoint,
+    threadDetailLoading,
+    activeEnvironmentUnavailable,
+    runtimeMode,
+    localCheckoutBranchMismatch,
+    composerRef,
+    persistThreadSettingsForNextTurn,
+    clearUsageLimitsFor,
+    scrollToEnd,
+    setThreadError,
+  });
   const limitRecoveryBanner = useUsageLimitRecoveryBannerItem(
     limitRecoveryRun !== null && activeThreadShell !== null
       ? {
@@ -3222,10 +3261,18 @@ export default function ChatView(props: ChatViewProps) {
           requestPending: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
           recovery: activeThreadShell.limitRecovery ?? null,
           returnError:
-            activeProviderStatus?.driver === "codex" &&
+            creditProvider?.driver === "codex" &&
             activeThreadShell.source.codexQuotaWait === "return-error",
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
+          continuation:
+            limitContinuation === null
+              ? undefined
+              : {
+                  name: limitContinuation,
+                  disabled: isResuming || isSendBusy || activeEnvironmentUnavailable,
+                  run: () => void onResume(),
+                },
           onUseCredits: canUseCodexCredits
             ? async () => {
                 const result = await startThreadTurn({
@@ -3741,26 +3788,6 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadEnvModeEntry,
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
-  });
-  const { onResume, isResuming } = useComposerResume({
-    environmentId,
-    routeThreadKey,
-    currentRouteThreadKeyRef,
-    activeThread,
-    resumableRunId,
-    hasHeldQueuedRuns,
-    canResume: canResume && missingWorkspace === null,
-    isSendBusy,
-    isRevertingCheckpoint,
-    threadDetailLoading,
-    activeEnvironmentUnavailable,
-    runtimeMode,
-    localCheckoutBranchMismatch,
-    composerRef,
-    persistThreadSettingsForNextTurn,
-    clearUsageLimitsFor,
-    scrollToEnd,
-    setThreadError,
   });
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
