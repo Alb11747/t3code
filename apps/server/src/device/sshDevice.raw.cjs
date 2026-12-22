@@ -321,16 +321,54 @@ async function install(name, version, entry) {
       .join(" ");
     let hub = read(hubFile);
     // A hub recorded without a token predates --require-token and is replaced.
-    if (
-      !hub ||
-      hub.owner !== owner ||
-      !hub.token ||
-      hub.entryPath !== hubEntry ||
-      hub.platform !== hubPlatform ||
-      hub.emulatorExtraArgs !== emulatorExtraArgs ||
-      !(await healthy(hub.port, "/readyz"))
-    ) {
+    const reusable =
+      hub?.owner === owner &&
+      hub.token &&
+      hub.entryPath === hubEntry &&
+      hub.platform === hubPlatform &&
+      hub.emulatorExtraArgs === emulatorExtraArgs &&
+      (await healthy(hub.port, "/readyz"));
+    // A transient user scope keeps the SSH environment and lets emulators survive hub replacement.
+    const cappedScope = () => {
+      const loginScope = /^0::(.*\/session-[^/]+\.scope)$/m.exec(
+        fs.readFileSync("/proc/self/cgroup", "utf8"),
+      )?.[1];
+      if (!loginScope) return undefined;
+      const limitFile = path.join("/sys/fs/cgroup", loginScope, "memory.max");
+      if (!fs.existsSync(limitFile)) return undefined;
+      const current = Number(fs.readFileSync(limitFile, "utf8").trim());
+      // Allow headroom above Lazarus's 2 GiB login cap for one ~2 GiB AVD and its helpers.
+      return Number.isSafeInteger(current) && current > 0
+        ? Math.max(current, 4 * 1024 ** 3)
+        : undefined;
+    };
+    let scopeArgs;
+    let scopeUnavailable;
+    const scopeLimit =
+      process.platform === "linux" && (!reusable || !hub.scoped) ? cappedScope() : undefined;
+    if (process.platform === "linux" && (!reusable || hub.scoped === undefined || scopeLimit)) {
+      const help = run("systemd-run", ["--help"], { timeout: 5000 });
+      if (help.status === 0) {
+        const args = [
+          "--user",
+          "--scope",
+          "--quiet",
+          "--collect",
+          ...(scopeLimit ? ["--property=MemoryMax=" + scopeLimit] : []),
+          ...(help.stdout?.includes("--expand-environment=") ? ["--expand-environment=no"] : []),
+        ];
+        const probe = run("systemd-run", [...args, "--", "/bin/true"], { timeout: 5000 });
+        if (probe.status === 0) scopeArgs = args;
+        else
+          scopeUnavailable =
+            probe.error?.message || probe.stderr?.trim() || "user scope probe failed";
+      } else {
+        scopeUnavailable = help.error?.message || help.stderr?.trim() || "systemd-run unavailable";
+      }
+    }
+    if (!reusable || (scopeArgs && !hub.scoped)) {
       await stopHub(hub);
+      const enteredScope = "[t3] Entered the systemd user scope.";
       for (let attempt = 0; attempt < 5; attempt++) {
         const hubPort = await port();
         // The hub prints the session token it generates, so its log is private and read from here on.
@@ -338,25 +376,48 @@ async function install(name, version, entry) {
         const logFile = path.join(state, "hub.log");
         const log = fs.openSync(logFile, "a", 0o600);
         fs.fchmodSync(log, 0o600);
+        fs.writeSync(
+          log,
+          scopeArgs
+            ? "[t3] Starting device hub in a systemd user scope" +
+                (scopeLimit ? " (MemoryMax=" + scopeLimit + " bytes)" : "") +
+                ".\n"
+            : "[t3] Starting detached device hub" +
+                (scopeUnavailable ? ": " + scopeUnavailable : ".") +
+                "\n",
+        );
         const logStart = fs.fstatSync(log).size;
         // logStart is a byte offset, so cut the log before decoding any multibyte text in it.
-        const announcedToken = () =>
-          /\btoken=([\w.~-]+)/.exec(
-            fs.readFileSync(logFile).subarray(logStart).toString("utf8"),
-          )?.[1];
+        const startupLog = () => fs.readFileSync(logFile).subarray(logStart).toString("utf8");
+        const announcedToken = () => /\btoken=([\w.~-]+)/.exec(startupLog())?.[1];
+        const hubArgs = [
+          hubEntry,
+          "--port",
+          String(hubPort),
+          "--host",
+          "127.0.0.1",
+          "--require-token",
+          "--hide-sidebar",
+          "--hide-boot-device",
+          ...(hubPlatform ? ["--platform", hubPlatform] : []),
+        ];
+        // The exec chain keeps child.pid as the hub PID; the marker distinguishes scope setup failure.
         const child = spawn(
-          process.execPath,
-          [
-            hubEntry,
-            "--port",
-            String(hubPort),
-            "--host",
-            "127.0.0.1",
-            "--require-token",
-            "--hide-sidebar",
-            "--hide-boot-device",
-            ...(hubPlatform ? ["--platform", hubPlatform] : []),
-          ],
+          scopeArgs ? "systemd-run" : process.execPath,
+          scopeArgs
+            ? [
+                ...scopeArgs,
+                "--unit=t3-device-hub-" + process.pid + "-" + hubPort + ".scope",
+                "--",
+                "/bin/sh",
+                "-c",
+                'echo "$1"; shift; exec "$@"',
+                "t3-device-hub",
+                enteredScope,
+                process.execPath,
+                ...hubArgs,
+              ]
+            : hubArgs,
           {
             cwd: state,
             detached: true,
@@ -386,10 +447,12 @@ async function install(name, version, entry) {
           entryPath: hubEntry,
           platform: hubPlatform,
           emulatorExtraArgs,
+          scoped: Boolean(scopeArgs),
         };
         write(hubFile, hub);
         const deadline = Date.now() + 30000;
         let listening = false;
+        let timedOut = false;
         while (child.exitCode === null && child.signalCode === null) {
           if ((await healthy(hub.port, "/readyz")) && (hub.token = announcedToken())) {
             write(hubFile, hub);
@@ -398,11 +461,18 @@ async function install(name, version, entry) {
           }
           if (Date.now() > deadline) {
             await stopHub(hub);
-            throw Error("Device hub did not become ready. See " + path.join(state, "hub.log"));
+            timedOut = true;
+            break;
           }
           await sleep(200);
         }
         if (listening) break;
+        if (scopeArgs && !startupLog().includes(enteredScope)) {
+          scopeArgs = undefined;
+          scopeUnavailable = "systemd could not start the user scope (see previous log output)";
+        } else if (timedOut) {
+          throw Error("Device hub did not become ready. See " + logFile);
+        }
         // Port reservation and binding happen in different processes. Retry an early exit with a fresh port.
         fs.rmSync(hubFile, { force: true });
         if (attempt === 4)
