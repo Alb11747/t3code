@@ -280,15 +280,56 @@ export function applyProviderInstanceMutation(
   if (driver === undefined || mutation.instanceId === defaultInstanceIdForDriver(driver)) {
     return { ...settings, providerInstances };
   }
-  // A new instance given the same id must not inherit the removed one's per-project switch.
+  // A new instance given the same id must not inherit anything that named the removed one.
+  const names = (selection: ModelSelection | null | undefined) =>
+    selection?.instanceId === mutation.instanceId;
   const projectSettingsOverrides = { ...settings.projectSettingsOverrides };
   for (const [projectId, entry] of Object.entries(settings.projectSettingsOverrides)) {
-    if (entry?.providerInstances?.[mutation.instanceId] === undefined) continue;
-    const { [mutation.instanceId]: _removed, ...others } = entry.providerInstances;
-    projectSettingsOverrides[ProjectId.make(projectId)] = { ...entry, providerInstances: others };
+    if (entry === undefined) continue;
+    const next = { ...entry };
+    if (next.providerInstances?.[mutation.instanceId] !== undefined) {
+      const { [mutation.instanceId]: _removed, ...others } = next.providerInstances;
+      next.providerInstances = others;
+    }
+    for (const key of PROJECT_MODEL_SELECTION_KEYS) {
+      if (names(next[key])) delete next[key];
+    }
+    projectSettingsOverrides[ProjectId.make(projectId)] = next;
   }
-  return { ...settings, providerInstances, projectSettingsOverrides };
+  const { [mutation.instanceId]: _preferences, ...providerModelPreferences } =
+    settings.providerModelPreferences ?? {};
+  const cleared = Object.fromEntries(
+    NULLABLE_MODEL_SELECTION_KEYS.flatMap((key) => (names(settings[key]) ? [[key, null]] : [])),
+  );
+  return {
+    ...settings,
+    ...cleared,
+    providerInstances,
+    projectSettingsOverrides,
+    favorites:
+      settings.favorites?.filter((favorite) => favorite.provider !== mutation.instanceId) ?? null,
+    providerModelPreferences:
+      settings.providerModelPreferences === null ? null : providerModelPreferences,
+    textGenerationModelSelection: names(settings.textGenerationModelSelection)
+      ? DEFAULT_SERVER_SETTINGS.textGenerationModelSelection
+      : settings.textGenerationModelSelection,
+  };
 }
+
+const NULLABLE_MODEL_SELECTION_KEYS = [
+  "defaultModelSelection",
+  "fallbackModelSelection",
+  "sourceControlWriterModelSelection",
+  "reviewGuideModelSelection",
+  "speechPostProcessingModelSelection",
+] as const satisfies ReadonlyArray<keyof ServerSettings>;
+
+const PROJECT_MODEL_SELECTION_KEYS = [
+  "defaultModelSelection",
+  "textGenerationModelSelection",
+  "sourceControlWriterModelSelection",
+  "reviewGuideModelSelection",
+] as const satisfies ReadonlyArray<keyof ProjectSettingsOverrides>;
 
 const secretProviderConfigGuards = new Map(
   secretProviderDefinitions.definitions.map((definition) => [
@@ -378,6 +419,7 @@ export class ServerSettingsService extends Context.Service<
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
+      guard?: (current: ServerSettings) => boolean,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
@@ -442,15 +484,19 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
 
   const updateTestSettings = <E = never>(
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError | E>,
+    guard?: (current: ServerSettings) => boolean,
   ): Effect.Effect<ServerSettings, ServerSettingsError | E> =>
     writeSemaphore.withPermits(1)(
-      Ref.get(currentSettingsRef).pipe(
-        Effect.flatMap(update),
-        Effect.flatMap(normalizeServerSettings),
-        Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
-        Effect.map(resolveTextGenerationProvider),
-        Effect.tap((resolved) => PubSub.publish(changesPubSub, resolved)),
-      ),
+      Effect.gen(function* () {
+        const current = yield* Ref.get(currentSettingsRef);
+        if (guard && !guard(current)) return resolveTextGenerationProvider(current);
+        return yield* update(current).pipe(
+          Effect.flatMap(normalizeServerSettings),
+          Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
+          Effect.map(resolveTextGenerationProvider),
+          Effect.tap((resolved) => PubSub.publish(changesPubSub, resolved)),
+        );
+      }),
     );
 
   return {
@@ -464,9 +510,10 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
           (settings) => resolveProjectSettings(settings, projectId).settings.disabledSkills,
         ),
       ),
-    updateSettings: (patch) =>
-      updateTestSettings((currentSettings) =>
-        Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+    updateSettings: (patch, guard) =>
+      updateTestSettings(
+        (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+        guard,
       ),
     updateProviderInstance: (mutation, patch = {}) =>
       updateTestSettings((currentSettings) =>
@@ -1557,6 +1604,7 @@ const make = Effect.gen(function* () {
   const updateAndPersistSettings = <E = never>(
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError | E>,
+    guard?: (current: ServerSettings) => boolean,
   ): Effect.Effect<ServerSettings, ServerSettingsError | E> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -1567,6 +1615,11 @@ const make = Effect.gen(function* () {
             operation: "read-file",
             cause: parseFailure.value,
           });
+        }
+        if (guard) {
+          // Stored settings contain redaction markers in place of the credentials being compared.
+          const snapshot = yield* getMaterializedSettings;
+          if (!guard(snapshot)) return snapshot;
         }
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
@@ -1804,11 +1857,14 @@ const make = Effect.gen(function* () {
       );
       return resolveProjectSettings(settings, projectId).settings.disabledSkills;
     }),
-    updateSettings: (patch) =>
-      updateAndPersistSettings(patch, (current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          Effect.as(applyServerSettingsPatch(current, patch)),
-        ),
+    updateSettings: (patch, guard) =>
+      updateAndPersistSettings(
+        patch,
+        (current) =>
+          ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+            Effect.as(applyServerSettingsPatch(current, patch)),
+          ),
+        guard,
       ),
     updateProviderInstance: (mutation, patch = {}) =>
       updateAndPersistSettings(patch, (current) =>

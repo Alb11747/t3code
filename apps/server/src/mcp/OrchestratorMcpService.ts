@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
   claudeWaitOf,
@@ -108,6 +108,7 @@ import {
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { isModelFamilyAlias, resolveFamilyAlias } from "@t3tools/shared/latestModel";
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   awaitedBackgroundWorkHolds,
   backgroundWorkHoldsCompletion,
@@ -259,15 +260,7 @@ const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
 const THREAD_RESULT_MAX_BYTES = 30_000;
 
 function promptTitle(prompt: string): string {
-  const line = firstLineTitle(prompt) ?? "";
-  if (line.length <= 80) return line;
-  // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
-  let title = "";
-  for (const { segment } of graphemeSegmenter().segment(line)) {
-    if (title.length + segment.length > 80) break;
-    title += segment;
-  }
-  return title;
+  return graphemePrefix(firstLineTitle(prompt) ?? "", 80);
 }
 
 interface ResolvedTarget {
@@ -506,16 +499,14 @@ function listCapabilityModels(input: {
     // Fork: a retired ID a CLI Proxy hub answers with another model is not a model of its own.
     .filter((model) => model.servedBy === undefined || input.isInherited(model));
   const { instanceId, driver, displayName } = input.provider;
-  const providerText = `${instanceId} ${driver} ${displayName ?? ""}`
-    .normalize("NFD")
-    .toLowerCase();
+  const providerText = foldSearchText(`${instanceId} ${driver} ${displayName ?? ""}`);
   // Whole ids like "codex-work" and their parts both name the provider.
   const providerWords = new Set([
     ...providerText.split(/\s+/),
     ...providerText.split(/[^\p{L}\p{N}\p{M}]+/u),
   ]);
   const modelText = (model: ServerProviderModel) =>
-    `${model.slug} ${model.name} ${model.subProvider ?? ""}`.normalize("NFD").toLowerCase();
+    foldSearchText(`${model.slug} ${model.name} ${model.subProvider ?? ""}`);
   // Part of a provider word ("agent" in "claudeAgent") names the provider unless a model matches it.
   const modelTerms = input.searchTerms.filter(
     (term) =>
@@ -1219,21 +1210,7 @@ function threadTitle(input: {
       .split(/[\r\n\u2028\u2029]/, 1)[0]
       ?.trim();
   if (!detail) return placeholderThreadTitle(input.parentTitle, input.index);
-  if (detail.length <= 80) return detail;
-  const kept: string[] = [];
-  let length = 0;
-  let next = "";
-  for (const { segment } of graphemeSegmenter().segment(detail)) {
-    if (length + segment.length > 77) {
-      next = segment;
-      break;
-    }
-    kept.push(segment);
-    length += segment.length;
-  }
-  // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
-  while (kept.length > 0 && /^\p{M}/u.test(next)) next = kept.pop() ?? "";
-  return `${kept.join("")}...`;
+  return detail.length <= 80 ? detail : `${graphemePrefix(detail, 77)}...`;
 }
 
 function threadSettlement(
@@ -1312,6 +1289,12 @@ function accountOf(
     : {};
 }
 
+// Providers report whole shell commands here; uncut, one row can outgrow THREAD_RESULT_MAX_BYTES.
+function backgroundTaskDescription(description: string): string {
+  if (description.length <= DEFAULT_THREAD_ITEM_MAX_CHARS) return description;
+  return `${graphemePrefix(description, DEFAULT_THREAD_ITEM_MAX_CHARS - 3).trimEnd()}...`;
+}
+
 // Provider-internal links (parentTaskId, providerInstanceId) stay out of agent results.
 function threadBackgroundWork(
   thread: Pick<OrchestrationV2ThreadShell, "blockedOnThreadWait" | "pendingBackgroundTasks">,
@@ -1322,7 +1305,9 @@ function threadBackgroundWork(
       taskId: task.taskId,
       ...(task.runId === undefined ? {} : { runId: task.runId }),
       kind: task.kind,
-      ...(task.description === undefined ? {} : { description: task.description }),
+      ...(task.description === undefined
+        ? {}
+        : { description: backgroundTaskDescription(task.description) }),
       ...(task.awaited === undefined ? {} : { awaited: task.awaited }),
       ...(task.kind === "subagent" && task.childThreadId !== undefined
         ? { childThreadId: task.childThreadId }
@@ -1452,6 +1437,7 @@ function listItemFromShell(
     relationshipToParent: shell.lineage.relationshipToParent,
     ...orchestratorMcpThreadReadOnly(shell),
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
+    ...(shell.archivedAt == null ? {} : { archivedAt: DateTime.formatIso(shell.archivedAt) }),
     itemCount: shell.visibleItemCount,
     createdAt: DateTime.formatIso(shell.createdAt),
     updatedAt: DateTime.formatIso(shell.updatedAt),
@@ -2025,6 +2011,7 @@ const make = Effect.gen(function* () {
       input.snoozed !== undefined && "snoozed",
       input.stalled !== undefined && "stalled",
       input.includeSubagents === false && "includeSubagents",
+      input.archived === true && "archived",
     ].filter((name) => name !== false);
     if (ignored.length > 0) {
       return yield* failure(
@@ -3303,7 +3290,7 @@ const make = Effect.gen(function* () {
       acknowledgeTerminal &&
       terminal &&
       task.completionDelivery?.state !== "acknowledged" &&
-      task.completionDelivery?.state !== "disposed"
+      (task.completionDelivery?.state !== "disposed" || task.completionDelivery.sharedRemoteResult)
     ) {
       const parentProjection = yield* loadCallerRecords(scope.thread.threadId, ["runs"]);
       const observingRun = ThreadManagementService.latestActiveRun({
@@ -4612,8 +4599,9 @@ const make = Effect.gen(function* () {
                 ),
               orchestrationCapableInstanceIds,
             );
-      const searchTerms =
-        input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const searchTerms = foldSearchText(input.search ?? "")
+        .split(/\s+/)
+        .filter(Boolean);
       return {
         ...(familySelection === undefined ? {} : { familyProviderInstanceId: familySelection }),
         parentThreadId: parent?.thread.id ?? null,
@@ -5518,6 +5506,7 @@ const make = Effect.gen(function* () {
       }
       const listFailure = (error: unknown) =>
         failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
+      const archived = input.archived === true;
       // An empty list is no filter: clients that fill every optional field send `[]`.
       const statuses =
         input.statuses === undefined || input.statuses.length === 0
@@ -5536,8 +5525,10 @@ const make = Effect.gen(function* () {
           threadId,
           projectId: projectId ?? undefined,
           includeSubagents: input.includeSubagents !== false,
+          archived,
           // The index can rule out inactive threads. Shells still determine the exact status.
           liveCandidatesOnly:
+            !archived &&
             statuses !== null &&
             [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status)),
         })
@@ -5547,7 +5538,7 @@ const make = Effect.gen(function* () {
       // Fork: open holds are covered by mayBeLive, so a stalled-only listing skips building
       // shells for inactive threads (live statuses use the indexed liveCandidatesOnly read).
       const mayBeLiveIds =
-        input.stalled === true
+        input.stalled === true && !archived
           ? new Set(
               (yield* threadManagement
                 .listActiveShellIndex()
@@ -5578,10 +5569,14 @@ const make = Effect.gen(function* () {
         threads.length === 0
           ? Effect.succeed([])
           : threadManagement
-              .getShellSnapshot({ location: "active", threadIds: threads.map(({ id }) => id) })
+              .getShellSnapshot({
+                location: archived ? "archive" : "active",
+                threadIds: threads.map(({ id }) => id),
+              })
               .pipe(
                 Effect.map((snapshot) => {
-                  const shellsById = new Map(snapshot.threads.map((shell) => [shell.id, shell]));
+                  const shells = archived ? snapshot.archivedThreads : snapshot.threads;
+                  const shellsById = new Map(shells.map((shell) => [shell.id, shell]));
                   return threads.flatMap(({ id }) => shellsById.get(id) ?? []);
                 }),
                 Effect.mapError(listFailure),
@@ -5921,6 +5916,22 @@ const make = Effect.gen(function* () {
                   ),
           ),
         );
+      // The key alone names the send, so a replay under it would drop a different message unseen.
+      // Compare with what the first send stored, not the message a user may since have edited;
+      // with its events pruned, the replay stands.
+      const sent = result.dispatch.storedEvents.find(
+        ({ event }) => event.type === "message.updated" && event.payload.id === messageId,
+      )?.event;
+      if (
+        result.dispatch.replayed === true &&
+        sent?.type === "message.updated" &&
+        sent.payload.text !== input.message
+      ) {
+        return yield* failure(
+          "invalid_request",
+          `clientRequestId ${input.clientRequestId} was already used for a different message, so this message was not sent. Use a new clientRequestId.`,
+        );
+      }
       if (input.alias !== undefined) {
         yield* Effect.logInfo("Thread alias dispatched", {
           alias: input.alias,

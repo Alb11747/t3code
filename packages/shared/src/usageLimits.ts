@@ -144,12 +144,17 @@ export function exhaustedUsageWindow(
           return limits.find(({ id }) => id === "totalPercentUsed");
         return limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1];
       case "antigravity": {
+        const requiredPools =
+          windows.some(({ id }) => id.startsWith("gemini-")) &&
+          windows.some(({ id }) => id.startsWith("3p-"))
+            ? 2
+            : 1;
         const pools = new Set<string>();
         return limits.find(({ id }) => {
           const pool = /^(gemini|3p)-/.exec(id)?.[1];
           if (!pool) return true;
           pools.add(pool);
-          return pools.size === 2;
+          return pools.size === requiredPools;
         });
       }
       default:
@@ -162,7 +167,12 @@ export function exhaustedUsageWindow(
     case "cursor": {
       const api = exhausted.find((window) => window.id === "apiPercentUsed");
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
+      const total =
+        !windows.some(({ id }) => id === "apiPercentUsed") ||
+        !windows.some(({ id }) => id === "autoPercentUsed")
+          ? exhausted.find((window) => window.id === "totalPercentUsed")
+          : undefined;
+      return total ?? (/^(auto|default|grok|composer)/.test(model) ? auto && api : api);
     }
     case "antigravity": {
       // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
@@ -455,6 +465,10 @@ export interface LimitAccount {
   readonly key: string;
   readonly driver: ServerProvider["driver"];
   readonly displayName: string | null;
+  /** The instance `displayName` came from; merged reports can span several. Absent for hub names. */
+  readonly namedBy?:
+    | { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId }
+    | undefined;
   readonly email: string | undefined;
   readonly plan: string | undefined;
   readonly claudePlanTier?: string | undefined;
@@ -604,13 +618,14 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     );
     const isDriverName = (name: string | null) =>
       name?.toLowerCase() === PROVIDER_DISPLAY_NAMES[previous.driver]?.toLowerCase();
-    const displayName =
-      [previous.displayName, next.displayName].find((name) => name && !isDriverName(name)) ??
-      previous.displayName ??
-      next.displayName;
+    const { displayName, namedBy } =
+      [previous, next].find(
+        (account) => account.displayName && !isDriverName(account.displayName),
+      ) ?? (previous.displayName === null ? next : previous);
     accounts.set(key, {
       ...previous,
       displayName: hubEmail && isDriverName(displayName) ? null : displayName,
+      namedBy,
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
@@ -654,6 +669,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
         displayName: provider.displayName?.trim() || null,
+        namedBy: { environmentId, instanceId: provider.instanceId },
         email: provider.auth.email,
         plan: provider.auth.label,
         accentColor: provider.accentColor,

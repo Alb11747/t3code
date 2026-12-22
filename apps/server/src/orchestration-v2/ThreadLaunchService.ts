@@ -54,6 +54,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import {
+  branchNameFromTitle,
   buildTemporaryWorktreeBranchName,
   fallbackBranchNameFromText,
   flattenTemporaryWorktreeBranchName,
@@ -784,6 +785,26 @@ const make = Effect.gen(function* () {
             yield* serverSettings.getSettings,
             input.projectId,
           ).settings;
+          // The agent waits for this name, so a title that somebody chose for the work gives it
+          // without a model. One that only repeats the start of the prompt was not chosen.
+          if (settings.branchNamingMode === "static") {
+            const { thread } = yield* threads.getThreadRecords(threadId, []);
+            const name =
+              (thread.titleRenamed === true ||
+                thread.lineage.relationshipToParent === "subagent") &&
+              !message.text.trimStart().startsWith(thread.title.replace(/\.{3}$/, ""))
+                ? branchNameFromTitle(thread.title)
+                : null;
+            if (name !== null) {
+              return {
+                branch: formatGeneratedBranchName(name, {
+                  mode: "static",
+                  prefix: settings.branchNamePrefix,
+                  instructions: "",
+                }),
+              };
+            }
+          }
           const modelSelection =
             settings.sourceControlWriterModelSelection === null
               ? settings.textGenerationModelSelection
@@ -1188,14 +1209,35 @@ const make = Effect.gen(function* () {
           Effect.flatMap(({ branch: newBranch }) =>
             Effect.gen(function* () {
               // Finish the rename and all shared thread updates before cleanup or retry.
+              // A reused task folder renames as a whole only when the thread owns all of it.
+              const existingFolder =
+                createdTaskFolder === null && input.workspaceStrategy.type === "existing_worktree"
+                  ? yield* taskFolders
+                      .find(worktreeCwd)
+                      .pipe(
+                        Effect.map((taskFolder) =>
+                          taskFolder !== null &&
+                          path.resolve(taskFolder.projectPath) === path.resolve(worktreeCwd)
+                            ? taskFolder
+                            : null,
+                        ),
+                      )
+                  : null;
+              const taskFolderRoot = createdTaskFolder ?? existingFolder?.root ?? null;
               const renamed =
-                createdTaskFolder === null
+                taskFolderRoot === null
                   ? yield* git.renameBranch({ cwd: worktreeCwd, oldBranch, newBranch })
                   : yield* taskFolders.renameBranch({
-                      root: createdTaskFolder,
+                      root: taskFolderRoot,
                       oldBranch,
                       newBranch,
                     });
+              const sharedPaths = [
+                worktreeCwd,
+                ...(existingFolder?.repositories ?? [])
+                  .map((repository) => repository.worktreePath)
+                  .filter((checkout) => checkout !== worktreeCwd),
+              ];
               createdBranch = renamed.branch;
               yield* threads
                 .dispatch({
@@ -1218,10 +1260,12 @@ const make = Effect.gen(function* () {
               // Update parents first so children inherit names; reread each pass for newly updated descendants.
               const visited = new Set([threadId]);
               while (true) {
-                const snapshot = yield* threads.getShellSnapshot({ worktreePath: worktreeCwd });
-                const sharing = [...snapshot.threads, ...snapshot.archivedThreads].filter(
-                  (thread) => !visited.has(thread.id) && thread.branch === oldBranch,
+                const snapshots = yield* Effect.forEach(sharedPaths, (worktreePath) =>
+                  threads.getShellSnapshot({ worktreePath }),
                 );
+                const sharing = snapshots
+                  .flatMap((snapshot) => [...snapshot.threads, ...snapshot.archivedThreads])
+                  .filter((thread) => !visited.has(thread.id) && thread.branch === oldBranch);
                 if (sharing.length === 0) break;
                 for (const thread of sharing) {
                   visited.add(thread.id);
@@ -1232,7 +1276,7 @@ const make = Effect.gen(function* () {
                       threadId: thread.id,
                       branch: renamed.branch,
                       expectedBranch: oldBranch,
-                      expectedWorktreePath: worktreeCwd,
+                      expectedWorktreePath: thread.worktreePath,
                     })
                     .pipe(
                       Effect.catchCause((cause) =>

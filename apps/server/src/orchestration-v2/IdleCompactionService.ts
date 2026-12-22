@@ -167,6 +167,7 @@ export const make = Effect.gen(function* () {
       ],
       {
         messageRunIds: runId === undefined ? [] : [runId],
+        turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
         turnItemStatuses: ["pending", "running", "waiting"],
         // Include older runs that can still block compaction, and rolled-back runs whose
         // background items should be ignored.

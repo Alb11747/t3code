@@ -316,7 +316,8 @@ verify_release() {
   reported="$("$1" --version)" || fail "the downloaded executable does not run"
   [ "$reported" = "$version" ] || [ "$reported" = "t3 v$version" ] || fail "the executable does not match t3 $version"
 }
-if [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ]; then
+if [ -f "${target_dir}/t3" ] && [ -x "${target_dir}/t3" ] &&
+  [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ]; then
   step "Version ${version} is already downloaded."
   if fork_version "$version"; then verify_release "${target_dir}/t3"; fi
 else

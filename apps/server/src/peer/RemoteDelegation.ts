@@ -39,6 +39,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { isModelFamilyAlias } from "@t3tools/shared/latestModel";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -212,6 +213,7 @@ const make = Effect.gen(function* () {
   );
   // Followers live as long as this service, so shutting down stops them.
   const followers = yield* Scope.Scope;
+  const resultLocks = yield* KeyedLock.make<string>();
 
   // One follower runs per open task and holds what it read across a wait of
   // up to FOLLOW_WAIT_MS, so it reads its own task, never the parent's whole
@@ -504,9 +506,11 @@ const make = Effect.gen(function* () {
             ? { waitWhenOut: target.waitWhenOut }
             : {}),
           // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
-          ...(input.isolation === "worktree"
-            ? { workspaceStrategy: { type: "worktree" as const, startFromOrigin: true } }
-            : {}),
+          // Shared is explicit so the peer's own new-thread default (possibly worktree) does not apply.
+          workspaceStrategy:
+            input.isolation === "worktree"
+              ? { type: "worktree" as const, startFromOrigin: true }
+              : { type: "root" as const },
           message: task,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
@@ -766,6 +770,7 @@ const make = Effect.gen(function* () {
     options: {
       readonly stopCount?: number | undefined;
       readonly backgroundWork?: ReadonlyArray<OrchestrationV2TaskBackgroundWork>;
+      readonly remoteResultRunId?: RunId;
       readonly executedModel?: string | undefined;
       readonly unreadFyiCount?: number;
       readonly expectedRemoteRunId?: RunId | null;
@@ -1301,30 +1306,44 @@ const make = Effect.gen(function* () {
       waited.resultRun !== undefined && !sharedThread
         ? waited.resultRun
         : { runId: waited.runId, status: waited.status };
-    const result = yield* lastReply(
-      scope,
-      remote,
-      resultRun.runId,
-      resultRun.status === "failed",
-      resultRun.status === "completed",
-    );
+    // Promoting queued sends can give several tasks one answer. Serialize only that answer
+    // through the first commit so late followers (including after restart) can reuse it.
+    const { environmentId, threadId } = remote;
+    const { runId, status } = resultRun;
     // Tracked work left running there wakes that thread again, so its later turns are
     // followed; a peer that does not report it leaves the task done, as before.
     const backgroundWork =
-      terminalStatus(resultRun.status) === "completed" ? (waited.backgroundWork ?? []) : [];
-    yield* complete(
-      parentThreadId,
-      taskId,
-      terminalStatus(resultRun.status),
-      result.text ?? noReply,
-      backgroundWork.length === 0 ? "ran-out" : undefined,
-      {
-        backgroundWork,
-        executedModel: result.executedModel,
-        expectedRemoteRunId: remote.runId ?? null,
-        // Fork: an older peer omits the count, which leaves it out here too.
-        ...(waited.unreadFyiCount === undefined ? {} : { unreadFyiCount: waited.unreadFyiCount }),
-      },
+      terminalStatus(status) === "completed" ? (waited.backgroundWork ?? []) : [];
+    yield* resultLocks.withLock(
+      canonicalJsonDigest([parentThreadId, environmentId, threadId, runId]),
+      Effect.gen(function* () {
+        const {
+          subagents: [owner],
+        } = yield* projections.getThreadRecords(parentThreadId, ["subagents"], {
+          subagentRemoteResult: { environmentId, threadId, runId },
+        });
+        const reply =
+          owner?.result == null
+            ? yield* lastReply(scope, remote, runId, status === "failed", status === "completed")
+            : { text: owner.result, executedModel: owner.executedModel };
+        yield* complete(
+          parentThreadId,
+          taskId,
+          terminalStatus(status),
+          reply.text ?? noReply,
+          backgroundWork.length === 0 ? "ran-out" : undefined,
+          {
+            backgroundWork,
+            remoteResultRunId: runId,
+            executedModel: reply.executedModel,
+            expectedRemoteRunId: remote.runId ?? null,
+            // Fork: an older peer omits the count, which leaves it out here too.
+            ...(waited.unreadFyiCount === undefined
+              ? {}
+              : { unreadFyiCount: waited.unreadFyiCount }),
+          },
+        );
+      }),
     );
     return backgroundWork.length === 0 ? yield* settled(parentThreadId, taskId) : false;
   });
@@ -1601,7 +1620,7 @@ const make = Effect.gen(function* () {
         // A finished task's follower has ended, so a Stop here that owes its
         // thread there a stop starts it again. Started before the scan below;
         // a Stop that slips between the two stays owed for the next start.
-        yield* Stream.runForEach(threads.streamDomainEvents, (event) =>
+        yield* Stream.runForEach(threads.streamReactorEvents("lifecycle"), (event) =>
           event.type === "subagent.updated" && event.payload.remoteChild?.stoppedThere === false
             ? followOne(event.threadId, event.payload.id).pipe(Effect.forkIn(followers))
             : Effect.void,

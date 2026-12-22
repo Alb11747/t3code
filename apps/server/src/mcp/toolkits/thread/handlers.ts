@@ -1,7 +1,8 @@
 import * as DateTime from "effect/DateTime";
 import { messageDeliveryReceipt, pendingDeliveryPage } from "./PendingDelivery.fork.ts";
 import { ROUTER_PIN_MAY_LINGER } from "@t3tools/contracts";
-import { graphemeSegmenter } from "../../../utils/graphemePrefix.ts";
+import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
+
 import {
   type CommandId,
   type ModelSelection,
@@ -71,23 +72,9 @@ import {
 import { ThreadToolkit } from "./tools.ts";
 import { routerCoordinatorPending } from "../../../orchestration-v2/RouterCoordinator.fork.ts";
 
-const MARK = /^\p{M}/u;
-
-// Keep whole grapheme clusters within the code point limit so a flag or joined emoji is never cut.
 function cutQueuedText(text: string, limit: number) {
-  const starts: number[] = [];
-  let count = 0;
-  for (const { index, segment } of graphemeSegmenter().segment(text)) {
-    count += Array.from(segment).length;
-    if (count > limit) {
-      // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
-      let end = index;
-      while (end > 0 && MARK.test(text.slice(end, end + 2))) end = starts.pop() ?? 0;
-      return { text: text.slice(0, end), truncated: true };
-    }
-    starts.push(index);
-  }
-  return { text, truncated: false };
+  const kept = graphemePrefixByCodePoints(text, limit);
+  return { text: kept, truncated: kept.length < text.length };
 }
 
 export function queueEntry(
