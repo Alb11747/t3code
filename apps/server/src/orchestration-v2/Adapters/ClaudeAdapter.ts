@@ -17802,10 +17802,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? undefined
               : yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
-          // Fork: a Coordinator change alone waits only for background work (or an owed wake) a
-          // reopen would end; a warm reopen still reads the cache, as resume replays launch context.
-          // A Worker or Delegate drop reopens at once, even behind a pending Coordinator change,
-          // so a settled delegate's turn never carries Delegate.
+          // Fork: a Coordinator change or a compaction (ahead of a message it has no task, so no
+          // Delegate) keeps the marks while a reopen would end background work or lose an owed wake; a
+          // warm reopen still reads the cache. Any other Worker or Delegate drop reopens at once, even
+          // behind a pending Coordinator change, so a settled delegate's turn never carries Delegate.
           const policy = turnInput.runtimePolicy;
           const dropsWorkMark =
             existing !== null &&
@@ -17817,12 +17817,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 policy.routerWorkerUnderCoordinator !== true));
           let routerWorkMarks = requestedRouterMarks;
           if (
-            !dropsWorkMark &&
             !turnInput.resume &&
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !existing.stopping &&
-            existing.routerMarks.routerCoordinator !== requestedRouterMarks.routerCoordinator &&
+            (isCompactionCommandMessage({ role: "user", ...turnInput.message }) ||
+              (!dropsWorkMark &&
+                existing.routerMarks.routerCoordinator !==
+                  requestedRouterMarks.routerCoordinator)) &&
             existing.queryPolicyKey === queryPolicyKeyWith(existing.routerMarks) &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)

@@ -3138,6 +3138,52 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
   );
 
+  // regression: on 2026-12-22 a delegate compacted itself while its watcher ran. The compaction asked
+  // for no Delegate mark, so it was refused, and the parent was told that the task failed.
+  it.effect("a compaction keeps the process and its marks while background work runs", () =>
+    Effect.gen(function* () {
+      const { harness, turn, finish, headers } = yield* routerMarksHarness(
+        "https://gateway.example/api",
+      );
+      const compaction = (ordinal: number) => {
+        const input = turn(ordinal, { routerWorker: true });
+        return { ...input, message: { ...input.message, text: "/compact" } };
+      };
+      const delegated = { routerDelegate: true, routerWorker: true };
+      yield* harness.runtime.startTurn(turn(1, delegated));
+      yield* harness.offerAndWait(wakeTaskStarted);
+      yield* harness.offerAndWait(turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+
+      yield* harness.runtime.startTurn(compaction(2));
+      yield* finish("00000000-0000-4000-8000-000000000c01");
+      yield* harness.runtime.startTurn(turn(3, delegated));
+      yield* finish("00000000-0000-4000-8000-000000000c02");
+      assert.lengthOf(harness.processQueues, 1);
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+      // The command is over, but its result has not reached the agent yet.
+      yield* harness.offerAndWait(wakeNotification);
+      yield* harness.runtime.startTurn(compaction(4));
+      yield* finish("00000000-0000-4000-8000-000000000c03");
+      assert.lengthOf(harness.processQueues, 1);
+      yield* harness.offerAndWait(wakeTurnInit);
+      const wake = turn(5, delegated);
+      yield* harness.runtime.startTurn({
+        ...wake,
+        message: { ...wake.message, createdBy: "agent", creationSource: "provider" },
+      });
+      yield* finish("00000000-0000-4000-8000-000000000c04");
+      assert.lengthOf(harness.processQueues, 1);
+
+      // With no work to lose it sends its own marks. With no quota left, the router waits with a cold
+      // Worker compaction but refuses a cold Delegate one.
+      yield* harness.runtime.startTurn(compaction(6));
+      assert.lengthOf(harness.processQueues, 2);
+      assert.equal(headers(), "X-Team: blue\nX-T3-Router-Worker: 1");
+    }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
+  );
+
   it.effect("keeps a Coordinator change pending only while background work runs", () =>
     Effect.gen(function* () {
       const { harness, turn, finish, pending, headers, coordinatorHeaders } =
