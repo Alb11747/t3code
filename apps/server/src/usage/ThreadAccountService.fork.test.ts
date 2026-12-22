@@ -99,6 +99,7 @@ function testLayer(input: {
   readonly heldCompletedBeforeInterrupt?: boolean;
   // A stall pin's hold, on a router that re-places held requests on a pin change or one before.
   readonly heldByPin?: "moves";
+  readonly heldReason?: string;
   readonly shown?: Array<unknown>;
   readonly pins?: Array<Parameters<UsageLimitSources.UsageLimitSources["Service"]["pin"]>[1]>;
   readonly commands?: OrchestrationV2ServerCommand[];
@@ -328,7 +329,9 @@ function testLayer(input: {
                   runId: input.heldRunId,
                   hold:
                     input.heldByPin === undefined
-                      ? {}
+                      ? input.heldReason === undefined
+                        ? {}
+                        : { routerReason: input.heldReason }
                       : {
                           kind: "pin",
                         },
@@ -931,6 +934,14 @@ describe("ThreadAccountService.move (unowned cache)", () => {
       held: true,
       result: "pending",
     },
+    // The router lets that compaction past its reserve and short-session cap (rule cache-keeping).
+    ...(["protected_reserve", "short_cap"] as const).map((heldReason) => ({
+      name: `compacts a stall behind ${heldReason} first`,
+      usage: warm,
+      held: true,
+      heldReason,
+      result: "pending" as const,
+    })),
     // A pin's compaction would wait too. The router re-places the held request on the new pin.
     {
       name: "moves a pin hold's request at once",
@@ -982,6 +993,7 @@ describe("ThreadAccountService.move (unowned cache)", () => {
           providerTurns: row.usage,
           ...("held" in row ? { heldRunId: "run-7" } : {}),
           ...("heldByPin" in row ? { heldByPin: row.heldByPin } : {}),
+          ...("heldReason" in row ? { heldReason: row.heldReason } : {}),
           ...("routerPin" in row
             ? { control: { pins: [{ session: "native-session", account: row.routerPin }] } }
             : {}),

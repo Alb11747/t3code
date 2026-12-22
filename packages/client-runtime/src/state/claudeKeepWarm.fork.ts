@@ -109,9 +109,9 @@ export interface SubagentWait {
 }
 
 const NO_SUBAGENT_WAITS: ReadonlyMap<ThreadId, SubagentWait> = new Map();
-const UNEXPLAINED_STALL: ClaudeWaitState = { kind: "stalled", reason: null, accountBlocked: false };
+const UNEXPLAINED_STALL: ClaudeWaitState = { kind: "stalled", reason: null };
 // A Codex usage hold keeps no cache warm, so it waits as held; the router gives it no reason.
-const CODEX_HOLD: ClaudeWaitState = { kind: "held", reason: null, accountBlocked: false };
+const CODEX_HOLD: ClaudeWaitState = { kind: "held", reason: null };
 
 // A released hold keeps `keepWarmStalled` until its reset; it still names the router's kind.
 function heldThreadWait(thread: {
@@ -382,8 +382,6 @@ export function keepWarmHoldActions(input: {
 }): KeepWarmHoldActions {
   const { hold, accounts, model, now } = input;
   const resetAhead = hold.resetUnknown !== true && Date.parse(hold.resetAt) > now;
-  const pinLike =
-    hold.kind === "pin" || hold.protectedReserve === true || hold.reason === "short_cap";
   const waitsForPin = waitsForPinnedAccount(hold);
   const usedUp =
     model !== null && stalledOnUsedUpAccount(hold, accounts?.accounts ?? [], model, now);
@@ -401,6 +399,9 @@ export function keepWarmHoldActions(input: {
     !accounts?.owner &&
     model !== null &&
     hasHoldAccountAlternative(accounts ?? undefined, hold.account, model, now);
+  // The router sends a warm stall's compaction past its reserves and caps, though not past the
+  // account's own limit. A cold hold's compaction would wait too.
+  const compact = hold.kind !== "pin" && !usedUp;
   // A pause resumes at the reset, so it needs a known one; the server refuses it otherwise.
   const pause = hold.resetUnknown !== true;
   return {
@@ -409,10 +410,10 @@ export function keepWarmHoldActions(input: {
     allowFallback,
     pause,
     snooze: hold.resetUnknown !== true,
-    compact: !pinLike,
+    compact,
     // A smaller context gains little from compacting, and older hosts would switch at once.
     compactAndSwitch:
-      !pinLike &&
+      compact &&
       input.heldCompaction !== true &&
       accounts?.compactsHeld === true &&
       (input.contextTokens ?? 0) >= THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS

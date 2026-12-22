@@ -1271,14 +1271,12 @@ export const make = Effect.gen(function* () {
     const leavesCache = cacheHolder !== null && rename(cacheHolder) !== account;
     // The move wakes the router hold. Capture its run before the pin round-trip.
     const held = leavesCache ? yield* keepWarm.find(input.threadId) : null;
-    // A warm stall's request stops and continues after the compaction, which the proxy sends
-    // unheld to the warm account. Other holds need their account now: a compaction would wait too.
+    // A warm stall's request stops and continues after the compaction, which the router sends to
+    // the warm account past every reserve and cap (its rule cache-keeping). A cold hold keeps no
+    // cache to compact on, and its compaction would wait too.
     const heldWait = classifyWait(held?.turn.hold);
     const warmHeld =
-      options?.compactFirst === true &&
-      held !== null &&
-      heldWait?.kind === "stalled" &&
-      !heldWait.accountBlocked;
+      options?.compactFirst === true && held !== null && heldWait?.kind === "stalled";
     const stopsHeld = warmHeld && (yield* queueYieldsToCompaction(input.threadId, held.turn.runId));
     if (
       leavesCache &&
@@ -1370,7 +1368,7 @@ export const make = Effect.gen(function* () {
     // An explicit compact and switch must not fall back to rewriting the whole context.
     if (options?.compactFirst === true && input.requireCompaction === true) {
       return yield* fail(
-        "This thread can't compact before the move now: its cache is no longer warm, its context is small, a message queued during the stall would run first, or its request is held by a pin, reserve or cap. Switch accounts instead.",
+        "This thread can't compact before the move now: its cache is no longer warm, its context is small, a message queued during the stall would run first, or its request is held with a cold cache. Switch accounts instead.",
       );
     }
     if (moved && input.dropThinking !== true) {

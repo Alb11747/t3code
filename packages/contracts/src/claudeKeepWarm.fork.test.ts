@@ -10,31 +10,31 @@ const base = {
 // Router rule stall-or-hold: the kind is the router's; no reason flag or T3-side signal moves it.
 describe("classifyWait", () => {
   it.each<[string, ClaudeKeepWarmHold, ReturnType<typeof classifyWait>]>([
-    ["a keep_warm row", base, { kind: "stalled", reason: null, accountBlocked: false }],
+    ["a keep_warm row", base, { kind: "stalled", reason: null }],
     [
       "a keep_warm reserve row",
       { ...base, routerReason: "protected_reserve", protectedReserve: true },
-      { kind: "stalled", reason: "protected_reserve", accountBlocked: true },
+      { kind: "stalled", reason: "protected_reserve" },
     ],
     [
       "a keep_warm row with a reason this version does not know",
       { ...base, routerReason: "worker_pace" },
-      { kind: "stalled", reason: "worker_pace", accountBlocked: false },
+      { kind: "stalled", reason: "worker_pace" },
     ],
     [
       "a pin row",
       { ...base, kind: "pin", routerReason: "account_bound" },
-      { kind: "held", reason: "account_bound", accountBlocked: true },
+      { kind: "held", reason: "account_bound" },
     ],
     [
       "a pin row with misleading flags",
       { ...base, kind: "pin", waitingForAccount: true, resetUnknown: true },
-      { kind: "held", reason: null, accountBlocked: true },
+      { kind: "held", reason: null },
     ],
     [
       "a hold persisted before routerReason",
       { ...base, kind: "pin", reason: "short_cap" },
-      { kind: "held", reason: "short_cap", accountBlocked: true },
+      { kind: "held", reason: "short_cap" },
     ],
     ["a released hold", { ...base, kind: "pin", released: true }, null],
   ])("%s", (_name, hold, expected) => {

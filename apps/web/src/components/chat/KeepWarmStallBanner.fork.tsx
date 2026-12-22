@@ -259,9 +259,8 @@ function StallActions({
     heldCompaction,
   });
   const compactTargets = canSetAccount ? actions.compactAndSwitch : [];
-  const pinLike = hold.kind === "pin" || hold.protectedReserve || hold.reason === "short_cap";
-  // A pin hold keeps Pause on the banner unless an account switch takes the spot.
-  const pauseInMenu = actions.pause && (!pinLike || actions.switchAccount);
+  // A cold hold keeps Pause on the banner unless an account switch takes the spot.
+  const pauseInMenu = actions.pause && (actions.compact || actions.switchAccount);
   const runNow = hold.activeRelease ? (
     <Button size="xs" variant="ghost" disabled={disabled} onClick={() => void act("restore")}>
       <T>Restore hold</T>

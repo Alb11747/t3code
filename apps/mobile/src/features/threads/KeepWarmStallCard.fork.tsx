@@ -211,9 +211,8 @@ export function KeepWarmStallCard({
       projection !== undefined && heldRunIsCompaction(projection, runtime?.activeRunId ?? null),
   });
   const compactTargets = canSetAccount ? actions.compactAndSwitch : [];
-  const pinLike = hold.kind === "pin" || hold.protectedReserve || hold.reason === "short_cap";
-  // A pin hold keeps Pause on the card unless an account switch takes the spot.
-  const pauseInMore = actions.pause && (!pinLike || actions.switchAccount);
+  // A cold hold keeps Pause on the card unless an account switch takes the spot.
+  const pauseInMore = actions.pause && (actions.compact || actions.switchAccount);
   const hasMore = actions.snooze || pauseInMore || actions.compact || compactTargets.length > 0;
   const runNow = () => {
     const runNowOption = actions.runNow;

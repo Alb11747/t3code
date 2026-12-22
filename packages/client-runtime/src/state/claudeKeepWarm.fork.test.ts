@@ -291,7 +291,7 @@ describe("keepWarmHoldActions", () => {
 
   it("offers compact and switch for a large warm stall, to every other account", () => {
     const warm = { account: HELD, resetAt: pinHold.resetAt, releaseAt: pinHold.releaseAt };
-    const hub = { ...accountState(100), compactsHeld: true };
+    const hub = { ...accountState(100, null, 96), compactsHeld: true };
     const offered = (
       hold: Parameters<typeof keepWarmHoldActions>[0]["hold"],
       accounts: Parameters<typeof keepWarmHoldActions>[0]["accounts"],
@@ -309,11 +309,22 @@ describe("keepWarmHoldActions", () => {
     expect(offered(warm, hub, 40_000)).toEqual([]);
     expect(offered(warm, hub, null)).toEqual([]);
     // An older host would switch a held turn at once.
-    expect(offered(warm, accountState(100), 150_000)).toEqual([]);
-    // A pin, reserve or cap hold's compaction would wait too.
+    expect(offered(warm, accountState(100, null, 96), 150_000)).toEqual([]);
+    // The router sends a warm stall's compaction past its reserve and cap (rule cache-keeping).
+    for (const line of [
+      { protectedReserve: true as const },
+      { reason: "short_cap" as const },
+      { routerReason: "worker_cap" },
+    ]) {
+      expect(offered({ ...warm, ...line }, hub, 150_000)).toEqual(["spare@example.com"]);
+      expect(actionsFor({ ...warm, ...line }, hub).compact).toBe(true);
+    }
+    // A pin's compaction would wait too, and nothing runs on an account at its own limit.
     expect(offered(pinHold, hub, 150_000)).toEqual([]);
-    expect(offered({ ...warm, protectedReserve: true }, hub, 150_000)).toEqual([]);
-    expect(offered({ ...warm, reason: "short_cap" }, hub, 150_000)).toEqual([]);
+    expect(actionsFor(pinHold, hub).compact).toBe(false);
+    const usedUp = { ...accountState(20, null, 100), compactsHeld: true };
+    expect(offered(warm, usedUp, 150_000)).toEqual([]);
+    expect(actionsFor(warm, usedUp).compact).toBe(false);
     // A held compaction, such as an earlier move's, is never stopped for another.
     expect(
       keepWarmHoldActions({
@@ -358,7 +369,6 @@ describe("threadWait", () => {
     expect(threadWait({ keepWarmStalled: true })).toEqual({
       kind: "stalled",
       reason: null,
-      accountBlocked: false,
     });
   });
 

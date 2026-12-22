@@ -70,8 +70,6 @@ export interface ClaudeWaitState {
   readonly kind: ClaudeWaitKind;
   /** The router's reason, or null when it gave none. */
   readonly reason: string | null;
-  /** A compaction or a run on the same account would wait too. */
-  readonly accountBlocked: boolean;
 }
 
 /**
@@ -94,11 +92,7 @@ export function claudeWaitOf(hold: ClaudeKeepWarmHold): ClaudeWaitState {
       : hold.reason === "short_cap"
         ? "short_cap"
         : null);
-  return {
-    kind,
-    reason,
-    accountBlocked: kind === "held" || reason === "protected_reserve" || reason === "short_cap",
-  };
+  return { kind, reason };
 }
 
 /** Router reasons that keep part of a usage window back, rather than limit how much runs at once. */
