@@ -3532,9 +3532,13 @@ export const layerWithOptions = (
                   busyTurn(input, () =>
                     observeStart(
                       runtime.instanceId,
-                      startWithAcceptanceDeadline(input, "resume", runtime.resumeTurn!).pipe(
-                        turnMetrics("resume", input.modelSelection.model),
-                      ),
+                      startWithAcceptanceDeadline(input, "resume", (submitted) =>
+                        agentFeedbackMode.pipe(
+                          Effect.flatMap((agentFeedback) =>
+                            runtime.resumeTurn!({ ...submitted, agentFeedback }),
+                          ),
+                        ),
+                      ).pipe(turnMetrics("resume", input.modelSelection.model)),
                     ),
                   ),
               }),
@@ -3543,7 +3547,10 @@ export const layerWithOptions = (
             : {
                 compactThread: (input: ProviderAdapter.ProviderAdapterTurnInput) =>
                   busyTurn(input, () =>
-                    runtime.compactThread!(input).pipe(
+                    agentFeedbackMode.pipe(
+                      Effect.flatMap((agentFeedback) =>
+                        runtime.compactThread!({ ...input, agentFeedback }),
+                      ),
                       withinDeadline("compaction"),
                       turnMetrics("compact", input.modelSelection.model),
                     ),
