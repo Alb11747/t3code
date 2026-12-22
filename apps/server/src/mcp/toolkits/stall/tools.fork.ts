@@ -1,4 +1,7 @@
 import {
+  ClaudeKeepWarmAccountReleaseError,
+  ClaudeKeepWarmAccountReleaseInput,
+  ClaudeKeepWarmAccountReleaseResult,
   ClaudeKeepWarmAction,
   ClaudeKeepWarmActionError,
   ClaudeKeepWarmActionInput,
@@ -46,4 +49,23 @@ const ThreadStallActionTool = Tool.make("t3_thread_stall_action", {
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true);
 
-export const StallToolkit = Toolkit.make(ThreadStallActionTool);
+/** Fork: Run now for every held turn on one hub account. */
+const AccountRunNowTool = Tool.make("t3_account_run_now", {
+  description:
+    "Run now for every Claude turn one hub account stalls or holds: each gets t3_thread_stall_action release with these options (default: until its reset). t3_usage names the account (email or alias) and, beside held, its hub (sourceId). Pins, idle threads and other accounts stay; so do pins waiting for a spent account and holds without usageHoldOverride. skipped and failed say why. Only when asked to run that account's held work.",
+  parameters: ClaudeKeepWarmAccountReleaseInput,
+  success: ClaudeKeepWarmAccountReleaseResult,
+  failure: Schema.Union([OrchestratorMcpFailure, ClaudeKeepWarmAccountReleaseError]),
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    Orchestrator.OrchestratorV2,
+    ThreadAccountService.ThreadAccounts,
+  ],
+})
+  .annotate(Tool.Title, "Run an account's held threads now")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true);
+
+export const StallToolkit = Toolkit.make(ThreadStallActionTool, AccountRunNowTool);

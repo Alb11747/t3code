@@ -14,6 +14,7 @@ import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -71,6 +72,29 @@ function RoutingSection(props: {
   const [busy, setBusy] = useState(false);
   const runSet = useAtomCommand(serverEnvironment.setThreadAccount, { reportFailure: false });
   const permitted = useAtomValue(serverEnvironment.setThreadAccount.permissionAtom(environmentId));
+  const runAccountRelease = useAtomCommand(orchestrationEnvironment.claudeKeepWarmAccountRelease, {
+    reportFailure: false,
+  });
+  const releasePermitted = useAtomValue(
+    orchestrationEnvironment.claudeKeepWarmAccountRelease.permissionAtom(environmentId),
+  );
+  // The refresh after a run can still list a request the router is about to forward. Its next hold
+  // has another `releaseAt`, so it shows again.
+  const [ran, setRan] = useState<ReadonlySet<string>>(new Set());
+  const holdKey = (hold: {
+    readonly thread: { readonly id: ThreadId } | null;
+    readonly releaseAt: string;
+  }) => `${hold.thread?.id}:${hold.releaseAt}`;
+  const held = (routing.held ?? []).filter((hold) => !ran.has(holdKey(hold)));
+  // Run now per account counts the T3 threads the hub lists as held there; the server re-reads
+  // the holds and reports exactly what it ran, skipped or failed.
+  const heldByAccount = new Map<string, Set<ThreadId>>();
+  for (const hold of held) {
+    if (hold.account === null || hold.thread === null) continue;
+    const threads = heldByAccount.get(hold.account) ?? new Set<ThreadId>();
+    threads.add(hold.thread.id);
+    heldByAccount.set(hold.account, threads);
+  }
   const nameOf = (alias: string) => {
     const account = source.accounts.find((candidate) => candidate.routerAlias === alias);
     return account ? accountLabel(account) : alias;
@@ -109,6 +133,50 @@ function RoutingSection(props: {
       });
     }
     props.refresh();
+  }
+
+  async function runAccount(account: string) {
+    setBusy(true);
+    const result = await runAccountRelease({
+      environmentId,
+      input: { sourceId: source.id, account },
+    });
+    setBusy(false);
+    props.refresh();
+    if (result._tag === "Failure") {
+      const cause = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not run ${{ account: nameOf(account) }}'s held threads`,
+        description: cause instanceof Error ? cause.message : gt`An error occurred.`,
+      });
+      return;
+    }
+    const { released, skipped, failed } = result.value;
+    const done = held.filter(
+      (hold) => hold.account === account && hold.thread && released.includes(hold.thread.id),
+    );
+    setRan((current) => new Set([...current, ...done.map(holdKey)]));
+    const problems = [
+      ...failed.map((entry) => entry.detail),
+      ...skipped.map((entry) => entry.reason),
+    ];
+    toastManager.add({
+      type: failed.length > 0 ? "warning" : released.length > 0 ? "success" : "info",
+      title:
+        released.length === 0
+          ? gt`No held threads ran on ${{ account: nameOf(account) }}`
+          : released.length === 1
+            ? gt`Ran 1 held thread on ${{ account: nameOf(account) }}`
+            : gt`Ran ${{ released: released.length }} held threads on ${{ account: nameOf(account) }}`,
+      description: [
+        skipped.length > 0 ? gt`${{ count: skipped.length }} skipped.` : undefined,
+        failed.length > 0 ? gt`${{ count: failed.length }} failed.` : undefined,
+        ...new Set(problems),
+      ]
+        .filter(Boolean)
+        .join(" "),
+    });
   }
 
   const removePin = (threadId: ThreadId) =>
@@ -168,12 +236,34 @@ function RoutingSection(props: {
           })}
         </div>
       ) : null}
-      {routing.held?.length ? (
+      {held.length > 0 ? (
         <div className="flex flex-col gap-1">
           <h3 className="text-xs text-muted-foreground">
             <T>Held requests</T>
           </h3>
-          {routing.held.map((hold) => (
+          {[...heldByAccount].map(([account, threads]) => (
+            <RoutingRow
+              key={`run-now:${account}`}
+              title={nameOf(account)}
+              detail={
+                threads.size === 1
+                  ? gt`1 held thread on ${{ hub: props.label }}`
+                  : gt`${{ count: threads.size }} held threads on ${{ hub: props.label }}`
+              }
+              action={
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy || !releasePermitted}
+                  title={gt`Run every held thread on this account now, until each one's reset. Pins stay.`}
+                  onClick={() => void runAccount(account)}
+                >
+                  <T>Run now</T>
+                </Button>
+              }
+            />
+          ))}
+          {held.map((hold) => (
             <RoutingRow
               key={`held:${hold.thread?.id ?? hold.session}:${hold.account}:${hold.kind}`}
               title={sessionTitle(hold.thread, hold.session)}

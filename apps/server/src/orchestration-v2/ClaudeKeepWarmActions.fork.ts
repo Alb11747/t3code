@@ -1,4 +1,5 @@
 import {
+  ClaudeKeepWarmAccountReleaseError,
   ClaudeKeepWarmActionError,
   CommandId,
   IDLE_COMPACTION_TEXT,
@@ -6,7 +7,11 @@ import {
   hasHoldAccountAlternative,
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
+  waitsForPinnedAccount,
+  type ClaudeKeepWarmAccountReleaseInput,
+  type ClaudeKeepWarmAccountReleaseResult,
   type ClaudeKeepWarmActionInput,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -274,18 +279,16 @@ export const make = Effect.gen(function* () {
       Effect.fail(new ClaudeKeepWarmActionError({ threadId, detail }));
     // The router holds any standard thread on a capped account, pinned or not.
     const capped = turn.hold.reason === "short_cap";
+    const reserved = turn.hold.protectedReserve || turn.hold.routerReason === "worker_cap";
     const heldAccount = turn.hold.account ?? "This account";
     switch (input.action) {
       case "release":
       case "stop_waiting": {
         // Only a waiting pin can fall back; an override router lifts the other holds itself.
-        if (
-          turn.hold.usageHoldOverride &&
-          (turn.hold.protectedReserve || capped || !turn.hold.waitingForAccount)
-        ) {
+        if (turn.hold.usageHoldOverride && (reserved || capped || !turn.hold.waitingForAccount)) {
           return yield* refuse("Use release to override this usage hold.");
         }
-        if (turn.hold.protectedReserve) {
+        if (reserved) {
           return yield* refuse(
             `The router's usage reserve is holding ${heldAccount}. This router cannot run this held request now. Choose another account or pause until reset.`,
           );
@@ -365,7 +368,7 @@ export const make = Effect.gen(function* () {
         );
       case "restore":
         return yield* refuse(
-          capped || turn.hold.protectedReserve
+          capped || reserved
             ? "This thread's hold was not released."
             : "This thread waits for its chosen account; it was not released.",
         );
@@ -373,12 +376,70 @@ export const make = Effect.gen(function* () {
         return yield* refuse(
           capped
             ? `${heldAccount} reached its short-session cap, so a compaction would wait too. Switch accounts or pause until it resets instead.`
-            : turn.hold.protectedReserve
+            : reserved
               ? "The router's usage reserve would hold a compaction too. Choose another account or pause until reset."
               : "This thread waits for its chosen account, which is out, so a compaction would wait too. Switch accounts or allow fallback until reset instead.",
         );
     }
   });
 
-  return { run };
+  // Run now for one hub account: per-turn `release`, so each turn keeps its own reset and checks.
+  // Only live held turns qualify, so no idle thread wakes, and nothing account-wide persists.
+  const releaseAccount = Effect.fn("ClaudeKeepWarmActions.releaseAccount")(function* (
+    input: ClaudeKeepWarmAccountReleaseInput,
+  ) {
+    if (!keepWarm.refresh)
+      return yield* new ClaudeKeepWarmAccountReleaseError({
+        detail: "Keep-warm control is unavailable.",
+      });
+    // Holds shown in clients can be up to a poll old; act only on what the routers report now.
+    const { read, turns: held } = yield* keepWarm.refresh;
+    if (!read.includes(input.sourceId))
+      return yield* new ClaudeKeepWarmAccountReleaseError({
+        detail: "Could not read this hub's held requests. Nothing was released.",
+      });
+    // Agents name accounts by email; the routing view by the router's alias.
+    const named = input.account.toLowerCase();
+    const turns = held.filter(
+      ({ hub, hold }) =>
+        hub?.sourceId === input.sourceId &&
+        (hub.alias === input.account || hold.account?.toLowerCase() === named),
+    );
+    const released: Array<ThreadId> = [];
+    const skipped: Array<{ threadId: ThreadId; reason: string }> = [];
+    const failed: Array<{ threadId: ThreadId; detail: string }> = [];
+    for (const { threadId, hold } of turns) {
+      if (hold.released || hold.activeRelease) {
+        skipped.push({ threadId, reason: "Already released." });
+        continue;
+      }
+      if (waitsForPinnedAccount(hold)) {
+        skipped.push({
+          threadId,
+          reason: "This pin waits for its spent account. Allow fallback or switch it instead.",
+        });
+        continue;
+      }
+      if (hold.kind === "pin" && !hold.usageHoldOverride) {
+        skipped.push({
+          threadId,
+          reason: "The router cannot override this hold without changing the thread's account.",
+        });
+        continue;
+      }
+      const { sourceId: _source, account: _account, ...options } = input;
+      const outcome = yield* run({ threadId, action: "release", ...options }).pipe(Effect.result);
+      if (outcome._tag === "Success") released.push(threadId);
+      else failed.push({ threadId, detail: outcome.failure.detail });
+    }
+    return {
+      sourceId: input.sourceId,
+      account: input.account,
+      released,
+      skipped,
+      failed,
+    } satisfies ClaudeKeepWarmAccountReleaseResult;
+  });
+
+  return { run, releaseAccount };
 });

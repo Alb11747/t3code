@@ -129,6 +129,13 @@ export function keepWarmClaudeEnvironment(environment: NodeJS.ProcessEnv): NodeJ
   };
 }
 
+/** The hub that reported a hold, with the router's own alias for the held account. */
+export interface ClaudeKeepWarmHub {
+  readonly sourceId: string;
+  readonly url: string;
+  readonly alias?: string;
+}
+
 /** A Claude session's active turn; `session` is its native Claude Code session ID. */
 export interface ClaudeKeepWarmTurn {
   readonly threadId: ThreadId;
@@ -170,6 +177,19 @@ export class ClaudeKeepWarm extends Context.Reference<{
   /** Makes the next poll read the router again, after a change the hold may not survive. */
   readonly forget: Effect.Effect<void>;
   readonly checkStartupHold?: (threadId: ThreadId, runId: RunId) => Effect.Effect<boolean | void>;
+  /**
+   * Reads every router now and updates every live turn's hold, so callers act on fresh holds.
+   * `read` lists the sources whose holds were read; `turns` the live held turns, with the hub
+   * and router alias that reported each when known.
+   */
+  readonly refresh?: Effect.Effect<{
+    readonly read: ReadonlyArray<string>;
+    readonly turns: ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly hold: ClaudeKeepWarmHold;
+      readonly hub: ClaudeKeepWarmHub | undefined;
+    }>;
+  }>;
   /**
    * Overrides a hold on the router that reported it. Null removes that override, along with the
    * copies `carryRelease` left on the thread's other sessions.
@@ -237,18 +257,21 @@ export const make = Effect.gen(function* () {
   const accountNames = new Map<string, string>();
   type HubTarget = { readonly sourceId: string; readonly url: string };
   // By session, not by hold object: Restore hold shows a copy of the hold it ends.
-  const reportedHubs = new Map<string, HubTarget>();
+  const reportedHubs = new Map<string, ClaudeKeepWarmHub>();
   const overridden = new Map<string, HubTarget & { readonly expiresAt: string | null }>();
   const nameKey = (config: { readonly url: string }, alias: string) => `${config.url}\n${alias}`;
   let cached: {
     readonly at: number;
     readonly reporting: ReadonlyMap<string, string>;
+    /** Sources whose holds were read; a failed source's holds are unknown, not absent. */
+    readonly read: ReadonlyArray<string>;
     readonly holds: ReadonlyArray<
       {
         readonly session: string;
         readonly hub: HubTarget;
         readonly rootRequest?: true;
         readonly since?: string;
+        readonly alias?: string;
       } & ClaudeKeepWarmHold
     >;
   } | null = null;
@@ -355,7 +378,12 @@ export const make = Effect.gen(function* () {
           hub: { sourceId: config.sourceId, url: config.url },
           ...(account === undefined
             ? {}
-            : { account: accountNames.get(nameKey(config, account)) ?? account }),
+            : {
+                account: accountNames.get(nameKey(config, account)) ?? account,
+                // Routing views name the current alias, even while the router reports a legacy one.
+                alias:
+                  listing?.find((entry) => entry.legacy_account === account)?.account ?? account,
+              }),
         })),
       ],
     };
@@ -369,12 +397,14 @@ export const make = Effect.gen(function* () {
     }
     if (cached !== null && now - cached.at < maxAgeMs) return cached;
     const reporting = new Map<string, string>();
+    const read: Array<string> = [];
     const holds = yield* Effect.forEach(
       yield* sources,
       (config) =>
         readSourceHolds(config).pipe(
           Effect.map(({ reportsReleases, rows }) => {
             if (reportsReleases) reporting.set(config.sourceId, config.url);
+            read.push(config.sourceId);
             return rows;
           }),
           Effect.catchCause((cause) =>
@@ -383,11 +413,11 @@ export const make = Effect.gen(function* () {
         ),
       { concurrency: "unbounded" },
     ).pipe(Effect.map((perSource) => perSource.flat()));
-    cached = { at: yield* Clock.currentTimeMillis, holds, reporting };
+    cached = { at: yield* Clock.currentTimeMillis, holds, reporting, read };
     return cached;
   });
 
-  const check = Effect.fnUntraced(function* (
+  const checkHolds = Effect.fnUntraced(function* (
     target: { threadId: ThreadId; runId: RunId } | undefined,
   ) {
     const active = (yield* Effect.forEach([...sessions], (session) =>
@@ -472,7 +502,7 @@ export const make = Effect.gen(function* () {
           const { hub: _hub, session: _session, ...hold } = release;
           return session.show(turn, hold);
         }
-        const { session: _session, hub, rootRequest: _root, since: _since, ...hold } = held;
+        const { session: _session, hub, rootRequest: _root, since: _since, alias, ...hold } = held;
         const wait = release
           ? {
               ...hold,
@@ -482,7 +512,7 @@ export const make = Effect.gen(function* () {
                 : { maxUsedPercent: release.maxUsedPercent, scope: release.scope ?? "account" }),
             }
           : hold;
-        reportedHubs.set(turn.session, hub);
+        reportedHubs.set(turn.session, alias === undefined ? hub : { ...hub, alias });
         // An unchanged hold alone may be a stale poll. Only the releasing
         // hub's current release list can confirm removal before expiry.
         if (removed && turn.hold?.released) {
@@ -493,7 +523,9 @@ export const make = Effect.gen(function* () {
       { discard: true },
     );
     return ambiguous;
-  }, holdChecks.withPermit);
+  });
+  const check = (target: { threadId: ThreadId; runId: RunId } | undefined) =>
+    holdChecks.withPermit(checkHolds(target));
   yield* check(undefined).pipe(
     Effect.delay(POLL_INTERVAL),
     Effect.ignoreCause({ log: true }),
@@ -765,8 +797,27 @@ export const make = Effect.gen(function* () {
     return config === null ? null : yield* api.cacheExpiry(config, session, messageId);
   });
 
+  // One permit covers the forced read, the turn updates and the snapshot, so no poll or
+  // concurrent cache reset can stand in for the read reported here.
+  const refresh = holdChecks.withPermit(
+    Effect.gen(function* () {
+      const { read } = yield* readHolds(0);
+      yield* checkHolds(undefined);
+      const turns = yield* Effect.forEach([...sessions], (session) => session.turn);
+      return {
+        read,
+        turns: turns.flatMap((turn) =>
+          turn?.hold
+            ? [{ threadId: turn.threadId, hold: turn.hold, hub: reportedHubs.get(turn.session) }]
+            : [],
+        ),
+      };
+    }),
+  );
+
   return {
     checkStartupHold: (threadId, runId) => check({ threadId, runId }),
+    refresh,
     register,
     find,
     forget,

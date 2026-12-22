@@ -24402,5 +24402,14 @@
   "2092e5cbaa2e35a4": "Provider limit",
   "afb6197d38727716": "Compaction limits",
   "1e0b69f632b42481": "claude codex context tokens reminder auto-compact provider limit rules",
-  "a7176b526d3e8c1e": "coordinator owner subagent scheduled thread model project"
+  "a7176b526d3e8c1e": "coordinator owner subagent scheduled thread model project",
+  "864637661ae69906": ["Could not run ", ["account"], "'s held threads"],
+  "81c28660a40d61da": ["No held threads ran on ", ["account"]],
+  "0fde33cbb365ef10": ["Ran 1 held thread on ", ["account"]],
+  "5079a13e647d7c13": ["Ran ", ["released"], " held threads on ", ["account"]],
+  "b52326bb7a3d3569": [["count"], " skipped."],
+  "a1a500f34e28f220": [["count"], " failed."],
+  "c00456bd9e76d64b": ["1 held thread on ", ["hub"]],
+  "3599b1c602d0e375": [["count"], " held threads on ", ["hub"]],
+  "051339db1d5fcbb7": "Run every held thread on this account now, until each one's reset. Pins stay."
 }

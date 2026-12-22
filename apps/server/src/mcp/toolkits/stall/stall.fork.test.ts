@@ -51,11 +51,13 @@ const hold: ClaudeKeepWarmHold = {
   releaseAt: "2026-11-13T11:00:00.000Z",
 };
 
-const call = (args: object, capabilities = scope.capabilities) =>
+const call = (
+  args: object,
+  capabilities = scope.capabilities,
+  name: keyof typeof StallToolkit.tools = "t3_thread_stall_action",
+) =>
   McpServer.McpServer.pipe(
-    Effect.flatMap((server) =>
-      server.callTool({ name: "t3_thread_stall_action", arguments: args }),
-    ),
+    Effect.flatMap((server) => server.callTool({ name, arguments: args })),
     Effect.provideService(McpInvocationContext.McpInvocationContext, { ...scope, capabilities }),
     Effect.provideService(McpSchema.McpServerClient, client),
   );
@@ -65,7 +67,13 @@ const declaredFailure = (result: McpSchema.CallToolResult) => {
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
 
-const layer = (held: ClaudeKeepWarmHold | null, released: Array<[string, string | null]>) =>
+const layer = (
+  held: ClaudeKeepWarmHold | null,
+  released: Array<[string, string | null]>,
+  refresh?: Effect.Success<
+    NonNullable<(typeof ClaudeKeepWarm.ClaudeKeepWarm)["Service"]["refresh"]>
+  >,
+) =>
   McpHttpServer.toolkitRegistration(StallToolkit, StallHandlers.layer).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(NodeCrypto.layer),
@@ -79,6 +87,7 @@ const layer = (held: ClaudeKeepWarmHold | null, released: Array<[string, string 
       Layer.succeed(ClaudeKeepWarm.ClaudeKeepWarm, {
         register: () => Effect.void,
         forget: Effect.void,
+        ...(refresh ? { refresh: Effect.succeed(refresh) } : {}),
         find: () =>
           Effect.succeed(
             held
@@ -176,5 +185,49 @@ it.effect("compacts before an account move when compact names an account", () =>
       ...ThreadAccountService.ThreadAccounts.defaultValue(),
       move: (input) => Effect.sync(() => moves.push(input)).pipe(Effect.as("pending" as const)),
     }),
+  );
+});
+
+it.effect("runs one hub account's held turns through MCP for the owner only", () => {
+  const released: Array<[string, string | null]> = [];
+  const runnable: ClaudeKeepWarmHold = {
+    ...hold,
+    kind: "pin",
+    usageHoldOverride: true,
+    account: "work@example.com",
+  };
+  const hub = { sourceId: "main", url: "https://hub.example.com", alias: "a1" };
+  const other = ThreadId.make("other-hub-thread");
+  const args = { sourceId: "main", account: "Work@example.com" };
+  return Effect.gen(function* () {
+    expect(
+      declaredFailure(yield* call(args, new Set<never>(), "t3_account_run_now")),
+    ).toMatchObject({ code: "capability_denied" });
+    expect(released).toEqual([]);
+
+    const result = yield* call(args, scope.capabilities, "t3_account_run_now");
+    expect(result.structuredContent).toEqual({
+      ...args,
+      released: [threadId],
+      skipped: [],
+      failed: [],
+    });
+    expect(released).toEqual([["native-session", hold.resetAt]]);
+
+    const unread = { ...args, sourceId: "down" };
+    expect(
+      declaredFailure(yield* call(unread, scope.capabilities, "t3_account_run_now")),
+    ).toMatchObject({ _tag: "ClaudeKeepWarmAccountReleaseError" });
+    expect(released).toHaveLength(1);
+  }).pipe(
+    Effect.provide(
+      layer(runnable, released, {
+        read: ["main"],
+        turns: [
+          { threadId, hold: runnable, hub },
+          { threadId: other, hold: runnable, hub: { ...hub, sourceId: "spare" } },
+        ],
+      }),
+    ),
   );
 });

@@ -4241,6 +4241,8 @@ const layerWsRpc = (
             keepWarmActions
               .run(input)
               .pipe(Effect.map((warning) => (reportPinWarning ? warning : undefined))),
+          [WS_METHODS.claudeKeepWarmAccountRelease]: (input) =>
+            keepWarmActions.releaseAccount(input),
           [WS_METHODS.providerResolveUsageResetSnooze]: (input) => usageResetSnooze.resolve(input),
           [WS_METHODS.threadAccountState]: (input) => threadAccounts.state(input),
           [WS_METHODS.threadAccountPreview]: (input) => threadAccounts.preview(input),

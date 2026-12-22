@@ -109,6 +109,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   // Releases, stops or compacts a running turn, as Stop and /compact do.
   [WS_METHODS.claudeKeepWarmAction]: AuthOrchestrationOperateScope,
+  // Run now for every held turn on one account, one release each.
+  [WS_METHODS.claudeKeepWarmAccountRelease]: AuthOrchestrationOperateScope,
   // Pins a thread to a quota-router account, like a model switch.
   [WS_METHODS.threadAccountSet]: AuthOrchestrationOperateScope,
   // A guest link hands thread access to someone outside, like a pairing link.

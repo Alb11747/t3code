@@ -6,7 +6,13 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
-import { ClaudeKeepWarmActionError, ClaudeKeepWarmActionRpcInput } from "./claudeKeepWarm.fork.ts";
+import {
+  ClaudeKeepWarmAccountReleaseError,
+  ClaudeKeepWarmAccountReleaseInput,
+  ClaudeKeepWarmAccountReleaseResult,
+  ClaudeKeepWarmActionError,
+  ClaudeKeepWarmActionRpcInput,
+} from "./claudeKeepWarm.fork.ts";
 import {
   ThreadAccountError,
   ThreadAccountPreview,
@@ -610,6 +616,7 @@ export const WS_METHODS = {
   setCodexCreditProtection: "provider.setCodexCreditProtection",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   claudeKeepWarmAction: "provider.claude.keepWarmAction",
+  claudeKeepWarmAccountRelease: "provider.claude.keepWarmAccountRelease",
   threadAccountState: "provider.threadAccount.state",
   threadAccountPreview: "provider.threadAccount.preview",
   threadAccountSet: "provider.threadAccount.set",
@@ -968,6 +975,12 @@ const WsClaudeKeepWarmActionRpc = Rpc.make(WS_METHODS.claudeKeepWarmAction, {
   payload: ClaudeKeepWarmActionRpcInput,
   success: Schema.UndefinedOr(Schema.Literal("pin-may-linger")),
   error: Schema.Union([ClaudeKeepWarmActionError, EnvironmentAuthorizationError]),
+});
+
+const WsClaudeKeepWarmAccountReleaseRpc = Rpc.make(WS_METHODS.claudeKeepWarmAccountRelease, {
+  payload: ClaudeKeepWarmAccountReleaseInput,
+  success: ClaudeKeepWarmAccountReleaseResult,
+  error: Schema.Union([ClaudeKeepWarmAccountReleaseError, EnvironmentAuthorizationError]),
 });
 
 const ThreadAccountRpcError = Schema.Union([ThreadAccountError, EnvironmentAuthorizationError]);
@@ -2893,6 +2906,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsRefreshHttpQuotaRpc,
   WsSetCodexCreditProtectionRpc,
   WsClaudeKeepWarmActionRpc,
+  WsClaudeKeepWarmAccountReleaseRpc,
   WsProviderResolveUsageResetSnoozeRpc,
   WsThreadAccountStateRpc,
   WsThreadAccountPreviewRpc,

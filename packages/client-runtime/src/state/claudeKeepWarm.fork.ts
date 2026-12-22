@@ -15,6 +15,7 @@ import {
   type ThreadId,
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
   type UsageLimitSourceAccount,
+  waitsForPinnedAccount,
 } from "@t3tools/contracts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -384,13 +385,7 @@ export function keepWarmHoldActions(input: {
   const resetAhead = hold.resetUnknown !== true && Date.parse(hold.resetAt) > now;
   const pinLike =
     hold.kind === "pin" || hold.protectedReserve === true || hold.reason === "short_cap";
-  const waitsForPin =
-    hold.kind === "pin" &&
-    hold.waitingForAccount === true &&
-    hold.reason === undefined &&
-    hold.protectedReserve !== true;
-  // An override sends a waiting pin to its own account even when spent, so an out account gets
-  // fallback instead of a Run now that hits its limit.
+  const waitsForPin = waitsForPinnedAccount(hold);
   const runNow: KeepWarmRunNow | null =
     waitsForPin || (hold.kind === "pin" && !hold.usageHoldOverride)
       ? null

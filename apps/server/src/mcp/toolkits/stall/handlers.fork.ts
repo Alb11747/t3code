@@ -57,6 +57,10 @@ const make = Effect.gen(function* () {
           };
         }),
     ),
+    // Touches threads it discovers, not ones the caller names, so it needs the owner's access.
+    t3_account_run_now: McpToolAccess.writesOwnerWork("run an account's held threads", (input) =>
+      keepWarmActions.releaseAccount(input),
+    ),
   } satisfies McpToolAccess.Handlers<typeof StallToolkit.tools>;
 });
 

@@ -129,8 +129,11 @@ export function formatUsage(usage: ThreadAccountUsage, now: number): string {
     const name = threadAccount ? shortName(accountParts(threadAccount).identity) : "automatic";
     footer.push(`this thread: ${name} (${current ? "warm" : "cold"})`);
   }
-  const held = usage.hubs.reduce((total, hub) => total + (hub.routingCounts?.held ?? 0), 0);
-  if (held > 0) footer.push(`held ${held}`);
+  // Named by hub: t3_account_run_now takes the sourceId.
+  const held = usage.hubs.flatMap((hub) =>
+    hub.routingCounts?.held ? [`${hub.routingCounts.held} on hub ${hub.sourceId}`] : [],
+  );
+  if (held.length > 0) footer.push(`held ${held.join(", ")}`);
   if (footer.length > 0) lines.push(footer.join(" | "));
   return lines.length > 0 ? lines.join("\n") : "No usage readings";
 }

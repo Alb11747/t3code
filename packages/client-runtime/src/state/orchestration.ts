@@ -269,6 +269,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:claude-keep-warm-action",
       tag: WS_METHODS.claudeKeepWarmAction,
     }),
+    claudeKeepWarmAccountRelease: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:claude-keep-warm-account-release",
+      tag: WS_METHODS.claudeKeepWarmAccountRelease,
+    }),
     turnItem: (target: {
       readonly environmentId: EnvironmentId;
       readonly input: OrchestrationV2GetTurnItemInput;

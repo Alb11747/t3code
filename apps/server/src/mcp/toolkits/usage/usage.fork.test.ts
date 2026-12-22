@@ -265,7 +265,7 @@ it.effect("reads one line per account by default and preserves detailed JSON", (
       "codex code | wk 46% | credits 20.4k | 1 reset",
       "agy neon | Gemini 5h 30% (read 2h ago)",
       "agy gemini | Gemini wk 22% (read 1m ago)",
-      "read 17:07Z | this thread: work (warm) | held 7",
+      "read 17:07Z | this thread: work (warm) | held 7 on hub hub",
     ].join("\n");
     for (const args of [{}, { action: "read", detail: false }]) {
       const result = yield* callTool(args);

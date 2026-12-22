@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, ThreadId } from "./baseSchemas.ts";
+import { IsoDateTime, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { claudeWindowApplies } from "./providerUsageLimits.ts";
 import type { ThreadAccountState } from "./threadAccount.fork.ts";
 
@@ -116,6 +116,16 @@ export function holdReserve(
     ? null
     : { left: 100 - hold.usedPercent, kept: 100 - hold.limitPercent };
 }
+
+/**
+ * A pin waiting for its spent account. An override sends the request to that account anyway, so
+ * Run now would only hit its limit; allowing fallback is the way out. A reserve or cap holds an
+ * account that still has quota, so there Run now helps.
+ */
+export const waitsForPinnedAccount = (hold: ClaudeKeepWarmHold): boolean =>
+  hold.kind === "pin" &&
+  hold.waitingForAccount === true &&
+  !RESERVE_REASONS.has(claudeWaitOf(hold).reason ?? "");
 
 const ROUTER_REASON_TEXT: ReadonlyMap<string, string> = new Map([
   ["protected_reserve", "usage reserve"],
@@ -265,6 +275,42 @@ export class ClaudeKeepWarmActionError extends Schema.TaggedError<ClaudeKeepWarm
     threadId: ThreadId,
     detail: Schema.String,
   },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+/**
+ * Run now for one account: releases every live held turn the hub reports on that router alias,
+ * one by one with `release`'s own options and checks. Skips what Run now does not offer per thread.
+ */
+export const ClaudeKeepWarmAccountReleaseInput = Schema.Struct({
+  /** The usage-limit source (hub) that reports the holds. */
+  sourceId: TrimmedNonEmptyString,
+  /** The account's email, or the router's alias for it as the hub's routing lists it. */
+  account: TrimmedNonEmptyString,
+  forMinutes: ClaudeKeepWarmActionInput.fields.forMinutes,
+  expiresAt: ClaudeKeepWarmActionInput.fields.expiresAt,
+  permanent: ClaudeKeepWarmActionInput.fields.permanent,
+  tier: ClaudeKeepWarmActionInput.fields.tier,
+  maxUsedPercent: ClaudeKeepWarmActionInput.fields.maxUsedPercent,
+  scope: ClaudeKeepWarmActionInput.fields.scope,
+});
+export type ClaudeKeepWarmAccountReleaseInput = typeof ClaudeKeepWarmAccountReleaseInput.Type;
+
+export const ClaudeKeepWarmAccountReleaseResult = Schema.Struct({
+  sourceId: Schema.String,
+  account: Schema.String,
+  released: Schema.Array(ThreadId),
+  skipped: Schema.Array(Schema.Struct({ threadId: ThreadId, reason: Schema.String })),
+  failed: Schema.Array(Schema.Struct({ threadId: ThreadId, detail: Schema.String })),
+});
+export type ClaudeKeepWarmAccountReleaseResult = typeof ClaudeKeepWarmAccountReleaseResult.Type;
+
+export class ClaudeKeepWarmAccountReleaseError extends Schema.TaggedError<ClaudeKeepWarmAccountReleaseError>()(
+  "ClaudeKeepWarmAccountReleaseError",
+  { detail: Schema.String },
 ) {
   override get message(): string {
     return this.detail;

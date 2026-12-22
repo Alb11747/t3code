@@ -49,6 +49,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.setCodexCreditProtection]: "provider",
   [WS_METHODS.providerConsumeResetCredit]: "provider",
   [WS_METHODS.claudeKeepWarmAction]: "provider",
+  [WS_METHODS.claudeKeepWarmAccountRelease]: "provider",
   [WS_METHODS.threadAccountState]: "provider",
   [WS_METHODS.threadAccountPreview]: "provider",
   [WS_METHODS.threadAccountSet]: "provider",

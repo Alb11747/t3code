@@ -212,7 +212,11 @@ describe("keepWarmHoldActions", () => {
   });
 
   it("keeps Run now for reserve and short-cap holds on an override router", () => {
-    for (const extra of [{ protectedReserve: true as const }, { reason: "short_cap" as const }]) {
+    for (const extra of [
+      { protectedReserve: true as const },
+      { reason: "short_cap" as const },
+      { routerReason: "worker_cap" },
+    ]) {
       expect(actionsFor({ ...pinHold, usageHoldOverride: true, ...extra }).runNow).toEqual({
         kind: "override",
         untilReset: true,
@@ -221,6 +225,7 @@ describe("keepWarmHoldActions", () => {
     // Neither a reserve nor a cap is cured by fallback.
     expect(actionsFor({ ...pinHold, protectedReserve: true }).allowFallback).toBe(false);
     expect(actionsFor({ ...pinHold, reason: "short_cap" }).allowFallback).toBe(false);
+    expect(actionsFor({ ...pinHold, routerReason: "worker_cap" }).allowFallback).toBe(false);
   });
 
   it("names a legacy warm release Run until reset, and only with a reset ahead", () => {

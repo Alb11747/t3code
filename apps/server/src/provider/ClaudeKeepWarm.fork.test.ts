@@ -762,6 +762,9 @@ it.effect.each([
   { action: "stop_waiting", shortCap: true, error: "short-session cap" },
   { action: "release", shortCap: true, error: "short-session cap" },
   { action: "stop_waiting", reserve: true, error: "usage reserve" },
+  // The worker reserve holds an account with quota, so a pin on it keeps its wait.
+  { action: "allow_fallback", workerReserve: true, error: "usage reserve" },
+  { action: "allow_fallback", workerReserve: true, override: true, error: "Use release" },
   { action: "release", reserve: true, error: "usage reserve" },
   { action: "compact", shortCap: true, error: "short-session cap" },
   { action: "pause", shortCap: true, paused: true },
@@ -792,6 +795,7 @@ it.effect.each([
           kind: "pin",
           ...("shortCap" in row ? { reason: "short_cap" } : {}),
           ...("reserve" in row ? { reason: "protected_reserve" } : {}),
+          ...("workerReserve" in row ? { reason: "worker_cap" } : {}),
           release_at: hold.releaseAt,
           ...("resetUnknown" in row ? {} : { reset_at: hold.resetAt }),
         },
@@ -1235,4 +1239,103 @@ it.effect("gives a thread's new session only the live release of its previous on
     }
     assert.deepEqual(yield* carried("capped", "released"), []);
   }).pipe(Effect.provide(layer));
+});
+
+it.effect("runs one hub account's held turns now and reports skips and failures", () => {
+  const alias = "account-aaaaaaaaaaaaaaaa";
+  const legacyAlias = "account-d35f1b129b54c235";
+  const row = (session: string, account: string, extra: object = {}) => ({
+    session,
+    account,
+    kind: "keep_warm",
+    release_at: hold.releaseAt,
+    reset_at: hold.resetAt,
+    ...extra,
+  });
+  const control: Parameters<typeof fixture>[0] = {
+    status: 200,
+    body: {
+      accounts: [
+        { account: alias, provider: "claude", auth_index: "7", legacy_account: legacyAlias },
+      ],
+      held: [
+        row("ready", alias),
+        row("pinned", alias, { kind: "pin" }),
+        row("other", "account-bbbbbbbbbbbbbbbb"),
+        row("unknown-reset", alias, { reset_at: undefined }),
+        row("legacy", legacyAlias),
+      ],
+    },
+  };
+  const { requests, layer } = fixture(control);
+  return Effect.gen(function* () {
+    const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const sessions = ["ready", "pinned", "other", "unknown-reset", "legacy"].map((session, index) =>
+      fakeSession(session, index + 1),
+    );
+    for (const { session } of sessions) yield* keepWarm.register(session);
+    const actions = yield* ClaudeKeepWarmActions.make;
+
+    // Holds are read fresh, so a release works before the first poll. The routing view's current
+    // alias also matches a hold the router still reports under its legacy alias.
+    const result = yield* actions.releaseAccount({ sourceId: "hub", account: alias });
+    assert.deepEqual(result.released, [
+      ThreadId.make(`${threadId}-1`),
+      ThreadId.make(`${threadId}-5`),
+    ]);
+    assert.deepEqual(
+      result.skipped.map((entry) => entry.threadId),
+      [ThreadId.make(`${threadId}-2`)],
+    );
+    assert.deepEqual(result.failed, [
+      {
+        threadId: ThreadId.make(`${threadId}-4`),
+        detail: "The router has no upcoming reset time for this hold.",
+      },
+    ]);
+    const posts = requests.filter((request) => request.method === "POST");
+    assert.lengthOf(posts, 2);
+    assert.deepInclude(posts[0]?.body as object, { sessions: ["ready"] });
+    // Default expiry: each turn's own blocking reset.
+    assert.deepInclude(sessions[0]!.shown.at(-1), { released: true, overrideUntil: hold.resetAt });
+    // The other account's turn and the pin keep their holds.
+    assert.isUndefined(sessions[2]!.shown.at(-1)?.released);
+    assert.isUndefined(sessions[1]!.shown.at(-1)?.released);
+
+    // Agents name the email; the router now lists the earlier releases and can override holds.
+    // Overriding a pin that waits for its spent account would only hit that account's limit.
+    Object.assign(control.body as object, {
+      usage_override: true,
+      pins: [{ session: "pinned", account: alias, stall: true }],
+      keep_warm_releases: ["ready", "legacy"].map((session) => ({
+        session: `claude:${session}`,
+        current_reset: true,
+        expires_at: hold.resetAt,
+      })),
+    });
+    const byEmail = yield* actions.releaseAccount({ sourceId: "hub", account: WARM });
+    assert.deepEqual(byEmail.released, []);
+    assert.deepInclude(byEmail.skipped, {
+      threadId: ThreadId.make(`${threadId}-1`),
+      reason: "Already released.",
+    });
+    assert.deepInclude(byEmail.skipped, {
+      threadId: ThreadId.make(`${threadId}-2`),
+      reason: "This pin waits for its spent account. Allow fallback or switch it instead.",
+    });
+
+    const unknownHub = yield* Effect.flip(
+      actions.releaseAccount({ sourceId: "elsewhere", account: alias }),
+    );
+    assert.equal(
+      unknownHub.detail,
+      "Could not read this hub's held requests. Nothing was released.",
+    );
+    control.status = 503;
+    const unread = yield* Effect.flip(actions.releaseAccount({ sourceId: "hub", account: alias }));
+    assert.equal(unread.detail, "Could not read this hub's held requests. Nothing was released.");
+  }).pipe(
+    Effect.provide(Layer.merge(layer, Layer.mock(Orchestrator.OrchestratorV2)({}))),
+    Effect.scoped,
+  );
 });
