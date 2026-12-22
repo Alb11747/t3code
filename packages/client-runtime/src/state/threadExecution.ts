@@ -51,7 +51,7 @@ import {
   stalledRollupLabel,
   type SubagentWait,
   subagentWaitStatusLabel,
-  waitKindLabel,
+  subagentWaitKindLabel,
 } from "./claudeKeepWarm.fork.ts";
 import {
   threadRuntimeIsActive,
@@ -1045,7 +1045,7 @@ export function presentPendingBackgroundWork(
               status:
                 wait === undefined
                   ? subagentWaitStatusLabel(wait, resolve)
-                  : waitKindLabel(wait.wait.kind, resolve),
+                  : subagentWaitKindLabel(wait, resolve),
             }}`,
           );
       return { title, items, waiting, stalledCount };

@@ -177,6 +177,7 @@ import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTit
 import { firstLineTitle } from "./firstLineTitle.ts";
 import { reportOnChoiceOf, resolveReportTo } from "./reportTo.fork.ts";
 import { finishedReportToNoticeMessageId } from "../orchestration-v2/ReportToNotices.fork.ts";
+import { activeStartHold, startHoldNotice } from "../orchestration-v2/StartHold.fork.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
@@ -1268,10 +1269,11 @@ function threadSnooze(
 // Fork: the router wait behind the UI's Stalled or Held status, so agents can tell it from a hung
 // turn. The kind and reason are the router's (router rule stall-or-hold).
 function threadStall(
-  shell: Pick<OrchestrationV2ThreadShell, "keepWarmHold">,
-): Pick<OrchestratorMcpThreadListItem, "stalled" | "held" | "accountHold"> {
+  shell: Pick<OrchestrationV2ThreadShell, "keepWarmHold" | "startHeld">,
+): Pick<OrchestratorMcpThreadListItem, "stalled" | "held" | "accountHold" | "startHeld"> {
   const hold = shell.keepWarmHold;
-  if (!hold) return {};
+  // T3 holds a start before the router ever sees it, so only one of the two can apply.
+  if (!hold) return shell.startHeld === undefined ? {} : { startHeld: shell.startHeld };
   const wait = claudeWaitOf(hold);
   const shared = {
     ...(hold.reason === undefined ? {} : { reason: hold.reason }),
@@ -1608,6 +1610,7 @@ function threadRun(
   run: OrchestrationV2Run,
 ): OrchestratorMcpThreadRun {
   const executedModel = runExecutedModel(projection, run);
+  const startHeld = activeStartHold(run);
   return {
     runId: run.id,
     ordinal: run.ordinal,
@@ -1615,6 +1618,7 @@ function threadRun(
     ...(run.status !== "starting" || run.codexUsageHold == null
       ? {}
       : { codexUsageHold: run.codexUsageHold }),
+    ...(startHeld === undefined ? {} : { startHeld }),
     providerInstanceId: run.modelSelection.instanceId,
     model: run.modelSelection.model,
     ...(executedModel === null ? {} : { executedModel }),
@@ -3002,6 +3006,8 @@ const make = Effect.gen(function* () {
           : taskWorkState;
     const runStatus = taskStatusForRun(taskResultRun ?? childRun);
     const codexUsageHold = childRun?.status === "starting" ? childRun.codexUsageHold : null;
+    // A follow-up can wait too, after the task's own run has ended.
+    const startHeld = childControls.runs.map(activeStartHold).find((hold) => hold !== undefined);
     const status =
       receipt !== undefined
         ? ("completed" as const)
@@ -3164,6 +3170,7 @@ const make = Effect.gen(function* () {
             ),
       waitTimedOut,
       ...(task.result !== null || codexUsageHold == null ? {} : { codexUsageHold }),
+      ...(startHeld === undefined ? {} : { startHeld }),
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
       result.codexUsageHold !== undefined
@@ -3173,7 +3180,13 @@ const make = Effect.gen(function* () {
           }
         : endsTaskWait(result) || task.completionDelivery?.state === "disposed"
           ? result
-          : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
+          : {
+              ...result,
+              next:
+                startHeld === undefined
+                  ? ORCHESTRATOR_MCP_RUNNING_TASK_NEXT
+                  : `${startHoldNotice(startHeld)} ${ORCHESTRATOR_MCP_RUNNING_TASK_NEXT}`,
+            };
     if (
       acknowledgeTerminal &&
       isTerminalTaskStatus(status) &&
@@ -3311,6 +3324,7 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     const remoteRun = task.result === null ? yield* remoteDelegation.readRun(scope, task) : null;
     const hold = remoteRun?.codexUsageHold;
+    const startHeld = remoteRun?.startHeld;
     const status: OrchestratorMcpDelegateTaskResult["status"] =
       task.result === null
         ? hold !== undefined
@@ -3372,6 +3386,7 @@ const make = Effect.gen(function* () {
       ...(hold === undefined
         ? {}
         : { codexUsageHold: hold, next: codexHoldNext(hold, yield* DateTime.now) }),
+      ...(startHeld === undefined ? {} : { startHeld, next: startHoldNotice(startHeld) }),
       status,
       workState: terminal ? "result_available" : "working",
       hasPendingChildRuns: false,

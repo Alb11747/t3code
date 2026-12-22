@@ -10,6 +10,7 @@ import {
   ThreadId,
   TurnItemId,
   UsageLimitSourceId,
+  type DelegateStartHold,
   type OrchestrationV2DomainEvent,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -24,6 +25,8 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
+import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -226,7 +229,9 @@ it.effect.each([
     waits: true,
     credits: "other",
   },
-] as const)("after $driver $code on a $refused run, another delegate waits: $waits", (scenario) =>
+  // 2026-12-22: a follow-up to a limited subagent waited 5 minutes and answered only "still-starting".
+  { driver: "codex", code: "usageLimitExceeded", refused: "delegate", waits: true, followUp: true },
+] as const)("after $driver $code on a $refused run, the next one waits: $waits", (scenario) =>
   Effect.gen(function* () {
     const driver = ProviderDriverKind.make(scenario.driver);
     const instanceId = ProviderInstanceId.make(scenario.driver);
@@ -234,7 +239,8 @@ it.effect.each([
     const cwd = yield* checkpointWorkspace("delegate-router-refusal");
     const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
     const creditsChecked = yield* Deferred.make<void>();
-    const layer = McpToolkitSupport.makeMcpTestBaseLayer({
+    const environmentId = EnvironmentId.make("environment:refusal");
+    const base = McpToolkitSupport.makeMcpTestBaseLayer({
       prefix: "t3-delegate-router-refusal-",
       name: "delegate-router-refusal",
       adapterRegistry: ProviderAdapterRegistry.layerSingle(
@@ -247,7 +253,7 @@ it.effect.each([
           turns,
         }),
       ),
-      environmentDescriptor: descriptorOf(EnvironmentId.make("environment:refusal"), "Refusal"),
+      environmentDescriptor: descriptorOf(environmentId, "Refusal"),
     }).pipe(
       Layer.provide(
         "credits" in scenario
@@ -278,6 +284,7 @@ it.effect.each([
           : Layer.empty,
       ),
     );
+    const layer = OrchestratorMcpService.layer.pipe(Layer.provideMerge(base));
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -364,6 +371,7 @@ it.effect.each([
       const { turn, events } = turns[1]!;
       const [providerTurn] = (yield* orchestrator.getThreadProjection(turn.threadId)).providerTurns;
       const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 3 }));
       const failed = yield* watch(
         (event) =>
           event.type === "run.updated" &&
@@ -383,15 +391,39 @@ it.effect.each([
           code: scenario.code,
           message: "Usage limit reached.",
           retryable: true,
-          resetAt: DateTime.formatIso(DateTime.add(now, { hours: 3 })),
+          resetAt,
         },
         threadDisposition: "reusable",
       });
       yield* Fiber.join(failed);
       yield* worker.drain();
 
+      const followUp = "followUp" in scenario;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const providerSessionId = "provider-session:refusal";
+      const scope: McpInvocationScope = {
+        environmentId,
+        requestNamespace: providerSessionId,
+        thread: {
+          threadId: parentThreadId,
+          providerSessionId,
+          providerInstanceId: instanceId,
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
       const running = yield* turnRunning;
-      yield* delegate("next");
+      const queued = yield* watch(
+        (event) => event.type === "run.created" && event.payload.status === "starting",
+      );
+      const sent = followUp
+        ? yield* service
+            .sendToThread(scope, { threadId: turn.threadId, message: "Try again" })
+            .pipe(Effect.forkScoped)
+        : undefined;
+      if (!followUp) yield* delegate("next");
+      yield* Fiber.join(queued);
       yield* startNext;
       if ("credits" in scenario) {
         yield* orchestrator.dispatch({
@@ -427,13 +459,51 @@ it.effect.each([
         assert.lengthOf(turns, 3);
         return;
       }
+      const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+        ({ childThreadId }) => (childThreadId === turn.threadId) === followUp,
+      )!;
+      // Every place an agent can look, and the row the clients list.
+      const shown = Effect.gen(function* () {
+        const status = yield* service.taskStatus(scope, task.id);
+        const read = yield* service.readThread(scope, { threadId: task.childThreadId! });
+        const { threads } = yield* service.listThreads(scope, {});
+        const listed = threads.find(({ threadId }) => threadId === task.childThreadId);
+        return {
+          status: status.status,
+          next: status.next,
+          startHeld: [status, read.thread, read.recentRuns[0], listed].map(
+            (from) => from?.startHeld,
+          ),
+        };
+      });
+      const nothing = [undefined, undefined, undefined, undefined];
       if (scenario.waits) {
+        const reported = yield* watch(
+          (event) => event.type === "run.updated" && event.payload.startHeld != null,
+        );
+        yield* TestClock.adjust("4 seconds");
+        assert.deepEqual((yield* shown).startHeld, nothing);
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.join(reported);
+        const waiting = yield* shown;
+        const hold: DelegateStartHold = { reason: "usage_limit", until: resetAt };
+        assert.deepEqual(waiting.startHeld, [hold, hold, hold, hold]);
+        if (sent === undefined) {
+          assert.strictEqual(waiting.status, "starting");
+          assert.include(waiting.next, resetAt);
+        } else {
+          yield* TestClock.adjust("10 seconds");
+          const { startOutcome } = yield* Fiber.join(sent);
+          assert.strictEqual(startOutcome?.state, "still-starting");
+          assert.include(startOutcome?.reason, resetAt);
+        }
         yield* TestClock.adjust("179 minutes");
         assert.lengthOf(turns, 2);
         yield* TestClock.adjust("2 minutes");
       }
       yield* Fiber.join(running);
       assert.lengthOf(turns, 3);
+      assert.deepEqual((yield* shown).startHeld, nothing);
     }).pipe(Effect.provide(layer));
   }),
 );
@@ -510,4 +580,78 @@ it.effect.each([
   }).pipe(
     Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
   ),
+);
+
+it.effect.each(["usage_limit", "provider_busy", "checkout_busy", "start_slots"] as const)(
+  "names a wait for %s once it lasts, and clears it at the launch",
+  (reason) =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const instance = ProviderInstanceId.make("claudeAgent");
+      const now = yield* DateTime.now;
+      const limited = reason === "usage_limit";
+      const queued = reason === "checkout_busy" || reason === "start_slots";
+      const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
+      if (!queued)
+        yield* launches.observe(
+          instance,
+          {
+            id: TurnItemId.make("limit"),
+            status: limited ? "failed" : "running",
+            startedAt: now,
+            updatedAt: now,
+            providerThreadId: null,
+            ...(limited ? {} : { retry: { attempt: 1, maxAttempts: null, retryDelayMs: 600_000 } }),
+            failure: {
+              class: limited ? "usage_limit" : "provider_error",
+              code: "429",
+              message: "Too many requests",
+              retryable: true,
+              resetAt: limited ? resetAt : null,
+            },
+          },
+          {
+            timedRetries: new Map(),
+            ...(limited ? { modelCooldown: { model: "test-model", resetAt } } : {}),
+          },
+        );
+      const launch = (id: string, stored?: DelegateStartHold) =>
+        Effect.gen(function* () {
+          const reports = yield* Queue.unbounded<DelegateStartHold | null>();
+          yield* Effect.gen(function* () {
+            const grant = yield* launches.acquire(
+              instance,
+              ThreadId.make(`parent:${id}`),
+              RunAttemptId.make(id),
+              { capacity: reason === "start_slots" ? 1 : 4, release: Effect.void },
+              "test-model",
+              "/worktree",
+              undefined,
+              { stored, report: (hold) => Queue.offer(reports, hold) },
+            );
+            // An unused grant keeps the worktree; a used one keeps only a start slot.
+            if (reason !== "checkout_busy") while (!(yield* grant.valid)) yield* grant.retry;
+            return yield* Effect.never;
+          }).pipe(Effect.scoped, Effect.forkScoped);
+          return reports;
+        });
+      const hold: DelegateStartHold = { reason, until: queued ? null : resetAt };
+      // Whatever a crash left on an attempt is cleared even when it now starts at once.
+      if (queued) assert.isNull(yield* Queue.take(yield* launch("ahead", hold)));
+      const waiting = yield* launch("waiting");
+      yield* TestClock.adjust("4 seconds");
+      assert.strictEqual(yield* Queue.size(waiting), 0);
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* Queue.take(waiting), hold);
+      yield* TestClock.adjust("20 seconds");
+      assert.strictEqual(yield* Queue.size(waiting), 0);
+      if (queued) yield* launches.finish(RunAttemptId.make("ahead"), true);
+      else yield* TestClock.adjust("10 minutes");
+      yield* TestClock.adjust("1 second").pipe(Effect.repeat({ times: 9 }));
+      assert.isNull(yield* Queue.take(waiting));
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+    ),
 );

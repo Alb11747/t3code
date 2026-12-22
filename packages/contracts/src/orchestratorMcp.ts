@@ -60,6 +60,7 @@ import {
   OrchestrationV2TurnItemStatus,
   CodexIdleCompactionOverride,
   CodexUsageHold,
+  DelegateStartHold,
   isProviderNativeSubagentThread,
 } from "./orchestrationV2.ts";
 import {
@@ -520,6 +521,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   modeNote: Schema.optional(Schema.String),
   startOutcome: Schema.optional(OrchestratorMcpRunStartOutcome),
   codexUsageHold: Schema.optional(CodexUsageHold),
+  startHeld: Schema.optional(DelegateStartHold),
   taskId: NodeId,
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
   childThreadId: Schema.NullOr(ThreadId),
@@ -791,6 +793,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   held: Schema.optional(OrchestratorMcpThreadAccountHold),
   /** Deprecated: the same as `held`, kept for linked environments that predate it. */
   accountHold: Schema.optional(OrchestratorMcpThreadAccountHold),
+  /** Fork: T3's launch queue has not started this thread's delegated run yet. */
+  startHeld: Schema.optional(DelegateStartHold),
   /** Fork: the thread this one reports to; absent when none. */
   reportTo: Schema.optional(OrchestratorMcpThreadReportTo),
   /** Absent from linked environments that predate it. */
@@ -935,6 +939,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   held: Schema.optional(OrchestratorMcpThreadAccountHold),
   /** Deprecated: the same as `held`, kept for linked environments that predate it. */
   accountHold: Schema.optional(OrchestratorMcpThreadAccountHold),
+  /** Fork: T3's launch queue has not started this thread's delegated run yet. */
+  startHeld: Schema.optional(DelegateStartHold),
   /** Fork: the thread this one reports to; absent when none. */
   reportTo: Schema.optional(OrchestratorMcpThreadReportTo),
   /** Fork: threads that report to this one; absent when none. */
@@ -972,6 +978,7 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
   ordinal: PositiveInt,
   status: OrchestrationV2RunStatus,
   codexUsageHold: Schema.optional(CodexUsageHold),
+  startHeld: Schema.optional(DelegateStartHold),
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
   executedModel: Schema.optional(OrchestratorMcpExecutedModel),

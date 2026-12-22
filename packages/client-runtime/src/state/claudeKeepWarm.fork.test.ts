@@ -138,6 +138,27 @@ describe("subagentWaitsByThread", () => {
       )?.title,
     ).toBe("Waiting on 2 subagents · 1 stalled · 1 held");
   });
+
+  // Its parent showed a running timer for a subagent T3 had not launched yet.
+  it("says a subagent waits to launch, never Held, while T3 has not started it", () => {
+    const rootId = ThreadId.make("root");
+    const child = ThreadId.make("child");
+    const waits = subagentWaitsByThread([
+      {
+        id: child,
+        lineage: {
+          rootThreadId: rootId,
+          parentThreadId: rootId,
+          relationshipToParent: "subagent",
+        },
+        startHeld: { reason: "usage_limit", until: "2026-12-10T15:00:00.000Z" },
+      },
+    ]);
+    const wait = waits.get(child);
+    expect(subagentWaitStatusLabel(wait)).toBe("Waiting to launch");
+    expect(subagentWaitDetail(wait)).toBe("Waiting to launch · usage limit reached");
+    expect(stalledRollupLabel([wait])).toBe("1 waiting to launch");
+  });
 });
 
 const NOW = Date.parse("2026-11-27T10:00:00.000Z");

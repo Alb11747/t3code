@@ -78,6 +78,29 @@ describe("resolveThreadStatusPill", () => {
       pulse: false,
     });
   });
+
+  it("shows a start T3 is still holding as waiting to launch, not connecting", () => {
+    const base = makeThreadFixture();
+    const starting = {
+      ...base.source,
+      activeRunId: RunId.make("held-start"),
+      latestRunId: RunId.make("held-start"),
+      status: "starting" as const,
+      activityRunStatus: "starting" as const,
+    };
+    const held = presentThreadShell(base.environmentId, {
+      ...starting,
+      startHeld: { reason: "usage_limit", until: "2026-12-26T22:15:00.000Z" },
+    });
+    expect(resolveThreadListRowStatus(held)).toBe("waiting");
+    expect(resolveThreadStatusPill({ thread: held })).toMatchObject({
+      label: "Waiting to launch",
+      pulse: false,
+    });
+    const launched = presentThreadShell(base.environmentId, starting);
+    expect(resolveThreadListRowStatus(launched)).toBe("working");
+    expect(resolveThreadStatusPill({ thread: launched })?.label).toBe("Connecting");
+  });
 });
 
 it.each([

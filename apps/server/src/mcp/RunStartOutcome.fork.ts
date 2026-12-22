@@ -1,4 +1,5 @@
 import {
+  type DelegateStartHold,
   type OrchestrationV2Run,
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpRunStartOutcome,
@@ -16,6 +17,7 @@ import {
   providerTurnConfirmsAcceptance,
   rootProviderTurns,
 } from "../orchestration-v2/ProviderTurnAcceptance.fork.ts";
+import { activeStartHold, startHoldNotice } from "../orchestration-v2/StartHold.fork.ts";
 import {
   isTerminalRunStatus,
   type ThreadManagementService,
@@ -40,6 +42,7 @@ type StartupQueries = Pick<
 
 interface RunStartObservation {
   readonly status: OrchestrationV2Run["status"];
+  readonly startHeld?: DelegateStartHold | undefined;
   readonly startOutcome?: OrchestratorMcpRunStartOutcome;
 }
 
@@ -57,10 +60,10 @@ export const waitForRunStart = Effect.fn("RunStartOutcome.waitForRunStart")(func
   let ambiguousRouterHold = false;
   const read = Effect.gen(function* () {
     const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
-    const missing = {
+    const missing: RunStartObservation = {
       status: "failed",
       startOutcome: { state: "failed", reason: "The turn is no longer available." },
-    } as const;
+    };
     const initialRun = runs[0];
     if (initialRun === undefined) return missing;
     const shell = yield* threads.getThreadShell(threadId);
@@ -121,7 +124,7 @@ export const waitForRunStart = Effect.fn("RunStartOutcome.waitForRunStart")(func
           latestRootProviderFailure(run, turnItems)?.message ?? `The turn ended as ${run.status}.`,
       });
     }
-    return observed();
+    return { status: run.status, startHeld: activeStartHold(run) };
   });
   const initial = yield* read;
   if (initial.startOutcome !== undefined) return initial;
@@ -164,7 +167,7 @@ export const waitForRunStart = Effect.fn("RunStartOutcome.waitForRunStart")(func
   );
   const outcome = Option.flatten(watched);
   if (Option.isSome(outcome)) return outcome.value;
-  const latest = yield* read;
+  const { startHeld, ...latest } = yield* read;
   return {
     ...latest,
     startOutcome:
@@ -175,7 +178,9 @@ export const waitForRunStart = Effect.fn("RunStartOutcome.waitForRunStart")(func
             reason:
               "The router reports a hold on this session, but T3 cannot confirm it applies to this turn.",
           }
-        : stillStarting),
+        : startHeld === undefined
+          ? stillStarting
+          : { ...stillStarting, reason: startHoldNotice(startHeld) }),
   };
 });
 

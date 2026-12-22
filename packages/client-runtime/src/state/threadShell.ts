@@ -309,7 +309,8 @@ const sameSubagentWaits = (
       other !== undefined &&
       other.viaSubagent === entry.viaSubagent &&
       other.wait.kind === entry.wait.kind &&
-      other.wait.reason === entry.wait.reason
+      other.wait.reason === entry.wait.reason &&
+      other.launch?.reason === entry.launch?.reason
     );
   });
 

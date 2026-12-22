@@ -14959,5 +14959,13 @@
     ["percent"],
     "% used across Claude accounts."
   ],
-  "0d1641244f3c0177": ["Run now applies only up to ", ["percent"], "% used."]
+  "0d1641244f3c0177": ["Run now applies only up to ", ["percent"], "% used."],
+  "9fce73f9469b458b": "Waiting to launch · usage limit reached",
+  "2c667c3c6a2ed36f": ["Waiting to launch · usage limit until ", ["time"]],
+  "9651de0c3298aa8e": "Waiting to launch · provider is busy",
+  "2ef9cb6bf317aedd": ["Waiting to launch · provider is busy until ", ["time"]],
+  "8f08e9fbbdb96089": "Waiting to launch · worktree in use",
+  "ef007dea7ffb9a08": "Waiting to launch · other agents starting first",
+  "fa54712e268b2556": "Waiting to launch",
+  "2af4918c9623b577": [["count"], " waiting to launch"]
 }

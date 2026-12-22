@@ -190,7 +190,7 @@ export type PartitionableThread = Pick<
 > & {
   readonly source?: Pick<
     EnvironmentThreadShell["source"],
-    "pendingRuntimeRequest" | "codexUsageHold"
+    "pendingRuntimeRequest" | "codexUsageHold" | "startHeld"
   >;
 };
 

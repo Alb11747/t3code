@@ -798,9 +798,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         descendantStatus === undefined &&
         !isParentThreadRelationship(row.edge, props.threadId) &&
         !isFinishedAgentStatus(status) &&
-        status === "running" &&
-        (childThread?.keepWarmStalled === true ||
-          stalledSubagentIds?.includes(row.threadId) === true);
+        // A subagent T3 has not launched yet is still starting.
+        (childThread?.startHeld != null ||
+          (status === "running" &&
+            (childThread?.keepWarmStalled === true ||
+              stalledSubagentIds?.includes(row.threadId) === true)));
       return status === row.edge.status && !stalled
         ? row
         : { ...row, edge: { ...row.edge, status: stalled ? "stalled" : status } };

@@ -13,6 +13,7 @@ import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullReq
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import { hydrateCompactionForkSupport } from "./CompactionSupport.fork.ts";
 import { ATTACHED_FYI_ITEM_SQL } from "./FyiTimeline.fork.ts";
+import { activeStartHold } from "./StartHold.fork.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -78,6 +79,7 @@ import type {
 import {
   IDLE_COMPACTION_TEXT,
   CodexUsageHold,
+  DelegateStartHold,
   idleCompactionOf,
   isProviderNativeSubagentThread,
   isQueuedProviderThreadPlaceholder,
@@ -1929,6 +1931,7 @@ type ShellThreadRow = {
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
   readonly codex_usage_hold_json: string | null;
+  readonly start_held_json: string | null;
   readonly handoff_blocked: number;
   readonly activity_run_status: string | null;
   readonly activity_run_started_at: string | null;
@@ -2042,6 +2045,9 @@ const matchesNothing = (...filters: ReadonlyArray<ReadonlyArray<unknown> | undef
   filters.some((values) => values?.length === 0);
 
 const decodeCodexUsageHold = Schema.decodeEffect(Schema.fromJsonString(CodexUsageHold));
+const decodeStartHold = Schema.decodeEffect(Schema.fromJsonString(DelegateStartHold));
+const startHeldField = (startHeld: DelegateStartHold | undefined) =>
+  startHeld === undefined ? {} : { startHeld };
 const decodeAgentInbox = Schema.decodeEffect(Schema.fromJsonString(OrchestrationV2AgentInbox));
 const encodeThreadPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
@@ -2725,6 +2731,7 @@ export function threadShellFromProjection(
     ...(activeRun?.status !== "starting" || activeRun.codexUsageHold == null
       ? {}
       : { codexUsageHold: activeRun.codexUsageHold }),
+    ...startHeldField(activeStartHold(activeRun)),
     ...(projection.thread.accountChoice ? { accountChoice: projection.thread.accountChoice } : {}),
     routerCoordinator: projection.thread.routerCoordinator === true,
     ...(projection.thread.reportTo ? { reportTo: projection.thread.reportTo } : {}),
@@ -3007,6 +3014,7 @@ type ShellThreadState = {
   readonly latestRunQuiet: boolean;
   readonly activeRunId: RunId | null;
   readonly codexUsageHold: OrchestrationV2ThreadShell["codexUsageHold"];
+  readonly startHeld: DelegateStartHold | undefined;
   readonly blockedOnThreadWait: boolean;
   readonly keepWarmHold: NonNullable<OrchestrationV2ThreadShell["keepWarmHold"]> | null;
   readonly handoffBlocked: boolean;
@@ -3072,6 +3080,7 @@ function shellFromState(input: {
         ? "until-reset"
         : "default"),
     ...(input.state.codexUsageHold == null ? {} : { codexUsageHold: input.state.codexUsageHold }),
+    ...startHeldField(input.state.startHeld),
     ...(input.state.thread.accountChoice
       ? { accountChoice: input.state.thread.accountChoice }
       : {}),
@@ -13354,6 +13363,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               CASE WHEN active.status = 'starting'
                 THEN json_extract(active.payload_json, '$.codexUsageHold')
               END AS codex_usage_hold_json,
+              -- Mirrors activeStartHold.
+              CASE WHEN active.status = 'starting'
+                AND json_extract(active.payload_json, '$.startHeld.attemptId')
+                  = json_extract(active.payload_json, '$.activeAttemptId')
+                AND json_extract(active.payload_json, '$.codexUsageHold') IS NULL
+                THEN json_extract(active.payload_json, '$.startHeld')
+              END AS start_held_json,
               -- Mirrors ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES over every run, held ones too.
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs r
@@ -14556,6 +14572,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             row.codex_usage_hold_json === null
               ? null
               : yield* decodeCodexUsageHold(row.codex_usage_hold_json),
+          startHeld:
+            row.start_held_json === null ? undefined : yield* decodeStartHold(row.start_held_json),
           keepWarmHold: deriveKeepWarmHold(
             row.active_run_id === null ? null : RunId.make(row.active_run_id),
             pendingTurnItemsByThreadId.get(thread.id) ?? [],

@@ -26,6 +26,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
+  startHoldLabel,
   threadShowsKeepWarmStall,
   threadWait,
   waitKindLabel,
@@ -92,6 +93,7 @@ import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useClientSettings } from "../../hooks/useSettings";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
@@ -102,7 +104,7 @@ import {
   useEnvironmentScopeDenied,
 } from "../../state/session";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
-import { parseTimestampDate } from "../../timestampFormat";
+import { formatUpcomingTimestamp, parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
@@ -375,6 +377,7 @@ function SidebarThreadTooltip({
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const gt = useGT();
   const m = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const ownWait = threadWait(thread);
   const subagentRollup = useStalledRollupLabel(
     thread.environmentId,
@@ -398,7 +401,15 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
-        {ownWait !== null ? (
+        {thread.source.startHeld != null ? (
+          <div className="text-warning-foreground">
+            {startHoldLabel(
+              thread.source.startHeld,
+              (iso) => formatUpcomingTimestamp(iso, timestampFormat, undefined, undefined, m),
+              m,
+            )}
+          </div>
+        ) : ownWait !== null ? (
           <div className="text-warning-foreground">
             {thread.keepWarmHold?.account
               ? gt`${{ wait: waitLabel(ownWait, m) }} on ${{ account: thread.keepWarmHold.account }}`
@@ -1242,11 +1253,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             label:
               codexHold.reason === "paused" ? gt`Codex is paused` : gt`Waiting for Codex quota`,
           }
-        : status === "waiting" && threadShowsKeepWarmStall(thread, true)
-          ? stallingStatus
-          : baseRunStatus?.icon === "done" && props.reportNested
-            ? { ...baseRunStatus, className: "text-muted-foreground" }
-            : baseRunStatus;
+        : status === "waiting" && thread.source.startHeld != null
+          ? { ...stallingStatus, label: gt`Waiting to launch` }
+          : status === "waiting" && threadShowsKeepWarmStall(thread, true)
+            ? stallingStatus
+            : baseRunStatus?.icon === "done" && props.reportNested
+              ? { ...baseRunStatus, className: "text-muted-foreground" }
+              : baseRunStatus;
   const topStatus =
     status === "connecting" || status === "reconnecting" || status === "offline"
       ? {

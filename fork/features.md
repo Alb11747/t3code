@@ -52,7 +52,7 @@ Local `every_turn` reports finished turns except while explicitly awaited work r
 
 ### Lineage and status
 
-Thread views expose the reporting owner, reachable reporters, inactive bindings, pending inbox count and oldest age where available. Grouping preserves visible pins, attention and hidden reporters' urgency. Direct and nested running counts are distinct. Linked child results retain their child identity. Individual and grouped views distinguish running, queued, held, stalled and finished work. Held server compactions remain visible with controls. Pending deliveries show their reason.
+Thread views expose the reporting owner, reachable reporters, inactive bindings, pending inbox count and oldest age where available. Grouping preserves visible pins, attention and hidden reporters' urgency. Direct and nested running counts are distinct. Linked child results retain their child identity. Individual and grouped views distinguish running, queued, held, stalled and finished work. Held server compactions remain visible with controls. Pending deliveries show their reason. A delegated run that T3 has not launched yet shows why it waits and when it should start, in its thread, its sidebar row, `task_status` and thread reads and lists. Its parent counts it as waiting to launch.
 
 ### Interactive questions
 

@@ -29,7 +29,10 @@ export type ThreadListStatusInput = Pick<
 > & {
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   readonly source?:
-    | Pick<EnvironmentThreadShell["source"], "codexUsageHold" | "pendingRuntimeRequest">
+    | Pick<
+        EnvironmentThreadShell["source"],
+        "codexUsageHold" | "startHeld" | "pendingRuntimeRequest"
+      >
     | undefined;
 };
 
@@ -89,7 +92,7 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   if (request) return request;
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) return connectionStatus;
-  if (thread.source?.codexUsageHold != null) return "waiting";
+  if (thread.source?.codexUsageHold != null || thread.source?.startHeld != null) return "waiting";
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
     return "waiting";
   }

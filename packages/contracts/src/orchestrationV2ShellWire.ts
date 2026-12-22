@@ -69,6 +69,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   codexFunding: "keep",
   codexQuotaWait: "keep",
   codexUsageHold: "keep",
+  startHeld: "keep",
   providerInstanceId: "derived",
   modelSelection: "keep",
   runtimeMode: { default: "full-access" },

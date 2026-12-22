@@ -5,6 +5,7 @@ import {
   sameCodexAdmissionRoute,
   type CodexAdmissionContext,
   type CodexUsageHold,
+  type DelegateStartHold,
   type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts";
 import {
@@ -4805,6 +4806,50 @@ export const layer: Layer.Layer<
       },
     );
 
+    /** Fork: only a display write, so a failure never delays or fails the start it describes. */
+    const reportStartHold = (run: OrchestrationV2Run, hold: DelegateStartHold | null) =>
+      threadCommands
+        .withLock(
+          run.threadId,
+          Effect.gen(function* () {
+            // The run waited outside the lock, so another command may have changed it.
+            const current = yield* projectionStore.getRun(run.threadId, run.id);
+            const attemptId = run.activeAttemptId;
+            if (
+              current?.status !== "starting" ||
+              attemptId === null ||
+              current.activeAttemptId !== attemptId
+            )
+              return;
+            yield* eventSink.writeIfRunCurrent({
+              threadId: run.threadId,
+              runId: run.id,
+              activeAttemptId: attemptId,
+              expectedStatus: "starting",
+              events: [
+                {
+                  type: "run.updated",
+                  id: yield* idAllocator.allocate.event({ threadId: run.threadId }),
+                  threadId: run.threadId,
+                  runId: run.id,
+                  occurredAt: yield* DateTime.now,
+                  payload: {
+                    ...current,
+                    startHeld: hold === null ? null : { attemptId, ...hold },
+                  },
+                },
+              ],
+            });
+          }),
+        )
+        .pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Could not record why a start waits", { runId: run.id }, cause),
+          ),
+        );
+
     const startWithWorkspaceLease: ProviderTurnStartServiceV2Shape["start"] = Effect.fn(
       "ProviderTurnStartService.start",
     )(
@@ -4903,6 +4948,13 @@ export const layer: Layer.Layer<
                       projection.thread.routerCoordinator,
                     ]);
                   }).pipe(Effect.orElseSucceed(() => undefined)),
+                {
+                  // Read raw: a Codex hold hides this value from readers but leaves it to clear.
+                  ...(run.startHeld?.attemptId === run.activeAttemptId
+                    ? { stored: run.startHeld }
+                    : {}),
+                  report: (hold) => reportStartHold(run, hold),
+                },
               );
             }
           }

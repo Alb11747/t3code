@@ -55,9 +55,11 @@ import {
 } from "./chat/UsageLimitRecoveryBanner";
 import { resolveLimitContinuation } from "./chat/limitContinuation.fork";
 import { keepWarmStallBannerItem } from "./chat/KeepWarmStallBanner.fork";
+import { formatUpcomingTimestamp } from "../timestampFormat";
 import {
   activeKeepWarmHold,
   heldRunIsCompaction,
+  startHoldLabel,
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import {
   isThreadEnvironmentLocked,
@@ -4482,7 +4484,20 @@ export default function ChatView(props: ChatViewProps) {
                       ? gt`Codex is paused`
                       : codexHold
                         ? gt`Waiting for Codex quota`
-                        : null
+                        : activeThreadShell?.source.startHeld
+                          ? startHoldLabel(
+                              activeThreadShell.source.startHeld,
+                              (iso) =>
+                                formatUpcomingTimestamp(
+                                  iso,
+                                  timestampFormat,
+                                  undefined,
+                                  undefined,
+                                  messages,
+                                ),
+                              messages,
+                            )
+                          : null
                   }
                   providerStartingLabel={
                     providerStartingRun?.providerStartingLabelMsg

@@ -550,6 +550,13 @@ export const CodexUsageHold = Schema.Struct({
 });
 export type CodexUsageHold = typeof CodexUsageHold.Type;
 
+/** Fork: why T3's own launch queue has not started a delegated run, and when it expects to. */
+export const DelegateStartHold = Schema.Struct({
+  reason: Schema.Literals(["usage_limit", "provider_busy", "checkout_busy", "start_slots"]),
+  until: Schema.NullOr(IsoDateTime),
+});
+export type DelegateStartHold = typeof DelegateStartHold.Type;
+
 export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   runId: RunId,
   resetAt: IsoDateTime,
@@ -1067,6 +1074,10 @@ export const OrchestrationV2Run = Schema.Struct({
   steerReleaseId: Schema.optional(RunId),
   deliveryUncertain: Schema.optional(Schema.Literal(true)),
   codexUsageHold: Schema.optional(Schema.NullOr(CodexUsageHold)),
+  /** Fork: counts only while the run is starting this attempt (see activeStartHold). */
+  startHeld: Schema.optional(
+    Schema.NullOr(Schema.Struct({ attemptId: RunAttemptId, ...DelegateStartHold.fields })),
+  ),
   codexSubmissionAttemptId: Schema.optional(RunAttemptId),
   allowCodexCredits: Schema.optional(Schema.Literal(true)),
   /** Native input may already be saved; an outstanding offer must never automatically execute. */
@@ -2954,6 +2965,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   planUsageOnly: Schema.optional(Schema.Boolean),
   ...CodexUsagePolicy,
   codexUsageHold: Schema.optional(Schema.NullOr(CodexUsageHold)),
+  startHeld: Schema.optional(DelegateStartHold),
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
@@ -3069,6 +3081,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   codexFunding: OrchestrationV2ThreadShell.fields.codexFunding,
   codexQuotaWait: OrchestrationV2ThreadShell.fields.codexQuotaWait,
   codexUsageHold: OrchestrationV2ThreadShell.fields.codexUsageHold,
+  startHeld: OrchestrationV2ThreadShell.fields.startHeld,
   providerInstanceId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.providerInstanceId),
   modelSelection: Schema.optionalKey(OrchestrationV2ThreadShell.fields.modelSelection),
   runtimeMode: Schema.optionalKey(OrchestrationV2ThreadShell.fields.runtimeMode),

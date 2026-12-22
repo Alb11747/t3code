@@ -8,6 +8,7 @@ import {
   hasHoldAccountAlternative,
   hasHoldAccountChoice,
   type ClaudeKeepWarmHold,
+  type DelegateStartHold,
   type OrchestrationV2ThreadShell,
   type RunId,
   type ThreadAccountState,
@@ -51,6 +52,10 @@ export function heldRunIsCompaction(
   return message !== undefined && isCompactionCommandMessage(message);
 }
 
+const threadIsHeld = (
+  thread: Pick<OrchestrationV2ThreadShell, "keepWarmStalled" | "codexUsageHold" | "startHeld">,
+) => thread.keepWarmStalled === true || thread.codexUsageHold != null || thread.startHeld != null;
+
 const NO_STALLED_SUBAGENTS: ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> = new Map();
 
 /**
@@ -60,15 +65,15 @@ const NO_STALLED_SUBAGENTS: ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> = new
  */
 export function stalledSubagentsByThread(
   threads: ReadonlyArray<
-    Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "keepWarmStalled" | "codexUsageHold">
+    Pick<
+      OrchestrationV2ThreadShell,
+      "id" | "lineage" | "keepWarmStalled" | "codexUsageHold" | "startHeld"
+    >
   >,
 ): ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> {
   const isSubagent = (thread: Pick<OrchestrationV2ThreadShell, "lineage">) =>
     thread.lineage.relationshipToParent === "subagent" && thread.lineage.sideChat !== true;
-  const held = threads.filter(
-    (thread) =>
-      isSubagent(thread) && (thread.keepWarmStalled === true || thread.codexUsageHold != null),
-  );
+  const held = threads.filter((thread) => isSubagent(thread) && threadIsHeld(thread));
   if (held.length === 0) return NO_STALLED_SUBAGENTS;
   const byId = new Map(threads.map((thread) => [thread.id, thread] as const));
   const stalled = new Map<ThreadId, ThreadId[]>();
@@ -91,10 +96,12 @@ export function stalledSubagentsByThread(
 
 /**
  * Fork: a held subagent's wait as its row shows it. `viaSubagent` means the subagent itself is
- * not waiting; `wait` is then the first held subagent below it, for rollup counts.
+ * not waiting; `wait` is then the first held subagent below it, for rollup counts. `launch` means
+ * T3 has not launched it yet, which every label names instead of the router's kind.
  */
 export interface SubagentWait {
   readonly wait: ClaudeWaitState;
+  readonly launch?: DelegateStartHold | undefined;
   readonly viaSubagent: boolean;
 }
 
@@ -108,11 +115,15 @@ function heldThreadWait(thread: {
   readonly keepWarmHold?: ClaudeKeepWarmHold | null | undefined;
   readonly keepWarmStalled?: boolean | undefined;
   readonly codexUsageHold?: unknown;
-}): ClaudeWaitState | null {
+  readonly startHeld?: DelegateStartHold | undefined;
+}): Omit<SubagentWait, "viaSubagent"> | null {
   if (thread.keepWarmStalled === true) {
-    return thread.keepWarmHold == null ? UNEXPLAINED_STALL : claudeWaitOf(thread.keepWarmHold);
+    return {
+      wait: thread.keepWarmHold == null ? UNEXPLAINED_STALL : claudeWaitOf(thread.keepWarmHold),
+    };
   }
-  return thread.codexUsageHold != null ? CODEX_HOLD : null;
+  if (thread.codexUsageHold != null) return { wait: CODEX_HOLD };
+  return thread.startHeld == null ? null : { wait: CODEX_HOLD, launch: thread.startHeld };
 }
 
 /**
@@ -123,31 +134,28 @@ export function subagentWaitsByThread(
   threads: ReadonlyArray<
     Pick<
       OrchestrationV2ThreadShell,
-      "id" | "lineage" | "keepWarmStalled" | "keepWarmHold" | "codexUsageHold"
+      "id" | "lineage" | "keepWarmStalled" | "keepWarmHold" | "codexUsageHold" | "startHeld"
     >
   >,
 ): ReadonlyMap<ThreadId, SubagentWait> {
   const isSubagent = (thread: Pick<OrchestrationV2ThreadShell, "lineage">) =>
     thread.lineage.relationshipToParent === "subagent" && thread.lineage.sideChat !== true;
-  const held = threads.filter(
-    (thread) =>
-      isSubagent(thread) && (thread.keepWarmStalled === true || thread.codexUsageHold != null),
-  );
+  const held = threads.filter((thread) => isSubagent(thread) && threadIsHeld(thread));
   if (held.length === 0) return NO_SUBAGENT_WAITS;
   const waits = new Map<ThreadId, SubagentWait>();
   for (const thread of held) {
-    waits.set(thread.id, { wait: heldThreadWait(thread)!, viaSubagent: false });
+    waits.set(thread.id, { ...heldThreadWait(thread)!, viaSubagent: false });
   }
   const byId = new Map(threads.map((thread) => [thread.id, thread] as const));
   for (const thread of held) {
-    const { wait } = waits.get(thread.id)!;
+    const wait = waits.get(thread.id)!;
     const seen = new Set<ThreadId>([thread.id]);
     let child = thread;
     while (child.lineage.parentThreadId !== null && !seen.has(child.lineage.parentThreadId)) {
       const parent = byId.get(child.lineage.parentThreadId);
       if (parent === undefined || !isSubagent(parent)) break;
       seen.add(parent.id);
-      if (!waits.has(parent.id)) waits.set(parent.id, { wait, viaSubagent: true });
+      if (!waits.has(parent.id)) waits.set(parent.id, { ...wait, viaSubagent: true });
       child = parent;
     }
   }
@@ -165,6 +173,7 @@ export function relatedThreadWait(
         readonly keepWarmHold?: ClaudeKeepWarmHold | null | undefined;
         readonly keepWarmStalled?: boolean | undefined;
         readonly codexUsageHold?: unknown;
+        readonly startHeld?: DelegateStartHold | undefined;
       }
     | null
     | undefined,
@@ -172,7 +181,7 @@ export function relatedThreadWait(
 ): SubagentWait | undefined {
   const entry = waits.get(threadId);
   const wait = entry === undefined && thread != null ? heldThreadWait(thread) : null;
-  return wait === null ? entry : { wait, viaSubagent: false };
+  return wait === null ? entry : { ...wait, viaSubagent: false };
 }
 
 /** A held subagent row's status: its own kind, or Subagent waiting; unknown stays generic. */
@@ -181,17 +190,22 @@ export function subagentWaitStatusLabel(
   resolve: M = mSource,
 ): string {
   if (wait === undefined) return resolve(msg("Stalled or held"));
-  return wait.viaSubagent
-    ? resolve(msg("Subagent waiting"))
-    : waitKindLabel(wait.wait.kind, resolve);
+  return wait.viaSubagent ? resolve(msg("Subagent waiting")) : subagentWaitKindLabel(wait, resolve);
 }
+
+export const subagentWaitKindLabel = (
+  { wait, launch }: Pick<SubagentWait, "wait" | "launch">,
+  resolve: M = mSource,
+) => (launch === undefined ? waitKindLabel(wait.kind, resolve) : resolve(msg("Waiting to launch")));
 
 /** A held subagent row's hover: the router's kind and reason, or which kind it waits on. */
 export function subagentWaitDetail(wait: SubagentWait | undefined, resolve: M = mSource): string {
   if (wait === undefined) return resolve(msg("Stalled or held"));
-  return wait.viaSubagent
-    ? resolve(msg`Waiting on a subagent · ${{ wait: waitLabel(wait.wait, resolve) }}`)
-    : waitLabel(wait.wait, resolve);
+  const label =
+    wait.launch === undefined
+      ? waitLabel(wait.wait, resolve)
+      : startHoldLabel(wait.launch, null, resolve);
+  return wait.viaSubagent ? resolve(msg`Waiting on a subagent · ${{ wait: label }}`) : label;
 }
 
 /**
@@ -204,16 +218,19 @@ export function stalledRollupLabel(
 ): string {
   let stalled = 0;
   let held = 0;
+  let launching = 0;
   let unknown = 0;
   for (const entry of waits) {
     const kind = entry?.wait.kind;
-    if (kind === "stalled") stalled += 1;
+    if (entry?.launch !== undefined) launching += 1;
+    else if (kind === "stalled") stalled += 1;
     else if (kind === "held") held += 1;
     else unknown += 1;
   }
   return [
     stalled > 0 ? resolve(msg`${{ count: stalled }} stalled`) : null,
     held > 0 ? resolve(msg`${{ count: held }} held`) : null,
+    launching > 0 ? resolve(msg`${{ count: launching }} waiting to launch`) : null,
     unknown > 0 ? resolve(msg`${{ count: unknown }} stalled or held`) : null,
   ]
     .filter((part) => part !== null)
@@ -245,6 +262,33 @@ export function threadWait(
 ): ClaudeWaitState | null {
   if (thread.keepWarmStalled !== true) return classifyWait(thread.keepWarmHold);
   return thread.keepWarmHold == null ? UNEXPLAINED_STALL : claudeWaitOf(thread.keepWarmHold);
+}
+
+/**
+ * Fork: why T3's own launch queue has not started a delegated run. The router has not seen the run
+ * yet, so this never says Held or Stalled, which name the router's waits. Without `formatTime` it
+ * leaves the expected start out.
+ */
+export function startHoldLabel(
+  hold: DelegateStartHold,
+  formatTime: ((iso: string) => string) | null,
+  resolve: M = mSource,
+): string {
+  const time = hold.until === null || formatTime === null ? null : formatTime(hold.until);
+  switch (hold.reason) {
+    case "usage_limit":
+      return time === null
+        ? resolve(msg("Waiting to launch · usage limit reached"))
+        : resolve(msg`Waiting to launch · usage limit until ${{ time }}`);
+    case "provider_busy":
+      return time === null
+        ? resolve(msg("Waiting to launch · provider is busy"))
+        : resolve(msg`Waiting to launch · provider is busy until ${{ time }}`);
+    case "checkout_busy":
+      return resolve(msg("Waiting to launch · worktree in use"));
+    case "start_slots":
+      return resolve(msg("Waiting to launch · other agents starting first"));
+  }
 }
 
 export const waitKindLabel = (kind: ClaudeWaitKind, resolve: M = mSource): string =>

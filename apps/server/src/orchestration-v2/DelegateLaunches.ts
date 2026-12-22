@@ -1,4 +1,5 @@
 import type {
+  DelegateStartHold,
   OrchestrationV2TurnItem,
   ProviderInstanceId,
   RunAttemptId,
@@ -37,6 +38,10 @@ import type { EffectOutboxError } from "./EffectOutbox.ts";
 const OBSERVATION_MS = 30_000;
 const MAX_RECOVERY_WINDOW = 24;
 const BACKOFF_MS = 2_000;
+// Fork: a reason shorter than this is never reported, and a release moving by less than a minute
+// is not news. Each report is a stored run update that every client receives.
+const START_HOLD_REPORT_MS = 5_000;
+const START_HOLD_STEP_MS = 60_000;
 
 type Pressure =
   | { readonly phase: "healthy" }
@@ -154,10 +159,16 @@ type VerifyHub = (
   identities: ReadonlySet<string>,
   after: number,
 ) => Effect.Effect<string | undefined>;
+/** Fork: stores why a start is waiting. `stored` is what an earlier process left on this attempt. */
+interface StartHoldReporter {
+  readonly stored?: DelegateStartHold | undefined;
+  readonly report: (hold: DelegateStartHold | null) => Effect.Effect<void>;
+}
 interface Job {
   proof?: { hold: QuotaHold; route: string };
   checks?: Queue.Queue<QuotaHold>;
   lastCheck?: { hold: QuotaHold; nextAt: number };
+  holds?: Queue.Queue<DelegateStartHold>;
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
@@ -346,6 +357,60 @@ function modelBlocked({ modelResets }: Account, model: string | undefined) {
   );
 }
 
+function modelReset({ modelResets }: Account, model: string) {
+  let reset = 0;
+  for (const [key, hold] of modelResets) {
+    const window = hold.model;
+    if (
+      key === model ||
+      (typeof window === "object" &&
+        (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)))
+    )
+      reset = Math.max(reset, hold.reset);
+  }
+  return reset;
+}
+
+/** Fork: which of the checks in `dispatch` and `nextJob` keeps this job waiting, in their order. */
+function startHold(
+  account: Account,
+  job: Job,
+  now: number,
+  waiting: ReadonlySet<string>,
+): DelegateStartHold {
+  const { quota, pressure } = account;
+  const iso = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
+  const deadline = quotaDeadline(quota);
+  if (deadline > now && job.proof?.hold !== quota)
+    // Without a reset this is only the usage check that follows a restart.
+    return quota?.reset
+      ? { reason: "usage_limit", until: iso(deadline) }
+      : { reason: "provider_busy", until: null };
+  if (job.model && modelBlocked(account, job.model))
+    return { reason: "usage_limit", until: iso(modelReset(account, job.model)) };
+  if (
+    pressure.phase !== "healthy" &&
+    (pressure.nextAt > now || recentLaunches(account) >= pressure.limit)
+  )
+    // Ordinary backoff is seconds long and moves with every retry, so only a long one is named.
+    return {
+      reason: "provider_busy",
+      until: pressure.blockedUntil - now < START_HOLD_STEP_MS ? null : iso(pressure.blockedUntil),
+    };
+  if (job.checkout && waiting.has(job.checkout)) return { reason: "checkout_busy", until: null };
+  return { reason: "start_slots", until: null };
+}
+
+function sameStartHold(left: DelegateStartHold | undefined, right: DelegateStartHold) {
+  return (
+    left?.reason === right.reason &&
+    (left.until === right.until ||
+      (left.until !== null &&
+        right.until !== null &&
+        Math.abs(Date.parse(left.until) - Date.parse(right.until)) < START_HOLD_STEP_MS))
+  );
+}
+
 function nextJob(account: Account, waiting: ReadonlySet<string>) {
   // Siblings can inherit different rotation positions when two login queues merge.
   const heads = new Map<ThreadId, Job>();
@@ -381,6 +446,7 @@ export class DelegateLaunches extends Context.Service<
       model?: string,
       checkout?: string,
       verifyHub?: VerifyHub,
+      holdReporter?: StartHoldReporter,
     ) => Effect.Effect<
       { valid: Effect.Effect<boolean>; retry: Effect.Effect<void, EffectOutboxError> },
       EffectOutboxError,
@@ -784,6 +850,11 @@ const make = Effect.gen(function* () {
       deadline = Math.min(deadline, now + OBSERVATION_MS);
       yield* Deferred.succeed(job.ready, undefined);
     }
+    for (const account of accounts.values()) {
+      for (const job of account.pending) {
+        if (job.holds) yield* Queue.offer(job.holds, startHold(account, job, now, waiting));
+      }
+    }
     if (deadline === Infinity) yield* Queue.take(wake);
     else
       yield* Queue.take(wake).pipe(
@@ -817,10 +888,11 @@ const make = Effect.gen(function* () {
       return blocked;
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
-      function* (instanceId, parent, attemptId, slot, model, checkout, verifyHub) {
+      function* (instanceId, parent, attemptId, slot, model, checkout, verifyHub, holdReporter) {
         const ready = yield* Deferred.make<void>();
         const { key, provider } = yield* accountKey(instanceId);
         const checks = verifyHub ? yield* Queue.sliding<QuotaHold>(1) : undefined;
+        const holds = holdReporter ? yield* Queue.sliding<DelegateStartHold>(1) : undefined;
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
             movePending((id) => (id === instanceId ? key : undefined));
@@ -828,6 +900,7 @@ const make = Effect.gen(function* () {
             if (provider) updateLogin(account, provider);
             const queued: Job = {
               ...(checks ? { checks } : {}),
+              ...(holds ? { holds } : {}),
               parent,
               arrival: ++sequence,
               parentTurn: sequence,
@@ -854,10 +927,23 @@ const make = Effect.gen(function* () {
               yield* signal;
             }),
         );
+        let shown = holdReporter?.stored;
+        const reportHolds =
+          holdReporter && holds
+            ? Effect.gen(function* () {
+                yield* Effect.sleep(START_HOLD_REPORT_MS);
+                const hold = yield* Queue.take(holds);
+                if (sameStartHold(shown, hold)) return;
+                // Set first: a grant can interrupt a report that already reached the store.
+                shown = hold;
+                yield* holdReporter.report(hold);
+              }).pipe(Effect.forever)
+            : Effect.never;
         const wait = Effect.gen(function* () {
           if (slot.setResendWaiting) yield* slot.setResendWaiting(true);
           yield* slot.release;
           yield* signal;
+          const ready = Effect.raceFirst(Deferred.await(job.ready), reportHolds);
           if (verifyHub && checks) {
             const check = Effect.gen(function* () {
               const hold = yield* Queue.take(checks);
@@ -868,8 +954,10 @@ const make = Effect.gen(function* () {
                 yield* signal;
               }
             });
-            yield* Effect.raceFirst(Deferred.await(job.ready), check.pipe(Effect.forever));
-          } else yield* Deferred.await(job.ready);
+            yield* Effect.raceFirst(ready, check.pipe(Effect.forever));
+          } else yield* ready;
+          if (shown && holdReporter) yield* holdReporter.report(null);
+          shown = undefined;
           if (slot.setResendWaiting) yield* slot.setResendWaiting(false);
         });
         yield* wait;

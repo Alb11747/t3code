@@ -903,7 +903,7 @@ type ThreadStatusInput = Pick<
   source?:
     | Pick<
         SidebarThreadSummary["source"],
-        "codexUsageHold" | "pendingRuntimeRequest" | "latestRunQuiet"
+        "codexUsageHold" | "startHeld" | "pendingRuntimeRequest" | "latestRunQuiet"
       >
     | undefined;
   blockedOnThreadWait?: boolean | undefined;
@@ -1371,6 +1371,8 @@ export function resolveThreadStatusPill(input: {
         codexHold.reason === "paused" ? msg("Codex is paused") : msg("Waiting for Codex quota"),
     };
   }
+  if (thread.source?.startHeld != null)
+    return { ...STALLING_PILL, label: msg("Waiting to launch") };
   if (
     thread.remoteWorking ||
     (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
