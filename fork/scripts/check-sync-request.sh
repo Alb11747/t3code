@@ -10,6 +10,12 @@ if [[ -n $busy || -n $review ]]; then
   echo "Wait for the running sync or candidate review $review before moving main." >&2
   exit 3
 fi
+# The publisher refuses its finished build when main gained code meanwhile.
+release=$(gh run list -R "$repo" -w fork-release.yml -L 20 --json status,url --jq 'map(select(.status != "completed"))[0].url // empty')
+if [[ -n $release ]]; then
+  echo "Wait for the running release $release before moving main." >&2
+  exit 3
+fi
 request=$(gh issue list -R "$repo" --label fork-sync --state open --json url --jq '.[0].url // empty')
 if [[ -n $request ]]; then
   # shellcheck source=t3-resolver/docs-only.sh

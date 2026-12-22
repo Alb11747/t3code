@@ -27,7 +27,8 @@ function fakeGh() {
   const state = JSON.parse(fs.readFileSync(process.env.RESOLVER_TEST_STATE, "utf8"));
   const args = process.argv.slice(2);
   if (args[0] === "run" && args[1] === "list") {
-    console.log(process.env.SYNC_RUNNING ?? "");
+    const release = args.includes("fork-release.yml");
+    console.log(process.env[release ? "RELEASE_RUNNING" : "SYNC_RUNNING"] ?? "");
   } else if (args[0] === "issue" && args[1] === "list") {
     console.log("open");
   } else if (args[0] === "pr" && args.includes("url")) {
@@ -316,6 +317,7 @@ test("the guard allows only regular docs before checks or publication", (t) => {
   assert.equal(f.check(base, docs), 0);
   assert.equal(f.check(docs, base), 3);
   assert.equal(f.check(base, docs, { SYNC_RUNNING: "queued" }), 3);
+  assert.equal(f.check(base, docs, { RELEASE_RUNNING: "https://example.com/runs/1" }), 3);
   assert.equal(f.check(base, docs, { SYNC_REVIEW: "open" }), 3);
   assert.equal(f.check(base, docs, { SYNC_RELATION: "diverged" }), 3);
   const code = f.git("rev-parse", "HEAD");
