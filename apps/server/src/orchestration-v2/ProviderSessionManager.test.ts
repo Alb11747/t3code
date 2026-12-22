@@ -459,7 +459,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly runtimeIdleTimeoutMs?: number;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: (
-      input: Pick<ProviderAdapter.ProviderAdapterTurnInput, "preparePrompt">,
+      input: Pick<ProviderAdapter.ProviderAdapterTurnInput, "agentFeedback" | "preparePrompt">,
     ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
     readonly interruptTurn?: Effect.Effect<void>;
@@ -618,7 +618,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
               Effect.as(threadInput.providerThread),
             ),
           startTurn: (input) => options.startTurn?.(input) ?? Effect.void,
-          resumeTurn: () => options.startTurn?.({}) ?? Effect.void,
+          resumeTurn: (input) => options.startTurn?.(input) ?? Effect.void,
           compactThread: (input) => options.startTurn?.(input) ?? Effect.void,
           ...(options.prepareCompaction === undefined
             ? {}
@@ -714,7 +714,7 @@ function layerTest(input: {
   readonly runtimeIdleTimeoutMs?: number;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: (
-    input: Pick<ProviderAdapter.ProviderAdapterTurnInput, "preparePrompt">,
+    input: Pick<ProviderAdapter.ProviderAdapterTurnInput, "agentFeedback" | "preparePrompt">,
   ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
   readonly interruptTurn?: Effect.Effect<void>;
@@ -1753,6 +1753,69 @@ it.effect.each(["unanswered", "Claude before report claim", "Claude during repor
         ),
       );
     }),
+);
+
+// regression: on Dec 21, 2026 every resumed Codex turn (such as thread 01a29bc4) dropped the feedback
+// line, which rewrote its runtime message and shortened the prefix cached across later compactions.
+it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it submits", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const sent = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-session-manager-feedback-mode");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const runtime = yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+      const messageId = yield* idAllocator.allocate.message({ threadId, ordinal: 1 });
+      const turn = {
+        appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+        threadId,
+        runId,
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+        rootNodeId: idAllocator.derive.rootNode({ runId }),
+        providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+        modelSelection,
+        runtimePolicy,
+      };
+      const message = {
+        createdBy: "user",
+        creationSource: "web",
+        messageId,
+        text: "start",
+        attachments: [],
+      } as const;
+      yield* runtime.startTurn({ ...turn, message });
+      yield* runtime.resumeTurn!({ ...turn, messageId });
+      yield* runtime.compactThread!({ ...turn, message });
+      assert.deepEqual(yield* Ref.get(sent), ["auto", "auto", "auto"]);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          serverSettingsLayer: ServerSettings.layerTest({ agentFeedback: { mode: "auto" } }),
+          startTurn: ({ agentFeedback }) => Ref.update(sent, (modes) => [...modes, agentFeedback]),
+        }),
+      ),
+    );
+  }),
 );
 
 // regression: #15571 an interrupted session start did not clean up
