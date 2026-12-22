@@ -629,7 +629,7 @@ export function runProviderSessionManagerForkSuite<
   );
 
   it.effect.each([false, true] as const)(
-    "ProviderSessionManagerV2 keeps disabled skills across switches (source detached: %s)",
+    "ProviderSessionManagerV2 keeps disabled skills and MCP servers across switches (source detached: %s)",
     (detachSource) =>
       Effect.gen(function* () {
         const state = yield* Ref.make(emptyState);
@@ -659,6 +659,7 @@ export function runProviderSessionManagerForkSuite<
           Layer.provide(
             ServerSettings.layerTest({
               disabledSkills: ["environment-review"],
+              disabledAgentMcpServers: ["figma"],
               projectSettingsOverrides: {
                 [projectId]: { disabledSkills: { "project-review": true } },
               },
@@ -716,10 +717,9 @@ export function runProviderSessionManagerForkSuite<
           });
           const otherToken = yield* tokenFor(otherSelection);
           assert.equal(yield* tokenFor(modelSelection), detachSource ? "" : firstToken);
-          assert.deepEqual(
-            (yield* mcpSessions.read(threadId, otherSelection.instanceId))?.tools?.disabledSkills,
-            ["environment-review", "project-review"],
-          );
+          const tools = (yield* mcpSessions.read(threadId, otherSelection.instanceId))?.tools;
+          assert.deepEqual(tools?.disabledSkills, ["environment-review", "project-review"]);
+          assert.deepEqual(tools?.disabledAgentMcpServers, ["figma"]);
 
           assert.equal(
             (yield* registry.resolve(firstToken))?.thread.providerInstanceId,

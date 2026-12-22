@@ -467,7 +467,7 @@ function makeMutableServerSettingsService(
           yield* PubSub.publish(changes, next);
           return next;
         }),
-      getDisabledSkills: () => Effect.die("Unexpected disabled-skill read"),
+      getDisabledAgentTools: () => Effect.die("Unexpected disabled-tool read"),
       updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
       updateSettingsWith: () => Effect.die("Unexpected settings update"),
       updateProjectSettingsOverrides: () => Effect.die("Unexpected project settings update"),

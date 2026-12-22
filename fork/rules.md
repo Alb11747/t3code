@@ -176,7 +176,7 @@ A delegated run waiting in T3's own launch queue keeps its starting status, says
 
 ### agent-settings
 
-User-only settings include secrets, credentials, tokens, authentication, pairing, commands and binaries, permissions, runtime ceilings, spending switches, remote access, deletion, retention, hiding, global auto-settle, thread aliases and anything widening agent or remote access. Agents may edit usage model aliases, which do not route messages. Any change, replacement or deletion of a protected setting invalidates the whole patch. Agents may inspect protected settings only where no secret is exposed.
+User-only settings include secrets, credentials, tokens, authentication, pairing, commands and binaries, permissions, runtime ceilings, spending switches, remote access, deletion, retention, hiding, global auto-settle, thread aliases and anything widening agent or remote access. Agents may edit usage model aliases, which do not route messages. Any change, replacement or deletion of a protected setting invalidates the whole patch. Agents may inspect protected settings only where no secret is exposed. An unreadable secret never turns on what the user turned off for agents.
 
 ### approval-authority
 

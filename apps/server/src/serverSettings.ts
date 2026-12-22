@@ -401,6 +401,20 @@ function applyProjectSettingsOverridesUpdate(
   };
 }
 
+interface DisabledAgentTools {
+  readonly skills: ReadonlyArray<string>;
+  /** The agent's own MCP servers, also those a server T3 provides normally replaces. */
+  readonly mcpServers: ReadonlyArray<string>;
+}
+
+const disabledAgentTools = (
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+): DisabledAgentTools => ({
+  skills: resolveProjectSettings(settings, projectId).settings.disabledSkills,
+  mcpServers: settings.disabledAgentMcpServers,
+});
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -413,10 +427,10 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
-    /** Skill restrictions can be read separately when secret materialization fails. */
-    readonly getDisabledSkills: (
+    /** What the user turned off for agents; readable when secret materialization fails. */
+    readonly getDisabledAgentTools: (
       projectId: ProjectId | null,
-    ) => Effect.Effect<ReadonlyArray<string>, ServerSettingsError>;
+    ) => Effect.Effect<DisabledAgentTools, ServerSettingsError>;
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
@@ -505,12 +519,8 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
-    getDisabledSkills: (projectId) =>
-      getSettings.pipe(
-        Effect.map(
-          (settings) => resolveProjectSettings(settings, projectId).settings.disabledSkills,
-        ),
-      ),
+    getDisabledAgentTools: (projectId) =>
+      getSettings.pipe(Effect.map((settings) => disabledAgentTools(settings, projectId))),
     updateSettings: (patch, guard) =>
       updateTestSettings(
         (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
@@ -1851,15 +1861,17 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    getDisabledSkills: Effect.fn("ServerSettingsService.getDisabledSkills")(function* (projectId) {
-      const settings = yield* getSettingsFromCache.pipe(
-        Effect.map(toEffective),
-        Effect.catch((error) =>
-          materialized === null ? Effect.fail(error) : Effect.succeed(materialized.value),
-        ),
-      );
-      return resolveProjectSettings(settings, projectId).settings.disabledSkills;
-    }),
+    getDisabledAgentTools: Effect.fn("ServerSettingsService.getDisabledAgentTools")(
+      function* (projectId) {
+        const settings = yield* getSettingsFromCache.pipe(
+          Effect.map(toEffective),
+          Effect.catch((error) =>
+            materialized === null ? Effect.fail(error) : Effect.succeed(materialized.value),
+          ),
+        );
+        return disabledAgentTools(settings, projectId);
+      },
+    ),
     updateSettings: (patch, guard) =>
       updateAndPersistSettings(
         patch,

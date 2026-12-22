@@ -764,19 +764,14 @@ export const layerWithOptions = (
                 // Servers can be withheld, but skills and the agent's own servers belong to the
                 // provider: every one still known to be off stays off.
                 const lastKnown = yield* mcpSessions.readDisabledSkills(threadId);
-                // The agent's own servers turned off don't depend on the project or thread.
-                const serversOff =
-                  settingsRead === undefined
-                    ? undefined
-                    : resolveAgentTools(settingsRead, null).disabledAgentMcpServers;
                 const thread = yield* projectionStore
                   .getThread(threadId)
                   .pipe(Effect.orElseSucceed(() => undefined));
-                const disabledSkills = yield* serverSettings.value
-                  .getDisabledSkills(thread?.projectId ?? null)
-                  .pipe(Effect.orElseSucceed(() => []));
+                const off = yield* serverSettings.value
+                  .getDisabledAgentTools(thread?.projectId ?? null)
+                  .pipe(Effect.orElseSucceed(() => ({ skills: [], mcpServers: [] })));
                 const tools = applyThreadToolOverrides(
-                  { mcpServers: {}, disabledSkills },
+                  { mcpServers: {}, disabledSkills: off.skills },
                   thread?.toolOverrides,
                 );
                 return {
@@ -784,7 +779,7 @@ export const layerWithOptions = (
                   device: false,
                   mcpProject: undefined,
                   mcpGatewayEnabled: settingsRead?.mcpGatewayEnabled ?? false,
-                  tools: agentTools([], [...lastKnown, ...tools.disabledSkills], serversOff),
+                  tools: agentTools([], [...lastKnown, ...tools.disabledSkills], off.mcpServers),
                 };
               }),
             ),

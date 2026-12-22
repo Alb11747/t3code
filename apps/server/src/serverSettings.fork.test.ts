@@ -21,15 +21,17 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as AgentSettings from "./agentSettings.fork.ts";
 import * as ServerSettings from "./serverSettings.ts";
 
-const layerServerSettings = ServerSettings.layer.pipe(
-  Layer.provide(ServerSecretStore.layer),
-  Layer.provideMerge(ManagedPolicy.layerTest()),
-  Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
-  Layer.provideMerge(
-    Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "t3code-fyi-settings-test-" })),
-  ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
+const layerServerSettingsWith = (secretStore: typeof ServerSecretStore.layer) =>
+  ServerSettings.layer.pipe(
+    Layer.provide(secretStore),
+    Layer.provideMerge(ManagedPolicy.layerTest()),
+    Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+    Layer.provideMerge(
+      Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "t3code-fyi-settings-test-" })),
+    ),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+const layerServerSettings = layerServerSettingsWith(ServerSecretStore.layer);
 
 // An out-of-range timed-FYI delay (a hand or agent edit) once rejected the whole settings file at
 // startup, so the server ran on locked-down defaults: approval-required mode and opt-ins off.
@@ -202,4 +204,52 @@ it.effect("keeps the settings file when one compaction rule cannot be read", () 
     assert.equal(settings.defaultRuntimeMode, "full-access");
     assert.deepEqual<unknown>(settings.compactionRules, [rule]);
   }).pipe(Effect.provide(layerServerSettings)),
+);
+
+it.effect("tells what the user turned off for agents while the secret store is unreadable", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.writeFileString(
+      config.settingsPath,
+      JSON.stringify({
+        disabledSkills: ["review"],
+        disabledAgentMcpServers: ["docs", "figma"],
+        mcpServers: {
+          docs: {
+            enabled: true,
+            transport: {
+              type: "stdio",
+              command: "docs-server",
+              args: [],
+              env: [{ name: "DOCS_TOKEN", value: "", sensitive: true, valueRedacted: true }],
+            },
+          },
+        },
+      }),
+    );
+    const service = yield* ServerSettings.ServerSettingsService;
+    const error = yield* Effect.flip(service.getSettings);
+    assert.equal(error.operation, "read-secret");
+    assert.deepEqual(yield* service.getDisabledAgentTools(null), {
+      skills: ["review"],
+      // T3's own "docs" is withheld when settings are unreadable, so it does not replace this one.
+      mcpServers: ["docs", "figma"],
+    });
+  }).pipe(
+    Effect.provide(
+      layerServerSettingsWith(
+        Layer.effect(
+          ServerSecretStore.ServerSecretStore,
+          Effect.map(ServerSecretStore.ServerSecretStore, (store) => ({
+            ...store,
+            get: (resource: string) =>
+              Effect.fail(
+                new ServerSecretStore.SecretStoreReadError({ resource, cause: "locked" }),
+              ),
+          })),
+        ).pipe(Layer.provide(ServerSecretStore.layer)),
+      ),
+    ),
+  ),
 );

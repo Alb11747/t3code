@@ -288,7 +288,7 @@ export const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (
     ),
     updateSettings,
     updateProviderInstance: () => Effect.die("Unexpected provider mutation"),
-    getDisabledSkills: () => Effect.die("Unexpected disabled-skill read"),
+    getDisabledAgentTools: () => Effect.die("Unexpected disabled-tool read"),
     updateProjectSettingsOverrides: () => Effect.die("Unexpected project settings update"),
     updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
     updateSettingsWith: () => Effect.die("Unexpected settings update"),
