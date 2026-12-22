@@ -457,6 +457,9 @@ PR checks default, and syncs) plans the run in its first job with
   A selected server shard gets 45 minutes, in case a config dependency the
   plan can't see selects every test anyway.
 - **Always:** Quality (`vpr check`: format, lint and the whole typecheck; fork script tests).
+  It lints `ChatView.tsx` with every rule. Without `CI` set, the React Compiler
+  rules are off for that file because they need about 6 GiB
+  (`reactCompilerRules` in `vite.config.ts`).
   Mobile typechecks and lints; its tests run only on the `fork/mobile` branch.
 
 A selected pass records `fork-checks-selected`, never `fork-checks`, so it

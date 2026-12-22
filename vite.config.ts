@@ -295,6 +295,39 @@ export const lintIgnorePatterns = [
   "apps/mobile-nitro/Modules/**/*.nitro.ts",
 ];
 
+// Fork: any one of these rules makes oxlint before 1.99.0 use about 6 GiB for ChatView.tsx
+// (oxc-project/oxc#30737), so only `CI=1` runs them there. Code that must suppress one lives in
+// its own file, since the suppression would count as unused. Remove once vite-plus and
+// @effect/tsgo ship oxlint 1.99.0 (pingdotgg/t3code#62703).
+const reactCompilerRules = [
+  "react/capitalized-calls",
+  "react/error-boundaries",
+  "react/exhaustive-effect-dependencies",
+  "react/globals",
+  "react/hooks",
+  "react/immutability",
+  "react/incompatible-library",
+  "react/memo-dependencies",
+  "react/no-deriving-state-in-effects",
+  "react/preserve-manual-memoization",
+  "react/purity",
+  "react/refs",
+  "react/set-state-in-effect",
+  "react/set-state-in-render",
+  "react/static-components",
+  "react/unsupported-syntax",
+  "react/use-memo",
+  "react/void-use-memo",
+];
+const localLintOverrides = process.env.CI
+  ? []
+  : [
+      {
+        files: ["apps/web/src/components/ChatView.tsx"],
+        rules: Object.fromEntries(reactCompilerRules.map((rule) => [rule, "off" as const])),
+      },
+    ];
+
 // Registered always so a disable comment for intentional English counts as used.
 // `vp run i18n:untranslated` runs it alone through vite.i18n-audit.config.ts.
 export const untranslatedCopy = {
@@ -950,6 +983,7 @@ export default defineConfig({
           "t3code/no-mobile-uniwind-theme-escape-hatches": ["error", { allowUniwindTheme: true }],
         },
       },
+      ...localLintOverrides,
     ],
     options: {
       reportUnusedDisableDirectives: "error",

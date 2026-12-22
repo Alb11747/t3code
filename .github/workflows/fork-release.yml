@@ -290,12 +290,12 @@ jobs:
       # Releases prove the whole suite; a selected pass never stands in.
       mode: full
 
-  # Local validation skips oxlint for ChatView.tsx (oxc-project/oxc#30737: its
-  # React Compiler rules need ~6 GiB). When that validation replaces the
-  # checks, lint the file here so a release never ships it unlinted. Remove
-  # together with the local skip.
+  # Outside CI, oxlint's React Compiler rules are off for ChatView.tsx
+  # (oxc-project/oxc#30737: they need ~6 GiB; see vite.config.ts). When local
+  # validation replaces the checks, lint the file with every rule here. Remove
+  # together with that override.
   chatview_lint:
-    name: Lint ChatView.tsx (skipped locally)
+    name: Lint ChatView.tsx with every rule
     needs: [preflight]
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.checked == 'true' }}
     runs-on: ubuntu-24.04
