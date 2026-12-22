@@ -45,6 +45,7 @@ import {
   makeCliproxyApi,
   type RouterListing,
 } from "./cliproxyApi.ts";
+import { keepsLapse } from "./lapsedAccount.fork.ts";
 import {
   nextFailedReads,
   USAGE_SOURCE_RETRY_MS,
@@ -189,6 +190,8 @@ function keepLastGoodReadings(
       ...source,
       accounts: source.accounts.map((account) => {
         if (account.usageLimits.unavailable?.reason !== "probeFailed") return account;
+        // Fork: the last reading of a lapsed account describes a plan that is gone.
+        if (account.subscriptionLapsed) return account;
         // Without a listed login, a reused auth file name cannot be told apart from the old one.
         if (account.email === undefined && account.workspaceId === undefined) return account;
         const last = before.accounts.find(
@@ -200,6 +203,7 @@ function keepLastGoodReadings(
             candidate.email === account.email &&
             candidate.workspaceId === account.workspaceId,
         );
+        if (keepsLapse(last, account)) return { ...account, subscriptionLapsed: true };
         if (!last || last.usageLimits.unavailable) return account;
         // Only the reading is lent; an unread model list stays unknown.
         return { ...last, models: account.models };
@@ -895,6 +899,8 @@ export function hubPoolResetAt(
   let earliest: number | null = null;
   const routes = hubRoutes(sources, driver, model);
   for (const account of sources.flatMap((source) => source.accounts).filter(routes)) {
+    // Fork: a lapsed account serves nothing, so it must not hide the others' refill.
+    if (account.subscriptionLapsed) continue;
     // An unread account may be the one still blocked, so its refill is unknown.
     if (account.usageLimits.unavailable) return null;
     const spent = account.usageLimits.windows.filter(

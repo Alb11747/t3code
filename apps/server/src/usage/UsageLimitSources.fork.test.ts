@@ -1,7 +1,11 @@
 import type { UsageLimitSourceSnapshot } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { ServerConfigStreamEvent, UsageLimitSourceId } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ServerConfigStreamEvent,
+  UsageLimitSourceId,
+} from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as Schema from "effect/Schema";
@@ -411,6 +415,127 @@ it.effect("publishes validated HTTP quotas and refreshes only accounts that opt 
       NodeCrypto.layer,
     ]),
   );
+});
+
+it("ignores a lapsed account when the live ones will refill", () => {
+  const checkedAt = "2026-09-03T12:00:00.000Z";
+  const resetsAt = "2026-09-03T14:00:00.000Z";
+  const driver = ProviderDriverKind.make("claudeAgent");
+  const spent = {
+    id: "seven_day",
+    kind: "weekly",
+    label: "Weekly",
+    usedPercent: 100,
+    resetsAt,
+  } as const;
+  const accounts = [
+    { id: "live", driver, usageLimits: { checkedAt, windows: [spent] } },
+    {
+      id: "lapsed",
+      driver,
+      subscriptionLapsed: true,
+      usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed" } },
+    },
+  ] as const;
+  const source = {
+    id: UsageLimitSourceId.make("hub"),
+    kind: "cliproxy",
+    label: "Hub",
+    checkedAt,
+    accounts,
+  } as const;
+  expect(UsageLimitSources.hubPoolResetAt([source], driver, null, Date.parse(checkedAt))).toBe(
+    resetsAt,
+  );
+});
+
+// Lapsed Claude accounts answer usage reads with 403 and 429 in turn, live ones now and then with 429.
+it.effect("marks an ended account lapsed once Anthropic refuses it, until it reads again", () => {
+  const end = "2026-09-03T12:10:00.000Z";
+  let endsAt: string | undefined = end;
+  let hubUp = true;
+  let status = 200;
+  const client = HttpClient.make((request) =>
+    Effect.sync(() => {
+      const path = new URL(request.url).pathname;
+      const json = (body: unknown) => HttpClientResponse.fromWeb(request, Response.json(body));
+      if (path.endsWith("/auth-files")) {
+        return json({
+          files: [
+            {
+              id: "a.json",
+              auth_index: "a",
+              provider: "claude",
+              email: "a@example.com",
+              ...(endsAt ? { quota_router_subscription_ends_at: endsAt } : {}),
+            },
+          ],
+        });
+      }
+      return path.endsWith("/api-call") && hubUp
+        ? json({
+            status_code: status,
+            body: status === 200 ? '{"five_hour":{"utilization":10,"resets_at":null}}' : "{}",
+          })
+        : HttpClientResponse.fromWeb(request, new Response("down", { status: 503 }));
+    }),
+  );
+  const run = Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    yield* sources.firstRefreshDone;
+    const readAs = Effect.fnUntraced(function* (next: { status?: number; hubUp?: boolean }) {
+      status = next.status ?? 200;
+      hubUp = next.hubUp ?? true;
+      yield* TestClock.adjust("6 minutes");
+      yield* sources.refresh;
+      const account = (yield* sources.current)[0]?.accounts[0];
+      return account?.subscriptionLapsed ? "lapsed" : account?.usageLimits.windows.length;
+    });
+    // Before the end, a throttled read keeps the last reading.
+    expect(yield* readAs({ status: 429 })).toBe(1);
+    // Past the end, only the provider's own refusal counts, and a hub fault does not undo it.
+    expect(yield* readAs({ hubUp: false })).toBe(1);
+    expect(yield* readAs({ status: 403 })).toBe("lapsed");
+    expect(yield* readAs({ hubUp: false })).toBe("lapsed");
+    expect(yield* readAs({ status: 429 })).toBe("lapsed");
+    // Resubscribed: a good read restores it even while the old end is still declared.
+    expect(yield* readAs({ status: 200 })).toBe(1);
+    expect(yield* readAs({ status: 403 })).toBe("lapsed");
+    // The router clears a renewed account's end, so a throttled read no longer hides it.
+    endsAt = undefined;
+    expect(yield* readAs({ status: 429 })).toBe(0);
+  });
+  const layered = run.pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        ServerSettings.layerTest({
+          backgroundActivity: {
+            profile: "custom",
+            overrides: { providerHealthRefreshInterval: Duration.hours(6) },
+          },
+          usageLimitSources: {
+            [UsageLimitSourceId.make("hub")]: {
+              kind: "cliproxy",
+              url: "https://hub.test",
+              managementKey: "key",
+              enabled: true,
+            },
+          },
+        }),
+        idlePolicy,
+        Layer.succeed(SecretResolver.SecretResolver, {
+          label: (provider) => Effect.succeed(provider),
+          read: (references) => Effect.succeed(references.map(() => undefined)),
+          invalidate: () => Effect.void,
+        }),
+        Layer.succeed(HttpClient.HttpClient, client),
+        NodeCrypto.layer,
+      ),
+    ),
+    Effect.scoped,
+  );
+  // Set before the layers start their timers, which would otherwise replay every tick since 1970.
+  return TestClock.setTime(Date.parse("2026-09-03T12:00:00.000Z")).pipe(Effect.andThen(layered));
 });
 
 it.effect("keeps a hub's model aliases when its account read fails", () =>

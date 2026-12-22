@@ -63,6 +63,8 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 
 Open **Settings → Providers → Usage providers → Add hub**, choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.
 
+An account whose recorded subscription end has passed is hidden once the provider refuses to report its usage. It comes back by itself after you resubscribe or sign in again and its usage can be read.
+
 ### Choose a thread's account
 
 When a Claude or Codex provider sends its requests through a hub running the quota router and

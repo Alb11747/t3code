@@ -26,6 +26,7 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
+import { lapsedHubReadings } from "./lapsedHubAccounts.fork.ts";
 
 const MINUTE = 60_000;
 // An account-level flag with no reset is valid for one admission recheck interval.
@@ -421,6 +422,21 @@ const hubRowKey = (
   resolveKey(account) ??
   `${hubIdentity(environmentId, source)}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
 
+const lapsedReadings = (
+  presentations: LimitPresentations,
+  resolveKey: ReturnType<typeof accountKeyResolver>,
+) =>
+  lapsedHubReadings(
+    [...presentations].flatMap(([environmentId, { serverConfig }]) =>
+      (serverConfig?.usageLimitSources ?? []).flatMap((source) =>
+        source.accounts.map((account) => ({
+          row: hubRowKey(resolveKey, environmentId, source, account),
+          account,
+        })),
+      ),
+    ),
+  );
+
 // Source ids are environment-local, so only a remote endpoint names the same hub across environments.
 function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnapshot): string {
   // The server supplies canonical endpoints; native URL polyfills can misparse IPv6 hosts.
@@ -648,6 +664,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       });
     }
   }
+  const isLapsed = lapsedReadings(presentations, resolveKey);
   const labelEnvironment = presentations.size > 1;
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
@@ -660,6 +677,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
         const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
         const resolvedKey = hubRowKey(resolveKey, environmentId, source, account);
+        if (isLapsed(resolvedKey, account)) continue;
         const previousSubscription = subscriptionSources.get(resolvedKey);
         if (
           !previousSubscription ||
@@ -748,13 +766,14 @@ export function unshownFailedHubAccounts(
       }
     }
   }
+  const isLapsed = lapsedReadings(presentations, resolveKey);
   const failed = new Map<UsageLimitSourceAccount, string>();
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       for (const account of source.accounts) {
         if (account.usageLimits.unavailable?.reason !== "probeFailed") continue;
         const row = hubRowKey(resolveKey, environmentId, source, account);
-        if (shownRows.has(row)) continue;
+        if (shownRows.has(row) || isLapsed(row, account)) continue;
         shownRows.add(row);
         failed.set(account, account.email ?? hubAccountName(account));
       }
@@ -1573,7 +1592,9 @@ export function collectProviderUsageLimits(
     });
   }
   for (const source of shownHubs) {
-    const matching = source.accounts.filter(routes);
+    const matching = source.accounts.filter(
+      (account) => routes(account) && !account.subscriptionLapsed,
+    );
     for (const account of matching) {
       const key = resolveKey(account);
       if (key && nativeAccountKeys.has(key)) continue;

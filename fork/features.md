@@ -134,7 +134,7 @@ Version 1 reports each target's attempts and turns, provider instance, available
 
 ### Usage and resets
 
-Supported sources offer manual usage refresh. Pooled limits weight accounts by plan for each window and show pace and next refill. Account details retain known Codex credits and valid Claude subscription ends across partial reads. An earlier subscription end caps the displayed reset. Valid read times expose staleness. Shared usage views prioritize Codex, Claude and Antigravity, with one active Antigravity source. Routing changes identify account switches once and show the assigned account's reset.
+Supported sources offer manual usage refresh. Pooled limits weight accounts by plan for each window and show pace and next refill. Account details retain known Codex credits and valid Claude subscription ends across partial reads. An earlier subscription end caps the displayed reset. A hub account past its subscription end disappears from usage displays once the provider refuses to read it, and returns when a read succeeds. Valid read times expose staleness. Shared usage views prioritize Codex, Claude and Antigravity, with one active Antigravity source. Routing changes identify account switches once and show the assigned account's reset.
 
 Claude hold releases last until the current blocking reset by default. An unknown reset requires an explicit end time or permanent release. An optional usage ceiling applies to the account or weighted Claude pool across both windows. Exceeding it restores ordinary policy without stopping running work or changing pins.
 

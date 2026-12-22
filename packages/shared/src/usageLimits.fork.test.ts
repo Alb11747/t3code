@@ -13,11 +13,12 @@ import {
   canOfferCodexCredits,
   collectLimitAccounts,
   collectLimitPools,
+  collectProviderUsageLimits,
   groupHttpQuotaWindows,
   resetCountdown,
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
-import { formatCodexExpectedReset } from "./usageLimitsCopy.ts";
+import { collectLimitNotices, formatCodexExpectedReset } from "./usageLimitsCopy.ts";
 const checkedNow = "2026-09-03T12:00:00.000Z";
 const now = Date.parse(checkedNow);
 
@@ -123,6 +124,66 @@ it("shows a full window's countdown only when a future reset is known", () => {
   expect(resetCountdown(full, now)).toEqual({ kind: "in", ms: 7_200_000 });
   expect(resetCountdown(expired, now)).toEqual({ kind: "now" });
 });
+it("leaves a lapsed account out of usage displays but still reports other failed reads", () => {
+  const driver = ProviderDriverKind.make("claudeAgent");
+  const usageLimits = {
+    checkedAt: checkedNow,
+    windows: [],
+    unavailable: { reason: "probeFailed" as const, message: "HTTP 429" },
+  };
+  const source = {
+    id: UsageLimitSourceId.make("hub"),
+    kind: "cliproxy" as const,
+    label: "Hub",
+    endpoint: "https://hub.test",
+    origin: "https://hub.test",
+    checkedAt: checkedNow,
+    accounts: [
+      {
+        id: "a",
+        driver,
+        email: "lapsed@example.com",
+        subscriptionLapsed: true as const,
+        usageLimits,
+      },
+      { id: "b", driver, email: "live@example.com", usageLimits },
+    ],
+  };
+  const claude = provider({
+    instanceId: ProviderInstanceId.make("claude"),
+    driver,
+    auth: { status: "authenticated", endpoint: "https://hub.test" },
+  });
+  // Another machine read the hub before the lapse, or runs a server that cannot mark it.
+  const olderReading = {
+    ...source,
+    accounts: [
+      {
+        id: "a",
+        driver,
+        email: "lapsed@example.com",
+        usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: [window] },
+      },
+    ],
+  };
+  const presentations = new Map(
+    [source, olderReading].map((hub, index) => [
+      EnvironmentId.make(`env-${index}`),
+      {
+        entry: { target: { label: `Env ${index}` } },
+        serverConfig: { providers: [], usageLimitSources: [hub] },
+      },
+    ]),
+  );
+  expect(collectLimitAccounts(presentations)).toEqual([]);
+  expect(collectLimitNotices(presentations)).toEqual(["Env 0 · Hub · live@example.com: HTTP 429"]);
+  expect(
+    collectProviderUsageLimits(claude.instanceId, [claude], [source], now)?.accounts.flatMap(
+      (account) => account.email ?? [],
+    ),
+  ).toEqual(["live@example.com"]);
+});
+
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
   const fallback = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };

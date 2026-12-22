@@ -161,6 +161,11 @@ export const UsageLimitSourceAccount = Schema.Struct({
   /** When a separate account profile last identified the plan. */
   planObservedAt: Schema.optional(IsoDateTime),
   subscriptionEndsAt: Schema.optional(IsoDateTime),
+  /**
+   * Fork: the subscription ended and the provider refuses its usage reads, so limit displays leave
+   * the account out. It stays listed because existing pins still name it.
+   */
+  subscriptionLapsed: Schema.optional(Schema.Literal(true)),
   workspaceId: Schema.optional(TrimmedNonEmptyString),
   /** The models the hub routes to this account. */
   models: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
@@ -275,7 +280,11 @@ export type ProviderConsumeResetCreditInput = typeof ProviderConsumeResetCreditI
 
 export class UsageLimitSourceError extends Schema.TaggedError<UsageLimitSourceError>()(
   "UsageLimitSourceError",
-  { detail: Schema.String },
+  {
+    detail: Schema.String,
+    /** Fork: the HTTP status when the provider, not the hub, refused the request. */
+    providerStatus: Schema.optional(Schema.Number),
+  },
 ) {
   override get message(): string {
     return this.detail;

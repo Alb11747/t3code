@@ -9,6 +9,7 @@ import {
   type UsageLimitSourceConfig,
 } from "@t3tools/contracts";
 import { freshDelegateWindows } from "./DelegateQuota.fork.ts";
+import { lapsedMark } from "./lapsedAccount.fork.ts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
@@ -856,6 +857,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     if (response.status_code < 200 || response.status_code >= 300) {
       return yield* new UsageLimitSourceError({
         detail: `The provider refused the hub request (HTTP ${response.status_code}).`,
+        providerStatus: response.status_code,
       });
     }
     return response.body;
@@ -929,6 +931,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
           Effect.catch((error) =>
             Effect.succeed({
               ...listedIdentity(account),
+              ...lapsedMark(
+                listedIdentity(account).subscriptionEndsAt,
+                checkedAt,
+                isUsageLimitSourceError(error) ? error.providerStatus : undefined,
+              ),
               usageLimits: makeUnavailableUsageLimits({
                 checkedAt,
                 reason: "probeFailed",
