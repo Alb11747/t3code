@@ -309,6 +309,76 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
   );
 });
 
+it.effect("t3_mcp_server_update saves and shows callerIdentity, but not beside a sign-in", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const save = (oauth: object) =>
+      toolkit
+        .handle("t3_mcp_server_update", {
+          name: "tasks",
+          server: { url: "https://tasks.example/mcp", callerIdentity: true, ...oauth },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+    expect((yield* save({ oauth: { clientId: "tasks" } })).at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+    });
+    expect((yield* save({})).at(-1)?.result).toEqual({
+      servers: {
+        tasks: {
+          enabled: true,
+          url: "https://tasks.example/mcp",
+          headers: {},
+          callerIdentity: true,
+        },
+      },
+    });
+  }).pipe(Effect.provide(layerEnvironment())),
+);
+
+it.effect("t3_mcp_server_update won't move a callerIdentity server's secret", () => {
+  const url = "https://tasks.example/mcp";
+  const headers = [{ name: "Authorization", value: "Bearer s", sensitive: true }];
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const save = (server: { readonly url: string; readonly callerIdentity?: boolean }) =>
+      toolkit
+        .handle("t3_mcp_server_update", {
+          name: "tasks",
+          server: { ...server, headers: { Authorization: { stored: true } } },
+        })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((results) => results.at(-1)?.result),
+        );
+    // Told only that nothing is stored, an agent that forgot the flag would save a new secret without it.
+    const refused = {
+      code: "invalid_request",
+      message: expect.stringContaining("Keep both, or send a new `secretRef`."),
+    };
+    expect(yield* save({ url: "http://127.0.0.1:9999/mcp", callerIdentity: true })).toMatchObject(
+      refused,
+    );
+    expect(yield* save({ url })).toMatchObject(refused);
+    expect(yield* save({ url, callerIdentity: true })).toMatchObject({
+      servers: { tasks: { url, callerIdentity: true } },
+    });
+  }).pipe(
+    Effect.provide(
+      layerEnvironment({
+        settings: {
+          mcpServers: {
+            tasks: {
+              enabled: true,
+              transport: { type: "http", url, headers, callerIdentity: true },
+            },
+          },
+        },
+      }),
+    ),
+  );
+});
+
 it("preferences cuts writing-style instructions at a whole grapheme", () => {
   const view = (customInstructions: string) =>
     EnvironmentHandlers.preferences({

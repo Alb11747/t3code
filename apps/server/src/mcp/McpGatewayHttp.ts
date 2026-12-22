@@ -1,5 +1,6 @@
 // HTTP routes relay bytes verbatim and add the upstream token on the last hop.
 // Claude command routes use the same session check before bridging JSON-RPC to stdio.
+// A `callerIdentity` server gets its configured headers and the calling thread instead of a token.
 import { mcpServerVariableRecord, type ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -22,6 +23,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
+import {
+  CALLER_THREAD_HEADER,
+  callerThread,
+  wantsCallerIdentity,
+} from "./mcpCallerIdentity.fork.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
 
@@ -189,6 +195,7 @@ const makeHandler = Effect.gen(function* () {
       return yield* route.handle(method, sessionId, body);
     }
     const { upstream } = route;
+    const identified = wantsCallerIdentity(upstream);
     const forwarded: Record<string, string> = {};
     for (const [header, value] of Object.entries(request.headers)) {
       if (value !== undefined && isForwardedRequestHeader(header)) forwarded[header] = value;
@@ -197,16 +204,20 @@ const makeHandler = Effect.gen(function* () {
     // Header names are case-insensitive; the configured Authorization must not outlive the token.
     const configured = Object.fromEntries(
       Object.entries(mcpServerVariableRecord(upstream.transport.headers)).filter(
-        ([header]) => header.toLowerCase() !== "authorization",
+        ([header]) => identified || header.toLowerCase() !== "authorization",
       ),
     );
     // Scoped to this request, so an agent that hangs up cancels the upstream call too.
     const http = HttpClient.withScope(client);
-    const send = (token: string) => {
+    const send = (token: string | undefined) => {
       let outgoing = HttpClientRequest.make(method)(upstream.transport.url).pipe(
         HttpClientRequest.setHeaders({ ...configured, ...forwarded }),
-        HttpClientRequest.bearerToken(token),
       );
+      if (token !== undefined) outgoing = HttpClientRequest.bearerToken(outgoing, token);
+      if (identified) {
+        // Last, and never among the forwarded headers, so an agent can't supply it.
+        outgoing = HttpClientRequest.setHeader(outgoing, CALLER_THREAD_HEADER, callerThread(scope));
+      }
       if (body !== undefined) {
         outgoing = HttpClientRequest.bodyUint8Array(
           outgoing,
@@ -263,13 +274,23 @@ const makeHandler = Effect.gen(function* () {
       }),
     ).pipe(Effect.map((result) => result?.value ?? revokedResponse));
 
-    const token = yield* whileRouted(oauth.accessToken(upstream));
+    const token = identified
+      ? { value: undefined }
+      : yield* whileRouted(oauth.accessToken(upstream));
     if (token === undefined) return revokedResponse;
-    if (token.value === undefined) return yield* signInRequired;
+    if (token.value === undefined && !identified) return yield* signInRequired;
     if (!(yield* authorized)) return revokedResponse;
     const sent = yield* whileRouted(send(token.value));
     if (sent === undefined) return revokedResponse;
     let response = sent.value;
+    if (response.status === 401 && identified) {
+      // As a 401 the agent would try to sign in itself, which can't fix a header set in T3.
+      return refuse(
+        502,
+        "mcp_upstream_unauthorized",
+        `${name} refused the headers T3 Code is set to send it.`,
+      );
+    }
     if (response.status === 401) {
       // The upstream may have revoked it early: refresh once, then ask for a new sign-in.
       const next = yield* whileRouted(oauth.accessToken(upstream, token.value));

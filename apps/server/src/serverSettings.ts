@@ -676,6 +676,8 @@ function readMcpServerSnippet(entry: unknown): unknown {
       type: "http",
       url,
       headers: variables(entry.headers, true),
+      // Dropped, it would hand those headers to every agent.
+      callerIdentity: entry.callerIdentity,
       oauth:
         Predicate.isObject(oauth) && typeof oauth.clientSecret === "string"
           ? { ...oauth, clientSecret: { value: oauth.clientSecret, sensitive: true } }

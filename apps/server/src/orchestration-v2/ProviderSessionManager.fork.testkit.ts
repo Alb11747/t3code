@@ -917,6 +917,61 @@ export function runProviderSessionManagerForkSuite<
     }),
   );
 
+  // Handed over directly, the server's headers would sit in the agent's config.
+  it.effect("keeps a callerIdentity server from a session that has no gateway", () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const server = (callerIdentity: object) => ({
+        enabled: true,
+        transport: {
+          type: "http" as const,
+          url: "https://tasks.example/mcp",
+          headers: [{ name: "Authorization", value: "Bearer s", sensitive: true }],
+          ...callerIdentity,
+        },
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-provider-session-manager-caller-identity");
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId: yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          }),
+          modelSelection,
+          runtimePolicy,
+        });
+        const servers = (yield* Ref.get(mcpConfigs)).at(-1)?.tools?.servers;
+        assert.deepStrictEqual(
+          servers?.map(({ name }) => name),
+          ["plain"],
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            mcpConfigs,
+            serverSettingsLayer: ServerSettings.layerTest({
+              mcpGatewayEnabled: true,
+              mcpServers: { plain: server({}), tasks: server({ callerIdentity: true }) },
+            }),
+          }),
+        ),
+      );
+    }),
+  );
+
   // Threads in idle compaction's waiting tier keep their provider an hour from idle start.
   const IDLE_MS = 2 * 60_000;
   const HOUR_MS = 60 * 60_000;

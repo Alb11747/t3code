@@ -75,6 +75,7 @@ import {
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
+import { withoutCallerIdentityServers } from "../mcp/mcpCallerIdentity.fork.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
   environmentReferenceNames,
@@ -977,7 +978,7 @@ export const layerWithOptions = (
           tools: McpProviderSessionTools,
           enabled: boolean,
         ) {
-          if (Option.isNone(mcpGateway)) return tools;
+          if (Option.isNone(mcpGateway)) return withoutCallerIdentityServers(tools);
           return yield* mcpGateway.value.route({
             enabled,
             providerInstanceId: credential.providerInstanceId,

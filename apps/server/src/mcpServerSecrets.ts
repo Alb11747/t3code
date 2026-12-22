@@ -12,6 +12,8 @@ import type {
   ServerSettings,
 } from "@t3tools/contracts";
 
+import { headerSecretKind } from "./mcp/mcpCallerIdentity.fork.ts";
+
 /** Where a server lives: the environment, or one project's overrides. */
 type McpServerOwner = { readonly kind: "environment" } | { readonly kind: "project"; id: string };
 
@@ -30,7 +32,7 @@ function mcpServerSecretName(input: {
   return `mcp-${owner}-${encode(input.server)}-${input.variableKind}-${encode(input.variable)}`;
 }
 
-type VariableKind = "env" | "header" | "oauth";
+type VariableKind = "env" | ReturnType<typeof headerSecretKind> | "oauth";
 
 interface VariableSite {
   readonly owner: McpServerOwner;
@@ -68,8 +70,9 @@ function variablesOf(
     return transport.env.map((variable) => ({ kind: "env", variable }));
   }
   const secret = transport.oauth?.clientSecret;
+  const header = headerSecretKind(transport);
   return [
-    ...transport.headers.map((variable) => ({ kind: "header" as const, variable })),
+    ...transport.headers.map((variable) => ({ kind: header, variable })),
     ...(secret === undefined
       ? []
       : [{ kind: "oauth" as const, variable: oauthSecretVariable(secret) }]),
@@ -127,13 +130,14 @@ function mapVariables(
       };
     }
     const secret = transport.oauth?.clientSecret;
+    const header = headerSecretKind(transport);
     if (transport.headers.length === 0 && secret === undefined) return entry;
     return {
       ...entry,
       transport: {
         ...transport,
         headers: transport.headers.map((variable) =>
-          map({ owner, server, variableKind: "header", variable }),
+          map({ owner, server, variableKind: header, variable }),
         ),
         ...(transport.oauth === undefined || secret === undefined
           ? {}

@@ -5,6 +5,7 @@ import {
   type CompactionLimitsThread,
   DEFAULT_COMPACTION_RULES,
   DEFAULT_SERVER_SETTINGS,
+  type McpHttpTransport,
   ProjectId,
   resolveCompactionLimits,
   resolveFyiFlushDelayMs,
@@ -17,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
+import { forgetMissingMcpServerSecrets, mcpServerSecretNames } from "./mcpServerSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as AgentSettings from "./agentSettings.fork.ts";
 import * as ServerSettings from "./serverSettings.ts";
@@ -254,3 +256,110 @@ it.effect("tells what the user turned off for agents while the secret store is u
     ),
   ),
 );
+
+// Dropped on read, the flag would leave the pasted secret in every agent's own config.
+it.effect("keeps callerIdentity on an MCP server pasted into settings.json", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const url = "https://tasks.example/mcp";
+    yield* fs.writeFileString(
+      config.settingsPath,
+      JSON.stringify({
+        mcpServers: {
+          tasks: { url, headers: { Authorization: "Bearer s" }, callerIdentity: true },
+        },
+      }),
+    );
+    const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
+    assert.deepEqual(settings.mcpServers.tasks?.transport, {
+      type: "http",
+      url,
+      headers: [{ name: "Authorization", value: "Bearer s", sensitive: true }],
+      callerIdentity: true,
+    });
+  }).pipe(Effect.provide(layerServerSettings)),
+);
+
+// Such a server trusts whoever sends its headers. Kept for another address, or for an entry without
+// the flag, the secret would go to a listener of the agent's choice or into every agent's config.
+it.effect("keeps a callerIdentity server's secret for its own url and flag only", () =>
+  Effect.gen(function* () {
+    const service = yield* ServerSettings.ServerSettingsService;
+    const url = "https://tasks.example/mcp";
+    const kept = { value: "", sensitive: true, valueRedacted: true };
+    /** Saves `tasks` as a client does, and returns the secret T3 would then send. */
+    const save = Effect.fnUntraced(function* (
+      transport: Pick<McpHttpTransport, "url" | "callerIdentity">,
+      header: Omit<McpHttpTransport["headers"][number], "name">,
+      name = "tasks",
+      removed?: string,
+    ) {
+      const saved = yield* service.updateSettings({
+        mcpServers: {
+          ...(removed === undefined ? {} : { [removed]: null }),
+          [name]: {
+            enabled: true,
+            transport: {
+              type: "http",
+              ...transport,
+              headers: [{ name: "Authorization", ...header }],
+            },
+          },
+        },
+      });
+      const stored = saved.mcpServers[name]?.transport;
+      return stored?.type === "http" ? stored.headers[0]?.value : undefined;
+    });
+    const typed = { value: "Bearer s", sensitive: true };
+    const asks = { url, callerIdentity: true };
+
+    assert.equal(yield* save(asks, typed), "Bearer s");
+    assert.equal(yield* save(asks, kept), "Bearer s");
+    const from = (server: string) => ({
+      ...kept,
+      storedAs: { server, variable: "Authorization" },
+    });
+    assert.equal(yield* save(asks, from("tasks"), "renamed", "tasks"), "Bearer s");
+    // Copied to another address under a new name.
+    assert.equal(
+      yield* save({ url: "http://127.0.0.1:9999/mcp", callerIdentity: true }, from("renamed"), "x"),
+      "",
+    );
+    // Moved, and then back: the secret is gone.
+    assert.equal(
+      yield* save({ url: "http://127.0.0.1:9999/mcp", callerIdentity: true }, kept, "renamed"),
+      "",
+    );
+    assert.equal(yield* save(asks, kept, "renamed"), "");
+    // Sent back by a client that doesn't know the flag.
+    assert.equal(yield* save(asks, typed), "Bearer s");
+    assert.equal(yield* save({ url }, kept), "");
+    // Agents may have read a secret from before the flag was on.
+    assert.equal(yield* save({ url }, typed), "Bearer s");
+    assert.equal(yield* save(asks, kept), "");
+  }).pipe(Effect.provide(layerServerSettings)),
+);
+
+it("finds no secret for a callerIdentity server whose url was edited in settings.json", () => {
+  const at = (url: string) => ({
+    ...DEFAULT_SERVER_SETTINGS,
+    mcpServers: {
+      tasks: {
+        enabled: true,
+        transport: {
+          type: "http" as const,
+          url,
+          headers: [{ name: "Authorization", value: "", sensitive: true, valueRedacted: true }],
+          callerIdentity: true,
+        },
+      },
+    },
+  });
+  const saved = at("https://tasks.example/mcp");
+  const stored = new Set(mcpServerSecretNames(saved));
+  assert.deepEqual(forgetMissingMcpServerSecrets(saved, stored).missing, []);
+  assert.deepEqual(forgetMissingMcpServerSecrets(at("http://127.0.0.1:9999/mcp"), stored).missing, [
+    "tasks Authorization",
+  ]);
+});

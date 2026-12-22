@@ -40,6 +40,8 @@ export interface McpServerDraft {
   readonly variables: ReadonlyArray<McpVariableDraft>;
   /** A client registered with the server's sign-in, for servers that don't register one. */
   readonly oauth: McpOAuthDraft;
+  /** Not editable here, but dropping it on a save would give agents the server's headers. */
+  readonly callerIdentity?: boolean;
 }
 
 export interface McpOAuthDraft {
@@ -100,6 +102,9 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
     url: transport?.type === "http" ? transport.url : "",
     variables,
     oauth: oauthDraftOf(transport?.type === "http" ? transport.oauth : undefined),
+    ...(transport?.type === "http" && transport.callerIdentity === true
+      ? { callerIdentity: true }
+      : {}),
   };
 }
 
@@ -304,6 +309,7 @@ export function draftConfig(
             const oauth = oauthOf(draft.oauth);
             return oauth === undefined ? {} : { oauth };
           })(),
+          ...(draft.callerIdentity === true ? { callerIdentity: true } : {}),
         };
   return { enabled: previous?.enabled ?? true, transport };
 }

@@ -98,6 +98,12 @@ export const McpHttpTransport = Schema.Struct({
   url: TrimmedNonEmptyString,
   headers: Schema.Array(McpServerVariable).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   oauth: Schema.optionalKey(McpServerOAuth),
+  /**
+   * T3 tells the server which thread is calling, and sends the configured headers itself through
+   * the gateway, so a secret among them stays out of every agent's config. Without the gateway no
+   * session gets the server. An agent that can read this user's files can still find the secret.
+   */
+  callerIdentity: Schema.optionalKey(Schema.Boolean),
 });
 export type McpHttpTransport = typeof McpHttpTransport.Type;
 

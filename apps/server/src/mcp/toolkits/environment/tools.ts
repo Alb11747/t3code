@@ -119,6 +119,12 @@ const mcpServerFields = <Value extends Schema.Top>(value: Value) =>
         clientSecret: Schema.optionalKey(value),
       }),
     ),
+    callerIdentity: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          "T3 sends this `url` server its `headers` and the calling thread; agents never hold them. Needs Labs → MCP gateway.",
+      }),
+    ),
   });
 const mcpShared = {
   ...shared,

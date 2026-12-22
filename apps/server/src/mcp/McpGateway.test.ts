@@ -42,6 +42,7 @@ import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { connectStdio, makeStdioRoute } from "./StdioMcp.ts";
 import { spawnNative } from "../process/launchedChild.ts";
+import { runCallerIdentitySuite } from "./McpGateway.fork.testkit.ts";
 import { agentTools } from "./resolveAgentTools.ts";
 
 // Live clock throughout: the sign-in's expiry and the handler's refresh check must agree.
@@ -1242,3 +1243,5 @@ it.live(
       assert.strictEqual((yield* call(handler, path, { ...auth, body })).status, 404);
     }).pipe(Effect.scoped),
 );
+
+runCallerIdentitySuite({ setup, handlerFor, call, rpc, threadA, threadB });

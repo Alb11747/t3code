@@ -98,6 +98,18 @@ For these servers, or for one that must start right away to watch files or open 
 **Start with every Claude session** in Settings → Tools. This applies to every server with the
 same name across all projects in the environment.
 
+A server that gives each thread different access can ask T3 Code who is calling. Set
+`"callerIdentity": true` next to its `url`, with a secret header the server checks. With the MCP
+gateway on, T3 Code sends that header itself, plus `T3-Caller-Thread: <environment id>/<thread id>`
+with each part URI-encoded, for the thread whose session made the request. A native subagent counts
+as its parent thread. With the gateway off, agents don't get the server.
+
+Save that secret in Settings or through a secret request, not as plain text or `${NAME}`: agents can
+use both of those elsewhere. T3 Code keeps it for that one address. If you change the `url`, or turn
+`callerIdentity` on or off, enter a new secret. Agents don't see it in their config or tools, so an
+agent can't name another thread by mistake or through a tool. An agent with full access to your
+files can still read T3 Code's saved secrets, so don't rely on this against one you don't trust.
+
 Set `"enabled": false` on a server to switch it off without removing it. The names `t3-code` and
 `t3-code-direct` are taken by T3 Code's own servers.
 

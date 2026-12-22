@@ -1,6 +1,7 @@
 // Labs: agents reach the HTTP MCP servers T3 signed in to through T3's own endpoint,
 // /mcp/up/<name>. Provider config holds only that URL and the session's T3 bearer; T3 adds
-// the upstream's token on the last hop (McpGatewayHttp).
+// the upstream's token on the last hop (McpGatewayHttp). A server that asks for the caller's
+// identity is always reached this way, or not at all.
 import {
   type McpHttpTransport,
   type ProviderInstanceId,
@@ -19,6 +20,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
+import { wantsCallerIdentity, withoutCallerIdentityServers } from "./mcpCallerIdentity.fork.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 import { StdioRoutes } from "./StdioMcp.ts";
 import { agentTools } from "./resolveAgentTools.ts";
@@ -76,7 +78,8 @@ export class McpGateway extends Context.Service<
   {
     /**
      * Records the thread's upstreams and returns its tools with every server T3 holds a sign-in
-     * for pointed at the gateway. Off, or for another provider, the tools come back unchanged.
+     * for pointed at the gateway. Off, the tools come back unchanged, less any server that asks
+     * for the caller's identity.
      */
     readonly route: (input: McpGatewayRouteInput) => Effect.Effect<McpProviderSessionTools>;
     /** Only the Claude adapter registers command servers, once it knows the CLI environment. */
@@ -171,19 +174,21 @@ const make = Effect.gen(function* () {
   const route = Effect.fn("McpGateway.route")(function* (input: McpGatewayRouteInput) {
     if (!input.enabled) {
       yield* removeWhere((threadId) => threadId === input.threadId);
-      return input.tools;
+      return withoutCallerIdentityServers(input.tools);
     }
     const candidates = new Map<string, McpGatewayUpstream>();
     const routed = new Set<string>();
     const servers: Array<ResolvedMcpServer> = [];
     for (const server of input.tools.servers) {
       const upstream = asUpstream(server);
+      const identified = wantsCallerIdentity(server);
       if (upstream === undefined) {
+        if (identified) continue;
         servers.push(withoutConfiguredSecret(server));
         continue;
       }
       candidates.set(server.name, upstream);
-      if (!(yield* oauth.holdsToken(server))) {
+      if (!identified && !(yield* oauth.holdsToken(server))) {
         servers.push(withoutConfiguredSecret(server));
         continue;
       }

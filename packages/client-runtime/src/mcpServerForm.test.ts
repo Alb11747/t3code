@@ -148,4 +148,13 @@ describe("MCP server form", () => {
     expect(removed.result).toBeNull();
     expect(steps).toEqual([]);
   });
+
+  it("keeps a server's request for the caller, which keeps its headers from agents", () => {
+    const { oauth: _oauth, ...transport } = saved.transport as Extract<
+      McpServerConfig["transport"],
+      { type: "http" }
+    >;
+    const asks = { enabled: true, transport: { ...transport, callerIdentity: true } };
+    expect(draftConfig(draftOf("tracker", asks.transport), asks)).toEqual(asks);
+  });
 });

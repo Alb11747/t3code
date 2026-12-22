@@ -20,6 +20,7 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { headerSecretKind } from "../../mcpCallerIdentity.fork.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
@@ -79,6 +80,7 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
                 enabled,
                 url: transport.url,
                 headers: values(transport.headers),
+                ...(transport.callerIdentity === true ? { callerIdentity: true } : {}),
                 ...(transport.oauth === undefined
                   ? {}
                   : {
@@ -111,6 +113,7 @@ interface McpServerInput {
   readonly url?: string;
   readonly headers?: { readonly [name: string]: McpValue };
   readonly oauth?: { readonly clientId: string; readonly clientSecret?: McpValue };
+  readonly callerIdentity?: boolean;
 }
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -132,13 +135,22 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   if (server.command !== undefined && server.oauth !== undefined) {
     return yield* invalid("`oauth` goes with `url`.");
   }
+  if (server.callerIdentity === true && (server.url === undefined || server.oauth !== undefined)) {
+    return yield* invalid("`callerIdentity` goes with `url`, without `oauth`.");
+  }
   const entries = Object.entries(
     (server.command === undefined ? server.headers : server.env) ?? {},
   );
-  // Keys are stored per transport (env or header), so one survives only on the same transport.
+  // Keys are stored per transport (env or header), so one survives only on the same transport. A
+  // `callerIdentity` server's headers are stored for its `url` only.
   const transport = existing?.transport;
   const sameTransport =
-    transport !== undefined && (server.command !== undefined) === (transport.type === "stdio");
+    transport !== undefined &&
+    (transport.type === "stdio"
+      ? server.command !== undefined
+      : server.url !== undefined &&
+        headerSecretKind(transport) ===
+          headerSecretKind({ url: server.url, callerIdentity: server.callerIdentity }));
   const stored = new Set(
     (!sameTransport ? [] : transport.type === "stdio" ? transport.env : transport.headers).flatMap(
       (variable) => (variable.sensitive && variable.value !== "" ? [variable.name] : []),
@@ -148,7 +160,13 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   for (const [name, value] of entries) {
     if (typeof value === "string") continue;
     if ("stored" in value && !stored.has(name)) {
-      return yield* invalid(`No secret is stored for ${name}.`);
+      return yield* invalid(
+        !sameTransport &&
+          (server.callerIdentity === true ||
+            (transport?.type === "http" && transport.callerIdentity === true))
+          ? "A secret saved with `callerIdentity: true` works only with it and the same `url`. Keep both, or send a new `secretRef`."
+          : `No secret is stored for ${name}.`,
+      );
     }
     if ("secretRef" in value && projectId === undefined) {
       return yield* invalid("A `secretRef` can only be used from the thread that asked for it.");
@@ -213,7 +231,13 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
     enabled: server.enabled ?? true,
     transport:
       server.command === undefined
-        ? { type: "http" as const, url: server.url!, headers: variables, ...oauth }
+        ? {
+            type: "http" as const,
+            url: server.url!,
+            headers: variables,
+            ...oauth,
+            ...(server.callerIdentity === true ? { callerIdentity: true } : {}),
+          }
         : {
             type: "stdio" as const,
             command: server.command,
