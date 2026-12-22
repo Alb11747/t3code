@@ -855,9 +855,13 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       event.systemPromptOptions?.forceSystemPrompt === undefined
     ) {
       // A full prompt override bypasses Pi's later section rendering.
+      sections.t3_code_runtime = piMcpConfig.RUNTIME_INSTRUCTIONS;
       sections.t3_code_orchestration = instructions;
       return undefined;
     }
-    return { systemPrompt: event.systemPrompt + "\n\n" + instructions };
+    return {
+      systemPrompt:
+        event.systemPrompt + "\n\n" + piMcpConfig.RUNTIME_INSTRUCTIONS + "\n\n" + instructions,
+    };
   });
 }
