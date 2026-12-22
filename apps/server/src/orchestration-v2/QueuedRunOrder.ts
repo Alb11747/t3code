@@ -7,6 +7,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts";
 import { isPassiveInboxRun } from "@t3tools/provider-core/server/subagentProjection";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
@@ -361,6 +362,46 @@ export function canJoinTurnOf(
   target: OrchestrationV2Run | undefined,
 ): boolean {
   return run.delegatedTaskId === undefined || target?.delegatedTaskId !== undefined;
+}
+
+/**
+ * Fork: agents' steers that queued with no delivery mark because their turn could not take them,
+ * as when a restart cut it. The turn running now takes them, in order. One that needs its own turn
+ * keeps its place, marked or not, so the steers behind it wait too. So does one parked for a tool
+ * boundary, unless its provider can take it at any time (`steersAnytime`).
+ */
+export function waitingNowSteerIds(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  running: OrchestrationV2Run,
+  steersAnytime: boolean,
+): ReadonlySet<MessageId> {
+  const ids = new Set<MessageId>();
+  const messages = new Map(projection.messages.map((message) => [message.id, message]));
+  for (const run of queuedRunsInDeliveryOrder(projection)) {
+    const message = messages.get(run.userMessageId);
+    if (
+      run.nowDelivery !== true ||
+      run.explicitQueue === true ||
+      run.queueIntent === "queue" ||
+      run.queueHeld === true ||
+      run.deliveryUncertain === true ||
+      message === undefined ||
+      message.scheduledTaskId !== undefined
+    )
+      continue;
+    if (
+      (!steersAnytime && message.atToolBoundary === true) ||
+      blocksQueuedBatch(run) ||
+      isSlashCommand(message) ||
+      !canJoinTurnOf(run, running) ||
+      // A message that named no model joins as a direct steer does, whatever was picked since.
+      (message.followsThreadSelection !== true &&
+        !modelSelectionsEqual(run.modelSelection, running.modelSelection))
+    )
+      break;
+    if (run.deliveryIntent === undefined) ids.add(message.id);
+  }
+  return ids;
 }
 
 export function canBatchQueuedMessage(

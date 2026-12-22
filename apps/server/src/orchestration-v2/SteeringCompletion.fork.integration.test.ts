@@ -6684,7 +6684,7 @@ it.effect("queues a limited caller's steer into a turn that is not running yet",
       assert.isUndefined(edited.deliveryIntent);
 
       yield* orchestrator
-        .dispatch({ ...steer("steer"), deliveryIntent: "auto" })
+        .dispatch({ ...steer("steer"), deliveryIntent: "auto", nowDelivery: true })
         .pipe(Effect.provideService(DispatchModeLimit, supervised));
       const queued = yield* queuedBy("steer");
       assert.isUndefined(queued.steerWhenReadyRunId);
@@ -7353,6 +7353,10 @@ const delegatedChildFixture = Effect.fn("delegatedChildFixture")(function* (
       { readonly type: "message.dispatch" }
     >["dispatchMode"] = { type: "queue_after_active" },
     sender: "agent" | "user" = "agent",
+    options: Pick<
+      Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+      "nowDelivery" | "outputSchema"
+    > = {},
   ) {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     yield* orchestrator.dispatch({
@@ -7363,6 +7367,7 @@ const delegatedChildFixture = Effect.fn("delegatedChildFixture")(function* (
       text,
       attachments: [],
       dispatchMode,
+      ...options,
       ...(sender === "user"
         ? { createdBy: "user", creationSource: "web" }
         : { createdBy: "agent", creationSource: "mcp", senderThreadId: parentThreadId }),
@@ -7938,4 +7943,227 @@ it.effect("messages waiting in a delegated thread continue by themselves after a
       );
     }).pipe(Effect.provide(Layer.merge(store, harness.layer)));
   }),
+);
+
+// regression: on 2026-12-22 a restart continued a turn ahead of messages that had waited for
+// it, and every steer sent during the next two hours queued behind them.
+it.effect.each(["upstream", "toolBoundary"] as const)(
+  "steers left waiting by a restart join the continued turn, and later ones follow (%s)",
+  (steerDelivery) =>
+    Effect.gen(function* () {
+      const { harness, start, send, results } = yield* delegatedChildFixture(
+        `continued-${steerDelivery}`,
+        { steerDelivery },
+      );
+      const store = ProjectionStore.layer.pipe(
+        Layer.provide(NodeCrypto.layerDigest),
+        Layer.provide(harness.databaseLayer),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* start;
+        const first = harness.started[0]!;
+        const queued = { type: "queue_after_active" } as const;
+        const logs = yield* send(threadId, "Check the logs.", queued, "agent", {
+          nowDelivery: true,
+        });
+        const docs = yield* send(threadId, "Check the docs.", queued, "agent", {
+          nowDelivery: true,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send:fyi"),
+          threadId,
+          messageId: MessageId.make("message:fyi"),
+          text: "The build is green.",
+          attachments: [],
+          dispatchMode: queued,
+          inboxOnly: true,
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: ThreadId.make("thread:another-agent"),
+        });
+        const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+          Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
+        );
+        yield* recovery.reconcile("startup");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("continue-after-restart"),
+          threadId,
+          messageId: MessageId.make("message:continue-after-restart"),
+          text: "Continue where you left off.",
+          notification: {
+            source: { kind: "system" },
+            outcome: "updated",
+            summary: "T3 Code restarted and resumed this turn",
+          },
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "server",
+          restartContinuationOfRunId: first.runId,
+        });
+        yield* worker.drain();
+        const continued = harness.started[1]!;
+        assert.include(continued.message.text, "The build is green.");
+        yield* awaitRunningTurn(threadId, continued.attemptId);
+        yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
+        yield* worker.drain();
+        yield* sendUpdate(threadId, "agent", "auto", [], "Run the tests.");
+        yield* worker.drain();
+        const texts = ["Check the logs.", "Check the docs.", "Run the tests."];
+        if (steerDelivery === "upstream") {
+          assert.deepEqual(
+            harness.steered.map((text) => text.split("\n").at(-1)),
+            texts,
+          );
+        } else {
+          const offers = yield* offerAtToolBoundary(threadId, continued.runId);
+          assert.deepEqual(
+            offers.map((offer) => offer.text),
+            texts,
+          );
+          yield* receiveAtToolBoundary(threadId, continued.runId, offers);
+        }
+        yield* finishBatchFixtureTurn(harness, threadId, 1, true, "completed", "All is well.");
+        assert.lengthOf(harness.started, 2);
+        assert.deepEqual((yield* results([logs, docs])).tasks, [
+          ["completed", "All is well."],
+          ["completed", "All is well."],
+        ]);
+      }).pipe(Effect.provide(Layer.merge(store, harness.layer)));
+    }),
+);
+
+/** A running turn reports its token use, which also lets waiting messages join it. */
+const reportUsage = Effect.fn("reportUsage")(function* (
+  harness: Effect.Success<ReturnType<typeof nextTurnSelectionHarness>>,
+  threadId: ThreadId,
+  usedTokens: number,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns.find(
+    (row) => row.runAttemptId === harness.started[0]!.attemptId,
+  )!;
+  yield* (yield* EventSink.EventSinkV2).write({
+    events: [
+      {
+        id: EventId.make(`usage:${usedTokens}`),
+        type: "provider-turn.updated",
+        threadId,
+        occurredAt: yield* DateTime.now,
+        payload: {
+          ...turn,
+          status: "running",
+          tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(yield* DateTime.now) },
+        },
+      },
+    ],
+  });
+  yield* TestClock.adjust("1 millis");
+  yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
+  yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+});
+
+it.effect("steers sent before and during a Codex pause wait until it ends", () =>
+  Effect.gen(function* () {
+    const harness = yield* nextTurnSelectionHarness("steer-paused");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const threadId = yield* harness.startFirstTurn;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { projectId } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      const send = (name: string) =>
+        threads.sendToThread({
+          projectId,
+          commandId: CommandId.make(name),
+          threadId,
+          messageId: MessageId.make(`message:${name}`),
+          text: name,
+          attachments: [],
+          mode: "auto",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+      yield* send("before");
+      yield* settings.updateSettings({ codexPaused: true });
+      yield* send("during");
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      const runs = Effect.map(orchestrator.getThreadProjection(threadId), (projection) =>
+        projection.runs.map((run) => [run.id, run.status]),
+      );
+      const paused = yield* runs;
+      assert.lengthOf(
+        paused.filter(([, status]) => status === "queued"),
+        2,
+      );
+      yield* reportUsage(harness, threadId, 1);
+      yield* reportUsage(harness, threadId, 2);
+      assert.deepEqual(yield* runs, paused);
+      assert.isEmpty(harness.steered);
+
+      yield* settings.updateSettings({ codexPaused: false });
+      yield* reportUsage(harness, threadId, 3);
+      assert.sameMembers(
+        harness.steered.map((text) => text.split("\n").at(-1)),
+        ["before", "during"],
+      );
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect.each(["running", "starting"] as const)(
+  "steers waiting behind a Claude skill message wait with it (sent to a %s turn)",
+  (turnStatus) =>
+    Effect.gen(function* () {
+      const harness = yield* nextTurnSelectionHarness(`steer-behind-skill-${turnStatus}`, {
+        providerDriver: ProviderDriverKind.make("claudeAgent"),
+        settingsLayer: claudeSteerSettings("upstream"),
+        needsOwnTurn: ({ text }) => Effect.succeed(text.includes("/deploy")),
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* harness.startFirstTurn;
+        const send = (text: string, deliveryIntent?: "auto") =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`send:${text}`),
+            threadId,
+            messageId: MessageId.make(`message:${text}`),
+            text,
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            nowDelivery: true,
+            ...(deliveryIntent === undefined ? {} : { deliveryIntent }),
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+        yield* send("first");
+        if (turnStatus === "starting") {
+          const [turn] = (yield* orchestrator.getThreadProjection(threadId)).providerTurns;
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make("turn-starting"),
+                type: "provider-turn.updated",
+                threadId,
+                occurredAt: yield* DateTime.now,
+                payload: { ...turn!, status: "pending" },
+              },
+            ],
+          });
+        }
+        yield* send("use /deploy now", turnStatus === "starting" ? "auto" : undefined);
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(runs.at(-1)?.deliveryIntent, turnStatus === "starting" ? "auto" : undefined);
+        yield* send("last");
+        yield* reportUsage(harness, threadId, 4);
+        yield* reportUsage(harness, threadId, 5);
+        assert.lengthOf(harness.steered, 1);
+        assert.match(harness.steered[0]!, /\bfirst$/u);
+      }).pipe(Effect.provide(harness.layer));
+    }),
 );

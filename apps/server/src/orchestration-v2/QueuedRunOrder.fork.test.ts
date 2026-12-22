@@ -4,7 +4,11 @@ import { backgroundWorkNotification } from "@t3tools/provider-core/server/notifi
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { queuedAgentReportBatch, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import {
+  queuedAgentReportBatch,
+  queuedRunsInDeliveryOrder,
+  waitingNowSteerIds,
+} from "./QueuedRunOrder.ts";
 
 const reportNotification = {
   source: { kind: "reporting_thread", childThreadId: "sender" },
@@ -240,6 +244,81 @@ it.each([
   } as never;
 
   expect(queuedRunsInDeliveryOrder(projection).map((run) => run.id)).toEqual(["steer", "queued"]);
+});
+
+it.each([
+  {
+    middle: "an explicitly queued message",
+    run: { explicitQueue: true },
+    joins: ["first", "last"],
+  },
+  { middle: "a held message", run: { queueHeld: true }, joins: ["first", "last"] },
+  { middle: "a message that asks for data", run: { outputSchema: {} }, joins: ["first"] },
+  {
+    middle: "a message for another model",
+    run: { modelSelection: { instanceId: "claude", model: "other" } },
+    joins: ["first"],
+  },
+  {
+    middle: "a message that named no model before the thread's model changed",
+    run: { modelSelection: { instanceId: "claude", model: "other" } },
+    message: { followsThreadSelection: true },
+    joins: ["first", "middle", "last"],
+  },
+  {
+    middle: "a message that waits for a tool boundary",
+    run: {},
+    message: { atToolBoundary: true },
+    joins: ["first"],
+  },
+  {
+    middle: "a parked message that the provider can take at any time",
+    run: {},
+    message: { atToolBoundary: true },
+    steersAnytime: true,
+    joins: ["first", "middle", "last"],
+  },
+  {
+    middle: "a message sent while the turn started",
+    run: { deliveryIntent: "auto" },
+    joins: ["first", "last"],
+  },
+  {
+    middle: "a command sent while the turn started",
+    run: { deliveryIntent: "auto" },
+    message: { text: "/deploy" },
+    joins: ["first"],
+  },
+  {
+    middle: "a message for another model sent while the turn started",
+    run: { deliveryIntent: "auto", modelSelection: { instanceId: "claude", model: "other" } },
+    joins: ["first"],
+  },
+])("waiting agent steers join the running turn around $middle", (row) => {
+  const { run, message, joins, steersAnytime = false } = row;
+  const modelSelection = { instanceId: "claude", model: "model" };
+  const runs = ["first", "middle", "last"].map((id, index) => ({
+    id,
+    userMessageId: id,
+    status: "queued",
+    ordinal: index + 1,
+    queuePosition: index + 1,
+    startedAt: null,
+    requestedAt: DateTime.makeUnsafe(index),
+    nowDelivery: true,
+    modelSelection,
+    ...(id === "middle" ? run : {}),
+  }));
+  const messages = runs.map(({ id }) => ({
+    id,
+    text: id,
+    attachments: [],
+    createdBy: "agent",
+    ...(id === "middle" ? message : {}),
+  }));
+  expect([
+    ...waitingNowSteerIds({ runs, messages } as never, { modelSelection } as never, steersAnytime),
+  ]).toEqual(joins);
 });
 
 it("breaks a same-millisecond tie between a message and a completion by commit order", () => {
