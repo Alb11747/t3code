@@ -136,7 +136,7 @@ An unenforceable explicit wait fails before dispatch.
 
 ### cache-waits
 
-Warm turns can move or stall, never enter a cold hold. Stalls retain cache with hourly refreshes and warn that moving rewrites context cold. Cold turns can be held, never stalled. Holds receive no refreshes and may offer account switching. A waiting turn whose cache cools becomes held. All surfaces use these terms consistently. Neither implies exhaustion.
+Warm turns can move or stall, never enter a cold hold. Stalls retain cache with hourly refreshes and warn that moving rewrites context cold. Cold turns can be held, never stalled. Holds receive no refreshes and may offer account switching. A waiting turn whose cache cools becomes held. A hold release follows its thread to a new session with its original end, tier and ceiling, and never revives after a restore or expiry. All surfaces use these terms consistently. Neither implies exhaustion.
 
 ### wait-reports
 

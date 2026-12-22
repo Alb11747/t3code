@@ -8,7 +8,6 @@ import {
   threadAccountChoiceStalls,
   type ClaudeKeepWarmActionInput,
 } from "@t3tools/contracts";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -127,7 +126,13 @@ export const make = Effect.gen(function* () {
         });
       }
       if (restoring) {
-        yield* keepWarm.overrideUsageHold(turn, null).pipe(Effect.mapError(failWith));
+        const { attempts } = yield* orchestrator
+          .getThreadRecords(threadId, ["attempts"])
+          .pipe(Effect.mapError(failWith));
+        const sessions = attempts.flatMap((attempt) => attempt.nativeThreadId ?? []);
+        yield* keepWarm
+          .overrideUsageHold(turn, null, undefined, sessions)
+          .pipe(Effect.mapError(failWith));
         if (turn.hold.activeRelease) {
           const { activeRelease: _active, ...wait } = turn.hold;
           yield* session.show(turn, wait);
@@ -149,13 +154,7 @@ export const make = Effect.gen(function* () {
       const confirmed = yield* keepWarm
         .overrideUsageHold(turn, overrideUntil, {
           ...input,
-          requestId:
-            input.requestId ??
-            (yield* SecureRandom.SecureRandom.pipe(
-              Effect.flatMap((random) => random.uuidV4()),
-              Effect.provide(SecureRandom.layerWebCrypto),
-              Effect.orDie,
-            )),
+          requestId: input.requestId ?? (yield* ClaudeKeepWarm.newRequestId),
         })
         .pipe(
           Effect.tapError(() => session.restore(turn, true)),

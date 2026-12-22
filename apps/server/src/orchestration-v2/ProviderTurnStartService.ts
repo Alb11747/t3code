@@ -77,6 +77,7 @@ import {
   codexUsageAdmission,
   usesCodexPlanQuota,
 } from "../usage/codexUsageAdmission.fork.ts";
+import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.fork.ts";
 import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -576,6 +577,7 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const threadAccountRouting = yield* ThreadAccountRouting.ThreadAccountRouting;
+    const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const threadUsage = yield* ThreadUsage.ThreadUsageCheck;
     const turnNotices = yield* TurnNotices;
@@ -3956,6 +3958,19 @@ export const layer: Layer.Layer<
               codexWakeRevision: input.codexWakeRevision ?? 0,
             };
       }
+      const carryRelease = (
+        from: string | null | undefined,
+        target: OrchestrationV2ProviderThread,
+      ) => {
+        const to = target.nativeThreadRef?.nativeId;
+        return target.driver !== "claudeAgent" || !from || !to || from === to
+          ? Effect.void
+          : (keepWarm.carryRelease?.({ threadId: projection.thread.id, from, to }) ?? Effect.void);
+      };
+      yield* carryRelease(
+        ClaudeKeepWarm.previousClaudeSession(projection, attempt.id),
+        runningProviderThread,
+      );
       // Delegated (app_owned) children run their own runs; getTurnStartContext selects only routable provider-native routes.
       const { routableSubagents } = projection;
       const persistHandoff = Effect.fn("ProviderTurnStartService.persist")(function* (
@@ -4276,6 +4291,7 @@ export const layer: Layer.Layer<
             ],
           });
           if (!recoveryWrite.committed) return undefined;
+          yield* carryRelease(runningProviderThread.nativeThreadRef?.nativeId, recoveredThread);
           resumeFellBack = true;
           effectiveHandoffs = withRecoveryHandoff(handoff);
           deliveryTarget = {

@@ -70,7 +70,11 @@ const layer = (held: ClaudeKeepWarmHold | null, released: Array<[string, string 
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(NodeCrypto.layer),
     Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
-    Layer.provide(Layer.mock(Orchestrator.OrchestratorV2)({})),
+    Layer.provide(
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        getThreadRecords: () => Effect.succeed({ attempts: [] } as never),
+      }),
+    ),
     Layer.provide(
       Layer.succeed(ClaudeKeepWarm.ClaudeKeepWarm, {
         register: () => Effect.void,

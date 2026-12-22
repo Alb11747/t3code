@@ -153,6 +153,13 @@ function fixture(
   return { requests, mutations, layer };
 }
 
+/** The orchestrator as a restore reads it: the native sessions the thread has used. */
+const threadSessions = (...sessions: ReadonlyArray<string>) =>
+  Layer.mock(Orchestrator.OrchestratorV2)({
+    getThreadRecords: () =>
+      Effect.succeed({ attempts: sessions.map((nativeThreadId) => ({ nativeThreadId })) } as never),
+  });
+
 function fakeSession(session: string, index: number, startedAt?: number) {
   const shown: Array<ClaudeKeepWarmHold | null> = [];
   const paused: Array<ClaudeKeepWarmHold> = [];
@@ -690,6 +697,7 @@ it.effect("runs keep-warm actions against the stalled turn", () => {
       Layer.merge(
         layer,
         Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadRecords: () => Effect.succeed({ attempts: [] } as never),
           dispatch: (command) =>
             Effect.sync(() => {
               dispatched.push(command);
@@ -950,10 +958,7 @@ it.effect.each([
       ],
     );
     assert.isNull(yield* keepWarm.find(stalledThread));
-  }).pipe(
-    Effect.provide(Layer.merge(layer, Layer.mock(Orchestrator.OrchestratorV2)({}))),
-    Effect.scoped,
-  );
+  }).pipe(Effect.provide(Layer.merge(layer, threadSessions("root"))), Effect.scoped);
 });
 
 it.effect(
@@ -1119,17 +1124,37 @@ it.effect(
       control.status = 200;
       yield* TestClock.adjust("30 seconds");
       assert.isNull((yield* stalled.session.turn).hold);
-      control.body.keep_warm_releases = releases;
+      // The thread's earlier session kept its copy, and another thread has its own release.
+      const older = { session: "claude:older", override: true, permanent: true };
+      control.body.keep_warm_releases = [
+        releases,
+        older,
+        { ...older, session: "claude:another-thread" },
+      ].flat();
       control.body.held = waiting;
       yield* TestClock.adjust("30 seconds");
       assert.isTrue((yield* stalled.session.turn).hold?.activeRelease);
       assert.isUndefined((yield* stalled.session.turn).hold?.released);
       const actions = yield* ClaudeKeepWarmActions.make;
+      const before = requests.length;
       yield* actions.run({ threadId: thread, action: "restore" });
       assert.isUndefined((yield* stalled.session.turn).hold?.activeRelease);
-      assert.equal(requests.at(-1)?.method, "DELETE");
+      // Run now straight after Restore hold still knows which router holds the turn.
+      yield* actions.run({ threadId: thread, action: "release", permanent: true });
+      assert.deepEqual(
+        requests
+          .slice(before)
+          .flatMap(({ method, body }) =>
+            method === "GET" ? [] : [[method, (body as { sessions: unknown }).sessions]],
+          ),
+        [
+          ["DELETE", ["older"]],
+          ["DELETE", ["root"]],
+          ["POST", ["root"]],
+        ],
+      );
     });
-    const deps = Layer.merge(layer, Layer.mock(Orchestrator.OrchestratorV2)({}));
+    const deps = Layer.merge(layer, threadSessions("older", "root"));
     return run.pipe(
       Effect.provide(deps),
       Effect.scoped,
@@ -1137,3 +1162,68 @@ it.effect(
     );
   },
 );
+
+// One schedule needed Run now until the reset in four runs in a row, each a new session.
+it.effect("gives a thread's new session only the live release of its previous one", () => {
+  const until = "2026-11-03T15:00:00Z";
+  const capped = {
+    override: true,
+    tier: "priority",
+    max_used_percent: 60,
+    scope: "overall",
+    current_reset: true,
+    expires_at: until,
+  };
+  const { requests, layer } = fixture({
+    status: 200,
+    usageOverride: true,
+    body: {
+      usage_override: true,
+      keep_warm_releases: [
+        { session: "claude:capped", ...capped },
+        { session: "claude:plain", expires_at: until },
+        { session: "claude:permanent", override: true, tier: "full", permanent: true },
+        { session: "claude:expired", ...capped, expires_at: "1969-12-31T23:59:00Z" },
+        { session: "claude:switching", switch: true, expires_at: until },
+        { session: "claude:released", ...capped },
+      ],
+    },
+  });
+  return Effect.gen(function* () {
+    const { carryRelease } = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const carried = Effect.fnUntraced(function* (from: string, to = "next") {
+      const before = requests.length;
+      yield* carryRelease!({ threadId, from, to });
+      return requests.slice(before).flatMap(({ method, body }) => {
+        if (method === "GET") return [];
+        const { request_id: _id, ...sent } = body as Record<string, unknown>;
+        return [[method, sent]];
+      });
+    });
+    assert.deepEqual(yield* carried("capped"), [
+      [
+        "POST",
+        {
+          sessions: ["next"],
+          override: true,
+          tier: "priority",
+          expires_at: until,
+          max_used_percent: 60,
+          scope: "overall",
+        },
+      ],
+    ]);
+    // A plain cache-hold release never grows into a usage override.
+    assert.deepEqual(yield* carried("plain"), [
+      ["POST", { sessions: ["next"], expires_at: until }],
+    ]);
+    assert.deepEqual(yield* carried("permanent"), [
+      ["POST", { sessions: ["next"], override: true, tier: "full", permanent: true }],
+      ["DELETE", { sessions: ["permanent"] }],
+    ]);
+    for (const from of ["expired", "switching", "restored"]) {
+      assert.deepEqual(yield* carried(from), []);
+    }
+    assert.deepEqual(yield* carried("capped", "released"), []);
+  }).pipe(Effect.provide(layer));
+});

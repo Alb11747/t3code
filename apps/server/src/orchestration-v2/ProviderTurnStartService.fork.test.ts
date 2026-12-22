@@ -12,6 +12,7 @@ import {
   ProviderTurnId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunAttemptId,
   RunId,
   ThreadId,
   UsageLimitSourceId,
@@ -29,6 +30,7 @@ import {
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.fork.ts";
 import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
@@ -1070,6 +1072,71 @@ effectIt.effect("does not publish or dispatch a replacement session when its sta
     );
   }),
 );
+
+effectIt.effect(
+  "carries a hold release to each new native session before its first request",
+  () => {
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const steps: string[] = [];
+    return Effect.gen(function* () {
+      const { start, projection, sink, threadId } = yield* prepareStart({
+        providerDriver: driver,
+        replacementNativeThreadId: "replacement",
+        beforePrompt: (turn) =>
+          Effect.suspend(() => {
+            const session = turn.providerThread.nativeThreadRef!.nativeId!;
+            steps.push(`start ${session}`);
+            return session === "replacement"
+              ? Effect.void
+              : Effect.fail(
+                  new ProviderAdapter.ProviderAdapterTurnStartError({
+                    driver,
+                    threadId: turn.threadId,
+                    providerThreadId: turn.providerThread.id,
+                    runId: turn.runId,
+                    cause: new AcpTransportError({ cause: "lost session" }),
+                  }),
+                );
+          }),
+      });
+      const attempt = (yield* projection).attempts[0]!;
+      const occurredAt = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("earlier-attempt"),
+            threadId,
+            runId: attempt.runId,
+            occurredAt,
+            type: "run-attempt.updated",
+            payload: {
+              ...attempt,
+              id: RunAttemptId.make("earlier-attempt"),
+              attemptOrdinal: attempt.attemptOrdinal + 1,
+              nativeThreadId: "earlier",
+              status: "completed",
+              startedAt: occurredAt,
+              completedAt: occurredAt,
+            },
+          },
+        ],
+      });
+      yield* start;
+      expect(steps).toEqual([
+        "earlier -> native-thread",
+        "start native-thread",
+        "native-thread -> replacement",
+        "start replacement",
+      ]);
+    }).pipe(
+      Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
+        ...ClaudeKeepWarm.ClaudeKeepWarm.defaultValue(),
+        carryRelease: ({ from, to }) => Effect.sync(() => void steps.push(`${from} -> ${to}`)),
+      }),
+    );
+  },
+);
+
 effectIt.effect.each([false, true])(
   "explicit thinking recovery preserves native history when resume fails: %s",
   (resumeFails) =>

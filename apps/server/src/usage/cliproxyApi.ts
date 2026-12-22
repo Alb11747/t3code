@@ -42,7 +42,7 @@ export interface CliproxyHub {
   readonly managementKey: string;
 }
 
-const bare = (session: string) => session.replace(/^(claude|codex):/, "");
+export const bare = (session: string) => session.replace(/^(claude|codex):/, "");
 
 const AuthFile = Schema.Struct({
   id: Schema.String,

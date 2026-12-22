@@ -5,6 +5,8 @@ import {
   UsageLimitSourceConfig,
   settingsSecretLiteral,
   type ClaudeKeepWarmHold,
+  type OrchestrationV2RunAttempt,
+  type OrchestrationV2ThreadProjection,
   type OrchestratorMcpRunStartOutcome,
   type ProviderTurnId,
   type RunId,
@@ -13,6 +15,7 @@ import {
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { HttpClient } from "effect/http";
@@ -23,7 +26,7 @@ import type * as Scope from "effect/Scope";
 import * as Settings from "../serverSettings.ts";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
-import { makeCliproxyApi, type RouterListing } from "../usage/cliproxyApi.ts";
+import { bare, makeCliproxyApi, type RouterListing } from "../usage/cliproxyApi.ts";
 
 // A CLIProxyAPI quota router holds requests marked with this header when their Claude account is
 // nearly out of its 5-hour window, forwarding each just before the prompt cache would expire.
@@ -88,6 +91,31 @@ export function routerHoldDeadline(
   return Number.isFinite(release) ? release : null;
 }
 
+/** The native session of the thread's latest Claude attempt before `attemptId`. */
+export function previousClaudeSession(
+  projection: Pick<OrchestrationV2ThreadProjection, "attempts" | "providerThreads">,
+  attemptId: OrchestrationV2RunAttempt["id"],
+): string | undefined {
+  const claudeThreads = new Set(
+    projection.providerThreads.flatMap((thread) =>
+      thread.driver === "claudeAgent" ? [thread.id] : [],
+    ),
+  );
+  let latest: { readonly at: number; readonly session: string } | undefined;
+  for (const attempt of projection.attempts) {
+    if (
+      attempt.id === attemptId ||
+      attempt.nativeThreadId === undefined ||
+      attempt.startedAt === null ||
+      !claudeThreads.has(attempt.providerThreadId)
+    )
+      continue;
+    const at = DateTime.toEpochMillis(attempt.startedAt);
+    if (latest === undefined || at >= latest.at) latest = { at, session: attempt.nativeThreadId };
+  }
+  return latest?.session;
+}
+
 export function keepWarmClaudeEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const customHeaders = environment.ANTHROPIC_CUSTOM_HEADERS?.trim();
   return {
@@ -110,6 +138,13 @@ export interface ClaudeKeepWarmTurn {
   /** The hold its stall notice shows, or the `released` hold the user ended, if any. */
   readonly hold: ClaudeKeepWarmHold | null;
 }
+
+/** A router retry key for one release request. */
+export const newRequestId = SecureRandom.SecureRandom.pipe(
+  Effect.flatMap((random) => random.uuidV4()),
+  Effect.provide(SecureRandom.layerWebCrypto),
+  Effect.orDie,
+);
 
 /** One Claude provider session, as the adapter exposes it. */
 export interface ClaudeKeepWarmSession {
@@ -134,12 +169,25 @@ export class ClaudeKeepWarm extends Context.Reference<{
   /** Makes the next poll read the router again, after a change the hold may not survive. */
   readonly forget: Effect.Effect<void>;
   readonly checkStartupHold?: (threadId: ThreadId, runId: RunId) => Effect.Effect<boolean | void>;
-  /** Overrides a hold on the router that reported it. Null removes that override. */
+  /**
+   * Overrides a hold on the router that reported it. Null removes that override, along with the
+   * copies `carryRelease` left on the thread's other sessions.
+   */
   readonly overrideUsageHold?: (
     turn: ClaudeKeepWarmTurn,
     expiresAt: string | null,
     release?: import("@t3tools/contracts").ClaudeKeepWarmActionInput,
+    threadSessions?: ReadonlyArray<string>,
   ) => Effect.Effect<void | string, UsageLimitSourceError>;
+  /**
+   * Gives a thread's new session the live release of its previous one, with the same end and
+   * limits, because the router knows sessions and not threads. A failure leaves it held as usual.
+   */
+  readonly carryRelease?: (input: {
+    readonly threadId: ThreadId;
+    readonly from: string;
+    readonly to: string;
+  }) => Effect.Effect<void>;
   /** Whether the actual inference endpoint advertises warm-only idle compaction. */
   readonly idleCompactionSupport?: (baseUrl: string) => Effect.Effect<"deadline" | "marker" | null>;
   /**
@@ -187,7 +235,8 @@ export const make = Effect.gen(function* () {
   // hub, since two hubs sharing a management key give different accounts the same alias.
   const accountNames = new Map<string, string>();
   type HubTarget = { readonly sourceId: string; readonly url: string };
-  const reportedHubs = new WeakMap<ClaudeKeepWarmHold, HubTarget>();
+  // By session, not by hold object: Restore hold shows a copy of the hold it ends.
+  const reportedHubs = new Map<string, HubTarget>();
   const overridden = new Map<string, HubTarget & { readonly expiresAt: string | null }>();
   const nameKey = (config: { readonly url: string }, alias: string) => `${config.url}\n${alias}`;
   let cached: {
@@ -348,6 +397,12 @@ export const make = Effect.gen(function* () {
         ? []
         : [{ session, turn }],
     );
+    if (target === undefined) {
+      const live = new Set(active.map(({ turn }) => turn.session));
+      for (const session of reportedHubs.keys()) {
+        if (!live.has(session)) reportedHubs.delete(session);
+      }
+    }
     if (active.length === 0) return;
     // A startup receipt can expire before the next background poll. Share fresh reads across starts.
     const { holds, reporting } = yield* readHolds(target === undefined ? READ_TTL_MS : 2_000);
@@ -418,7 +473,7 @@ export const make = Effect.gen(function* () {
         }
         const { session: _session, hub, rootRequest: _root, since: _since, ...hold } = held;
         const wait = release ? { ...hold, activeRelease: true as const } : hold;
-        reportedHubs.set(wait, hub);
+        reportedHubs.set(turn.session, hub);
         // An unchanged hold alone may be a stale poll. Only the releasing
         // hub's current release list can confirm removal before expiry.
         if (removed && turn.hold?.released) {
@@ -457,6 +512,7 @@ export const make = Effect.gen(function* () {
     turn: ClaudeKeepWarmTurn,
     expiresAt: string | null,
     release?: import("@t3tools/contracts").ClaudeKeepWarmActionInput,
+    threadSessions: ReadonlyArray<string> = [],
   ) {
     const { session, hold } = turn;
     const override = overridden.get(session);
@@ -467,7 +523,7 @@ export const make = Effect.gen(function* () {
         return;
       }
     }
-    const target = expiresAt === null ? override : hold && reportedHubs.get(hold);
+    const target = expiresAt === null ? override : hold && reportedHubs.get(session);
     const config = target
       ? (yield* sources).find(
           (source) => source.sourceId === target.sourceId && source.url === target.url,
@@ -477,6 +533,25 @@ export const make = Effect.gen(function* () {
       return yield* new UsageLimitSourceError({
         detail: "Could not identify the quota router for this usage hold.",
       });
+    }
+    if (expiresAt === null && threadSessions.length > 0) {
+      // Before this session's own release, so a failure leaves the thread released and retryable.
+      const known = new Set(threadSessions);
+      const { releases } = yield* api.keepWarmHolds(config).pipe(
+        Effect.catchTags({
+          SchemaError: () =>
+            Effect.fail(
+              new UsageLimitSourceError({
+                detail: "The hub returned an unexpected control response.",
+              }),
+            ),
+        }),
+      );
+      const copies = releases
+        .filter((entry) => !entry.switch)
+        .map((entry) => bare(entry.session))
+        .filter((other) => other !== session && known.has(other));
+      if (copies.length > 0) yield* api.restoreKeepWarm(config, copies);
     }
     const confirmed = yield* api.overrideUsageHold(
       config,
@@ -496,6 +571,72 @@ export const make = Effect.gen(function* () {
     cached = null;
     return confirmed;
   }, holdChecks.withPermit);
+
+  // Outside `holdChecks`: a poll waiting on another, dead hub must not use up a turn's start.
+  const carryRelease = Effect.fn("ClaudeKeepWarm.carryRelease")(function* ({
+    threadId,
+    from,
+    to,
+  }: {
+    readonly threadId: ThreadId;
+    readonly from: string;
+    readonly to: string;
+  }) {
+    const carry = Effect.fnUntraced(function* (config: HubTarget & { managementKey: string }) {
+      const { releases } = yield* api.keepWarmHolds(config);
+      const release = releases.find((entry) => bare(entry.session) === from);
+      const now = yield* DateTime.now;
+      if (
+        release === undefined ||
+        release.switch ||
+        releases.some((entry) => bare(entry.session) === to) ||
+        !(
+          release.permanent ||
+          (release.expires_at && Date.parse(release.expires_at) > DateTime.toEpochMillis(now))
+        )
+      )
+        return;
+      yield* api.overrideUsageHold(
+        config,
+        to,
+        release.expires_at ?? DateTime.formatIso(now),
+        threadId,
+        {
+          threadId,
+          action: "release",
+          requestId: yield* newRequestId,
+          ...(release.permanent ? { permanent: true } : { expiresAt: release.expires_at }),
+          ...(release.tier === "priority" || release.tier === "full" ? { tier: release.tier } : {}),
+          ...(release.max_used_percent === undefined
+            ? {}
+            : {
+                maxUsedPercent: release.max_used_percent,
+                scope: release.scope === "overall" ? "overall" : "account",
+              }),
+        },
+        release.override === true,
+      );
+      // A timed copy keeps covering work still running in the old session. A permanent one moves,
+      // or a schedule with a fresh session per run would fill the router's release list.
+      if (release.permanent) yield* api.restoreKeepWarm(config, [from]);
+    });
+    yield* Effect.forEach(
+      yield* sources,
+      (config) =>
+        carry(config).pipe(
+          Effect.timeout("3 seconds"),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("claude hold release did not reach the thread's new session", {
+              cause,
+              threadId,
+              sourceId: config.sourceId,
+            }),
+          ),
+        ),
+      { concurrency: "unbounded", discard: true },
+    );
+    cached = null;
+  });
 
   // The session's account is unknown here, so each hub records the release.
   const release = Effect.fn("ClaudeKeepWarm.release")(function* (
@@ -622,6 +763,7 @@ export const make = Effect.gen(function* () {
     forget,
     release,
     overrideUsageHold,
+    carryRelease,
     idleCompactionSupport,
     endpointReachable,
     readCacheExpiry,
