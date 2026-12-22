@@ -135,7 +135,7 @@ import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { modelSwitchSince } from "./modelSwitch.ts";
+import { isShownUserMessageItem, modelSwitchSince } from "./modelSwitch.ts";
 import { sharesNativeConversation } from "./CompletionSuccession.fork.ts";
 import {
   COMPACTION_BACKLOG_FAILURE_CODE,
@@ -1980,9 +1980,57 @@ function appendContextHandoffId(
   return handoffId === null ? handoffIds : Array.from(new Set([...handoffIds, handoffId]));
 }
 
-/** Tells the sessions fresh-session schedule runs started, which never hold the thread's conversation. */
-function scheduledSideSessions(
+/** The prompt of a run an ordinary message started. Wakes come from the server, and a steer joins a run. */
+const isOrdinaryPrompt = (
+  item: OrchestrationV2TurnItem,
+): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
+  item.type === "user_message" &&
+  (item.inputIntent === "turn_start" || item.inputIntent === "queued_turn") &&
+  (item.createdBy === "user" || item.creationSource === "mcp");
+
+/**
+ * The one of `sessions` a person's own message continued last. Agents' reports and answers to a
+ * schedule's question are not that. ProjectionStore.latestChatRun keeps this run in bounded reads.
+ */
+function chattedProviderThread(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  sessions: ReadonlyArray<OrchestrationV2ProviderThread>,
+): OrchestrationV2ProviderThread | undefined {
+  const runs = new Map(
+    projection.runs
+      .filter((run) => isHandoffSourceRun(run) && run.startedAt !== null)
+      .map((run) => [run.id, run]),
+  );
+  let latest:
+    | { readonly ordinal: number; readonly session: OrchestrationV2ProviderThread }
+    | undefined;
+  for (const item of projection.turnItems) {
+    if (
+      !isOrdinaryPrompt(item) ||
+      item.runId === null ||
+      item.ordinal < (latest?.ordinal ?? 0) ||
+      item.createdBy !== "user" ||
+      item.scheduledTaskId !== undefined ||
+      !isShownUserMessageItem(item)
+    )
+      continue;
+    const run = runs.get(item.runId);
+    const session = sessions.find((candidate) => candidate.id === run?.providerThreadId);
+    if (session === undefined || session.firstRunOrdinal === run?.ordinal) continue;
+    latest = { ordinal: item.ordinal, session };
+  }
+  return latest?.session;
+}
+
+/**
+ * Tells the sessions fresh-session schedule runs started, which do not hold the thread's
+ * conversation. When it has no other session, the one a person last wrote in is its conversation.
+ */
+function scheduledSideSessions(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems"
+  >,
 ) {
   const freshScheduleIds = new Set(
     projection.runs
@@ -1994,17 +2042,42 @@ function scheduledSideSessions(
       )
       .map((run) => scheduledRunTaskId(run, projection.turnItems)),
   );
+  const runAt = new Map(projection.runs.map((run) => [run.ordinal, run]));
   // A fresh-session schedule that launched the thread sent its first run without freshContext;
   // once another run continued that session, it is the thread's conversation.
-  return (providerThread: OrchestrationV2ProviderThread) =>
-    projection.runs.some(
-      (run) =>
-        run.ordinal === providerThread.firstRunOrdinal &&
-        (isScheduledFreshRun(run, projection.turnItems) ||
-          (run.ordinal === 1 &&
-            providerThread.lastRunOrdinal === run.ordinal &&
-            freshScheduleIds.has(scheduledRunTaskId(run, projection.turnItems)))),
+  const startedBySchedule = (providerThread: OrchestrationV2ProviderThread) => {
+    const run = runAt.get(providerThread.firstRunOrdinal ?? 0);
+    return (
+      run !== undefined &&
+      (isScheduledFreshRun(run, projection.turnItems) ||
+        (run.ordinal === 1 &&
+          providerThread.lastRunOrdinal === run.ordinal &&
+          freshScheduleIds.has(scheduledRunTaskId(run, projection.turnItems))))
     );
+  };
+  const current = currentRootProviderThreads(projection);
+  const conversation = current.every(startedBySchedule)
+    ? chattedProviderThread(projection, current)
+    : undefined;
+  return (providerThread: OrchestrationV2ProviderThread) =>
+    providerThread.id !== conversation?.id && startedBySchedule(providerThread);
+}
+
+/** The thread's own sessions that ran something since the latest fresh start. */
+function currentRootProviderThreads(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems"
+  >,
+): ReadonlyArray<OrchestrationV2ProviderThread> {
+  const boundary = contextBoundaryOrdinal(projection);
+  return projection.providerThreads.filter(
+    (candidate) =>
+      candidate.appThreadId === projection.thread.id &&
+      candidate.ownerNodeId === null &&
+      candidate.lastRunOrdinal !== null &&
+      !providerThreadPredatesBoundary(candidate, boundary),
+  );
 }
 
 /** The provider thread a message continues: the active one, unless a fresh-session schedule run started it or it predates the latest fresh start. */
@@ -2025,15 +2098,8 @@ function conversationProviderThread(
     return active;
   }
   return (
-    projection.providerThreads
-      .filter(
-        (candidate) =>
-          candidate.appThreadId === projection.thread.id &&
-          candidate.ownerNodeId === null &&
-          candidate.lastRunOrdinal !== null &&
-          !providerThreadPredatesBoundary(candidate, boundary) &&
-          !startedByScheduledFreshRun(candidate),
-      )
+    currentRootProviderThreads(projection)
+      .filter((candidate) => !startedByScheduledFreshRun(candidate))
       .toSorted((left, right) => (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0))[0] ??
     active
   );
@@ -2041,7 +2107,10 @@ function conversationProviderThread(
 
 /** Older versions could run messages in a schedule's session, and resuming the conversation natively would drop them. */
 function missesSideSessionMessages(
-  projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "runs" | "turnItems">,
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems"
+  >,
   conversation: OrchestrationV2ProviderThread,
 ): boolean {
   const isSideSession = scheduledSideSessions(projection);
@@ -2052,14 +2121,7 @@ function missesSideSessionMessages(
       session !== undefined &&
       session.firstRunOrdinal !== run.ordinal &&
       isSideSession(session) &&
-      // The session's own wakes come from the server and belong there, as does a steer into one.
-      projection.turnItems.some(
-        (item) =>
-          item.type === "user_message" &&
-          item.runId === run.id &&
-          (item.inputIntent === "turn_start" || item.inputIntent === "queued_turn") &&
-          (item.createdBy === "user" || item.creationSource === "mcp"),
-      )
+      projection.turnItems.some((item) => item.runId === run.id && isOrdinaryPrompt(item))
     );
   });
 }
@@ -2877,6 +2939,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   /** Fork: threads whose queue waits for that work. In memory: a restart ends the work. */
   const waitingForBackgroundWork = new Set<ThreadId>();
 
+  /** Leaves out what a schedule's session compacted for its own wakes, which is not the thread's. */
+  const threadCompactions = Effect.fnUntraced(function* (
+    projection: Parameters<typeof scheduledSideSessions>[0],
+    compactions: ReadonlyArray<OrchestrationV2TurnItem>,
+  ) {
+    const sideSessionIds = new Set<string | null | undefined>(
+      projection.providerThreads
+        .filter(scheduledSideSessions(projection))
+        .map((providerThread) => providerThread.id),
+    );
+    const inSideSession = (item: OrchestrationV2TurnItem) =>
+      sideSessionIds.has(item.providerThreadId);
+    const runIds = compactions.flatMap((item) =>
+      inSideSession(item) && item.runId !== null ? [item.runId] : [],
+    );
+    if (runIds.length === 0) return compactions;
+    // A bounded projection can hold the run without its prompt.
+    const { turnItems } = yield* projectionStore.getThreadRecords(
+      projection.thread.id,
+      ["turnItems"],
+      { turnItemTypes: ["user_message"], turnItemRunIds: runIds },
+    );
+    const messageRunIds = new Set(turnItems.filter(isOrdinaryPrompt).map((item) => item.runId));
+    return compactions.filter((item) => !inSideSession(item) || messageRunIds.has(item.runId));
+  });
+
   // Only a thread that ran on several instances can hold a session another one compacted past;
   // provider-switching dispatches reload full history before reading it.
   const readProviderThreadsRetiredByCompaction = (
@@ -2899,8 +2987,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             turnItemStatuses: ["completed"],
           })
           .pipe(
-            Effect.map((records) =>
-              providerThreadsRetiredByCompaction(projection, records.turnItems),
+            Effect.flatMap((records) =>
+              threadCompactions(projection, records.turnItems).pipe(
+                Effect.map((compactions) =>
+                  providerThreadsRetiredByCompaction(projection, compactions),
+                ),
+              ),
             ),
             Effect.mapError(
               (cause) => new OrchestratorProjectionError({ threadId: projection.thread.id, cause }),
@@ -3166,7 +3258,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : original;
   });
 
-  /** What `conversationWasCleared` needs to know about one run. */
+  /** What `conversationWasCleared` and, with every session, `completionThread` need to know. */
   const readConversationBinding =
     /* The delivery operation that calls this owns the span. */
     Effect.fnUntraced(function* (threadId: ThreadId, run: OrchestrationV2Run) {
@@ -3175,7 +3267,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ["providerThreads", "runs"],
         {
           providerThreadIds: run.providerThreadId === null ? [] : [run.providerThreadId],
-          freshContextRunsOnly: true,
+          conversationRunsOnly: true,
         },
       );
       const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {

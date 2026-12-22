@@ -229,3 +229,132 @@ describe("Spec: Ordinary messages after a fresh-session schedule run on another 
     },
   );
 });
+
+describe("Spec: A thread whose only sessions came from fresh-session schedule runs", () => {
+  const launchedBySchedule = (t: ThreadId, first: { freshContext?: boolean } = daily) =>
+    [
+      Story.when(Thread.create(t)),
+      Story.when(Thread.send(t, "daily one", { ...first, scheduledTaskId: daily.scheduledTaskId })),
+      Story.turnStarts(t, /daily one/, { provider: codex }),
+      Story.emit(Provider.turnCompleted(t)),
+    ] as const;
+  const chattedAfterSchedule = (t: ThreadId) =>
+    [
+      ...launchedBySchedule(t),
+      Story.when(Thread.send(t, "remember the color blue")),
+      Story.turnStarts(t, "remember the color blue", { provider: codex }),
+      Story.emit(Provider.assistantMessage(t, "COLOR_NOTED")),
+    ] as const;
+
+  it.effect.each([
+    { path: "sent after it", end: Provider.turnCompleted, queued: false },
+    { path: "queued behind it", end: Provider.turnCompleted, queued: true },
+    { path: "sent after the chat was stopped", end: Provider.turnInterrupted, queued: false },
+  ])("keeps the chat after the next run for a message $path", ({ end, queued }) => {
+    const t = Thread.ref("only-scheduled");
+    return story(
+      ...chattedAfterSchedule(t),
+      Story.emit(end(t)),
+      Story.when(Thread.send(t, "daily two", daily)),
+      Story.turnStarts(t, /daily two/, { provider: codex }),
+      ...(queued ? [Story.when(Thread.queue(t, "which color?"))] : []),
+      Story.emit(Provider.turnCompleted(t)),
+      ...(queued ? [] : [Story.when(Thread.send(t, "which color?"))]),
+      Story.turnStarts(t, /which color\?$/, { provider: codex }),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.projection(t, (p) => {
+        const runs = ordered(p);
+        assert.equal(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
+        assert.notEqual(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
+        assert.equal(runs[3]?.providerThreadId, runs[0]?.providerThreadId);
+        assert.lengthOf(p.contextHandoffs, 0);
+      }),
+    );
+  });
+
+  it.effect.each([
+    { launch: "a fresh-session run", first: { freshContext: true } },
+    { launch: "the run that launched the thread", first: {} },
+  ])("answers the latest run until a person writes, after $launch", ({ first }) => {
+    const t = Thread.ref("only-scheduled-reports");
+    const turn = (text: string, options: Parameters<typeof Thread.send>[2] = {}) => [
+      Story.when(Thread.queue(t, text, options)),
+      Story.turnStarts(t, new RegExp(text), { provider: codex }),
+      Story.emit(Provider.turnCompleted(t)),
+    ];
+    const wake = {
+      createdBy: "agent",
+      creationSource: "server",
+      notification: {
+        source: { kind: "background_task" },
+        outcome: "completed",
+        summary: "Background work finished",
+      },
+    } as const;
+    const report = { createdBy: "agent", creationSource: "mcp" } as const;
+    return story(
+      ...launchedBySchedule(t, first),
+      ...(first.freshContext
+        ? [...turn("background work finished", wake), ...turn("worker one is done", report)]
+        : []),
+      ...turn("daily two", daily),
+      ...turn("worker two is done", report),
+      ...turn("about that run"),
+      ...turn("daily three", daily),
+      ...turn("and one more thing"),
+      Story.projection(t, (p) => {
+        const ran = (text: string) => {
+          const message = p.messages.find((candidate) => candidate.text === text);
+          return p.runs.find((run) => run.userMessageId === message?.id)?.providerThreadId;
+        };
+        const second = ran("daily two");
+        assert.isDefined(second);
+        assert.notEqual(second, ran("daily one"));
+        assert.notEqual(second, ran("daily three"));
+        assert.deepEqual(["worker two is done", "about that run", "and one more thing"].map(ran), [
+          second,
+          second,
+          second,
+        ]);
+        if (first.freshContext) {
+          assert.equal(ran("worker one is done"), ran("daily one"));
+        }
+      }),
+    );
+  });
+
+  it.effect.each([
+    { target: "the chat's provider", model: codexModel, provider: codex },
+    { target: "the next run's provider", model: claudeModel, provider: claude },
+  ])("keeps the chat after a run elsewhere for a message on $target", ({ model, provider }) => {
+    const t = Thread.ref("only-scheduled-elsewhere");
+    const returns = provider === codex;
+    return story(
+      ...chattedAfterSchedule(t),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.switchProvider(t, claudeModel)),
+      Story.when(Thread.send(t, "daily two", daily)),
+      Story.call(codex.unloadThread, { threadId: t }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t, /daily two/, { provider: claude }),
+      Story.emit(Provider.assistantMessage(t, "DAILY_TWO_OK")),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "which color?", { modelSelection: model })),
+      ...(returns
+        ? [Story.call(claude.unloadThread, { threadId: t }), Story.succeed(claude.unloadThread)]
+        : []),
+      Story.turnStarts(
+        t,
+        returns ? /DAILY_TWO_OK[\s\S]*which color\?/ : /COLOR_NOTED[\s\S]*which color\?/,
+        { provider },
+      ),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.projection(t, (p) => {
+        const runs = ordered(p);
+        assert.equal(runs[3]?.providerThreadId === runs[0]?.providerThreadId, returns);
+        assert.notEqual(runs[3]?.providerThreadId, runs[2]?.providerThreadId);
+        assert.lengthOf(handoffsTo(p, 3), 1);
+      }),
+    );
+  });
+});

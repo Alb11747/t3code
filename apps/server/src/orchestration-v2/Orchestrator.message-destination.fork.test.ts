@@ -1283,6 +1283,38 @@ it.effect.each([
     }).pipe(Effect.provide(layerTest(true))),
 );
 
+it.effect.each(["immediate", "queued"] as const)(
+  "resumes the conversation natively after a wake compacted the schedule's session: %s",
+  (delivery) =>
+    Effect.gen(function* () {
+      const { orchestrator, read, send, finish, main, onMain } = yield* scheduledAfterMain();
+      const side = yield* finish("daily");
+      yield* send("wake", {
+        createdBy: "agent",
+        creationSource: "server",
+        dispatchMode: { type: "queue_after_active" },
+        notification: {
+          source: { kind: "background_task" },
+          outcome: "completed",
+          summary: "Background work finished",
+        },
+      });
+      if (delivery === "queued") {
+        yield* send("next", { ...onMain, dispatchMode: { type: "queue_after_active" } });
+      }
+      const woken = yield* finish("wake", { compaction: true });
+      expect(woken.id).toBe(side.id);
+      yield* delivery === "queued" ? orchestrator.resumeQueuedRuns : send("next", onMain);
+      const { runs, contextHandoffs } = yield* read;
+      const run = runs.find((candidate) => candidate.userMessageId === "message:next")!;
+      expect(run.status).toBe("starting");
+      expect(run.providerThreadId).toBe(main.id);
+      expect(
+        contextHandoffs.find((candidate) => candidate.targetRunId === run.id)?.summaryText,
+      ).toContain("ANSWER wake");
+    }).pipe(Effect.provide(layerTest(false))),
+);
+
 it.effect.each(["idle compaction", "server wake"] as const)(
   "%s does not compact the main conversation for a schedule's session",
   (trigger) =>

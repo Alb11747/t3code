@@ -676,7 +676,11 @@ export interface ProjectionRecordFilter {
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly turnItemNodeIds?: ReadonlyArray<NodeId>;
   readonly runIds?: ReadonlyArray<RunId>;
-  readonly freshContextRunsOnly?: true;
+  /**
+   * The runs that tell which session holds the conversation: fresh starts, run 1 and the last chat.
+   * None in a thread without a fresh start.
+   */
+  readonly conversationRunsOnly?: true;
   /** Stop keeps the live queue, latest runs, and older runs with work it still owns. */
   readonly stopRunIds?: ReadonlyArray<RunId>;
   /** For each run in `runIds`, follows its earliest restart continuation at each hop. */
@@ -5498,7 +5502,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : sql``
         }
       `;
-      return [...new Set([...recent.map((row) => row.run_id), ...keep.keepRunIds])];
+      const chat = forStop ? [] : yield* latestChatRun(threadId);
+      return [...new Set([...recent, ...chat].map((row) => row.run_id).concat(keep.keepRunIds))];
     });
 
     // The fold index holds each row's type. Reject tool output before fetching its payload page.
@@ -5519,6 +5524,55 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       OR json_extract(payload_json, '$.delegatedCompletion.disposition') = 'stopped'
       OR json_extract(payload_json, '$.delegatedCompletion.reopenedAfterStop') = 1
     )))`;
+
+    /**
+     * The run of the last message a person sent, in a thread with several sessions that all began
+     * with a fresh start: `chattedProviderThread` in Orchestrator.ts needs it when only schedules
+     * did that.
+     */
+    const latestChatRun = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const [sessions] = yield* sql<{ readonly only_fresh: number }>`
+        -- A schedule that launched the thread sent run 1 without freshContext.
+        SELECT count(*) > 1 AND min(session.last_run_ordinal = 1 OR EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs
+            INDEXED BY orchestration_v2_projection_runs_fresh_context_idx
+          WHERE thread_id = ${threadId} AND ordinal = session.first_run_ordinal
+            AND json_valid(payload_json) AND json_extract(payload_json, '$.freshContext') = 1
+        )) AS only_fresh
+        FROM orchestration_v2_projection_provider_threads AS session
+        WHERE session.thread_id = ${threadId} AND session.owner_node_id IS NULL
+          AND session.last_run_ordinal IS NOT NULL`;
+      if (sessions?.only_fresh !== 1) return [];
+      return yield* sql<{ readonly run_id: RunId }>`
+        SELECT item.run_id FROM orchestration_v2_projection_turn_items AS item
+          INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
+        CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+        WHERE item.thread_id = ${threadId} AND item.type = 'user_message'
+          AND json_extract(item.payload_json, '$.createdBy') = 'user'
+          AND json_extract(item.payload_json, '$.scheduledTaskId') IS NULL
+          AND json_extract(item.payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
+          AND json_extract(item.payload_json, '$.messageId') NOT GLOB 'async-answer:*'
+          AND (lower(trim(json_extract(item.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE})) <> '/compact'
+            OR json_array_length(item.payload_json, '$.attachments') > 0)
+          AND run.status IN ('completed', 'failed', 'interrupted', 'cancelled')
+          AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL
+        ORDER BY item.ordinal DESC, item.turn_item_id DESC
+        LIMIT 1`;
+    });
+
+    const conversationRunIds = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const fresh = yield* sql<{ readonly run_id: RunId }>`
+        SELECT run_id FROM orchestration_v2_projection_runs
+          INDEXED BY orchestration_v2_projection_runs_fresh_context_idx
+        WHERE thread_id = ${threadId}
+          AND json_valid(payload_json) AND json_extract(payload_json, '$.freshContext') = 1`;
+      // Only beside a fresh start does it matter whether a schedule sent run 1.
+      if (fresh.length === 0) return [];
+      const first = yield* sql<{ readonly run_id: RunId }>`
+        SELECT run_id FROM orchestration_v2_projection_runs
+        WHERE thread_id = ${threadId} AND ordinal = 1`;
+      return [...first, ...fresh, ...(yield* latestChatRun(threadId))].map((row) => row.run_id);
+    });
 
     // Completion, ordinal and wall-clock start order can all differ for held queues.
     const dispatchRunIds = Effect.fn("ProjectionStore.dispatchRunIds")(function* (
@@ -5801,7 +5855,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ]
               : window === undefined && filter?.stopRunIds !== undefined
                 ? yield* recentCommandRunIds(threadId, { keepRunIds: filter.stopRunIds }, true)
-                : filter?.runIds;
+                : filter?.conversationRunsOnly === true
+                  ? yield* conversationRunIds(threadId)
+                  : filter?.runIds;
         const readsWholeHistory =
           (fields === undefined || fields.includes("runs")) &&
           PROMPT_NARROWING_BLOCKING_FILTERS.every((key) => filter?.[key] === undefined);
@@ -6139,13 +6195,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${filter?.inboxRuns === "pending" ? sql`AND ${isPendingInboxRun()}` : sql``}
               ${filter?.inboxRuns === "hide" ? sql`AND NOT ${isInboxStorageRun()}` : sql``}
               ${selectedRunIds === undefined ? sql`` : runIdsMatch(threadId, selectedRunIds, filter?.includeRestartContinuations)}
-              ${
-                filter?.freshContextRunsOnly === true
-                  ? sql`AND CASE WHEN json_valid(payload_json)
-                    THEN json_extract(payload_json, '$.freshContext') = 1
-                    ELSE 0 END`
-                  : sql``
-              }
               ${
                 filter?.delegatedDeliveriesOnly
                   ? sql`AND CASE WHEN json_valid(payload_json)

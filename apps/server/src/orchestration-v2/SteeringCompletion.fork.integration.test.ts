@@ -8929,3 +8929,95 @@ it.effect.each([true, false])(
       }).pipe(Effect.provide(f.layer.pipe(Layer.provide(compactedMove))));
     }),
 );
+
+/** Makes a fixture's first turn a schedule's: a fresh-session run, or the run that launched it. */
+const makeFirstRunScheduled = Effect.fnUntraced(function* (threadId: ThreadId, fresh = true) {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const { runs, turnItems } = yield* store.getThreadRecords(threadId, ["runs", "turnItems"]);
+  const first = runs[0]!;
+  const prompt = turnItems.find((item) => item.type === "user_message")!;
+  const base = { threadId, runId: first.id, occurredAt: yield* DateTime.now };
+  yield* store.apply({
+    ...base,
+    type: "run.updated",
+    id: EventId.make("event:first-run-is-scheduled"),
+    payload: { ...first, ...(fresh ? { freshContext: true } : {}) },
+  });
+  yield* store.apply({
+    ...base,
+    type: "turn-item.updated",
+    id: EventId.make("event:first-prompt-is-scheduled"),
+    payload: { ...prompt, scheduledTaskId: ScheduledTaskId.make("task:daily") },
+  });
+});
+
+it.effect.each(["a conversation of its own", "only scheduled sessions"] as const)(
+  "a message behind a fresh scheduled run waits for the moved chat's background work (%s)",
+  (kind) =>
+    Effect.gen(function* () {
+      const f = yield* movedWithBackgroundWork(`account-move-${kind.replaceAll(" ", "-")}`);
+      const { harness, sent } = f;
+      yield* Effect.gen(function* () {
+        const threadId = yield* f.start;
+        if (kind === "only scheduled sessions") yield* makeFirstRunScheduled(threadId);
+        f.setWork([]);
+        yield* f.send(threadId, "chat");
+        yield* finishBatchFixtureTurn(harness, threadId, 1);
+        f.setWork(["build"]);
+
+        yield* f.send(threadId, "daily check", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("task:daily"),
+          creationSource: "server",
+        });
+        yield* f.send(threadId, "next");
+        yield* finishBatchFixtureTurn(harness, threadId, 2);
+        assert.deepEqual(sent(), ["chat", "daily check"]);
+        assert.deepEqual(yield* f.queue(threadId), [["next", ["build"]]]);
+
+        yield* f.endWork(threadId);
+        assert.deepEqual(sent(), ["chat", "daily check", "next"]);
+        const [first, chat, daily, next] = harness.started.map((turn) => turn.providerThread.id);
+        assert.deepEqual([chat, next], [first, first]);
+        assert.notEqual(daily, first);
+      }).pipe(Effect.provide(f.layer));
+    }),
+);
+
+it.effect.each([
+  { launch: "a fresh-session run", launched: false },
+  { launch: "the run that launched the thread", launched: true },
+])("a schedule's result follows to the chat that came after $launch", ({ launched }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* switchedParentFixture("only schedules", "claudeAgent", false, false);
+      const { harness, offers } = fixture;
+      yield* Effect.gen(function* () {
+        const parent = yield* fixture.setup;
+        const { threadId } = parent;
+        yield* finishBatchFixtureTurn(harness, threadId, 0);
+        yield* makeFirstRunScheduled(threadId, !launched);
+        // A wake or message would make the launching run's own session the conversation.
+        if (launched) yield* parent.runSchedule(1);
+        const next = launched ? 2 : 1;
+        yield* parent.chat();
+        yield* finishBatchFixtureTurn(harness, threadId, next);
+        yield* parent.select("away", fixture.target);
+        yield* parent.runSchedule(next + 1, parent.taskId);
+        yield* parent.select("back", runSelection);
+        // This message returns to the chat and is handed the schedule's run.
+        yield* parent.chat(undefined, "back in the chat");
+        yield* finishBatchFixtureTurn(harness, threadId, next + 2);
+        yield* parent.runSchedule(next + 3);
+        yield* parent.complete;
+        const chat = harness.started[next]!.providerThread.id;
+        assert.equal(harness.started[next + 2]!.providerThread.id, chat);
+        assert.isEmpty(yield* parent.heldItems);
+        assert.deepEqual(
+          offers.map((offer) => offer.providerThreadId),
+          [chat],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
