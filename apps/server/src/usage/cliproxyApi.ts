@@ -2,6 +2,7 @@ import {
   CodexCreditPolicy,
   IsoDateTime,
   ProviderDriverKind,
+  RESERVE_REASONS,
   UsageLimitSourceError,
   type ProviderConsumeResetCreditResult,
   type ServerProviderUsageWindow,
@@ -152,6 +153,8 @@ interface RouterHold {
   readonly quotaWaitSince?: string;
   readonly resetUnknown?: boolean;
   readonly window?: "7d";
+  readonly usedPercent?: number;
+  readonly limitPercent?: number;
   /** The router verified the row as a direct request on its session (not a subagent's). */
   readonly rootRequest?: true;
   /** When the router began holding the request. */
@@ -208,6 +211,15 @@ const Control = Schema.Struct({
           window: Schema.optional(Schema.String),
           kind: Schema.optional(Schema.String),
           reason: Schema.optional(Schema.String),
+          // Shares of the window's limit, from 0 to 1.
+          hold: Schema.optional(
+            Schema.NullOr(
+              Schema.Struct({
+                used: Schema.optional(Schema.Number),
+                line: Schema.optional(Schema.Number),
+              }),
+            ),
+          ),
         }),
       ),
     ),
@@ -1139,6 +1151,16 @@ export const makeCliproxyApi = Effect.gen(function* () {
           ...(quotaWaitSince === null ? {} : { quotaWaitSince }),
           ...(resetAt === null ? { resetUnknown: true } : {}),
           ...(held.window === "7d" ? { window: "7d" as const } : {}),
+          // Other reasons send a line that is not a reserve, such as a pace or a physical limit.
+          ...(held.reason !== undefined &&
+          RESERVE_REASONS.has(held.reason) &&
+          held.hold?.used !== undefined &&
+          held.hold.line !== undefined
+            ? {
+                usedPercent: Math.min(100, Math.round(held.hold.used * 100)),
+                limitPercent: Math.min(100, Math.round(held.hold.line * 100)),
+              }
+            : {}),
           ...(held.root_request === true ? { rootRequest: true as const } : {}),
           ...(since === null ? {} : { since }),
         },

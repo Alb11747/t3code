@@ -1,5 +1,6 @@
 import {
   claudeWaitOf,
+  holdReserve,
   routerReasonText,
   UsageLimitSourceError,
   UsageLimitSourceConfig,
@@ -472,7 +473,15 @@ export const make = Effect.gen(function* () {
           return session.show(turn, hold);
         }
         const { session: _session, hub, rootRequest: _root, since: _since, ...hold } = held;
-        const wait = release ? { ...hold, activeRelease: true as const } : hold;
+        const wait = release
+          ? {
+              ...hold,
+              activeRelease: true as const,
+              ...(release.maxUsedPercent === undefined
+                ? {}
+                : { maxUsedPercent: release.maxUsedPercent, scope: release.scope ?? "account" }),
+            }
+          : hold;
         reportedHubs.set(turn.session, hub);
         // An unchanged hold alone may be a stale poll. Only the releasing
         // hub's current release list can confirm removal before expiry.
@@ -788,6 +797,18 @@ function describeClaudeWait(hold: ClaudeKeepWarmHold): string {
   return wait.reason === null ? wait.kind : `${wait.kind} (${routerReasonText(wait.reason)})`;
 }
 
+/** The numbers behind a reserve, and why a Run now with a usage ceiling is not running it. */
+function describeHoldQuota(hold: ClaudeKeepWarmHold): string {
+  const reserve = holdReserve(hold);
+  const quota =
+    reserve === null
+      ? ""
+      : ` ${reserve.left}% of the ${hold.window === "7d" ? "weekly" : "5-hour"} limit is left. The router keeps the last ${reserve.kept}% ${hold.routerReason === "worker_cap" ? "from agent-started work" : "in reserve"}.`;
+  return hold.activeRelease && hold.maxUsedPercent !== undefined
+    ? `${quota} Run now applies only up to ${hold.maxUsedPercent}% used${hold.scope === "overall" ? " across Claude accounts" : ""}.`
+    : quota;
+}
+
 export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
   const account = hold.account ?? "the chosen account";
   const timing = hold.resetUnknown
@@ -795,10 +816,10 @@ export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
     : `The ${hold.window === "7d" ? "weekly" : "5-hour"} usage window resets at ${hold.resetAt}.`;
   const wait = describeClaudeWait(hold);
   if (hold.kind !== "pin") {
-    return `${capitalize(wait)} on ${account}, with the prompt cache kept warm. ${timing}`;
+    return `${capitalize(wait)} on ${account}, with the prompt cache kept warm. ${timing}${describeHoldQuota(hold)}`;
   }
   const pinned = hold.waitingForAccount ? " This thread is set to wait for that account." : "";
-  return `${capitalize(wait)} on ${account}; its prompt cache is cold.${pinned} ${timing}`;
+  return `${capitalize(wait)} on ${account}; its prompt cache is cold.${pinned} ${timing}${describeHoldQuota(hold)}`;
 }
 
 export function routerHoldOutcome(

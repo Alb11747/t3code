@@ -56,6 +56,9 @@ export const ClaudeKeepWarmHold = Schema.Struct({
     Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   ),
   scope: Schema.optionalKey(Schema.Literals(["account", "overall"])),
+  /** For a reserve or cap: the used share of the blocking window, and the share where it starts. */
+  usedPercent: Schema.optionalKey(Schema.Number),
+  limitPercent: Schema.optionalKey(Schema.Number),
 });
 export type ClaudeKeepWarmHold = typeof ClaudeKeepWarmHold.Type;
 
@@ -98,8 +101,25 @@ export function claudeWaitOf(hold: ClaudeKeepWarmHold): ClaudeWaitState {
   };
 }
 
+/** Router reasons that keep part of a usage window back, rather than limit how much runs at once. */
+export const RESERVE_REASONS: ReadonlySet<string> = new Set([
+  "protected_reserve",
+  "worker_cap",
+  "short_cap",
+]);
+
+/** What a reserve hold has left and keeps back, in percent of the window's limit, when known. */
+export function holdReserve(
+  hold: ClaudeKeepWarmHold,
+): { readonly left: number; readonly kept: number } | null {
+  return hold.usedPercent === undefined || hold.limitPercent === undefined
+    ? null
+    : { left: 100 - hold.usedPercent, kept: 100 - hold.limitPercent };
+}
+
 const ROUTER_REASON_TEXT: ReadonlyMap<string, string> = new Map([
   ["protected_reserve", "usage reserve"],
+  ["worker_cap", "worker usage reserve"],
   ["short_cap", "short-session cap"],
   ["worker_pace", "worker pace"],
   ["paced_session", "session pace"],
@@ -170,6 +190,9 @@ export const OrchestratorMcpThreadStall = Schema.Struct({
   resetUnknown: Schema.optional(Schema.Literal(true)),
   protectedReserve: Schema.optional(Schema.Literal(true)),
   usageHoldOverride: Schema.optional(Schema.Literal(true)),
+  /** The used share of the limit, and the share at which the router's reserve starts. */
+  usedPercent: Schema.optional(Schema.Number),
+  limitPercent: Schema.optional(Schema.Number),
   /** When the usage limit resets and the thread runs at full speed again. */
   resetAt: IsoDateTime,
   /** When the next held request is sent. */
@@ -188,6 +211,8 @@ export const OrchestratorMcpThreadAccountHold = Schema.Struct({
   protectedReserve: Schema.optional(Schema.Literal(true)),
   waitingForAccount: Schema.optional(Schema.Literal(true)),
   usageHoldOverride: Schema.optional(Schema.Literal(true)),
+  usedPercent: Schema.optional(Schema.Number),
+  limitPercent: Schema.optional(Schema.Number),
   /** The account's email, or its alias when the email is unknown; absent when the router omits it. */
   account: Schema.optional(Schema.String),
   /** When the account gets quota back; null when the router does not know. */

@@ -14740,5 +14740,16 @@
   "aee7bdeaf9d03f52": ["Waiting on a subagent · ", ["status"]],
   "25ff812e57026e67": [["title"], " · ", ["stalled"]],
   "c1899370994a56c8": "Provider",
-  "f7bbfc99b28181f7": "Requests may run until you restore the hold."
+  "f7bbfc99b28181f7": "Requests may run until you restore the hold.",
+  "6a8d5b57a182f1d3": "worker usage reserve",
+  "a1ab95cc52e8b549": [["percent"], "% of the weekly limit is left."],
+  "b5f3bf6b8ae14890": [["percent"], "% of the 5-hour limit is left."],
+  "68b995b2174d1eaa": ["The router keeps the last ", ["percent"], "% from agent-started work."],
+  "bd1dff70f1bbf0c8": ["The router keeps the last ", ["percent"], "% in reserve."],
+  "38b9e65c706bd101": [
+    "Run now applies only up to ",
+    ["percent"],
+    "% used across Claude accounts."
+  ],
+  "0d1641244f3c0177": ["Run now applies only up to ", ["percent"], "% used."]
 }

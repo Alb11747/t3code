@@ -3,6 +3,7 @@ import {
   claudeWaitOf,
   type ClaudeWaitKind,
   type ClaudeWaitState,
+  holdReserve,
   isCompactionCommandMessage,
   hasHoldAccountAlternative,
   hasHoldAccountChoice,
@@ -254,6 +255,8 @@ function routerReasonLabel(reason: string, resolve: M = mSource): string {
   switch (reason) {
     case "protected_reserve":
       return resolve(msg("usage reserve"));
+    case "worker_cap":
+      return resolve(msg("worker usage reserve"));
     case "short_cap":
       return resolve(msg("short-session cap"));
     case "worker_pace":
@@ -395,6 +398,35 @@ export function keepWarmHoldActions(input: {
   };
 }
 
+/** Why a Run now with a usage ceiling is not running the turn, and the numbers behind a reserve. */
+function holdQuotaText(hold: ClaudeKeepWarmHold, resolve: M): ReadonlyArray<string> {
+  const reserve = holdReserve(hold);
+  const ceiling = hold.activeRelease ? hold.maxUsedPercent : undefined;
+  return [
+    ...(ceiling === undefined
+      ? []
+      : [
+          hold.scope === "overall"
+            ? resolve(
+                msg`Run now applies only up to ${{ percent: ceiling }}% used across Claude accounts.`,
+              )
+            : resolve(msg`Run now applies only up to ${{ percent: ceiling }}% used.`),
+        ]),
+    ...(reserve === null
+      ? []
+      : [
+          hold.window === "7d"
+            ? resolve(msg`${{ percent: reserve.left }}% of the weekly limit is left.`)
+            : resolve(msg`${{ percent: reserve.left }}% of the 5-hour limit is left.`),
+          hold.routerReason === "worker_cap"
+            ? resolve(
+                msg`The router keeps the last ${{ percent: reserve.kept }}% from agent-started work.`,
+              )
+            : resolve(msg`The router keeps the last ${{ percent: reserve.kept }}% in reserve.`),
+        ]),
+  ];
+}
+
 /**
  * Fork: a stall banner's or card's title and description, shared by web and mobile. `formatTime`
  * renders an upcoming ISO time in the client's format.
@@ -403,6 +435,18 @@ export function keepWarmHoldCopy(
   hold: ClaudeKeepWarmHold,
   formatTime: (iso: string) => string,
   resolve: M = mSource,
+): { readonly title: string; readonly description: string } {
+  const { title, description } = holdWaitCopy(hold, formatTime, resolve);
+  // First, because the banner shows only the start of its description.
+  return hold.released
+    ? { title, description }
+    : { title, description: [...holdQuotaText(hold, resolve), description].join(" ") };
+}
+
+function holdWaitCopy(
+  hold: ClaudeKeepWarmHold,
+  formatTime: (iso: string) => string,
+  resolve: M,
 ): { readonly title: string; readonly description: string } {
   const resetAt = formatTime(hold.resetAt);
   const releaseAt = formatTime(hold.releaseAt);

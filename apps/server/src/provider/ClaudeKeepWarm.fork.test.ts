@@ -1040,8 +1040,10 @@ it.effect(
           {
             session: "root",
             kind: "keep_warm",
+            reason: "worker_cap",
             release_at: hold.releaseAt,
             reset_at: hold.resetAt,
+            hold: { used: 0.784, line: 0.4 },
           },
         ],
       } as Record<string, unknown>,
@@ -1133,12 +1135,19 @@ it.effect(
       ].flat();
       control.body.held = waiting;
       yield* TestClock.adjust("30 seconds");
-      assert.isTrue((yield* stalled.session.turn).hold?.activeRelease);
-      assert.isUndefined((yield* stalled.session.turn).hold?.released);
+      const capped = (yield* stalled.session.turn).hold!;
+      assert.isTrue(capped.activeRelease);
+      assert.isUndefined(capped.released);
+      assert.include(
+        ClaudeKeepWarm.describeKeepWarmHold(capped),
+        "22% of the 5-hour limit is left. The router keeps the last 60% from agent-started work. Run now applies only up to 0% used across Claude accounts.",
+      );
       const actions = yield* ClaudeKeepWarmActions.make;
       const before = requests.length;
       yield* actions.run({ threadId: thread, action: "restore" });
-      assert.isUndefined((yield* stalled.session.turn).hold?.activeRelease);
+      const restored = (yield* stalled.session.turn).hold!;
+      assert.isUndefined(restored.activeRelease);
+      assert.isUndefined(restored.maxUsedPercent);
       // Run now straight after Restore hold still knows which router holds the turn.
       yield* actions.run({ threadId: thread, action: "release", permanent: true });
       assert.deepEqual(

@@ -362,6 +362,25 @@ describe("keepWarmHoldCopy", () => {
       keepWarmHoldCopy({ ...warm, kind: "pin", routerReason: "new_rule" }, (iso) => iso).title,
     ).toBe("Held · new rule");
   });
+
+  // Read as a limit on how many agents run at once until the numbers showed it is quota.
+  it("says how much quota a worker reserve keeps, and when a Run now ceiling is in the way", () => {
+    const { waitingForAccount: _waiting, ...hold } = {
+      ...pinHold,
+      routerReason: "worker_cap",
+      usedPercent: 78,
+      limitPercent: 40,
+    };
+    const copy = keepWarmHoldCopy(hold, () => "<time>");
+    expect(copy.title).toBe("Held · worker usage reserve");
+    expect(copy.description).toMatch(
+      /^22% of the 5-hour limit is left\. The router keeps the last 60% from agent-started work\. /,
+    );
+    const capped = { ...hold, activeRelease: true as const, maxUsedPercent: 60 };
+    expect(keepWarmHoldCopy(capped, () => "<time>").description).toMatch(
+      /^Run now applies only up to 60% used\. 22% of the 5-hour limit is left\. /,
+    );
+  });
 });
 
 describe("reportingThreadNoticePresentation", () => {

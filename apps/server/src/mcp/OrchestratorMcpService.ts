@@ -1271,6 +1271,8 @@ function threadStall(
     ...(wait.reason === null ? {} : { routerReason: wait.reason }),
     ...(hold.protectedReserve ? { protectedReserve: true as const } : {}),
     ...(hold.usageHoldOverride ? { usageHoldOverride: true as const } : {}),
+    ...(hold.usedPercent === undefined ? {} : { usedPercent: hold.usedPercent }),
+    ...(hold.limitPercent === undefined ? {} : { limitPercent: hold.limitPercent }),
     releaseAt: hold.releaseAt,
   };
   if (wait.kind === "held") {

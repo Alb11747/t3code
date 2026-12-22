@@ -12153,6 +12153,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             shown.resetAt === hold.resetAt &&
             shown.kind === hold.kind &&
             shown.reason === hold.reason &&
+            shown.routerReason === hold.routerReason &&
             shown.protectedReserve === hold.protectedReserve &&
             shown.waitingForAccount === hold.waitingForAccount &&
             shown.usageHoldOverride === hold.usageHoldOverride &&

@@ -134,7 +134,12 @@ export const make = Effect.gen(function* () {
           .overrideUsageHold(turn, null, undefined, sessions)
           .pipe(Effect.mapError(failWith));
         if (turn.hold.activeRelease) {
-          const { activeRelease: _active, ...wait } = turn.hold;
+          const {
+            activeRelease: _active,
+            maxUsedPercent: _max,
+            scope: _scope,
+            ...wait
+          } = turn.hold;
           yield* session.show(turn, wait);
         } else yield* session.restore(turn);
         return;
