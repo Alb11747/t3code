@@ -5,6 +5,7 @@ import {
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { accountPlanTier } from "@t3tools/shared/hubAccountLabel";
+import { remainingPercent } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 
 type UsageProvider = Pick<
@@ -67,15 +68,46 @@ function quotaWindows(limits: ServerProviderUsageLimits, now: number) {
   });
 }
 
+/** Antigravity meters Gemini apart from Claude and GPT, so each pool reads like its own account. */
+function antigravityPools(account: UsageAccount): UsageAccount[] {
+  const { limits } = account;
+  if (!limits?.windows.length) return [account];
+  const pools = Map.groupBy(limits.windows, ({ id }) =>
+    id.startsWith("gemini-") ? "Gemini" : "Claude and GPT",
+  );
+  return [...pools].map(([pool, windows]) => ({
+    ...account,
+    key: `${account.key}:${pool}`,
+    label: `${account.label} ${pool}`,
+    disambiguatedLabel: `${account.disambiguatedLabel} ${pool}`,
+    limits: { ...limits, windows },
+  }));
+}
+
 export function readTurnUsageSnapshot(
   providers: ReadonlyArray<UsageProvider>,
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
   now: number,
 ): UsageNoticeSnapshot | undefined {
   const enabled = providers.filter((provider) => provider.enabled);
+  const copied = new Set(
+    sources.flatMap((source) =>
+      (source.quotaAccounts ?? []).map((account) => account.providerInstanceId),
+    ),
+  );
+  // An Antigravity account shows once: its own reading, else a source's slower copy of it.
+  const showsOwnReading = (provider: UsageProvider) =>
+    provider.driver !== "antigravity" ||
+    !!provider.usageLimits?.windows.length ||
+    !copied.has(provider.instanceId);
   const accounts: UsageAccount[] = [
     ...enabled
-      .filter((provider) => !providerBehindHub(provider) && !provider.auth.subscriptionSharing)
+      .filter(
+        (provider) =>
+          !providerBehindHub(provider) &&
+          !provider.auth.subscriptionSharing &&
+          showsOwnReading(provider),
+      )
       .map((provider) => ({
         key: JSON.stringify(["native", provider.instanceId]),
         driver: provider.driver,
@@ -105,7 +137,7 @@ export function readTurnUsageSnapshot(
         const provider = enabled.find(
           (provider) => provider.instanceId === account.providerInstanceId,
         );
-        return provider
+        return provider && (provider.driver !== "antigravity" || !showsOwnReading(provider))
           ? [
               {
                 key: JSON.stringify(["http", source.id, account.id]),
@@ -125,10 +157,12 @@ export function readTurnUsageSnapshot(
     [
       ["claudeAgent", "Claude"],
       ["codex", "Codex"],
+      ["antigravity", "Antigravity"],
     ] as const
   ).flatMap(([driver, name]) => {
     let oldest = Infinity;
-    const pool = accounts.filter((account) => account.driver === driver);
+    const matching = accounts.filter((account) => account.driver === driver);
+    const pool = driver === "antigravity" ? matching.flatMap(antigravityPools) : matching;
     const labels = new Set<string>();
     const duplicates = new Set<string>();
     for (const account of pool) {
@@ -153,13 +187,18 @@ export function readTurnUsageSnapshot(
         observed.set(`${account.key}:${kind}`, { usedPercent, reset });
         const status = usedPercent >= 100 ? " exhausted" : "";
         const resetText = reset === undefined ? "" : `@${utc(reset)}`;
-        return `${kind === "session" ? "5h" : "7d"} ${usedPercent}%${status}${resetText}`;
+        const left = remainingPercent({ usedPercent });
+        return `${kind === "session" ? "5h" : "7d"} ${left}% left${status}${resetText}`;
       });
       return `${label} ${text.join(" ")}`;
     });
-    return Number.isFinite(oldest)
-      ? [`Usage: ${name} (as of ${utc(oldest)}) ${entries.join(" | ")}`]
-      : [];
+    if (Number.isFinite(oldest))
+      return [`Usage: ${name} (as of ${utc(oldest)}) ${entries.join(" | ")}`];
+    // Antigravity's own poll stops while no client is open, so its reading is often old.
+    const metered = pool.some(
+      ({ limits }) => limits !== undefined && limits.unavailable?.reason !== "unsupported",
+    );
+    return driver === "antigravity" && metered ? [`Usage: ${name} ${entries.join(" | ")}`] : [];
   });
   return lines.length === 0 ? undefined : { text: lines.join("\n"), windows: observed };
 }

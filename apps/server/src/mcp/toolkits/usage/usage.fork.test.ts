@@ -225,6 +225,12 @@ it.effect("reads one line per account by default and preserves detailed JSON", (
             usageCredits: { hasCredits: true, unlimited: false, balance: 20_400 },
             resetCredits: 1,
           },
+          {
+            driver: ProviderDriverKind.make("codex"),
+            account: "unread@example.com",
+            checkedAt,
+            windows: [],
+          },
         ],
         quotaAccounts: [
           {
@@ -239,7 +245,7 @@ it.effect("reads one line per account by default and preserves detailed JSON", (
             label: "Antigravity",
             readAt: checkedAt,
             ageMinutes: 1,
-            windows: [{ label: "Gemini · Weekly", usedPercent: 22 }],
+            windows: [{ label: "Gemini · Weekly", usedPercent: 21.573235750198364 }],
           },
         ],
         routing: { pins: [] },
@@ -258,13 +264,14 @@ it.effect("reads one line per account by default and preserves detailed JSON", (
   return Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-30T17:08:00.000Z"));
     const expected = [
-      "work Pro | 5h 3% →19:00Z | wk 99% →Dec 1 12:00Z | Fable 31% | ends Dec 2 18:00Z",
+      "work Pro | 5h 97% left →19:00Z | wk 1% left →Dec 1 12:00Z | Fable 69% left | ends Dec 2 18:00Z",
       "spare | unavailable (429) (read 11m ago)",
-      "backup Pro | 5h 77% →19:30Z | wk 49% →Dec 6 03:45Z",
-      "primary Max | 5h 100% | wk 100% →Dec 1 22:00Z",
-      "codex code | wk 46% | credits 20.4k | 1 reset",
-      "agy neon | Gemini 5h 30% (read 2h ago)",
-      "agy gemini | Gemini wk 22% (read 1m ago)",
+      "backup Pro | 5h 23% left →19:30Z | wk 51% left →Dec 6 03:45Z",
+      "primary Max | 5h 0% left | wk 0% left →Dec 1 22:00Z",
+      "codex code | wk 54% left | credits 20.4k | 1 reset",
+      "codex unread | ?",
+      "agy neon | Gemini 5h 70% left (read 2h ago)",
+      "agy gemini | Gemini wk 78% left (read 1m ago)",
       "read 17:07Z | this thread: work (warm) | held 7 on hub hub",
     ].join("\n");
     for (const args of [{}, { action: "read", detail: false }]) {
