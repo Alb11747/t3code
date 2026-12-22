@@ -68,7 +68,7 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
     runContinuationWorker = true,
     settingsLayer = ServerSettings.layerTest({ responseStreamingMode: "turn" }).pipe(Layer.orDie),
     onSteer = () => Effect.void,
-    extraAdapters = [],
+    switchTargets = [],
     beforeFirstTurnStarts = () => Effect.void,
     beforePrompt = () => Effect.void,
     rejectPrompt = () => false,
@@ -93,7 +93,11 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
     onSteer?: (
       turn: ProviderAdapter.ProviderAdapterSteerInput,
     ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
-    extraAdapters?: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>;
+    /** More instances to switch to; one with the same driver resumes the native conversation. */
+    switchTargets?: ReadonlyArray<{
+      readonly instanceId: ProviderInstanceId;
+      readonly driver: ProviderDriverKind;
+    }>;
     /** Runs while the first run is still starting, before its provider turn opens. */
     beforeFirstTurnStarts?: (
       threadId: ThreadId,
@@ -119,6 +123,13 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
     providerDriver ?? ProviderDriverKind.make(nativeGoals === undefined ? "codex" : "opencode");
   const cwd = yield* checkpointWorkspace(name);
   const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+  const eventsByInstance = new Map([[instanceId, events]]);
+  for (const target of switchTargets) {
+    eventsByInstance.set(
+      target.instanceId,
+      yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>(),
+    );
+  }
   const started: ProviderAdapter.ProviderAdapterTurnInput[] = [];
   const steered: string[] = [];
   const steeredSelections: Array<ModelSelection | undefined> = [];
@@ -138,7 +149,12 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
       ...(nativeGoals === undefined ? {} : { supportsNativeGoals: nativeGoals }),
     },
   };
-  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
+  const makeAdapter = (
+    instanceId: ProviderInstanceId,
+    driver: ProviderDriverKind,
+    events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>,
+    idSuffix = "",
+  ): ProviderAdapter.ProviderAdapter["Service"] => ({
     instanceId,
     driver,
     getCapabilities: () => Effect.succeed(capabilities),
@@ -246,7 +262,7 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
           events: Stream.fromQueue(events),
           ensureThread: ({ threadId, forceNewNativeThread }) =>
             Effect.succeed({
-              id: ProviderThreadId.make(`provider-thread:${threadId}`),
+              id: ProviderThreadId.make(`provider-thread:${threadId}${idSuffix}`),
               driver,
               providerInstanceId: instanceId,
               providerSessionId: input.providerSessionId,
@@ -318,11 +334,30 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
           ...sessionOverrides?.(),
         };
       }),
-  };
+  });
   const databaseLayer = SqlitePersistence.layerMemory;
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name },
-    ProviderAdapterRegistry.layerFromAdapters([adapter, ...extraAdapters]),
+    ProviderAdapterRegistry.layerFromAdapters(
+      [
+        makeAdapter(instanceId, driver, events),
+        ...switchTargets.map((target) =>
+          makeAdapter(
+            target.instanceId,
+            target.driver,
+            eventsByInstance.get(target.instanceId)!,
+            `:${target.instanceId}`,
+          ),
+        ),
+      ],
+      {
+        continuationKeys: Object.fromEntries(
+          [{ instanceId, driver }, ...switchTargets]
+            .filter((target) => target.driver === driver)
+            .map((target) => [target.instanceId, "shared"]),
+        ),
+      },
+    ),
     { runEffectWorker: false, runContinuationWorker, databaseLayer, settingsLayer },
   );
   const layer = ThreadManagement.layer.pipe(
@@ -384,6 +419,7 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
     cwd,
     databaseLayer,
     events,
+    eventsByInstance,
     started,
     steered,
     steeredSelections,
@@ -437,6 +473,54 @@ export const queueReportingNotice = Effect.fn("queueReportingNotice")(function* 
     },
   });
   return reporterId;
+});
+
+/** Linked tasks still running for the turn that delegated them. */
+export const seedRemoteTasks = Effect.fn("seedRemoteTasks")(function* (
+  origin: ProviderAdapter.ProviderAdapterTurnInput,
+  taskIds: ReadonlyArray<NodeId>,
+) {
+  const sink = yield* EventSink.EventSinkV2;
+  const threadId = origin.threadId;
+  const now = yield* DateTime.now;
+  yield* sink.write({
+    events: taskIds.map((taskId) => ({
+      id: EventId.make(`event:seed:${taskId}`),
+      type: "subagent.updated" as const,
+      threadId,
+      runId: origin.runId,
+      nodeId: taskId,
+      occurredAt: now,
+      payload: {
+        id: taskId,
+        threadId,
+        runId: origin.runId,
+        parentNodeId: origin.rootNodeId,
+        origin: "app_owned" as const,
+        createdBy: "agent" as const,
+        driver,
+        providerInstanceId: instanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        remoteChild: {
+          environmentId: EnvironmentId.make("environment:box"),
+          threadId: ThreadId.make(`thread:remote:${taskId}`),
+          label: "box",
+        },
+        nativeTaskRef: null,
+        prompt: "Do background work",
+        title: null,
+        model: null,
+        completionWake: "always" as const,
+        completionDelivery: { state: "pending" as const, observedByRunId: null },
+        status: "running" as const,
+        result: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+      },
+    })),
+  });
 });
 
 // regression: #33454 a steer that restarts a completion wake run left its cohort claimed forever
@@ -510,45 +594,7 @@ export const startCompletionWake = Effect.fn("startCompletionWake")(function* (
   const origin = harness.started[0]!;
   const firstTaskId = NodeId.make("task:steered-wake-first");
   const siblingTaskId = NodeId.make("task:steered-wake-sibling");
-  const now = yield* DateTime.now;
-  yield* sink.write({
-    events: [firstTaskId, siblingTaskId].map((taskId) => ({
-      id: EventId.make(`event:seed:${taskId}`),
-      type: "subagent.updated" as const,
-      threadId,
-      runId: origin.runId,
-      nodeId: taskId,
-      occurredAt: now,
-      payload: {
-        id: taskId,
-        threadId,
-        runId: origin.runId,
-        parentNodeId: origin.rootNodeId,
-        origin: "app_owned" as const,
-        createdBy: "agent" as const,
-        driver,
-        providerInstanceId: instanceId,
-        providerThreadId: null,
-        childThreadId: null,
-        remoteChild: {
-          environmentId: EnvironmentId.make("environment:box"),
-          threadId: ThreadId.make(`thread:remote:${taskId}`),
-          label: "box",
-        },
-        nativeTaskRef: null,
-        prompt: "Do background work",
-        title: null,
-        model: null,
-        completionWake: "always" as const,
-        completionDelivery: { state: "pending" as const, observedByRunId: null },
-        status: "running" as const,
-        result: null,
-        startedAt: now,
-        completedAt: null,
-        updatedAt: now,
-      },
-    })),
-  });
+  yield* seedRemoteTasks(origin, [firstTaskId, siblingTaskId]);
   yield* finishTurn(origin);
   // The wake queues behind a user run that started after the origin run finished.
   if (userRunBeforeWake) {

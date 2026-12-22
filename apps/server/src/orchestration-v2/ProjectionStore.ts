@@ -1242,6 +1242,13 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runId: RunId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /** Fork: whether a ready handoff gave one provider conversation's run to another. */
+  readonly hasContextHandoff: (input: {
+    readonly threadId: ThreadId;
+    readonly fromProviderThreadId: ProviderThreadId;
+    readonly toProviderThreadId: ProviderThreadId;
+    readonly runOrdinal: number;
+  }) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /** One run and node with the run's provider thread, active attempt and provider turn, read together. */
   readonly getRunProviderRecords: (
     threadId: ThreadId,
@@ -9212,6 +9219,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
     );
 
+    const hasContextHandoff: ProjectionStoreV2Shape["hasContextHandoff"] = (input) =>
+      sql<{ readonly found: number }>`
+        SELECT 1 AS found FROM orchestration_v2_projection_context_handoffs
+        WHERE thread_id = ${input.threadId}
+          AND to_provider_thread_id = ${input.toProviderThreadId}
+          AND status = 'ready'
+          AND ${input.runOrdinal} BETWEEN json_extract(payload_json, '$.coveredRunOrdinals.from')
+            AND json_extract(payload_json, '$.coveredRunOrdinals.to')
+          AND EXISTS (
+            SELECT 1 FROM json_each(payload_json, '$.fromProviderThreadIds')
+            WHERE value = ${input.fromProviderThreadId}
+          )
+        LIMIT 1`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(controlReadError(input.threadId)),
+      );
+
     const isNodeStored: ProjectionStoreV2Shape["isNodeStored"] = Effect.fn(
       "ProjectionStore.isNodeStored",
       { attributes: routineSpan },
@@ -15217,6 +15241,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPendingNativeRequests: readOnReader(getPendingNativeRequests),
       hasUnpairedRunInterruptRequest: readOnReader(hasUnpairedRunInterruptRequest),
       hasRunInterruptRequest: readOnReader(hasRunInterruptRequest),
+      hasContextHandoff: readOnReader(hasContextHandoff),
       getRunProviderRecords: readOnReader(getRunProviderRecords),
       getRunCardRecords: readOnReader(getRunCardRecords),
       isNodeStored: readOnReader(isNodeStored),
