@@ -467,6 +467,8 @@ interface LiveSessionEntry {
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
   readonly pinnedSinceMs: number | null;
+  /** Fork: the first idle check that found the work done and only its wake still owed. */
+  readonly wakeOwedSinceMs: number | null;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
 }
@@ -910,6 +912,11 @@ export const layerWithOptions = (
         : serverSettings.value.getSettings.pipe(
             Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
           );
+      /** Fork: Claude closes after its configured idle minutes. */
+      const idleCloseMsFor = (runtime: ProviderAdapter.ProviderAdapterSessionRuntime) =>
+        runtime.driver === "claudeAgent" && options.idleTimeoutMs === undefined
+          ? Effect.map(currentSettings, (current) => current.claudeIdleCloseMinutes * 60_000)
+          : Effect.succeed(idleTimeoutFor(runtime));
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       /**
        * Fork: how long to wait before rechecking an idle close, or 0 to close now. A waiting thread
@@ -2258,14 +2265,26 @@ export const layerWithOptions = (
             entry.requestIdleRelease === undefined
               ? Effect.succeed(false)
               : Deferred.isDone(entry.requestIdleRelease);
+          const now = yield* Clock.currentTimeMillis;
+          // Fork: a requested update skips the idle timer, which leaves a wake time to arrive. It
+          // gets no longer than that timer, since a message can wait for the same wake. The time
+          // starts here: this check can run before the end of a long command counts as activity.
+          const wakeOwedSinceMs =
+            !hasPendingRuntimeWork &&
+            (yield* updateRequested) &&
+            (yield* owesBackgroundWake(probedRuntime))
+              ? (entry.wakeOwedSinceMs ?? now)
+              : null;
+          const awaitsWake =
+            wakeOwedSinceMs !== null &&
+            now - wakeOwedSinceMs < (yield* idleCloseMsFor(probedRuntime));
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
             (yield* Ref.get(entry.readyCompactions)).size > 0 ||
-            // Fork: a requested update skips the idle timer, which leaves a wake time to arrive.
-            ((yield* updateRequested) && (yield* owesBackgroundWake(probedRuntime))) ||
+            awaitsWake ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
@@ -2276,11 +2295,10 @@ export const layerWithOptions = (
             );
           if (hasPendingWork) {
             if (input.memoryPressure !== undefined) return;
-            const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
             // Closing the process would kill work that ends with it, so only cap pins it would survive.
             const processBound = runtimeProcessBound || hasListeningAgentServer;
-            if (processBound || now - pinnedSinceMs < maxIdlePinMs) {
+            if (processBound || awaitsWake || now - pinnedSinceMs < maxIdlePinMs) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
                 if (
@@ -2292,7 +2310,7 @@ export const layerWithOptions = (
                   return [false, latest] as const;
                 }
                 const updated = new Map(latest);
-                updated.set(key, { ...latestEntry, pinnedSinceMs });
+                updated.set(key, { ...latestEntry, pinnedSinceMs, wakeOwedSinceMs });
                 return [true, updated] as const;
               });
               if (!shouldContinuePin) {
@@ -2409,6 +2427,7 @@ export const layerWithOptions = (
               ...latestEntry,
               idleGeneration: generation,
               idleSinceNanos,
+              wakeOwedSinceMs: null,
               idleFiber,
               ...(activityOptions?.providerActivity === true ? { pinnedSinceMs: null } : {}),
             });
@@ -2416,12 +2435,8 @@ export const layerWithOptions = (
           });
           if (registered === undefined) return;
           yield* cancelIdleFiber(registered.previous);
-          // Fork: Claude closes after its configured idle minutes. Pending background work still
-          // rechecks on the provider's usual cadence.
-          const firstTimeoutMs =
-            entry.runtime.driver === "claudeAgent" && options.idleTimeoutMs === undefined
-              ? (yield* currentSettings).claudeIdleCloseMinutes * 60_000
-              : undefined;
+          // Fork: pending background work still rechecks on the provider's usual cadence.
+          const firstTimeoutMs = yield* idleCloseMsFor(entry.runtime);
           yield* checkWhenIdle(
             entry.runtime,
             releaseIfStillIdle({ providerSessionId, generation: registered.generation }),
@@ -2707,6 +2722,7 @@ export const layerWithOptions = (
                 idleFiber: null,
                 idleSinceNanos: null,
                 pinnedSinceMs: null,
+                wakeOwedSinceMs: null,
               });
               return [{ idleFiber: entry.idleFiber }, updated] as const;
             });
@@ -4417,6 +4433,7 @@ export const layerWithOptions = (
                 busyTurns: new Set(),
                 idleFiber: null,
                 pinnedSinceMs: null,
+                wakeOwedSinceMs: null,
                 idleThreadUnloads: new Map(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a

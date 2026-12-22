@@ -165,6 +165,7 @@ function StallActions({
         ...timing,
         ...(action === "release" ? { requestId: randomUUID() } : {}),
         reportPinWarning: true,
+        reportBackgroundWork: true,
       },
     });
     setPending(false);
@@ -179,6 +180,12 @@ function StallActions({
       toastManager.add({
         type: "warning",
         title: gt`The thread’s choice was updated. The previous account pin may still be active on the router.`,
+      });
+    } else if (typeof result.value === "object") {
+      toastManager.add({
+        type: "info",
+        title: gt`The account changes when background work ends`,
+        description: gt`The new account needs a new Claude process. New messages wait, because starting it now would stop: ${{ work: result.value.waitsForBackgroundWork.join(", ") }}`,
       });
     }
   }

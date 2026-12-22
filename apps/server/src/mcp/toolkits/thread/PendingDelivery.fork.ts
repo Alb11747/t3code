@@ -49,6 +49,9 @@ export function pendingDeliveryPage(
                 ? "passive"
                 : "queued",
           ...(afterCompaction === undefined ? {} : { afterCompaction }),
+          ...(run.waitsForBackgroundWork === undefined
+            ? {}
+            : { waitsForBackgroundWork: run.waitsForBackgroundWork.work }),
           ...(run.inboxExpiresAt === undefined
             ? {}
             : { expiresAt: DateTime.formatIso(run.inboxExpiresAt) }),

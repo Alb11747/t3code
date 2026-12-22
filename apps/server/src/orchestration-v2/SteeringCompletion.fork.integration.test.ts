@@ -64,6 +64,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ClaudeKeepWarm } from "../provider/ClaudeKeepWarm.fork.ts";
+import { ThreadAccountRouting } from "../provider/ThreadAccountRouting.fork.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
@@ -398,6 +399,7 @@ const finishBatchFixtureTurn = Effect.fnUntraced(function* (
   resumeQueue = true,
   status: "completed" | "failed" = "completed",
   answer?: string,
+  failureClass: "provider_error" | "usage_limit" = "provider_error",
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -472,7 +474,7 @@ const finishBatchFixtureTurn = Effect.fnUntraced(function* (
     ...(status === "failed"
       ? {
           status,
-          failure: makeProviderFailure({ message: "The provider failed", class: "provider_error" }),
+          failure: makeProviderFailure({ message: "The provider failed", class: failureClass }),
           failureItemOrdinal: 1,
         }
       : { status, failure: null }),
@@ -8478,5 +8480,452 @@ it.effect.each(["running", "starting"] as const)(
         assert.lengthOf(harness.steered, 1);
         assert.match(harness.steered[0]!, /\bfirst$/u);
       }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
+/** A Claude thread whose first turn left a build running, and whose account then moved. */
+const movedWithBackgroundWork = Effect.fn("movedWithBackgroundWork")(function* (
+  name: string,
+  {
+    continueOn,
+    failure = continueOn === undefined ? undefined : "usage_limit",
+    superseded,
+  }: {
+    readonly continueOn?: ProviderInstanceId;
+    readonly failure?: "provider_error" | "usage_limit";
+    readonly superseded?: Effect.Effect<void>;
+  } = {},
+) {
+  // What the adapter reports, which the thread's stored list of tasks can differ from.
+  let work: ReadonlyArray<string> = ["build"];
+  const harness = yield* nextTurnSelectionHarness(name, {
+    switchTargets:
+      continueOn === undefined
+        ? []
+        : [{ instanceId: continueOn, driver: ProviderDriverKind.make("codex") }],
+    providerDriver: ProviderDriverKind.make("claudeAgent"),
+    settingsLayer: claudeSteerSettings("upstream"),
+    sessionOverrides: () => ({
+      workHoldingAccountMove: () => Effect.sync(() => work),
+      owesBackgroundWake: Effect.sync(() => work.length > 0),
+    }),
+    ...(superseded === undefined ? {} : { superseded }),
+  });
+  const move = Effect.fnUntraced(function* (threadId: ThreadId, movedAt: string | null) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "thread.account-choice.set",
+      commandId: CommandId.make(`move:${movedAt}`),
+      threadId,
+      accountChoice: null,
+      accountMove: {
+        providerThreadId: (yield* orchestrator.getThreadProjection(threadId)).providerThreads[0]!
+          .id,
+        nativeThreadId: "native-thread",
+        movedAt,
+      },
+    });
+  });
+  const send = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    text: string,
+    options: Partial<Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>> = {},
+  ) {
+    yield* (yield* Orchestrator.OrchestratorV2).dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`send:${text}`),
+      threadId,
+      messageId: MessageId.make(`message:${text}`),
+      text,
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+      ...options,
+    });
+    yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+  });
+  const wake = (threadId: ThreadId, text: string) =>
+    send(threadId, text, {
+      createdBy: "agent",
+      creationSource: "provider",
+      dispatchMode: { type: "queue_after_active" },
+      notification: {
+        source: { kind: "background_task" },
+        outcome: "completed",
+        summary: text,
+      },
+    });
+  const startWith = Effect.fnUntraced(function* (queuedText?: string) {
+    const threadId = yield* harness.startFirstTurn;
+    yield* setAwaitedWork(harness, threadId, harness.started[0]!.runId);
+    if (queuedText !== undefined)
+      yield* send(threadId, queuedText, { dispatchMode: { type: "queue_after_active" } });
+    yield* TestClock.adjust("1 millis");
+    if (failure === undefined) yield* finishBatchFixtureTurn(harness, threadId, 0);
+    else yield* finishBatchFixtureTurn(harness, threadId, 0, true, "failed", undefined, failure);
+    yield* TestClock.adjust("1 millis");
+    yield* move(threadId, "2026-12-22T14:00:00.000Z");
+    return threadId;
+  });
+  /** Work can end without a turn: a command leaves the stored list, a native subagent was never on it. */
+  const endWork = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    kind: "command" | "subagent" = "command",
+  ) {
+    work = [];
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const { providerThreads } = yield* orchestrator.getThreadProjection(threadId);
+    const nextStart = yield* orchestrator.streamDomainEvents.pipe(
+      Stream.filter((event) => event.type === "run.updated" && event.payload.status === "starting"),
+      Stream.take(1),
+      Stream.runDrain,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    const now = yield* DateTime.now;
+    const id = NodeId.make("native-subagent");
+    yield* (yield* EventSink.EventSinkV2).write({
+      events: [
+        kind === "command"
+          ? {
+              id: EventId.make("work-ended"),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              // A cron job stays on the list.
+              payload: {
+                ...providerThreads[0]!,
+                pendingBackgroundTasks: [{ taskId: "cron", kind: "background_task" }],
+              },
+            }
+          : {
+              id: EventId.make("subagent-ended"),
+              type: "subagent.updated",
+              threadId,
+              nodeId: id,
+              occurredAt: now,
+              payload: {
+                id,
+                threadId,
+                runId: harness.started[0]!.runId,
+                parentNodeId: harness.started[0]!.rootNodeId,
+                origin: "provider_native",
+                createdBy: "agent",
+                driver: ProviderDriverKind.make("claudeAgent"),
+                providerInstanceId: harness.started[0]!.providerThread.providerInstanceId,
+                providerThreadId: null,
+                childThreadId: null,
+                nativeTaskRef: null,
+                prompt: "Audit",
+                title: "Audit",
+                model: null,
+                status: "completed",
+                result: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            },
+      ],
+    });
+    yield* Fiber.join(nextStart);
+    yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+  });
+  const sent = () =>
+    harness.started.slice(1).map((turn) => turn.message.messageId.replace("message:", ""));
+  const queue = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const { runs } = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+      return runs
+        .filter((run) => run.status === "queued")
+        .map((run) => [
+          run.userMessageId.replace("message:", ""),
+          run.waitsForBackgroundWork?.work,
+        ]);
+    });
+  return {
+    harness,
+    layer: harness.layer,
+    start: startWith(),
+    startWith,
+    send,
+    wake,
+    move,
+    endWork,
+    setWork: (next: ReadonlyArray<string>) => {
+      work = next;
+    },
+    sent,
+    queue,
+  };
+});
+
+it.effect.each(["command ended", "subagent ended", "account changed back"] as const)(
+  "messages sent after an account move wait for Claude's background work (%s)",
+  (release) =>
+    Effect.gen(function* () {
+      const f = yield* movedWithBackgroundWork(`account-move-${release.replaceAll(" ", "-")}`);
+      const { harness, sent } = f;
+      yield* Effect.gen(function* () {
+        const threadId = yield* f.start;
+        yield* f.send(threadId, "next");
+        yield* f.send(threadId, "later");
+        assert.deepEqual(yield* f.queue(threadId), [
+          ["next", ["build"]],
+          ["later", ["build"]],
+        ]);
+        assert.isEmpty(sent());
+
+        // The work's own wakes run in the process that has their output, even one that queues
+        // behind the waiting messages.
+        yield* f.wake(threadId, "Step 1 done");
+        yield* f.wake(threadId, "Step 2 done");
+        assert.deepEqual(sent(), ["Step 1 done"]);
+        f.setWork(["lint"]);
+        yield* finishBatchFixtureTurn(harness, threadId, 1);
+        assert.deepEqual(sent(), ["Step 1 done", "Step 2 done"]);
+        assert.deepEqual((yield* f.queue(threadId))[0], ["next", ["lint"]]);
+        yield* finishBatchFixtureTurn(harness, threadId, 2);
+        assert.lengthOf(sent(), 2);
+
+        if (release === "command ended") yield* f.endWork(threadId);
+        else if (release === "subagent ended") yield* f.endWork(threadId, "subagent");
+        else {
+          yield* f.move(threadId, null);
+          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        }
+        assert.deepEqual(sent().slice(2), ["next"]);
+        assert.deepEqual(yield* f.queue(threadId), [["later", undefined]]);
+        yield* finishBatchFixtureTurn(harness, threadId, 3);
+        assert.deepEqual(sent().slice(2), ["next", "later"]);
+      }).pipe(Effect.provide(f.layer));
+    }),
+);
+
+// The task has ended, but Claude never takes its result. A model-list edit skips the idle timer.
+it.effect.each([false, true])(
+  "a result that never comes holds a message only until the idle session closes (list edited: %s)",
+  (edited) =>
+    Effect.gen(function* () {
+      const superseded = yield* Deferred.make<void>();
+      const f = yield* movedWithBackgroundWork(`account-move-lost-wake-${edited}`, {
+        superseded: Deferred.await(superseded),
+      });
+      yield* Effect.gen(function* () {
+        const threadId = yield* f.start;
+        yield* f.send(threadId, "next");
+        if (edited) yield* Deferred.succeed(superseded, undefined);
+        yield* TestClock.adjust("59 minutes");
+        assert.deepEqual(yield* f.queue(threadId), [["next", ["build"]]]);
+        yield* TestClock.adjust("3 minutes");
+        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        assert.deepEqual(f.sent(), ["next"]);
+      }).pipe(Effect.provide(f.layer));
+    }),
+);
+
+it.effect("a restart and Send now keep their places while Claude's background work runs", () =>
+  Effect.gen(function* () {
+    const f = yield* movedWithBackgroundWork("account-move-order");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* f.start;
+      for (const text of ["next", "later", "last"]) yield* f.send(threadId, text);
+      yield* orchestrator.dispatch({
+        type: "queued-run.start",
+        commandId: CommandId.make("send-last-now"),
+        threadId,
+        runId: (yield* orchestrator.getThreadProjection(threadId)).runs[3]!.id,
+      });
+      yield* f.send(threadId, "restart", {
+        deliveryIntent: "restart",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      assert.isEmpty(f.sent());
+      yield* f.endWork(threadId);
+      for (const turn of [1, 2, 3]) yield* finishBatchFixtureTurn(f.harness, threadId, turn);
+      assert.deepEqual(f.sent(), ["restart", "last", "next", "later"]);
+    }).pipe(Effect.provide(f.layer));
+  }),
+);
+
+it.effect("the next message takes the place of a waiting one that was removed", () =>
+  Effect.gen(function* () {
+    const { layer, start, send, queue, endWork, sent } =
+      yield* movedWithBackgroundWork("move-cancel");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* start;
+      yield* send(threadId, "next");
+      yield* send(threadId, "later");
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("remove-next"),
+        threadId,
+        runId: (yield* orchestrator.getThreadProjection(threadId)).runs[1]!.id,
+      });
+      assert.deepEqual(yield* queue(threadId), [["later", ["build"]]]);
+      yield* endWork(threadId);
+      assert.deepEqual(sent(), ["later"]);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect(
+  "a message waiting for Claude's background work follows a limited thread off Claude",
+  () =>
+    Effect.gen(function* () {
+      const codex = ProviderInstanceId.make("codex-instead");
+      const { harness, layer, start, send, sent } = yield* movedWithBackgroundWork(
+        "move-continue-elsewhere",
+        { continueOn: codex },
+      );
+      yield* Effect.gen(function* () {
+        const threadId = yield* start;
+        yield* send(threadId, "next");
+        yield* send(threadId, "later");
+        assert.isEmpty(sent());
+        yield* send(threadId, "Continue where you left off.", {
+          manualContinuationOfRunId: harness.started[0]!.runId,
+          modelSelection: { instanceId: codex, model: "gpt-5.4" },
+        });
+        assert.lengthOf(sent(), 1);
+        yield* finishBatchFixtureTurn(harness, threadId, 1);
+        yield* finishBatchFixtureTurn(harness, threadId, 2);
+        assert.deepEqual(
+          harness.started
+            .slice(1)
+            .map((turn) => [turn.providerThread.providerInstanceId, turn.message.messageId]),
+          ["Continue where you left off.", "next", "later"].map((text) => [
+            codex,
+            MessageId.make(`message:${text}`),
+          ]),
+        );
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect(
+  "a compaction and its message wait for Claude's background work after an account move",
+  () =>
+    Effect.gen(function* () {
+      const { harness, layer, start, send, endWork, sent } =
+        yield* movedWithBackgroundWork("move-compact");
+      yield* Effect.gen(function* () {
+        const threadId = yield* start;
+        yield* send(threadId, "Continue", { compactFirst: true });
+        assert.isEmpty(sent());
+        yield* endWork(threadId);
+        assert.deepEqual(
+          harness.started.slice(1).map((turn) => turn.message.text),
+          ["/compact"],
+        );
+        const { runs } = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+        assert.deepEqual(
+          runs.slice(1).map((run) => [run.status, run.queueHeld === true]),
+          [
+            ["running", false],
+            ["queued", false],
+          ],
+        );
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect.each([
+  { failure: "usage_limit", action: "a message" },
+  { failure: "provider_error", action: "a message" },
+  { failure: "provider_error", action: "Resume" },
+] as const)(
+  "$action after a failed turn ($failure) waits only for the background work",
+  ({ failure, action }) =>
+    Effect.gen(function* () {
+      const f = yield* movedWithBackgroundWork(`account-move-${failure}-${action}`, { failure });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* f.startWith("earlier");
+        if (action === "a message") yield* f.send(threadId, "next");
+        else
+          yield* orchestrator.dispatch({
+            type: "queue.resume",
+            commandId: CommandId.make("resume"),
+            threadId,
+          });
+        // An agent's message starts the queue before it joins, with the failed turn in mind.
+        yield* f.send(threadId, "later", { createdBy: "agent", creationSource: "mcp" });
+        assert.deepEqual(
+          yield* f.queue(threadId),
+          ["earlier", ...(action === "Resume" ? [] : ["next"]), "later"].map((text) => [
+            text,
+            ["build"],
+          ]),
+        );
+        if (action === "a message")
+          yield* orchestrator.dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("send-later-now"),
+            threadId,
+            runId: (yield* orchestrator.getThreadProjection(threadId)).runs[3]!.id,
+          });
+        assert.isEmpty(f.sent());
+        yield* f.endWork(threadId);
+        yield* finishBatchFixtureTurn(f.harness, threadId, 1);
+        if (action === "a message") yield* finishBatchFixtureTurn(f.harness, threadId, 2);
+        assert.deepEqual(
+          f.sent(),
+          action === "Resume" ? ["earlier", "later"] : ["later", "earlier", "next"],
+        );
+      }).pipe(Effect.provide(f.layer));
+    }),
+);
+
+it.effect("a failed wake holds the message that waited for background work", () =>
+  Effect.gen(function* () {
+    const f = yield* movedWithBackgroundWork("account-move-wake-fails");
+    yield* Effect.gen(function* () {
+      const threadId = yield* f.start;
+      yield* f.send(threadId, "next");
+      yield* f.wake(threadId, "Build done");
+      f.setWork([]);
+      yield* TestClock.adjust("1 millis");
+      yield* finishBatchFixtureTurn(f.harness, threadId, 1, false, "failed");
+      // The retry this command makes can come before the reaction to the failed turn.
+      yield* f.move(threadId, null);
+      const { runs } = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+      assert.deepInclude(runs[1], { status: "queued", queueHeld: true });
+      assert.deepEqual(f.sent(), ["Build done"]);
+    }).pipe(Effect.provide(f.layer));
+  }),
+);
+
+it.effect.each([true, false])(
+  "a move applied after its compaction waits only if it drops thinking (%s)",
+  (dropsThinking) =>
+    Effect.gen(function* () {
+      const f = yield* movedWithBackgroundWork(`account-move-compacted-${dropsThinking}`);
+      const routing = yield* ThreadAccountRouting;
+      const compactedMove = Layer.succeed(ThreadAccountRouting, {
+        ...routing,
+        pendingMove: (threadId) =>
+          Effect.succeed({
+            threadId,
+            providerThreadId: f.harness.started[0]!.providerThread.id,
+            session: "native-thread",
+            compactionMessageId: MessageId.make("message:move-compaction"),
+            dispatched: true,
+            dropsThinking,
+            account: "spare",
+            waitWhenOut: false,
+            compaction: Effect.succeed("compacted"),
+            apply: Effect.succeed(dropsThinking),
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const threadId = yield* f.start;
+        yield* f.move(threadId, null);
+        yield* f.send(threadId, "next");
+        assert.deepEqual(f.sent(), dropsThinking ? [] : ["next"]);
+      }).pipe(Effect.provide(f.layer.pipe(Layer.provide(compactedMove))));
     }),
 );

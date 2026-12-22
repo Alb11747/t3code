@@ -1044,6 +1044,14 @@ export interface ProviderAdapterSessionRuntime {
     coordinator: boolean,
   ) => Effect.Effect<boolean>;
   /**
+   * Fork: names the background work that a turn on another account would end, because the live
+   * process for this thread still sends an earlier account's thinking. Includes finished work whose
+   * result has not reached the agent. Empty when such a turn can start.
+   */
+  readonly workHoldingAccountMove?: (
+    providerThread: OrchestrationV2ProviderThread,
+  ) => Effect.Effect<ReadonlyArray<string>>;
+  /**
    * Set only if all session background tasks and tool calls end with its process. Releasing the
    * session then clears its task roster and interrupts its open tool calls; otherwise threads
    * must keep Waiting.

@@ -1,4 +1,5 @@
 import { ClaudeKeepWarmActionError, ROUTER_PIN_MAY_LINGER } from "@t3tools/contracts";
+import { backgroundWorkWaitNotice } from "../../../orchestration-v2/BackgroundWorkWait.fork.ts";
 import * as Effect from "effect/Effect";
 
 import * as ClaudeKeepWarmActions from "../../../orchestration-v2/ClaudeKeepWarmActions.fork.ts";
@@ -61,10 +62,18 @@ const make = Effect.gen(function* () {
                   ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
                 })
               : yield* keepWarmActions.run(input);
+          const work =
+            input.action === "switch" && warning === undefined
+              ? yield* threadAccounts.workBlockingMove(input.threadId)
+              : [];
           return {
             threadId: input.threadId,
             action: input.action,
-            ...(warning === "pin-may-linger" ? { accountWarning: ROUTER_PIN_MAY_LINGER } : {}),
+            ...(warning === "pin-may-linger"
+              ? { accountWarning: ROUTER_PIN_MAY_LINGER }
+              : work.length > 0
+                ? { accountWarning: backgroundWorkWaitNotice(work) }
+                : {}),
           };
         }),
     ),

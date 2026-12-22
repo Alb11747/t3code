@@ -3062,6 +3062,82 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
   );
 
+  // regression: after an account move a finished task's wake opened a new process, which lost its
+  // output, or failed while another task ran.
+  it.effect("keeps background work and its wakes in their process after an account move", () =>
+    Effect.gen(function* () {
+      const { harness, turn } = yield* routerMarksHarness("https://gateway.example/api");
+      const work = Effect.suspend(() =>
+        harness.runtime.workHoldingAccountMove!(harness.providerThread),
+      );
+      const otherTask = {
+        task_id: "other-task",
+        tool_use_id: "toolu_other_task",
+        description: "Audit",
+        task_type: "local_agent",
+      };
+      const moved = (ordinal: number) => ({ ...turn(ordinal, {}), dropMismatchedThinking: true });
+      yield* harness.runtime.startTurn(turn(1, {}));
+      yield* harness.offerAndWait(wakeTaskStarted);
+      yield* harness.offerAndWait(claudeSdkFrame({ ...wakeTaskStarted, ...otherTask }));
+      yield* harness.offerAndWait(turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+      assert.deepEqual(yield* work, [WAKE_TASK_DESCRIPTION, "Audit"]);
+
+      // Claude reads the finished task's output only in its wake, so until then it still counts.
+      yield* harness.offerAndWait(wakeNotification);
+      assert.deepEqual(yield* work, [WAKE_TASK_DESCRIPTION, "Audit"]);
+      yield* harness.offerAndWait(wakeTurnInit);
+      const wake = (ordinal: number) =>
+        Effect.gen(function* () {
+          const input = moved(ordinal);
+          yield* harness.runtime.startTurn({
+            ...input,
+            message: { ...input.message, createdBy: "agent", creationSource: "provider" },
+          });
+          yield* harness.offerAndWait(
+            makeResultFrame({
+              uuid: `00000000-0000-4000-8000-000000000b0${ordinal}`,
+              result: WAKE_ASSISTANT_TEXT,
+            }),
+          );
+          assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
+          assert.lengthOf(harness.processQueues, 1);
+        });
+      yield* wake(2);
+
+      assert.deepEqual(yield* work, ["Audit"]);
+      yield* harness.offerAndWait(claudeSdkFrame({ ...wakeNotification, ...otherTask }));
+      assert.deepEqual(yield* work, ["Audit"]);
+      yield* wake(3);
+
+      // A scheduled job stays in the process for good, so it holds nothing.
+      const stopHooks = harness.getOpenedOptions()?.hooks?.Stop ?? [];
+      for (const hook of stopHooks.flatMap((matcher) => matcher.hooks))
+        yield* Effect.promise((signal) =>
+          hook(
+            {
+              hook_event_name: "Stop",
+              session_id: "native",
+              transcript_path: "/tmp/transcript.jsonl",
+              cwd: "/tmp",
+              stop_hook_active: false,
+              session_crons: [
+                { id: "nightly", schedule: "13 0 * * *", recurring: true, prompt: "Go." },
+              ],
+            },
+            undefined,
+            { signal },
+          ),
+        );
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+      assert.isEmpty(yield* work);
+      yield* harness.runtime.startTurn(moved(4));
+      assert.lengthOf(harness.processQueues, 2);
+      assert.isEmpty(yield* work);
+    }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
+  );
+
   it.effect("keeps a Coordinator change pending only while background work runs", () =>
     Effect.gen(function* () {
       const { harness, turn, finish, pending, headers, coordinatorHeaders } =

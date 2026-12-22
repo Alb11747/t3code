@@ -113,6 +113,8 @@ export interface DeferredAccountMove {
   readonly compactionMessageId: MessageId;
   /** False until the compaction's dispatch committed, before which it has no run to read. */
   readonly dispatched: boolean;
+  /** Whether the router named another account as the owner of the conversation's thinking. */
+  readonly dropsThinking: boolean;
   /** For reads: the account's name and its wait-when-out setting. */
   readonly account: string;
   readonly waitWhenOut: boolean;

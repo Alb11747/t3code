@@ -90,7 +90,7 @@ import { effortHint, sendOptionProblem } from "./dispatchOptions.fork.ts";
 import { unreadFyiCountField } from "../orchestration-v2/FyiInbox.fork.ts";
 import { ATTACHED_FYI_TITLE } from "../orchestration-v2/FyiTimeline.fork.ts";
 import {
-  queuedStartOutcome,
+  queuedReceiptOutcome,
   observeRunStart,
   observeRunReceipt,
   runReceiptStatus,
@@ -6085,7 +6085,9 @@ const make = Effect.gen(function* () {
           : undefined;
       const observedStart =
         observed?.startOutcome ??
-        (!inboxOnly && result.delivery === "queued" ? queuedStartOutcome(result.run) : undefined);
+        (!inboxOnly && result.delivery === "queued"
+          ? yield* queuedReceiptOutcome(threadManagement, result.run)
+          : undefined);
       const destination = scope.client?.linked === true ? scope.environmentId : undefined;
       const startOutcome = startupOutcomeInEnvironment(observedStart, destination);
       const liveHold =

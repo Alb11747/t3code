@@ -283,6 +283,7 @@ function ThreadAccountPickerChip(
         account,
         stall,
         reportPinWarning: true,
+        reportBackgroundWork: true,
         ...(dropThinking ? { dropThinking } : {}),
         ...(compactFirst ? { compactFirst } : {}),
       },
@@ -304,6 +305,12 @@ function ThreadAccountPickerChip(
         toastManager.add({
           type: "warning",
           title: gt`The thread’s choice was updated. The previous account pin may still be active on the router.`,
+        });
+      } else if (typeof result.value === "object") {
+        toastManager.add({
+          type: "info",
+          title: gt`The account changes when background work ends`,
+          description: gt`The new account needs a new Claude process. New messages wait, because starting it now would stop: ${{ work: result.value.waitsForBackgroundWork.join(", ") }}`,
         });
       } else if (result.value === "pending" && target) {
         toastManager.add({

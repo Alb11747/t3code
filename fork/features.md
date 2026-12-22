@@ -108,7 +108,7 @@ A completed compaction marker becomes forkable after its run settles. Automatic 
 
 ### Funding and waits
 
-Threads can use Automatic with no preferred account or select a specific account and wait policy. Codex defaults to subscription quota. Pausing new work leaves in-flight requests intact. Return-error mode disables automatic recovery and automatic reset snoozing. [Funding limits](rules.md#routing-and-funding)
+Threads can use Automatic with no preferred account or select a specific account and wait policy. Codex defaults to subscription quota. After a Claude thread moves to another account, new messages wait until its background work ends, and the queue names that work. Pausing new work leaves in-flight requests intact. Return-error mode disables automatic recovery and automatic reset snoozing. [Funding limits](rules.md#routing-and-funding)
 
 When a usage limit stops a thread and the web or desktop composer shows a model on another provider or account, the limit banner adds **Continue on**, which resumes the stopped run there. Queued messages that named the limited provider or account follow it in their order. Another model on the limited account keeps the banner's usual options. Where the composer offers Resume, it also continues on the shown model. [Continuing after a limit](rules.md#limit-continuation)
 

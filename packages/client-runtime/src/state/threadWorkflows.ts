@@ -264,7 +264,9 @@ export function deriveThreadQueueWorkflowState(
             ? resolve(msg("Delivering"))
             : delivery === "pending"
               ? resolve(msg("Pending"))
-              : resolve(msg("Queued")),
+              : run.waitsForBackgroundWork !== undefined
+                ? resolve(msg("Waiting for background work"))
+                : resolve(msg("Queued")),
       editBlockedReason:
         delivery === "delivering"
           ? resolve(msg("This message is being delivered to the agent"))

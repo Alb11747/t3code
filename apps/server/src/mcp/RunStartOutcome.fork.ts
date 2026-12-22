@@ -17,6 +17,10 @@ import {
   providerTurnConfirmsAcceptance,
   rootProviderTurns,
 } from "../orchestration-v2/ProviderTurnAcceptance.fork.ts";
+import {
+  backgroundWorkWaitNotice,
+  queuedBackgroundWork,
+} from "../orchestration-v2/BackgroundWorkWait.fork.ts";
 import { activeStartHold, startHoldNotice } from "../orchestration-v2/StartHold.fork.ts";
 import {
   isTerminalRunStatus,
@@ -205,8 +209,31 @@ export const observeRunStart = (
   input: Parameters<typeof waitForRunStart>[1],
 ) => observeRunReceipt(threads, input).pipe(Effect.map((observation) => observation?.startOutcome));
 
+const backgroundWorkOutcome = (work: ReadonlyArray<string>): OrchestratorMcpRunStartOutcome => ({
+  state: "held",
+  reason: backgroundWorkWaitNotice(work),
+  until: null,
+});
+
+/** Why a message that queued waits, when that is more than the running turn. */
+export const queuedReceiptOutcome = Effect.fn("RunStartOutcome.queuedReceiptOutcome")(function* (
+  threads: Pick<StartupQueries, "getThreadRecords">,
+  run: OrchestrationV2Run,
+) {
+  const own = queuedStartOutcome(run);
+  if (own !== undefined) return own;
+  const { runs } = yield* threads
+    .getThreadRecords(run.threadId, ["runs"], { runStatuses: ["queued"] })
+    .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+  const work = queuedBackgroundWork(runs);
+  return work === undefined ? undefined : backgroundWorkOutcome(work);
+});
+
 export function queuedStartOutcome(
-  run: Pick<OrchestrationV2Run, "afterCompactionMessageId" | "queueHeld">,
+  run: Pick<
+    OrchestrationV2Run,
+    "afterCompactionMessageId" | "queueHeld" | "waitsForBackgroundWork"
+  >,
 ): OrchestratorMcpRunStartOutcome | undefined {
   if (run.afterCompactionMessageId !== undefined)
     return {
@@ -216,7 +243,9 @@ export function queuedStartOutcome(
     };
   if (run.queueHeld === true)
     return { state: "held", reason: "The thread's queue is paused.", until: null };
-  return undefined;
+  return run.waitsForBackgroundWork === undefined
+    ? undefined
+    : backgroundWorkOutcome(run.waitsForBackgroundWork.work);
 }
 
 export function holdActionInEnvironment(

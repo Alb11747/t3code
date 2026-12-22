@@ -78,6 +78,7 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
     replacementNativeThreadId,
     sessionOverrides,
     needsOwnTurn,
+    superseded,
   }: {
     canRestart?: boolean;
     canSteer?: boolean;
@@ -115,8 +116,14 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
     interruptBeforeAcceptance?: (turn: ProviderAdapter.ProviderAdapterTurnInput) => boolean;
     replacementNativeThreadId?: string;
     sessionOverrides?: () => Pick<ProviderAdapter.ProviderAdapterSessionRuntime, "codexRoute"> &
-      Partial<Pick<ProviderAdapter.ProviderAdapterSessionRuntime, "resumeThread">>;
+      Partial<
+        Pick<
+          ProviderAdapter.ProviderAdapterSessionRuntime,
+          "resumeThread" | "workHoldingAccountMove" | "owesBackgroundWake"
+        >
+      >;
     needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
+    superseded?: Effect.Effect<void>;
   } = {},
 ) {
   const driver =
@@ -160,6 +167,7 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
     getCapabilities: () => Effect.succeed(capabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     ...(needsOwnTurn === undefined ? {} : { needsOwnTurn }),
+    ...(superseded === undefined ? {} : { superseded }),
     openSession: (input) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;

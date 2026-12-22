@@ -3436,6 +3436,13 @@ const layerWsRpc = (
         const keepWarmActions = yield* ClaudeKeepWarmActions.make;
         const usageResetSnooze = yield* UsageResetSnoozeService.make;
         const threadAccounts = yield* ThreadAccountService.ThreadAccounts;
+        // Fork: older clients expect no work, so only a flagged call gets it.
+        const withBlockingWork = (threadId: ThreadId, report: true | undefined) =>
+          Effect.fnUntraced(function* (warning: "pin-may-linger" | undefined) {
+            if (report !== true || warning !== undefined) return warning;
+            const work = yield* threadAccounts.workBlockingMove(threadId);
+            return work.length === 0 ? undefined : { waitsForBackgroundWork: work };
+          });
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
         const repositoryIdentityResolver =
           yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -4237,10 +4244,15 @@ const layerWsRpc = (
             ),
           [WS_METHODS.serverUpdateProvider]: (input) =>
             providerMaintenanceRunner.updateProvider(input),
-          [WS_METHODS.claudeKeepWarmAction]: ({ reportPinWarning, ...input }) =>
-            keepWarmActions
-              .run(input)
-              .pipe(Effect.map((warning) => (reportPinWarning ? warning : undefined))),
+          [WS_METHODS.claudeKeepWarmAction]: ({
+            reportPinWarning,
+            reportBackgroundWork,
+            ...input
+          }) =>
+            keepWarmActions.run(input).pipe(
+              Effect.map((warning) => (reportPinWarning ? warning : undefined)),
+              Effect.flatMap(withBlockingWork(input.threadId, reportBackgroundWork)),
+            ),
           [WS_METHODS.claudeKeepWarmAccountRelease]: (input) =>
             keepWarmActions.releaseAccount(input),
           [WS_METHODS.providerResolveUsageResetSnooze]: (input) => usageResetSnooze.resolve(input),
@@ -4251,9 +4263,10 @@ const layerWsRpc = (
               ? threadAccounts
                   .move(input)
                   .pipe(Effect.map((result) => (result === "pending" ? result : undefined)))
-              : threadAccounts
-                  .set(input)
-                  .pipe(Effect.map((warning) => (input.reportPinWarning ? warning : undefined))),
+              : threadAccounts.set(input).pipe(
+                  Effect.map((warning) => (input.reportPinWarning ? warning : undefined)),
+                  Effect.flatMap(withBlockingWork(input.threadId, input.reportBackgroundWork)),
+                ),
           [WS_METHODS.threadAccountRouting]: (input) => threadAccounts.routing(input),
           [WS_METHODS.refreshHttpQuota]: usageLimitSources.refreshHttpQuota,
           [WS_METHODS.setCodexCreditProtection]: ({ sourceId, enabled }) =>

@@ -177,6 +177,7 @@ export function QueuedRunsControl({
       delivery: entry.delivery,
       deliveryLabel: entry.deliveryLabel,
       deliveryUncertain: entry.run.deliveryUncertain === true,
+      waitsForWork: entry.run.waitsForBackgroundWork?.work,
       editBlockedReason: entry.editBlockedReason,
       stopBlocksPromotion: entry.stopBlocksPromotion,
       serverIndex,
@@ -205,6 +206,7 @@ export function QueuedRunsControl({
       delivery: "queued" as const,
       deliveryLabel: gt`Queued`,
       deliveryUncertain: false,
+      waitsForWork: undefined,
       editBlockedReason: null,
       stopBlocksPromotion: false,
       serverIndex: null,
@@ -499,6 +501,13 @@ export function QueuedRunsControl({
                 ) : null}
                 {item.deliveryUncertain ? (
                   <span className="px-1">{item.deliveryLabel}</span>
+                ) : item.waitsForWork !== undefined ? (
+                  <SharedTooltipTrigger
+                    render={<span className="px-1" />}
+                    label={gt`The new account needs a new Claude process. Starting it now would stop: ${{ work: item.waitsForWork.join(", ") }}`}
+                  >
+                    {item.deliveryLabel}
+                  </SharedTooltipTrigger>
                 ) : item.delivery !== "queued" ? (
                   <SharedTooltipTrigger
                     render={<span className="px-1" />}

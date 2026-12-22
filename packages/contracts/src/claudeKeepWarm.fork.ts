@@ -286,6 +286,7 @@ export type ClaudeKeepWarmActionInput = typeof ClaudeKeepWarmActionInput.Type;
 export const ClaudeKeepWarmActionRpcInput = Schema.Struct({
   ...ClaudeKeepWarmActionInput.fields,
   reportPinWarning: Schema.optional(Schema.Literal(true)),
+  reportBackgroundWork: Schema.optional(Schema.Literal(true)),
 });
 
 export class ClaudeKeepWarmActionError extends Schema.TaggedError<ClaudeKeepWarmActionError>()(

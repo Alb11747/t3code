@@ -22,6 +22,7 @@ import {
   ThreadAccountSetInput,
   ThreadAccountState,
   ThreadAccountStateInput,
+  ThreadAccountWaits,
 } from "./threadAccount.fork.ts";
 import {
   UsageResetSnooze,
@@ -973,7 +974,7 @@ const WsProviderResolveUsageResetSnoozeRpc = Rpc.make(WS_METHODS.providerResolve
 
 const WsClaudeKeepWarmActionRpc = Rpc.make(WS_METHODS.claudeKeepWarmAction, {
   payload: ClaudeKeepWarmActionRpcInput,
-  success: Schema.UndefinedOr(Schema.Literal("pin-may-linger")),
+  success: Schema.UndefinedOr(Schema.Union([Schema.Literal("pin-may-linger"), ThreadAccountWaits])),
   error: Schema.Union([ClaudeKeepWarmActionError, EnvironmentAuthorizationError]),
 });
 
@@ -1000,7 +1001,9 @@ const WsThreadAccountPreviewRpc = Rpc.make(WS_METHODS.threadAccountPreview, {
 const WsThreadAccountSetRpc = Rpc.make(WS_METHODS.threadAccountSet, {
   payload: ThreadAccountSetInput,
   // "pending" only answers `compactFirst`, which older clients never send.
-  success: Schema.UndefinedOr(Schema.Literals(["pending", "pin-may-linger"])),
+  success: Schema.UndefinedOr(
+    Schema.Union([Schema.Literals(["pending", "pin-may-linger"]), ThreadAccountWaits]),
+  ),
   error: ThreadAccountRpcError,
 });
 

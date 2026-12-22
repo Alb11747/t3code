@@ -90,6 +90,7 @@ const layerTest = McpHttpServer.layerThreadToolkit.pipe(
         Effect.sync(() => accountCalls.push({ method: "move", account: input.account })).pipe(
           Effect.as("pending" as const),
         ),
+      workBlockingMove: () => Effect.succeed(["Run the tests"]),
       usageResetAt: (_threadId, window) =>
         Effect.sync(() => {
           resetWindows.push(window);
@@ -495,6 +496,7 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
       );
       expect(switched.isError).toBe(false);
       expect(switched.value).not.toHaveProperty("accountMove");
+      expect(switched.value.accountWarning).toContain("Run the tests");
       expect(accountCalls).toEqual([{ method: "set", account: "spare@example.com" }]);
     }),
   );

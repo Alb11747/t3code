@@ -85,6 +85,22 @@ const withCodex = snapshots.map((source) => ({
   ],
 })) as unknown as ReadonlyArray<UsageLimitSourceSnapshot>;
 
+/** The account choice and the recorded move that these commands leave on the routed thread. */
+function savedAccount(commands: ReadonlyArray<OrchestrationV2ServerCommand>) {
+  const saved = commands.flatMap((command) =>
+    command.type === "thread.account-choice.set" ? [command] : [],
+  );
+  const movedAt = saved.findLast((command) => command.accountMove !== undefined)?.accountMove
+    ?.movedAt;
+  return {
+    id: threadId,
+    accountChoice: saved.at(-1)?.accountChoice,
+    accountMovedAtByProviderThread: {
+      "provider-thread:routed": movedAt == null ? {} : { "native-session": movedAt },
+    },
+  };
+}
+
 function testLayer(input: {
   readonly owner?: string | null;
   readonly current?: string | null;
@@ -136,6 +152,8 @@ function testLayer(input: {
   readonly onDispatch?: { current?: Effect.Effect<unknown> | undefined };
   // The orchestrator refuses a conditional stop because another message would start first.
   readonly refuseConditionalStop?: boolean;
+  // Reads the thread's choice and account moves back from `commands`, as the orchestrator does.
+  readonly live?: { lastRunOrdinal: number };
   // An HTTP quota source beside the hub, as the private Antigravity source serves.
   readonly quotaSource?: UsageLimitSourceSnapshot;
 }) {
@@ -240,6 +258,7 @@ function testLayer(input: {
               ? { instanceId: "codex", model: "gpt-5" }
               : { ...modelSelection, ...(input.model ? { model: input.model } : {}) },
             accountChoice: input.choices?.[id] ?? input.accountChoice,
+            ...(input.live === undefined ? {} : savedAccount(input.commands ?? [])),
           },
           runs: input.heldCompletedBeforeInterrupt
             ? [{ id: input.heldRunId, status: "failed" }]
@@ -273,6 +292,7 @@ function testLayer(input: {
         Effect.succeed({
           id: ProviderThreadId.make("provider-thread:routed"),
           nativeThreadRef: { nativeId: input.nativeIds?.[id] ?? "native-session" },
+          lastRunOrdinal: input.live?.lastRunOrdinal ?? null,
         } as never),
       dispatch: (command) =>
         Effect.gen(function* () {
@@ -416,6 +436,52 @@ describe("ThreadAccountService.set", () => {
       ]);
     }),
   );
+
+  // A move nothing used leaves only the old account's thinking in the conversation, so going back
+  // must not make the next turn drop it. Any other move must stay recorded, or that thinking is
+  // sent to an account that cannot use it.
+  it.effect("going back takes back a move only if nothing used it", () => {
+    const commands: OrchestrationV2ServerCommand[] = [];
+    const live = { lastRunOrdinal: 1 };
+    const ownerRef = { current: OWNER as string };
+    const runs: Array<unknown> = [];
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const accounts = yield* ThreadAccountService.make;
+      const choose = Effect.fnUntraced(function* (account: string | null, stall = false) {
+        yield* TestClock.adjust("1 second");
+        yield* accounts.set({ threadId, account: account as never, stall, dropThinking: true });
+        return savedAccount(commands).accountMovedAtByProviderThread["provider-thread:routed"][
+          "native-session"
+        ];
+      });
+      expect(yield* choose(OTHER)).toBeDefined();
+      expect(yield* choose(OWNER)).toBeUndefined();
+      expect(yield* choose(OTHER)).toBeDefined();
+      expect(yield* choose(null)).toBeUndefined();
+
+      // The wake of background work runs on the new account, in the process with the old thinking.
+      const used = yield* choose(OTHER);
+      live.lastRunOrdinal += 1;
+      ownerRef.current = OTHER;
+      expect(yield* choose(OTHER, true)).toBe(used);
+      expect(yield* choose(ELSEWHERE)).not.toBe(used);
+      expect(yield* choose(OTHER)).toBe(used);
+
+      // A subagent's request can use the move without a turn of the thread.
+      const usedBySubagent = yield* choose(OWNER);
+      ownerRef.current = OWNER;
+      expect(yield* choose(null)).toBe(usedBySubagent);
+      const first = yield* choose(OTHER);
+      ownerRef.current = OTHER;
+      yield* choose(ELSEWHERE);
+      expect(yield* choose(OTHER)).toBe(first);
+
+      runs.push({ id: "run-active", status: "running" });
+      const duringTurn = yield* choose(OWNER);
+      expect(yield* choose(null)).toBe(duringTurn);
+    }).pipe(Effect.provide(testLayer({ ownerRef, commands, live, runs })));
+  });
 
   it.effect("lets the router re-place holds after ordinary pin changes", () =>
     Effect.gen(function* () {
@@ -826,6 +892,7 @@ describe("ThreadAccountService.move", () => {
       onDispatch.current = undefined;
       // A stale copy of the move cannot unset its committed dispatch.
       const current = yield* routing.pendingMove(threadId);
+      expect(current?.dropsThinking).toBe(true);
       yield* routing.deferMove({ ...current!, dispatched: false });
       expect((yield* routing.pendingMove(threadId))?.dispatched).toBe(true);
       // Its compaction cannot move a turn in another conversation.
@@ -1284,6 +1351,7 @@ describe("ThreadAccountService.move (unowned cache, after compaction)", () => {
         Effect.provideService(ThreadAccountRouting.ThreadAccountRouting, routing),
       );
       expect(yield* service.move({ threadId, account: OTHER, stall: false })).toBe("pending");
+      expect((yield* routing.pendingMove(threadId))?.dropsThinking).toBe(false);
       const command = commands.at(-1) as unknown as { messageId: never };
       runs.push({ id: "run:0", userMessageId: command.messageId, status: "completed" });
       turnItems.push({

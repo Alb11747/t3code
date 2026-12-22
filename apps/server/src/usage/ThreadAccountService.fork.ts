@@ -12,6 +12,8 @@ import {
   THREAD_ACCOUNT_MOVE_WARNING,
   ThreadAccountError,
   type ModelSelection,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ProviderThread,
   type ProviderConsumeResetCreditInput,
   type ProviderConsumeResetCreditResult,
   type ProviderInstanceId,
@@ -331,6 +333,8 @@ export class ThreadAccounts extends Context.Reference<{
   readonly move: (
     input: ThreadAccountSetInput,
   ) => Effect.Effect<"applied" | "pending", ThreadAccountError>;
+  /** The background work that keeps the thread's changed account waiting; empty when it doesn't. */
+  readonly workBlockingMove: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
   /** The account a pending `move` applies after the thread's next compaction. */
   readonly pendingMove: (
     threadId: ThreadId,
@@ -390,6 +394,7 @@ export class ThreadAccounts extends Context.Reference<{
     usage: () => Effect.succeed({ agentsCanRedeemResetCredits: false, native: [], hubs: [] }),
     set: () => Effect.fail(fail("Account choice is unavailable.")),
     move: () => Effect.fail(fail("Account choice is unavailable.")),
+    workBlockingMove: () => Effect.succeed([]),
     pendingMove: () => Effect.succeed(null),
     launchChoice: () => Effect.fail(fail("Account choice is unavailable.")),
     margin: () => Effect.fail(fail("Account choice is unavailable.")),
@@ -1105,6 +1110,61 @@ export const make = Effect.gen(function* () {
   let applyMove: (
     input: ThreadAccountSetInput,
   ) => Effect.Effect<boolean, ThreadAccountError> = () => Effect.succeed(false);
+  /**
+   * Per thread, the last account move if no turn has run since, and the move it replaced. The
+   * conversation then holds only what it held on `owner`, so going back there undoes the move and
+   * the live process can take the next message. In memory: a restart ends that process.
+   */
+  const unusedMoves = new Map<
+    ThreadId,
+    {
+      readonly owner: string;
+      readonly session: string;
+      readonly movedAt: string;
+      readonly replaced: string | undefined;
+      readonly lastRunOrdinal: number | null;
+    }
+  >();
+  const recordedMove = (
+    thread: OrchestrationV2AppThread,
+    providerThread: OrchestrationV2ProviderThread | undefined,
+  ) =>
+    providerThread === undefined
+      ? undefined
+      : thread.accountMovedAtByProviderThread?.[providerThread.id]?.[
+          providerThread.nativeThreadRef?.nativeId ?? ""
+        ];
+  const unusedMoveOf = (
+    thread: OrchestrationV2AppThread,
+    providerThread: OrchestrationV2ProviderThread | undefined,
+  ) => {
+    const move = unusedMoves.get(thread.id);
+    return move !== undefined &&
+      move.session === providerThread?.nativeThreadRef?.nativeId &&
+      move.movedAt === recordedMove(thread, providerThread) &&
+      move.lastRunOrdinal === providerThread.lastRunOrdinal
+      ? { ...move, providerThreadId: providerThread.id }
+      : undefined;
+  };
+  const undoMove = (move: NonNullable<ReturnType<typeof unusedMoveOf>>) => ({
+    accountMove: {
+      movedAt: move.replaced ?? null,
+      providerThreadId: move.providerThreadId,
+      nativeThreadId: move.session,
+    },
+  });
+
+  const workBlockingMove = Effect.fn("ThreadAccounts.workBlockingMove")(
+    function* (threadId: ThreadId) {
+      const thread = yield* threadOf(threadId);
+      return yield* orchestrator.workHoldingAccountMove(
+        thread,
+        yield* providerThreadOf(threadId, thread.modelSelection),
+      );
+    },
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  );
+
   const set = Effect.fn("ThreadAccounts.set")(function* (
     input: ThreadAccountSetInput,
     options?: { readonly compactFirst?: boolean },
@@ -1118,6 +1178,7 @@ export const make = Effect.gen(function* () {
     const target = yield* resolveTarget(thread.modelSelection.instanceId);
     const providerThread = yield* providerThreadOf(input.threadId, thread.modelSelection);
     const session = providerThread?.nativeThreadRef?.nativeId ?? undefined;
+    const unusedMove = unusedMoveOf(thread, providerThread);
     const storedChoice = thread.accountChoice;
     const storedSourceId = storedChoice?.sourceId;
     const previousSourceId = storedSourceId === target?.source.id ? undefined : storedSourceId;
@@ -1151,11 +1212,30 @@ export const make = Effect.gen(function* () {
           Effect.map((result) => (result === "pin-may-linger" && id !== undefined ? [id] : [])),
         ),
       ).pipe(Effect.map((ids) => ids.flat()));
+      const ownerNow =
+        unusedMove === undefined || target === null
+          ? null
+          : yield* api
+              .nextPick(target.hub, {
+                provider: target.routerProvider,
+                session: unusedMove.session,
+                model: thread.modelSelection.model,
+              })
+              .pipe(
+                Effect.map((pick) => pick?.owner ?? null),
+                Effect.orElseSucceed(() => null),
+              );
       yield* orchestrator.dispatch({
         type: "thread.account-choice.set",
         commandId,
         threadId: input.threadId,
         accountChoice: null,
+        ...(unusedMove !== undefined &&
+        target !== null &&
+        ownerNow !== null &&
+        (yield* sources.routerAlias(target.source.id))(ownerNow) === unusedMove.owner
+          ? undoMove(unusedMove)
+          : {}),
       });
       // The next turn retries what this could not unpin; a clean unpin clears an older debt.
       yield* accountRouting.oweUnpin(
@@ -1312,6 +1392,7 @@ export const make = Effect.gen(function* () {
         session,
         compactionMessageId,
         dispatched: reuse && waiting.dispatched,
+        dropsThinking: moved,
         account: (yield* describeChoice(choice)).name,
         waitWhenOut: stall,
         compaction: moveCompaction(input.threadId, compactionMessageId, providerThread.id, session),
@@ -1428,8 +1509,29 @@ export const make = Effect.gen(function* () {
               nativeThreadId: session,
             },
           }
-        : {}),
+        : unusedMove !== undefined && owner !== null && rename(owner) === unusedMove.owner
+          ? undoMove(unusedMove)
+          : {}),
     });
+    if (moved && session !== undefined && providerThread !== undefined) {
+      const { runs } = yield* orchestrator.getThreadRecords(input.threadId, ["runs"], {
+        runStatuses: ["preparing", "starting", "running", "waiting"],
+      });
+      // A turn that runs already can send its next request to the new account.
+      if (runs.length === 0) {
+        unusedMoves.set(input.threadId, {
+          owner: rename(owner),
+          session,
+          movedAt: DateTime.formatIso(now),
+          // The old process may have used the last move without a run T3 started.
+          replaced:
+            unusedMove?.owner === rename(owner)
+              ? unusedMove.replaced
+              : recordedMove(thread, providerThread),
+          lastRunOrdinal: providerThread.lastRunOrdinal,
+        });
+      }
+    }
     if (moved && held && held.turn.hold.released !== true) {
       yield* restartHeldForMove(input.threadId, held.turn.runId);
     }
@@ -1978,6 +2080,7 @@ export const make = Effect.gen(function* () {
         Effect.map((result) => (result === "pending" ? result : ("applied" as const))),
         Effect.ensuring(forgetPicks),
       ),
+    workBlockingMove,
     pendingMove,
     launchChoice,
     routing: (input: ThreadAccountRoutingInput) => asThreadAccountError(routing(input)),

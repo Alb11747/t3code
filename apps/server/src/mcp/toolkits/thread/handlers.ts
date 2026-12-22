@@ -1,6 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import { messageDeliveryReceipt, pendingDeliveryPage } from "./PendingDelivery.fork.ts";
 import { ROUTER_PIN_MAY_LINGER } from "@t3tools/contracts";
+import { backgroundWorkWaitNotice } from "../../../orchestration-v2/BackgroundWorkWait.fork.ts";
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
 import {
@@ -679,8 +680,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             ...(input.waitWhenOut === undefined ? {} : { stall: input.waitWhenOut }),
             ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
           });
+          const work = yield* (yield* ThreadAccountService.ThreadAccounts).workBlockingMove(
+            thread.id,
+          );
           if (result === "pin-may-linger") {
             accountWarning = ROUTER_PIN_MAY_LINGER;
+          } else if (work.length > 0) {
+            accountWarning = backgroundWorkWaitNotice(work);
           }
           sequence ??= 0;
         }

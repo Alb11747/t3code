@@ -142,7 +142,11 @@ import {
   readCompactionBacklogError,
 } from "./CompactionBacklog.fork.ts";
 import { queuedRunCancellationEvents } from "./QueuedAgentReportDelivery.fork.ts";
-import { isAccountMoveCompaction } from "../provider/ThreadAccountRouting.fork.ts";
+import {
+  accountMoveDropsThinking,
+  isAccountMoveCompaction,
+  ThreadAccountRouting,
+} from "../provider/ThreadAccountRouting.fork.ts";
 import { claudeThinkingRecoveryTarget } from "@t3tools/shared/orchestrationV2ClaudeThinkingRecovery";
 import {
   contextBoundaryOrdinal,
@@ -194,6 +198,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { implicitCodexFallback } from "./CodexImplicitModelSwap.fork.ts";
+import {
+  backgroundWorkMarks,
+  queuedBackgroundWork,
+  waitsPastLatestRun,
+} from "./BackgroundWorkWait.fork.ts";
 import * as CompactionLoopRecovery from "./CompactionLoopRecovery.fork.ts";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -759,6 +768,11 @@ export interface OrchestratorV2Shape {
     threadId: ThreadId,
     modelSelection: ModelSelection,
   ) => Effect.Effect<OrchestrationV2ProviderThread | undefined, OrchestratorV2Error>;
+  /** Fork: the background work that keeps the thread's moved account waiting; usually none. */
+  readonly workHoldingAccountMove: (
+    thread: Pick<OrchestrationV2AppThread, "id" | "accountMovedAtByProviderThread">,
+    providerThread: OrchestrationV2ProviderThread | undefined,
+  ) => Effect.Effect<ReadonlyArray<string>, ProjectionStoreV2Error>;
   readonly getWorkspaceMoveBlocker: (
     records: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
   ) => Effect.Effect<"unfinished-work" | "checkpoint-capture" | null, OrchestratorProjectionError>;
@@ -2286,6 +2300,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerAdapters = yield* ProviderAdapterRegistryV2;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
+  const threadAccountRouting = yield* ThreadAccountRouting;
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -2824,6 +2839,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     projectionStore
       .getHandoffItems(threadId, runIds)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+
+  /**
+   * Fork: names the background work a turn on this conversation would end, because its thread moved
+   * to another account. Dropping the old account's thinking is fixed when a Claude process starts,
+   * so that turn needs a new one. Only the adapter knows the work: Claude's own subagents are on no
+   * list T3 stores, and the stored list also has cron jobs, which hold nothing.
+   */
+  const workHoldingAccountMove = Effect.fn("Orchestrator.workHoldingAccountMove")(function* (
+    thread: Pick<OrchestrationV2AppThread, "id" | "accountMovedAtByProviderThread">,
+    providerThread: OrchestrationV2ProviderThread | undefined,
+  ) {
+    const nativeThreadId = providerThread?.nativeThreadRef?.nativeId;
+    if (providerThread?.providerSessionId == null || nativeThreadId == null) return [];
+    const movedAt = thread.accountMovedAtByProviderThread?.[providerThread.id]?.[nativeThreadId];
+    // The next turn applies a move that waited for its own compaction, and then needs a new process.
+    const pending = yield* threadAccountRouting.pendingMove(thread.id);
+    const appliesNext =
+      pending?.dispatched === true &&
+      pending.dropsThinking &&
+      pending.providerThreadId === providerThread.id &&
+      pending.session === nativeThreadId &&
+      (yield* pending.compaction) === "compacted";
+    if (movedAt === undefined && !appliesNext) return [];
+    const session = yield* providerSessions
+      .get(providerThread.providerSessionId, { touchActivity: false })
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    const names = yield* (
+      Option.getOrUndefined(session)?.workHoldingAccountMove?.(providerThread) ?? Effect.succeed([])
+    );
+    if (names.length === 0 || appliesNext) return names;
+    const { turnItems } = yield* projectionStore.getThreadRecords(thread.id, ["turnItems"], {
+      turnItemTypes: ["compaction"],
+    });
+    return accountMoveDropsThinking(movedAt, turnItems, providerThread.id) ? names : [];
+  });
+  /** Fork: threads whose queue waits for that work. In memory: a restart ends the work. */
+  const waitingForBackgroundWork = new Set<ThreadId>();
 
   // Only a thread that ran on several instances can hold a session another one compacted past;
   // provider-switching dispatches reload full history before reading it.
@@ -4212,6 +4264,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* compactAtTurnEnd(projection, ended);
   });
 
+  /**
+   * Fork: shows on `next` what an account move waits for. The work's own wake may start ahead of
+   * it, in the process that has the work's output, and the work only ends once that ran.
+   */
+  const waitForBackgroundWork = Effect.fn("Orchestrator.waitForBackgroundWork")(function* (
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
+    next: OrchestrationV2Run,
+    work: ReadonlyArray<string>,
+  ) {
+    const marks = backgroundWorkMarks(projection.runs, yield* DateTime.now, {
+      next: next.id,
+      work,
+    });
+    if (marks.length > 0) yield* writeSystemEvents(marks);
+    const wake = queuedRunsInDeliveryOrder(projection).find(
+      (run) =>
+        isAvailableQueuedRun(projection, run) &&
+        projection.messages.some(
+          (message) => message.id === run.userMessageId && isBufferedProviderNotification(message),
+        ),
+    );
+    return wake === undefined ? undefined : { wakeRunId: wake.id };
+  });
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -4394,6 +4470,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         storedQueuedRun = projection.runs.find((run) => run.id === runId);
       }
       if (storedQueuedRun === undefined) {
+        waitingForBackgroundWork.delete(threadId);
         return;
       }
       if (
@@ -4427,8 +4504,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         modelSelection,
         providerInstanceId: modelSelection.instanceId,
       };
+      const pastFailure = waitsPastLatestRun(projection.runs);
       // A limited provider would fail and consume every waiting message.
       if (
+        !pastFailure &&
         usageLimitHoldsQueue(
           projection,
           queuedRun.providerInstanceId,
@@ -4489,6 +4568,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const providerFailed =
         failureClass !== undefined &&
+        !pastFailure &&
         // Fork: T3 chose to compact, so its failure costs the queue nothing. The next message meets
         // a usage limit by itself, and recovers with the right prompt.
         !(failedRun !== null && isIdleCompactionMessageId(failedRun.userMessageId)) &&
@@ -4549,6 +4629,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         endedRunId !== undefined &&
         failedRun?.id === endedRunId &&
         options?.userStarted !== true &&
+        // Fork: that compaction would wait for the same background work, behind this message.
+        !waitingForBackgroundWork.has(threadId) &&
         (yield* compactAtTurnEnd(projection, failedRun, queuedRun))
       )
         return;
@@ -4752,6 +4834,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         createdAt: now,
         updatedAt: now,
       };
+      if (!isBufferedProviderNotification(queuedMessage)) {
+        const work = yield* workHoldingAccountMove(projection.thread, queuedProviderThread);
+        if (work.length > 0) {
+          waitingForBackgroundWork.add(threadId);
+          return yield* waitForBackgroundWork(projection, storedQueuedRun, work);
+        }
+        waitingForBackgroundWork.delete(threadId);
+      }
       const rollback = changesProviderThread(projection.thread, queuedProviderThread)
         ? yield* pendingRollback(projection.thread)
         : undefined;
@@ -5152,6 +5242,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
         ...(options?.inboxFlush === true ? { inboxOnly: undefined, inboxFlushAt: undefined } : {}),
+        waitsForBackgroundWork: undefined,
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -5452,6 +5543,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: startingRun,
           },
+          // A wake's start leaves them: it runs while they wait.
+          ...(isBufferedProviderNotification(queuedMessage)
+            ? []
+            : backgroundWorkMarks(
+                projection.runs.filter((run) => run.id !== queuedRun.id),
+                now,
+              )),
         ],
         [
           ...sessionsToDetach.map((session) => ({
@@ -5489,6 +5587,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
     startNextQueuedRunOnce(...args).pipe(
       Effect.flatMap((result) => {
+        if (typeof result === "object") {
+          const { inboxFlush: _inboxFlush, ...origin } = args[1] ?? {};
+          return startNextQueuedRunOnce(args[0], { ...origin, queuedRunId: result.wakeRunId });
+        }
         if (result === "compaction-refused") {
           const {
             queuedRunId: _queuedRunId,
@@ -5500,6 +5602,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         return result === true ? startNextQueuedRunOnce(args[0]) : Effect.void;
       }),
+    );
+
+  /**
+   * Fork: starts what waited for background work, if that work ended or no longer matters. It can
+   * beat the run-end reaction, so the ended run's unread steers go first and its failure counts.
+   */
+  const retryAfterBackgroundWork = (threadId: ThreadId) =>
+    requeueUnreadSteers(threadId).pipe(
+      Effect.andThen(startNextQueuedRun(threadId, { latestRunEnded: true })),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("Failed to start a message that waited for background work", {
+              threadId,
+              cause,
+            }),
+      ),
+      Effect.asVoid,
     );
 
   const readContinuationStartRetry = Effect.fnUntraced(function* (
@@ -10650,7 +10770,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (!moves && !compactionOver) continue;
         const payload = {
           ...run,
-          ...(moves ? { modelSelection, providerInstanceId: modelSelection.instanceId } : {}),
+          ...(moves
+            ? {
+                modelSelection,
+                providerInstanceId: modelSelection.instanceId,
+                waitsForBackgroundWork: undefined,
+              }
+            : {}),
           ...(compactionOver ? { afterCompactionMessageId: undefined } : {}),
         };
         yield* emit(
@@ -12097,7 +12223,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         releasePositions.set(run.id, index + 1 < sendPosition ? index + 1 : index + 2);
       }
     }
-    const queueBehindRun =
+    const queueBehindRunBeforeWork =
       activeRun ??
       worktreeMissingRun ??
       steerFollowUpSource ??
@@ -12108,6 +12234,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (waitsForCompaction ? requiredCompactionRun : undefined) ??
       (startsAfterCompaction ? compactionFollowUp : undefined) ??
       (command.inboxOnly === true && latestRun?.providerThreadId != null ? latestRun : undefined);
+    // Fork: an account move waits for the old process's background work, so a message sent now
+    // queues. The start after this command's commit decides, as it does for every queued message.
+    const workBeforeStart =
+      latestRun === null ||
+      queueBehindRunBeforeWork !== undefined ||
+      !startsOrQueuesRun ||
+      dispatchMode.type === "defer_start" ||
+      isBufferedProviderNotification({ ...command, delegatedCompletion })
+        ? []
+        : (queuedBackgroundWork(projection.runs) ??
+          (activeProviderThread?.providerInstanceId === modelSelection.instanceId
+            ? yield* workHoldingAccountMove(projection.thread, activeProviderThread).pipe(
+                mapDispatchError(command),
+              )
+            : []));
+    const waitsForBackgroundWork =
+      latestRun === null || workBeforeStart.length === 0
+        ? undefined
+        : { work: workBeforeStart, afterRunId: latestRun.id };
+    if (waitsForBackgroundWork !== undefined) waitingForBackgroundWork.add(command.threadId);
+    const queueBehindRun =
+      queueBehindRunBeforeWork ??
+      (waitsForBackgroundWork === undefined ? undefined : (latestRun ?? undefined));
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
@@ -12467,6 +12616,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
           ) + 1;
       }
+      // Fork: an explicit restart would have started now, so it leads what already waits.
+      const restartWaits =
+        waitsForBackgroundWork !== undefined && command.deliveryIntent === "restart";
+      if (restartWaits) steerFollowUpQueuePosition = 1;
       const run: OrchestrationV2Run = {
         id: runId,
         threadId: command.threadId,
@@ -12506,7 +12659,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { queueIntent: command.queueIntent }
           : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
-        ...(queuedRunStop?.skipsHeldQueue === true ? { startsNext: true as const } : {}),
+        ...(queuedRunStop?.skipsHeldQueue === true || restartWaits
+          ? { startsNext: true as const }
+          : {}),
+        ...(waitsForBackgroundWork === undefined ? {} : { waitsForBackgroundWork }),
         ...(startupClaudeSteer ? { startupSteerAtToolBoundary: deliverAtToolBoundary } : {}),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
@@ -12516,6 +12672,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
           !skipsInheritedHold &&
+          // Fork: it would have started now, past the held queue.
+          waitsForBackgroundWork === undefined &&
           queuedRunStop?.skipsHeldQueue !== true)
           ? { queueHeld: true }
           : // Record the release even if the client send itself is the only queued run.
@@ -18817,6 +18975,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
     const heldBehindLimit =
       limitRecords !== null &&
+      !waitsPastLatestRun(projection.runs) &&
       userRuns.every((run) =>
         usageLimitHoldsQueue({ ...limitRecords, runs: projection.runs }, run.providerInstanceId),
       );
@@ -23491,6 +23650,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
         const move = command.accountMove;
         const previousMoves = thread.accountMovedAtByProviderThread;
+        const { [move?.nativeThreadId ?? ""]: _replaced, ...otherMoves } =
+          (move === undefined ? undefined : previousMoves?.[move.providerThreadId]) ?? {};
         yield* emit(
           events,
           command,
@@ -23511,8 +23672,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   accountMovedAtByProviderThread: {
                     ...previousMoves,
                     [move.providerThreadId]: {
-                      ...previousMoves?.[move.providerThreadId],
-                      [move.nativeThreadId]: move.movedAt,
+                      ...otherMoves,
+                      ...(move.movedAt === null ? {} : { [move.nativeThreadId]: move.movedAt }),
                     },
                   },
                 }),
@@ -23883,7 +24044,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : queuedRunModelSelection(projection, nextRun).instanceId;
         // A manual start only honors a usage limit on the latest executed run.
         const latest = latestExecutedRun(runs);
-        if (latest?.status === "failed" && latest.providerInstanceId === nextInstanceId) {
+        if (
+          latest?.status === "failed" &&
+          latest.providerInstanceId === nextInstanceId &&
+          !waitsPastLatestRun(runs)
+        ) {
           const failure = yield* loadProjectionForCommand(
             command,
             ["turnItems", "providerSessions"],
@@ -24701,6 +24866,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
+    // Fork: a new, edited, removed or reordered message, or another account, can change what waits
+    // for background work, or end the wait. The command has committed, so this must not fail it.
+    if (waitingForBackgroundWork.has(commandThreadId(command))) {
+      yield* retryAfterBackgroundWork(commandThreadId(command));
+    }
+
     // A read after a push releases the wakes held for it, as does a stopped or unlinked watch. The
     // command has committed, so a failed start must not fail it: the reactor would resend the wake.
     // Like a send, it can beat the run-end reaction, so the ended run's unread steers go first.
@@ -25377,6 +25548,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadReactions.run(stored.event.threadId, handleRunUpdate(stored)),
       ),
       // Fork: recovery ends the starts it finds, so a turn this sends meanwhile could be cut off.
+      forkParked,
+    );
+
+  // Fork: a run's end starts the queue, but background work can also end without a turn of its own.
+  yield* eventSink
+    .stream({ afterSequence: terminalEventsAfterSequence, reactor: "lifecycle" })
+    .pipe(
+      Stream.filter(
+        ({ event }) =>
+          waitingForBackgroundWork.has(event.threadId) &&
+          (event.type === "provider-thread.updated" ||
+            // A running one reports its progress all the time.
+            (event.type === "subagent.updated" &&
+              !isOrchestrationV2WorkActive(event.payload.status)) ||
+            event.type === "provider-session.updated" ||
+            event.type === "provider-session.detached"),
+      ),
+      Stream.runForEach(({ event: { threadId } }) =>
+        threadReactions.run(
+          threadId,
+          threadDispatch.withLock(threadId, retryAfterBackgroundWork(threadId)),
+        ),
+      ),
       forkParked,
     );
 
@@ -26313,6 +26507,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
         ),
     ),
+    workHoldingAccountMove,
     getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture,
     hasUnreadSteer: Effect.fn("Orchestrator.hasUnreadSteer")(

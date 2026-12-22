@@ -8,7 +8,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ClaudeKeepWarm } from "../provider/ClaudeKeepWarm.fork.ts";
-import { runReceiptStatus, waitForRunStart } from "./RunStartOutcome.fork.ts";
+import { queuedReceiptOutcome, runReceiptStatus, waitForRunStart } from "./RunStartOutcome.fork.ts";
 
 const threadId = ThreadId.make("thread:startup");
 const runId = RunId.make("run:startup");
@@ -312,5 +312,22 @@ it.effect("reports an ACP start after the provider supplies the prompt ID", () =
   Effect.gen(function* () {
     const harness = yield* setup("acpRegistry", "strong");
     assert.equal((yield* harness.wait).state, "started");
+  }),
+);
+
+it.effect("tells the sender which background work a message behind an account move waits for", () =>
+  Effect.gen(function* () {
+    const run = { threadId, status: "queued" };
+    const outcome = (ahead: object) =>
+      queuedReceiptOutcome(
+        {
+          getThreadRecords: () => Effect.succeed({ runs: [{ ...run, ...ahead }, run] }),
+        } as unknown as Parameters<typeof queuedReceiptOutcome>[0],
+        run as unknown as Parameters<typeof queuedReceiptOutcome>[1],
+      );
+    const held = yield* outcome({ waitsForBackgroundWork: { work: ["Run the tests"] } });
+    assert.equal(held?.state, "held");
+    assert.include(held?.reason, "Run the tests");
+    assert.isUndefined(yield* outcome({}));
   }),
 );

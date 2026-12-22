@@ -17502,18 +17502,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }),
           );
 
-        const liveProcessRunsBackgroundWork = Effect.fnUntraced(function* (
+        const runningSubagentsOf = Effect.fnUntraced(function* (
           live: ClaudeLiveQueryContext,
           options?: { readonly forGoalCheck?: boolean },
         ) {
-          if (
-            rosterForNativeThread(
-              yield* Ref.get(pendingBackgroundTasksByNativeThread),
-              live.nativeThreadId,
-            ).size > 0
-          ) {
-            return true;
-          }
+          const running: ActiveClaudeSubagent[] = [];
           const buffered = (yield* Ref.get(wakeBuffers)).get(live.nativeThreadId)?.messages ?? [];
           for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId)) {
             if (
@@ -17529,10 +17522,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   message.task_id === taskId,
               )
             ) {
-              return true;
+              running.push(subagent);
             }
           }
-          return false;
+          return running;
+        });
+
+        const liveProcessRunsBackgroundWork = Effect.fnUntraced(function* (
+          live: ClaudeLiveQueryContext,
+          options?: { readonly forGoalCheck?: boolean },
+        ) {
+          return (
+            rosterForNativeThread(
+              yield* Ref.get(pendingBackgroundTasksByNativeThread),
+              live.nativeThreadId,
+            ).size > 0 || (yield* runningSubagentsOf(live, options)).length > 0
+          );
         });
 
         const claudeProjectsDir = Effect.gen(function* () {
@@ -17825,16 +17830,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             routerWorkMarks = existing.routerMarks;
           }
           let queryPolicyKey = queryPolicyKeyWith(routerWorkMarks);
-          // Continuations keep the live process regardless of selection; one the process can
-          // run live still applies, so a thread that only wakes follows its model change.
+          // Continuations keep the live process regardless of selection, and fork: after an account
+          // move, since their output is already in it. A selection the process can run live still
+          // applies, so a thread that only wakes follows its model change.
           if (
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !existing.stopping &&
             !existing.queryPolicyKey.includes(":drop-thinking:") &&
             !existing.queryPolicyKey.includes(":idle-compaction:") &&
-            existing.queryPolicyKey.endsWith(DROP_MISMATCHED_THINKING_KEY) ===
-              (turnInput.dropMismatchedThinking === true) &&
             isClaudeProviderContinuationTurn(turnInput)
           ) {
             const continuationSelection = compileClaudeModelSelection(
@@ -21072,6 +21076,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Ref.get(queryContext).pipe(
               Effect.flatMap((live) => routerCoordinatorPending(live, providerThread, coordinator)),
             ),
+          workHoldingAccountMove: Effect.fnUntraced(function* (providerThread) {
+            const nativeThreadId = resolveAdoptedNativeThreadId(
+              providerThread.nativeThreadRef?.nativeId ?? "",
+            );
+            const live = yield* Ref.get(queryContext);
+            if (
+              live === null ||
+              live.nativeThreadId !== nativeThreadId ||
+              live.stopping ||
+              live.queryPolicyKey.endsWith(DROP_MISMATCHED_THINKING_KEY)
+            )
+              return [];
+            const names = [
+              ...rosterForNativeThread(
+                yield* Ref.get(pendingBackgroundTasksByNativeThread),
+                nativeThreadId,
+              ).values(),
+              ...(yield* owedWakeTasksForNativeThread(nativeThreadId)),
+            ].map((task) => task.description ?? task.taskId);
+            for (const subagent of yield* runningSubagentsOf(live))
+              names.push(subagent.task.title ?? "subagent");
+            return [...new Set(names)];
+          }),
           hasPendingBackgroundWork: Effect.gen(function* () {
             // A wakeup can be up to an hour out, past the idle timeout, and dies with the process.
             if (

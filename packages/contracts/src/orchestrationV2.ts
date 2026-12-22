@@ -1081,6 +1081,14 @@ export const OrchestrationV2Run = Schema.Struct({
   startHeld: Schema.optional(
     Schema.NullOr(Schema.Struct({ attemptId: RunAttemptId, ...DelegateStartHold.fields })),
   ),
+  /**
+   * Fork: the background work this queued run waits for. Its thread moved to another account, which
+   * needs a new Claude process, and starting one would end that work. `afterRunId` is the thread's
+   * latest run when nothing else held this one, so a failure of that run no longer holds it.
+   */
+  waitsForBackgroundWork: Schema.optional(
+    Schema.Struct({ work: Schema.Array(Schema.String), afterRunId: RunId }),
+  ),
   codexSubmissionAttemptId: Schema.optional(RunAttemptId),
   allowCodexCredits: Schema.optional(Schema.Literal(true)),
   /** Native input may already be saved; an outstanding offer must never automatically execute. */
@@ -4529,7 +4537,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
       Schema.Struct({
         providerThreadId: ProviderThreadId,
         nativeThreadId: TrimmedNonEmptyString,
-        movedAt: IsoDateTime,
+        /** Null takes back a move that no turn has used yet. */
+        movedAt: Schema.NullOr(IsoDateTime),
       }),
     ),
   }),
