@@ -1101,6 +1101,8 @@ export const OrchestrationV2Run = Schema.Struct({
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
+  /** Fork: the run whose turn took this follow-up's message. Its task settles with that run. */
+  joinedRunId: Schema.optional(RunId),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),

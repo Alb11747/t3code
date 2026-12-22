@@ -40,7 +40,7 @@ Exact IDs, including deleted targets, take precedence. Links retain their enviro
 
 ### completion-binding
 
-Delivery, wakes and routing require a verified, authorized destination. A child or reporter result reaches its authorized owner once. A switch requires proof of succession within the same thread. Thread identity alone is insufficient, especially across a clear, fresh context or ownership change. After a clear, the thread's current conversation is told once that the task ended and how to read it, never what it returned. Compaction alone never completes a delegated task. Inconsistent bindings are logged. Unresolved deliveries remain visible with a reason and an owner alert. Binding changes trigger reassessment without releasing unrelated holds or replaying acknowledged results.
+Delivery, wakes and routing require a verified, authorized destination. A child or reporter result reaches its authorized owner once. A follow-up that joins or shares another follow-up's turn settles with that turn and the work it started, never with an earlier turn's answer. A steer sent while a delegated thread runs a scheduled prompt or a monitor update starts the next turn. An owner's exact-run cancel never stops a turn that also carries someone else's follow-up. A switch requires proof of succession within the same thread. Thread identity alone is insufficient, especially across a clear, fresh context or ownership change. After a clear, the thread's current conversation is told once that the task ended and how to read it, never what it returned. Compaction alone never completes a delegated task. Inconsistent bindings are logged. Unresolved deliveries remain visible with a reason and an owner alert. Binding changes trigger reassessment without releasing unrelated holds or replaying acknowledged results.
 
 A start receipt never proves a message was read. Early holds preserve later completion delivery.
 
@@ -68,7 +68,7 @@ Failure, Stop, pending requests, background work, snoozes and pins prevent autom
 
 ### restart-delivery
 
-Interrupted agents remain visible after a crash or restart. Safe work resumes automatically. Otherwise the owner receives an alert or the thread shows an error. Ordinary undelivered queued messages resume in order. Stop, usage, provider failure, failed compaction, delegated follow-up and uncertain provider acceptance holds remain in force.
+Interrupted agents remain visible after a crash or restart. Safe work resumes automatically. Otherwise the owner receives an alert or the thread shows an error. Undelivered queued messages resume in order, including those in a delegated thread. Stop, usage, provider failure, failed compaction and uncertain provider acceptance holds remain in force.
 
 Batched FYIs stay with a verified continuation of the same prompt. Declined recovery or uncertain delivery leaves unconfirmed messages available for inspection without loss or automatic replay. Outstanding deadlines survive restart. Only startup losses within five minutes count together. Exhausted recovery warns the thread and parent.
 

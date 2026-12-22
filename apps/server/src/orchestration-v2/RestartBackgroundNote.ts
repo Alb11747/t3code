@@ -24,7 +24,11 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 
-import { followUpOwnedRuns } from "./FollowUpRunOwnership.fork.ts";
+import {
+  followUpOwnedRuns,
+  joinedFollowUpRun,
+  joinedTurnRuns,
+} from "./FollowUpRunOwnership.fork.ts";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
@@ -424,7 +428,13 @@ export function delegatedTaskRuns(
   taskId: NodeId,
 ): ReadonlyArray<OrchestrationV2Run> {
   const { owned } = followUpOwnedRuns(projection.runs, projection.messages);
-  return projection.runs.filter((run) => (run.delegatedTaskId ?? owned.get(run.id)) === taskId);
+  const ownerOf = (run: OrchestrationV2Run) => run.delegatedTaskId ?? owned.get(run.id);
+  const taskRuns = projection.runs.filter((run) => ownerOf(run) === taskId);
+  // Fork: a follow-up that joined another turn waits on that turn's work.
+  const joined = joinedFollowUpRun(taskRuns, taskId);
+  return joined === undefined
+    ? taskRuns
+    : [...taskRuns, ...joinedTurnRuns(joined, projection.runs, ownerOf)];
 }
 
 /**

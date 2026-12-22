@@ -663,11 +663,9 @@ export const make = Effect.gen(function* () {
           runs.push(run);
           continue;
         }
-        if (run.queueHeld === true && retryableRuns.length === 0) continue;
-        // Nothing queued reached the provider, so it resumes on its own in order. It is held to
-        // stay behind a saved start the provider may have accepted, and a delegated follow-up is
-        // held so its parent's task goes idle.
-        if (retryableRuns.length === 0 && run.delegatedTaskId === undefined) continue;
+        // Nothing queued reached the provider, so it resumes on its own in order. It is held only
+        // to stay behind a saved start the provider may have accepted.
+        if (retryableRuns.length === 0) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -679,7 +677,7 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld: true,
-            ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
+            queuePosition: index + 1,
           },
         });
       }

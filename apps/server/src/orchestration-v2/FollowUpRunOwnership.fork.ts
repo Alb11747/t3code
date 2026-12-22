@@ -5,6 +5,7 @@ import type {
   OrchestrationV2ThreadProjection,
   RunId,
 } from "@t3tools/contracts";
+import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 
 type OwnedRun = Pick<
   OrchestrationV2Run,
@@ -67,6 +68,27 @@ export function followUpOwnedRuns(
     if (owner !== undefined) owned.set(run.id, owner);
   }
   return { owned, missing: [...missing] };
+}
+
+/** A follow-up's newest run when its message joined another run's turn, so its own never starts. */
+export function joinedFollowUpRun(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  taskId: NodeId,
+): OrchestrationV2Run | undefined {
+  const newest = runs.findLast((run) => run.delegatedTaskId === taskId);
+  return newest?.joinedRunId === undefined ? undefined : newest;
+}
+
+/** The run a follow-up's message joined, and the later runs that continue the same work. */
+export function joinedTurnRuns(
+  joined: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  ownerOf: (run: OrchestrationV2Run) => NodeId | undefined,
+): ReadonlyArray<OrchestrationV2Run> {
+  const carrier = runs.find((run) => run.id === joined.joinedRunId);
+  if (carrier === undefined) return [];
+  const taskId = ownerOf(carrier);
+  return runs.filter((run) => ownerOf(run) === taskId && !runRanAfter(carrier, run));
 }
 
 // Send Now retires the queued run. Its task can attest to the move, never to

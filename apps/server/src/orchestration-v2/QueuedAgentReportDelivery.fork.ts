@@ -286,7 +286,13 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
             report.id,
             [
               ...(yield* Effect.forEach(
-                queuedRunCancellationEvents({ nodes, attempts }, queued, now),
+                queuedRunCancellationEvents(
+                  { nodes, attempts },
+                  queued.delegatedTaskId === undefined
+                    ? queued
+                    : { ...queued, joinedRunId: run.id },
+                  now,
+                ),
                 (event) =>
                   ids.allocate
                     .event({ threadId })
@@ -459,6 +465,7 @@ export const restoreBatchInbox = Effect.fnUntraced(function* (
           status: "queued",
           queuePosition,
           completedAt: null,
+          joinedRunId: undefined,
           ...(uncertain ? { queueHeld: true, deliveryUncertain: true } : {}),
         },
       },

@@ -245,7 +245,11 @@ import {
   restartContinuationBlockReason,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
-import { followUpOwnedRuns, promotionReceipt } from "./FollowUpRunOwnership.fork.ts";
+import {
+  followUpOwnedRuns,
+  joinedFollowUpRun,
+  promotionReceipt,
+} from "./FollowUpRunOwnership.fork.ts";
 import {
   isBufferedProviderNotification,
   isLaunchCompletion,
@@ -326,6 +330,8 @@ import { receivingTurnAccepted } from "./ProviderTurnAcceptance.fork.ts";
 import {
   isAutomaticCompletionRun,
   canBatchQueuedMessage,
+  canJoinTurnOf,
+  continuesDelegatedTask,
   isPassiveInboxRun,
   withDirectBatch,
   queuedRunsInDeliveryOrder,
@@ -1371,6 +1377,7 @@ function delegatedCompletionWakeDetail(
   parentCleared: boolean,
 ): string {
   let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
+  const shown = new Map<string, string>();
   const details = taskIds
     .map((taskId) => {
       const task = tasks.find((candidate) => candidate.id === taskId);
@@ -1382,10 +1389,16 @@ function delegatedCompletionWakeDetail(
           ? `Delegated task ${taskId} reached a terminal state`
           : `Delegated task ${title ? `"${title}" ` : ""}[${task.status}${backgroundWorkNote(task.backgroundWork ?? [])}${unreadFyiNote(task.unreadFyiCount)}]${thread} (…${taskId.slice(-4)})`;
       if (!parentCleared && task?.result != null) {
+        // Follow-ups that shared a turn have the same result.
+        const key = `${task.childThreadId} ${task.result}`;
+        const sameAs = shown.get(key);
+        if (sameAs !== undefined)
+          return `${label}. Its result is the same as (…${sameAs})'s above.`;
         const detail = `${label}:\n${task.result}`;
         const bytes = Buffer.byteLength(detail);
         if (bytes <= remainingBytes) {
           remainingBytes -= bytes;
+          shown.set(key, taskId.slice(-4));
           return detail;
         }
       }
@@ -14691,6 +14704,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ]
             .flatMap(([taskId, newest]) => (runOutcome(newest) === "completed" ? [taskId] : []))
             .sort((a, b) => Number(workTaskIds.has(b)) - Number(workTaskIds.has(a)));
+    // A follow-up that joined a turn also waits for the work that turn's task started.
+    const runTaskIds = new Map(childRuns.map((row) => [row.id, row.delegatedTaskId]));
+    const heldTaskIds = new Set<NodeId | undefined>(heldFollowupIds);
+    const joinedFollowups = childRuns.flatMap(({ delegatedTaskId, joinedRunId }) => {
+      const turnTaskId = joinedRunId === undefined ? undefined : runTaskIds.get(joinedRunId);
+      return delegatedTaskId !== undefined && heldTaskIds.has(turnTaskId)
+        ? [{ taskId: delegatedTaskId, turnTaskId }]
+        : [];
+    });
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "subagents"], {
         // Every run followUpOwnerRun can pick, so a long parent's history stays unread.
@@ -14700,6 +14722,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(child.forkedFrom?.type === "node" ? [child.forkedFrom.nodeId] : []),
           ...(sourceRun?.delegatedTaskId === undefined ? [] : [sourceRun.delegatedTaskId]),
           ...heldFollowupIds,
+          ...joinedFollowups.map(({ taskId }) => taskId),
         ],
       })
       .pipe(mapDispatchError(command));
@@ -14716,17 +14739,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (command.senderThreadId === child.id && sourceTask?.completionDelivery?.state === "disposed")
       return;
-    const openFollowup = heldFollowupIds
-      .map((taskId) => parent.subagents.find((task) => task.id === taskId))
-      .find(
-        (task) =>
-          task !== undefined &&
-          task.origin === "app_owned" &&
-          task.childThreadId === child.id &&
-          task.cancelledRunId === undefined &&
-          task.result === null,
-      );
-    if (openFollowup !== undefined) {
+    const openTaskIds = new Set(
+      parent.subagents.flatMap((task) =>
+        task.origin === "app_owned" &&
+        task.childThreadId === child.id &&
+        task.cancelledRunId === undefined &&
+        task.result === null
+          ? [task.id]
+          : [],
+      ),
+    );
+    // The task that owned the turn may have reported before the others joined it.
+    const awaitedTurnTaskIds = new Set(
+      joinedFollowups.flatMap(({ taskId, turnTaskId }) =>
+        openTaskIds.has(taskId) ? [turnTaskId] : [],
+      ),
+    );
+    const continuedFollowupId = heldFollowupIds.find(
+      (taskId) => openTaskIds.has(taskId) || awaitedTurnTaskIds.has(taskId),
+    );
+    if (continuedFollowupId !== undefined) {
       yield* emit(
         events,
         command,
@@ -14735,7 +14767,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: child.id,
         runId: run.id,
         occurredAt: message.createdAt,
-        payload: { ...run, delegatedTaskId: openFollowup.id },
+        payload: { ...run, delegatedTaskId: continuedFollowupId },
       });
       return;
     }
@@ -17355,15 +17387,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const receipt = command.boundaryOffer?.step === "receipt" ? queuedRun.boundaryOffer : undefined;
     if (command.boundaryOffer?.step === "offer") {
       // Stop wins: a held queue or a stopped turn keeps the update queued.
-      // A run that owns a delegated task keeps its turn: the task settles
-      // with its own run, which joining would cancel.
       if (
         queuedRun.boundaryOffer !== undefined ||
         queuedMessage.atToolBoundary !== true ||
         isNativeMaintenanceCommand(queuedMessage) ||
         parseGoalCommand(queuedMessage) !== null ||
         queuedRun.freshContext === true ||
-        queuedRun.delegatedTaskId !== undefined ||
+        continuesDelegatedTask(queuedRun, queuedMessage) ||
+        !canJoinTurnOf(
+          queuedRun,
+          projection.runs.find((run) => run.id === command.targetRunId),
+        ) ||
         queuedRun.queueHeld === true ||
         (yield* stopReachedRun(command, command.threadId, command.targetRunId))
       ) {
@@ -17705,11 +17739,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (candidate) => candidate.id === targetRun?.providerThreadId,
     );
     const claudeTarget = targetProviderThread?.driver === "claudeAgent";
-    if (claudeTarget && (queuedRun.queueHeld === true || queuedRun.delegatedTaskId !== undefined)) {
+    if (claudeTarget && queuedRun.queueHeld === true) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: `Held messages and delegated task runs cannot steer the active Claude turn.`,
+        cause: "Held messages cannot steer the active Claude turn.",
       });
     }
     if (
@@ -17792,11 +17826,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.requestedBy !== "agent"
         )
       ) {
-        // The same refusals as the boundary join: Stop wins, and a run that
-        // owns a delegated task keeps its own turn.
+        // The same refusals as the boundary join: Stop wins.
         if (
           queuedRun.queueHeld === true ||
-          queuedRun.delegatedTaskId !== undefined ||
           (yield* stopReachedRun(command, command.threadId, targetRun.id))
         ) {
           return yield* new OrchestratorDispatchError({
@@ -17901,6 +17933,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: "cancelled",
         queuePosition: null,
         completedAt: now,
+        // A steer's task settles with the turn it joined. One sent for a later turn and
+        // promoted settles now, with a receipt for the move. Known limit: if that turn ends
+        // before the provider takes the steer, the resend is a new follow-up with its own result.
+        ...(queuedRun.delegatedTaskId !== undefined &&
+        (receipt !== undefined ||
+          (canJoinTurnOf(queuedRun, targetRun) &&
+            (queuedRun.deliveryIntent !== undefined || queuedMessage.atToolBoundary === true)))
+          ? { joinedRunId: targetRunId }
+          : {}),
       },
     });
     yield* emitEvent({
@@ -20722,7 +20763,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : undefined);
     const cancellationRun = (projection: Effect.Success<typeof readProjection>, taskId: NodeId) => {
       if (projection.thread.deletedAt !== null) return undefined;
-      const followUpRun = projection.runs.findLast((run) => run.delegatedTaskId === taskId);
+      const followUpRun =
+        joinedFollowUpRun(projection.runs, taskId) === undefined
+          ? projection.runs.findLast((run) => run.delegatedTaskId === taskId)
+          : delegatedTaskResultRun(delegatedTaskRuns(projection, taskId));
       const progress = progressAfterTurn(projection);
       const unsettled =
         followUpRun === undefined
@@ -21518,12 +21562,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         return { ...read, messages: [...read.messages, ...messages] };
       });
-      const controls: DelegatedChildControls = yield* withHeldMessages(
-        yield* projectionStore.getDelegatedChildControls(childThreadId, {
-          taskIds,
-          windowSize: DELEGATED_CHILD_RUN_WINDOW,
-        }),
+      const bounded = yield* projectionStore.getDelegatedChildControls(childThreadId, {
+        taskIds,
+        windowSize: DELEGATED_CHILD_RUN_WINDOW,
+      });
+      // Fork: a follow-up can settle with a run that ended before the control window.
+      const joinedRunIds = bounded.runs.flatMap((run) =>
+        run.joinedRunId !== undefined &&
+        run.delegatedTaskId !== undefined &&
+        taskIds.includes(run.delegatedTaskId) &&
+        !bounded.runs.some((candidate) => candidate.id === run.joinedRunId)
+          ? [run.joinedRunId]
+          : [],
       );
+      const joinedRuns =
+        joinedRunIds.length === 0
+          ? []
+          : (yield* projectionStore.getThreadRecords(childThreadId, ["runs"], {
+              runIds: joinedRunIds,
+            })).runs;
+      const controls: DelegatedChildControls = yield* withHeldMessages({
+        ...bounded,
+        runs: [...bounded.runs, ...joinedRuns].toSorted((a, b) => a.ordinal - b.ordinal),
+      });
       const progress = delegatedTaskProgress(controls, options);
       // The latest result may have ended before the runs read above; then read them all.
       if (
@@ -21600,10 +21661,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childRun = yield* originalResult(yield* readAllDelegatedChildControls(childThreadId));
       }
       if (childRun === undefined) return;
+      const joined = original ? undefined : joinedFollowUpRun(childControls.runs, options.task.id);
+      // Without the run its message joined, a follow-up cannot tell its outcome.
+      if (joined?.id === childRun.id) return;
       let outcome = runOutcome(childRun);
       let terminalStatus = delegatedTaskTerminalStatus(outcome);
       if (terminalStatus === null) {
-        if (childRun.delegatedTaskId === undefined || childRun.id !== options.syncRunId) return;
+        if (
+          joined === undefined &&
+          (childRun.delegatedTaskId === undefined || childRun.id !== options.syncRunId)
+        )
+          return;
         const task = options.task;
         const status: OrchestrationV2Subagent["status"] =
           childRun.status === "queued"
@@ -21702,6 +21770,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           reportFrom,
         );
       }
+      // What the turn's task said before this message joined does not answer it.
+      if (joined !== undefined)
+        reportRuns = reportRuns.filter((run) => taskRuns.some((own) => own.id === run.id));
       const resultRunIds = [childRun.id, ...reportRuns.map((run) => run.id)];
       const childResult = yield* projectionStore.getThreadRecords(
         childThreadId,
@@ -21790,7 +21861,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           transfer.type === "subagent_result" &&
           transfer.sourceThreadId === childThreadId &&
           transfer.targetThreadId === parentThreadId &&
-          (transfer.sourcePoint.runId === childRun.id ||
+          (transfer.sourcePoint.runId === (joined ?? childRun).id ||
             (options.task.id === forkedFrom.nodeId && transfer.sourcePoint.runId === undefined)),
       );
       const now = yield* DateTime.now;
@@ -21907,7 +21978,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         sourceThreadId: childThreadId,
         targetThreadId: parentThreadId,
         sourcePoint: {
-          ...contextSourcePointForRun(childProjection, childRun),
+          ...contextSourcePointForRun(childProjection, joined ?? childRun),
           ...(result.turnItemId === null ? {} : { turnItemId: result.turnItemId }),
         },
         basePoint: null,
@@ -22049,9 +22120,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A completed turn with live work left in the child is held until that work
     // settles; the first result always is, and `settled` holds follow-ups too.
     const heldUntilSettled = (task: OrchestrationV2Subagent) => {
-      const taskRun = childControls.runs
-        .filter((run) => run.delegatedTaskId === task.id)
-        .toSorted((a, b) => b.ordinal - a.ordinal)[0];
+      const taskRun =
+        joinedFollowUpRun(childControls.runs, task.id) === undefined
+          ? childControls.runs
+              .filter((run) => run.delegatedTaskId === task.id)
+              .toSorted((a, b) => b.ordinal - a.ordinal)[0]
+          : delegatedTaskResultRun(delegatedTaskRuns(childControls, task.id));
       return (
         progress.state !== "result_available" &&
         (task.id === forkedFrom.nodeId ||
@@ -25037,8 +25111,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 if (
                   !steeringRunIds.has(queued.id) ||
                   queued.queueHeld === true ||
-                  queued.boundaryOffer !== undefined ||
-                  queued.delegatedTaskId !== undefined
+                  queued.boundaryOffer !== undefined
                 )
                   return false;
                 if (attempted.has(queued.id)) return false;
@@ -25058,7 +25131,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .find(({ queued, mode }) => {
                 if (mode.type !== "steer_active") return false;
                 const target = projection.runs.find((run) => run.id === mode.targetRunId);
-                if (target === undefined) return false;
+                if (target === undefined || !canJoinTurnOf(queued, target)) return false;
                 const message = projection.messages.find((row) => row.id === queued.userMessageId);
                 if (queued.steerAfterCompactionMessageId !== undefined) {
                   const capabilities = providerTurnCapabilities(projection, target);

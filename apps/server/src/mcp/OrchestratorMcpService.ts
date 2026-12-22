@@ -901,19 +901,12 @@ function codexHoldNext(
 const isApprovalRequestKind = Schema.is(ProviderRequestKind);
 
 function pendingTaskApproval(
-  child: Pick<OrchestrationV2ThreadProjection, "runs" | "nodes" | "runtimeRequests">,
-  taskId: NodeId,
-  originalRun: OrchestrationV2Run | undefined,
+  child: Pick<OrchestrationV2ThreadProjection, "nodes" | "runtimeRequests">,
+  taskRuns: ReadonlyArray<OrchestrationV2Run>,
 ) {
   const taskRunIds = new Set(
-    child.runs
-      .filter(
-        (run) =>
-          !ThreadManagementService.isTerminalRunStatus(run.status) &&
-          (run.delegatedTaskId === taskId ||
-            // Legacy tasks own only their original run, not later turns in the child thread.
-            (run.delegatedTaskId === undefined && run.id === originalRun?.id)),
-      )
+    taskRuns
+      .filter((run) => !ThreadManagementService.isTerminalRunStatus(run.status))
       .map((run) => run.id),
   );
   let approval: OrchestratorMcpDelegateTaskResult["pendingApproval"] = null;
@@ -1024,6 +1017,46 @@ function taskResultTransfer(
   );
 }
 
+/** The run holding a task's result text. A message that joined another turn has none of its own. */
+function taskResultSourceRun(
+  child: Pick<OrchestrationV2ThreadProjection, "runs" | "contextTransfers">,
+  task: OrchestrationV2Subagent,
+  transfer: OrchestrationV2ThreadProjection["contextTransfers"][number] | undefined,
+) {
+  const run =
+    transfer?.sourcePoint.runId === undefined
+      ? delegatedTaskRun(child, task)
+      : child.runs.find((candidate) => candidate.id === transfer.sourcePoint.runId);
+  if (run?.joinedRunId === undefined) return run;
+  // The turn's task can run again after this one settled, with an answer the parent was not sent.
+  return delegatedTaskResultRun(
+    delegatedTaskRuns({ runs: child.runs, messages: [] }, task.id).filter(
+      (own) =>
+        transfer === undefined ||
+        (own.completedAt !== null &&
+          DateTime.isLessThanOrEqualTo(own.completedAt, transfer.createdAt)),
+    ),
+  );
+}
+
+/** The runs a page shows, and the joined messages whose turn it shows. */
+function shownTaskRunIds(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  returnedRunIds: ReadonlySet<RunId | null>,
+): ReadonlySet<RunId | null> {
+  const joined = runs.filter((run) => run.joinedRunId !== undefined);
+  if (joined.length === 0) return returnedRunIds;
+  const taskOf = new Map(runs.map((run) => [run.id, run.delegatedTaskId]));
+  const shown = new Set([...returnedRunIds].flatMap((id) => (id && taskOf.get(id)) ?? []));
+  return new Set([
+    ...returnedRunIds,
+    ...joined.flatMap((run) => {
+      const task = taskOf.get(run.joinedRunId!);
+      return task !== undefined && shown.has(task) ? [run.id] : [];
+    }),
+  ]);
+}
+
 function pageIncludesTerminalTaskResult(input: {
   readonly parentThreadId: ThreadId;
   readonly items: ReadonlyArray<OrchestratorMcpThreadTimelineItem>;
@@ -1035,10 +1068,7 @@ function pageIncludesTerminalTaskResult(input: {
 }): boolean {
   const transfer = taskResultTransfer(input.parentThreadId, input.target, input.task);
   if (transfer === undefined) return false;
-  const run =
-    transfer.sourcePoint.runId === undefined
-      ? delegatedTaskRun(input.target, input.task)
-      : input.target.runs.find((run) => run.id === transfer.sourcePoint.runId);
+  const run = taskResultSourceRun(input.target, input.task, transfer);
   if (run === undefined || !isTerminalTaskStatus(taskStatusForRun(run))) return false;
 
   const result = subagentResultForRun(input.target, run);
@@ -3013,7 +3043,9 @@ const make = Effect.gen(function* () {
       task.result === null &&
       taskResultRun !== undefined &&
       runsNeedingText.some((run) => run.id === taskResultRun.id)
-        ? delegatedTaskReportRuns(childControls, taskResultRun)
+        ? delegatedTaskReportRuns(childControls, taskResultRun).filter(
+            (run) => followupRuns === undefined || followupRuns.some((own) => own.id === run.id),
+          )
         : [];
     const resultRunIds = [...new Set([...runsNeedingText, ...reportRuns].map((run) => run.id))];
     const resultRecords =
@@ -3124,7 +3156,12 @@ const make = Effect.gen(function* () {
       pendingApproval:
         isTerminalTaskStatus(status) || task.completionDelivery?.state === "disposed"
           ? null
-          : pendingTaskApproval(childControls, task.id, childRun),
+          : pendingTaskApproval(
+              childControls,
+              // Legacy tasks own only their original run, not later turns in the child thread.
+              followupRuns ??
+                (childRun?.delegatedTaskId === undefined && childRun ? [childRun] : []),
+            ),
       waitTimedOut,
       ...(task.result !== null || codexUsageHold == null ? {} : { codexUsageHold }),
     } satisfies OrchestratorMcpDelegateTaskResult;
@@ -4898,6 +4935,51 @@ const make = Effect.gen(function* () {
           child.forkedFrom.nodeId === task.id &&
           messages.length > 0 &&
           messages.every((message) => message.senderThreadId === owner);
+        // Fork: a message that joined another run's turn has no turn of its own to stop, and a
+        // turn that also took someone else's follow-up is not only this owner's to stop.
+        const others = new Set(
+          messages.flatMap((message) => (message.senderThreadId !== owner ? [message.id] : [])),
+        );
+        const { runs: childRuns } =
+          others.size > 0 || run.delegatedTaskId !== undefined
+            ? yield* loadThreadRecords(threadId, ["runs"])
+            : { runs: [] };
+        const followUps = childRuns.filter(
+          (other) =>
+            other.id !== runId &&
+            other.delegatedTaskId !== undefined &&
+            other.delegatedTaskId !== task.id,
+        );
+        if (
+          run.joinedRunId !== undefined ||
+          followUps.some((other) => others.has(other.userMessageId))
+        )
+          return yield* unboundRun();
+        // A wake or restart of a shared turn still works for each follow-up without a result.
+        const turnRunIds = new Set(
+          childRuns.flatMap((other) =>
+            other.delegatedTaskId === task.id && other.ordinal < run.ordinal ? [other.id] : [],
+          ),
+        );
+        const joined = followUps.filter(
+          (other) => other.joinedRunId !== undefined && turnRunIds.has(other.joinedRunId),
+        );
+        if (joined.length > 0) {
+          const joinedTasks = yield* loadTasks(
+            owner,
+            joined.flatMap((other) => other.delegatedTaskId ?? []),
+          );
+          const open = new Set<NodeId | undefined>(
+            joinedTasks.flatMap((other) => (other.result === null ? [other.id] : [])),
+          );
+          const { messages: joinedMessages } = yield* loadThreadRecords(threadId, ["messages"], {
+            messageIds: joined.flatMap((other) =>
+              open.has(other.delegatedTaskId) ? [other.userMessageId] : [],
+            ),
+          });
+          if (joinedMessages.some((message) => message.senderThreadId !== owner))
+            return yield* unboundRun();
+        }
         // Original spawns link to the parent's task item. Later follow-ups carry delegatedTaskId.
         if (run.delegatedTaskId !== task.id && !continuesTask) {
           const spawn = contextTransfers.find(
@@ -5781,6 +5863,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(threadManagementFailure));
         taskTarget = { ...target, runs: attributedRuns({ runs: target.runs, messages }) };
       }
+      const taskRunIds = shownTaskRunIds(taskTarget.runs, returnedRunIds);
       const tasks =
         parent === undefined
           ? []
@@ -5789,18 +5872,18 @@ const make = Effect.gen(function* () {
                 thread: parent.thread,
                 subagents: yield* loadTasks(
                   parent.thread.id,
-                  directChildTaskIds(taskTarget, returnedRunIds),
+                  directChildTaskIds(taskTarget, taskRunIds),
                 ),
               },
               taskTarget,
-              returnedRunIds,
+              taskRunIds,
             );
       // A read past the end of an item's text shows the agent nothing to acknowledge.
       const readPastEnd = (input.textOffset ?? 0) > 0 && items.every((item) => !item.text);
       if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !readPastEnd) {
         for (const task of tasks) {
           const transfer = taskResultTransfer(parent.thread.id, taskTarget, task);
-          const resultRunId = transfer?.sourcePoint.runId ?? delegatedTaskRun(taskTarget, task)?.id;
+          const resultRunId = taskResultSourceRun(taskTarget, task, transfer)?.id;
           const resultRunIds = resultRunId === undefined ? [] : [resultRunId];
           const resultRecords = yield* threadManagement
             .getThreadRecords(target.thread.id, ["messages", "turnItems"], {

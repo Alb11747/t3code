@@ -13,6 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 import {
   CheckpointScopeId,
   CommandId,
+  ContextTransferId,
   MessageId,
   RunId,
   EventId,
@@ -31,6 +32,8 @@ import {
   type ModelSelection,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -375,6 +378,7 @@ const finishBatchFixtureTurn = Effect.fnUntraced(function* (
   index: number,
   resumeQueue = true,
   status: "completed" | "failed" = "completed",
+  answer?: string,
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -408,10 +412,37 @@ const finishBatchFixtureTurn = Effect.fnUntraced(function* (
   } else yield* Fiber.interrupt(running);
   if (turn === undefined) return yield* Effect.die("The test provider never opened its turn");
   const events = harness.eventsByInstance.get(input.providerThread.providerInstanceId)!;
+  const now = yield* DateTime.now;
+  if (answer !== undefined) {
+    yield* Queue.offer(events, {
+      type: "turn_item.updated",
+      driver: input.providerThread.driver,
+      turnItem: {
+        id: TurnItemId.make(`answer:${input.runId}`),
+        threadId,
+        runId: input.runId,
+        nodeId: input.rootNodeId,
+        providerThreadId: turn.providerThreadId,
+        providerTurnId: turn.id,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "assistant_message",
+        messageId: MessageId.make(`message:answer:${input.runId}`),
+        text: answer,
+        streaming: false,
+      },
+    });
+  }
   yield* Queue.offer(events, {
     type: "provider_turn.updated",
     driver: input.providerThread.driver,
-    providerTurn: { ...turn, status, completedAt: yield* DateTime.now },
+    providerTurn: { ...turn, status, completedAt: now },
   });
   yield* Queue.offer(events, {
     type: "turn.terminal",
@@ -4206,11 +4237,7 @@ it.effect.each([
     ),
 );
 
-it.effect.each([
-  { steerDelivery: "toolBoundary", held: false },
-  { steerDelivery: "upstream", held: false },
-  { steerDelivery: "upstream", held: true },
-] as const)(
+it.effect.each([{ steerDelivery: "upstream", held: true }] as const)(
   "Claude refuses promotion of a protected queued run (mode=$steerDelivery, held=$held)",
   ({ steerDelivery, held }) =>
     Effect.scoped(
@@ -4249,10 +4276,7 @@ it.effect.each([
                 threadId,
                 runId: queuedRun.id,
                 occurredAt: yield* DateTime.now,
-                payload: {
-                  ...queuedRun,
-                  ...(held ? { queueHeld: true } : { delegatedTaskId: NodeId.make("node:task") }),
-                },
+                payload: { ...queuedRun, queueHeld: held },
               },
             ],
           });
@@ -7128,4 +7152,750 @@ it.effect.each(["next", "/goal ship it", "fresh next", "compaction follow-up"])(
         }).pipe(Effect.provide(layer));
       }),
     ),
+);
+
+// A delegated child whose original task already reported, working on its parent's follow-up. Every
+// later message to it, whoever sends it, gets a task of its own.
+const delegatedChildFixture = Effect.fn("delegatedChildFixture")(function* (
+  name: string,
+  options?: {
+    readonly steerDelivery?: "toolBoundary" | "upstream";
+    readonly rejectPrompt?: (turn: ProviderAdapter.ProviderAdapterTurnInput) => boolean;
+  },
+) {
+  const providerDriver = ProviderDriverKind.make("claudeAgent");
+  const harness = yield* nextTurnSelectionHarness(`delegated-child-${name}`, {
+    providerDriver,
+    settingsLayer: claudeSteerSettings(options?.steerDelivery ?? "toolBoundary"),
+    ...(options?.rejectPrompt === undefined ? {} : { rejectPrompt: options.rejectPrompt }),
+  });
+  const parentThreadId = ThreadId.make("thread:delegating-parent");
+  const start = Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const threadId = yield* harness.createThread;
+    const { thread } = yield* orchestrator.getThreadProjection(threadId);
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-delegating-parent"),
+      threadId: parentThreadId,
+      projectId: thread.projectId,
+      title: "Delegating parent",
+      modelSelection: runSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const now = yield* DateTime.now;
+    const parentRunId = RunId.make("run:delegating-parent");
+    const parentNodeId = NodeId.make("node:delegating-parent");
+    const taskId = NodeId.make("task:original");
+    yield* (yield* EventSink.EventSinkV2).write({
+      events: [
+        {
+          id: EventId.make("delegating-parent:run"),
+          type: "run.updated",
+          threadId: parentThreadId,
+          runId: parentRunId,
+          occurredAt: now,
+          payload: {
+            id: parentRunId,
+            threadId: parentThreadId,
+            ordinal: 1,
+            providerInstanceId: instanceId,
+            modelSelection: runSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make("message:delegating-parent"),
+            rootNodeId: parentNodeId,
+            activeAttemptId: null,
+            status: "running",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: EventId.make("delegating-parent:task"),
+          type: "subagent.updated",
+          threadId: parentThreadId,
+          runId: parentRunId,
+          nodeId: taskId,
+          occurredAt: now,
+          payload: {
+            id: taskId,
+            threadId: parentThreadId,
+            runId: parentRunId,
+            parentNodeId,
+            origin: "app_owned",
+            createdBy: "agent",
+            driver: providerDriver,
+            providerInstanceId: instanceId,
+            providerThreadId: null,
+            childThreadId: threadId,
+            nativeTaskRef: null,
+            prompt: "Do delegated work",
+            title: "Delegated work",
+            model: null,
+            completionWake: "always",
+            completionDelivery: { state: "acknowledged", observedByRunId: parentRunId },
+            status: "completed",
+            result: "The original task is done.",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        },
+        {
+          id: EventId.make("delegating-parent:result"),
+          type: "context-transfer.created",
+          threadId: parentThreadId,
+          occurredAt: now,
+          payload: {
+            id: ContextTransferId.make("transfer:original"),
+            type: "subagent_result",
+            sourceThreadId: threadId,
+            targetThreadId: parentThreadId,
+            sourcePoint: { threadId },
+            basePoint: null,
+            sourceProviderInstanceId: instanceId,
+            targetProviderInstanceId: instanceId,
+            targetRunId: parentRunId,
+            status: "consumed",
+            resolution: null,
+            createdBy: "system",
+            error: null,
+            createdAt: now,
+            updatedAt: now,
+            consumedAt: now,
+          },
+        },
+        {
+          id: EventId.make("delegating-parent:child"),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            lineage: {
+              parentThreadId,
+              relationshipToParent: "subagent",
+              rootThreadId: parentThreadId,
+            },
+            forkedFrom: { type: "node", nodeId: taskId },
+          },
+        },
+      ],
+    });
+    const running = yield* orchestrator.streamDomainEvents.pipe(
+      Stream.filter(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      ),
+      Stream.take(1),
+      Stream.runDrain,
+      Effect.forkScoped,
+    );
+    yield* send(threadId, "first", { type: "start_immediately" });
+    yield* worker.drain();
+    yield* Fiber.join(running);
+    yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
+    return threadId;
+  });
+  const send = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    text: string,
+    dispatchMode: Extract<
+      OrchestrationV2Command,
+      { readonly type: "message.dispatch" }
+    >["dispatchMode"] = { type: "queue_after_active" },
+    sender: "agent" | "user" = "agent",
+  ) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`send:${text}`),
+      threadId,
+      messageId: MessageId.make(`message:${text}`),
+      text,
+      attachments: [],
+      dispatchMode,
+      ...(sender === "user"
+        ? { createdBy: "user", creationSource: "web" }
+        : { createdBy: "agent", creationSource: "mcp", senderThreadId: parentThreadId }),
+    });
+    const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+      (candidate) => candidate.userMessageId === `message:${text}`,
+    )!;
+    assert.isDefined(run.delegatedTaskId);
+    return run;
+  });
+  /** What the parent was told about each follow-up, and how many results it was sent. */
+  const results = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.recoverDelegatedTasks;
+    const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+    return {
+      tasks: runs.map((run) => {
+        const task = parent.subagents.find((candidate) => candidate.id === run.delegatedTaskId)!;
+        return [task.status, task.result] as const;
+      }),
+      sent: parent.contextTransfers.filter(
+        (transfer) => transfer.type === "subagent_result" && transfer.id !== "transfer:original",
+      ).length,
+      wakes: parent.runs[0]!.delegatedCompletion?.delivery?.taskIds ?? [],
+    };
+  });
+  return { ...harness, harness, start, send, results };
+});
+
+it.effect(
+  "an agent's steer joins a delegated thread's running turn at its next tool boundary",
+  () =>
+    Effect.gen(function* () {
+      const { harness, start, results } = yield* delegatedChildFixture("steer");
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* start;
+        const first = harness.started[0]!;
+        const sent = yield* sendUpdate(
+          threadId,
+          "agent",
+          "steer",
+          [],
+          "Also check the logs.",
+          ThreadId.make("thread:another-agent"),
+        );
+        assert.isDefined(sent.run.delegatedTaskId);
+        const offers = yield* offerAtToolBoundary(threadId, first.runId);
+        assert.deepEqual(
+          offers.map((offer) => offer.text),
+          ["Also check the logs."],
+        );
+        yield* receiveAtToolBoundary(threadId, first.runId, offers);
+        const firstRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const working = yield* results([firstRun, sent.run]);
+        assert.deepEqual(working, {
+          tasks: [
+            ["running", null],
+            ["running", null],
+          ],
+          sent: 0,
+          wakes: [],
+        });
+        yield* finishBatchFixtureTurn(
+          harness,
+          threadId,
+          0,
+          true,
+          "completed",
+          "The logs are fine.",
+        );
+        assert.lengthOf(harness.started, 1);
+        const settled = yield* results([firstRun, sent.run]);
+        assert.deepEqual(settled.tasks, [
+          ["completed", "The logs are fine."],
+          ["completed", "The logs are fine."],
+        ]);
+        assert.equal(settled.sent, 2);
+        assert.sameMembers(
+          [...settled.wakes],
+          [firstRun.delegatedTaskId!, sent.run.delegatedTaskId!],
+        );
+        assert.deepEqual(yield* results([firstRun, sent.run]), settled);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
+/** Records the background work the child's session has running, as the provider reports it. */
+const setAwaitedWork = Effect.fn("setAwaitedWork")(function* (
+  harness: Effect.Success<ReturnType<typeof nextTurnSelectionHarness>>,
+  threadId: ThreadId,
+  runId: RunId | null,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const { providerThreads, thread } = yield* orchestrator.getThreadProjection(threadId);
+  const providerThread = providerThreads.find((row) => row.id === thread.activeProviderThreadId)!;
+  const pendingBackgroundTasks =
+    runId === null
+      ? []
+      : [{ taskId: "build", kind: "command" as const, runId, awaited: true as const }];
+  const seen = yield* orchestrator.streamDomainEvents.pipe(
+    Stream.filter(
+      (event) =>
+        event.type === "provider-thread.updated" &&
+        (event.payload.pendingBackgroundTasks ?? []).length === pendingBackgroundTasks.length,
+    ),
+    Stream.take(1),
+    Stream.runDrain,
+    Effect.forkScoped({ startImmediately: true }),
+  );
+  yield* Queue.offer(harness.eventsByInstance.get(providerThread.providerInstanceId)!, {
+    type: "provider_thread.updated",
+    driver: providerThread.driver,
+    providerThread: { ...providerThread, pendingBackgroundTasks },
+  });
+  yield* Fiber.join(seen);
+});
+
+const awaitRunningTurn = Effect.fn("awaitRunningTurn")(function* (
+  threadId: ThreadId,
+  attemptId: ProviderAdapter.ProviderAdapterTurnInput["attemptId"],
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const isRunning = (turn: OrchestrationV2ProviderTurn) =>
+    turn.runAttemptId === attemptId && turn.status === "running";
+  const running = yield* orchestrator.streamDomainEvents.pipe(
+    Stream.filter((event) => event.type === "provider-turn.updated" && isRunning(event.payload)),
+    Stream.take(1),
+    Stream.runDrain,
+    Effect.forkScoped({ startImmediately: true }),
+  );
+  const { providerTurns } = yield* orchestrator.getThreadProjection(threadId);
+  if (providerTurns.some(isRunning)) yield* Fiber.interrupt(running);
+  else yield* Fiber.join(running);
+});
+
+it.effect.each(["The build failed.", undefined])(
+  "a follow-up reports what its joined turn and the work after it said (wake: %s)",
+  (wakeAnswer) =>
+    Effect.gen(function* () {
+      const { harness, start, send, results } = yield* delegatedChildFixture("joined-work");
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* start;
+        const first = harness.started[0]!;
+        const steer = Effect.fnUntraced(function* (text: string, runId: RunId) {
+          const run = yield* send(threadId, text, { type: "steer_active", targetRunId: runId });
+          const offers = yield* offerAtToolBoundary(threadId, runId);
+          assert.lengthOf(offers, 1);
+          yield* receiveAtToolBoundary(threadId, runId, offers);
+          return run;
+        });
+        const build = yield* steer("Run the build.", first.runId);
+        yield* setAwaitedWork(harness, threadId, first.runId);
+        yield* finishBatchFixtureTurn(
+          harness,
+          threadId,
+          0,
+          true,
+          "completed",
+          "Started the build.",
+        );
+        assert.deepEqual((yield* results([build])).tasks, [["running", null]]);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("build-ended"),
+          threadId,
+          messageId: MessageId.make("message:build-ended"),
+          text: "Background task completed.",
+          notification: {
+            source: { kind: "background_task" },
+            outcome: "completed",
+            summary: "Build ended",
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        yield* setAwaitedWork(harness, threadId, null);
+        const wake = harness.started[1]!;
+        yield* awaitRunningTurn(threadId, wake.attemptId);
+        const logs = yield* steer("Also check the logs.", wake.runId);
+        assert.deepEqual(
+          (yield* results([build, logs])).tasks.map(([, result]) => result),
+          [null, null],
+        );
+
+        yield* finishBatchFixtureTurn(harness, threadId, 1, true, "completed", wakeAnswer);
+        const settled = yield* results([build, logs]);
+        // A wake that says nothing leaves the earlier report, which was not about the logs.
+        assert.deepEqual(settled.tasks, [
+          ["completed", wakeAnswer ?? "Started the build."],
+          ["completed", wakeAnswer ?? "Child task completed without an assistant result."],
+        ]);
+        assert.equal(settled.sent, 3);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
+it.effect("a follow-up waits for the work of a turn whose own task already reported", () =>
+  Effect.gen(function* () {
+    const { harness, start, send, results } = yield* delegatedChildFixture("reported-turn");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* start;
+      const first = harness.started[0]!;
+      const notify = Effect.fnUntraced(function* (
+        messageId: MessageId,
+        source: Pick<
+          Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+          "delegatedCompletion" | "notification"
+        >,
+      ) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`send:${messageId}`),
+          threadId,
+          messageId,
+          text: "Background work ended.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+          ...source,
+        });
+        yield* worker.drain();
+        const turn = harness.started.at(-1)!;
+        assert.equal(turn.message.messageId, messageId);
+        yield* awaitRunningTurn(threadId, turn.attemptId);
+        return turn;
+      });
+      const subagentDone = MessageId.make("message:subagent-done");
+      const subagentId = NodeId.make("task:subagent");
+      yield* seedClaimedMailbox(threadId, first, subagentDone, subagentId, false);
+      yield* finishBatchFixtureTurn(harness, threadId, 0, true, "completed", "First answer.");
+      const wake = yield* notify(subagentDone, {
+        delegatedCompletion: { parentRunId: first.runId, generation: 1, taskIds: [subagentId] },
+      });
+
+      const build = yield* send(threadId, "Run the build.", {
+        type: "steer_active",
+        targetRunId: wake.runId,
+      });
+      const offers = yield* offerAtToolBoundary(threadId, wake.runId);
+      assert.lengthOf(offers, 1);
+      yield* receiveAtToolBoundary(threadId, wake.runId, offers);
+      yield* setAwaitedWork(harness, threadId, wake.runId);
+      yield* finishBatchFixtureTurn(harness, threadId, 1, true, "completed", "Started the build.");
+      const firstRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      assert.deepEqual((yield* results([firstRun, build])).tasks, [
+        ["completed", "First answer."],
+        ["running", null],
+      ]);
+
+      yield* notify(MessageId.make("message:build-ended"), {
+        notification: {
+          source: { kind: "background_task" },
+          outcome: "completed",
+          summary: "Build ended",
+        },
+      });
+      yield* setAwaitedWork(harness, threadId, null);
+      yield* finishBatchFixtureTurn(harness, threadId, 2, true, "completed", "The build failed.");
+      const settled = yield* results([firstRun, build]);
+      assert.deepEqual(settled.tasks, [
+        ["completed", "First answer."],
+        ["completed", "The build failed."],
+      ]);
+      assert.equal(settled.sent, 2);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect("a follow-up sent during a delegated thread's scheduled prompt gets its own turn", () =>
+  Effect.gen(function* () {
+    const { harness, start, send, results } = yield* delegatedChildFixture("scheduled");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* start;
+      yield* finishBatchFixtureTurn(harness, threadId, 0);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("scheduled"),
+        threadId,
+        messageId: MessageId.make("message:scheduled"),
+        text: "Scheduled check",
+        scheduledTaskId: ScheduledTaskId.make("scheduled:check"),
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      const scheduled = harness.started[1]!;
+      yield* awaitRunningTurn(threadId, scheduled.attemptId);
+      const build = yield* send(threadId, "Run the build.", {
+        type: "steer_active",
+        targetRunId: scheduled.runId,
+      });
+      assert.deepEqual(yield* claimAtToolBoundary(threadId, scheduled.runId), []);
+      yield* finishBatchFixtureTurn(harness, threadId, 1, true, "completed", "Nothing to do.");
+      assert.equal(harness.started[2]!.runId, build.id);
+      assert.isNull((yield* results([build])).tasks[0]![1]);
+      yield* finishBatchFixtureTurn(harness, threadId, 2, true, "completed", "The build passed.");
+      assert.deepEqual((yield* results([build])).tasks, [["completed", "The build passed."]]);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect.each([
+  { turn: "a follow-up", joins: true },
+  { turn: "a scheduled prompt", joins: false },
+])("a person's steer to a delegated thread as $turn starts (joins: $joins)", ({ joins }) =>
+  Effect.gen(function* () {
+    const { harness, start, send, results } = yield* delegatedChildFixture(`startup-${joins}`, {
+      steerDelivery: "upstream",
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* start;
+      yield* finishBatchFixtureTurn(harness, threadId, 0);
+      if (joins) yield* send(threadId, "Run the build.", { type: "start_immediately" });
+      else
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("scheduled"),
+          threadId,
+          messageId: MessageId.make("message:scheduled"),
+          text: "Scheduled check",
+          scheduledTaskId: ScheduledTaskId.make("scheduled:check"),
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+      const starting = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+      const steer = yield* send(
+        threadId,
+        "Check the logs.",
+        { type: "steer_active", targetRunId: starting.id },
+        "user",
+      );
+      assert.equal(steer.steerWhenReadyRunId, starting.id);
+      const joined = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === steer.id &&
+            event.payload.joinedRunId === starting.id,
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* worker.drain();
+      yield* awaitRunningTurn(threadId, starting.activeAttemptId!);
+      if (joins) yield* Fiber.join(joined);
+      yield* worker.drain();
+      yield* finishBatchFixtureTurn(harness, threadId, 1, true, "completed", "First result.");
+      assert.deepEqual(harness.steered, joins ? ["Check the logs."] : []);
+      assert.deepEqual((yield* results([steer])).tasks, [
+        joins ? ["completed", "First result."] : ["running", null],
+      ]);
+      if (joins) return;
+      assert.equal(harness.started[2]!.runId, steer.id);
+      yield* finishBatchFixtureTurn(harness, threadId, 2, true, "completed", "The logs are fine.");
+      assert.deepEqual((yield* results([steer])).tasks, [["completed", "The logs are fine."]]);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect(
+  "Send now on a steer waiting in a delegated thread settles it with the turn it joins",
+  () =>
+    Effect.gen(function* () {
+      const { harness, start, send, results } = yield* delegatedChildFixture("send-now");
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* start;
+        const first = harness.started[0]!;
+        const waiting = yield* send(threadId, "Check the logs.", {
+          type: "steer_active",
+          targetRunId: first.runId,
+        });
+        assert.equal(waiting.status, "queued");
+        yield* orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("send-now"),
+          threadId,
+          queuedRunId: waiting.id,
+          targetRunId: first.runId,
+          interrupt: true,
+        });
+        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        assert.deepEqual((yield* results([waiting])).tasks, [["running", null]]);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
+it.effect.each(["toolBoundary", "upstream"] as const)(
+  "an agent can promote a delegated thread's queued message into its running turn (%s)",
+  (steerDelivery) =>
+    Effect.gen(function* () {
+      const { harness, start, send, results } = yield* delegatedChildFixture(
+        `promote-${steerDelivery}`,
+        { steerDelivery },
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* start;
+        const first = harness.started[0]!;
+        const queued = yield* send(threadId, "Check the logs.");
+        yield* orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("promote"),
+          threadId,
+          queuedRunId: queued.id,
+          targetRunId: first.runId,
+          requestedBy: "agent",
+        });
+        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        if (steerDelivery === "toolBoundary") {
+          assert.deepEqual(harness.steered, []);
+          const offers = yield* offerAtToolBoundary(threadId, first.runId);
+          assert.lengthOf(offers, 1);
+          yield* receiveAtToolBoundary(threadId, first.runId, offers);
+          assert.deepEqual((yield* results([queued])).tasks, [["running", null]]);
+        } else {
+          assert.lengthOf(harness.steered, 1);
+          // Claude's own queue does not say what it read, so the task reports the move.
+          const [[status, result]] = (yield* results([queued])).tasks as [
+            readonly [string, string | null],
+          ];
+          assert.equal(status, "completed");
+          assert.include(result ?? "", `The message moved to run ${first.runId} as a steer.`);
+        }
+        yield* finishBatchFixtureTurn(
+          harness,
+          threadId,
+          0,
+          true,
+          "completed",
+          "The logs are fine.",
+        );
+        assert.lengthOf(harness.started, 1);
+        const settled = yield* results([queued]);
+        assert.equal(settled.sent, 2);
+        if (steerDelivery === "toolBoundary")
+          assert.deepEqual(settled.tasks, [["completed", "The logs are fine."]]);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
+it.effect(
+  "agent messages keep their own results when a delegated thread's shared turn is refused",
+  () =>
+    Effect.gen(function* () {
+      const { harness, start, send, results } = yield* delegatedChildFixture(
+        "shared-turn-refused",
+        {
+          rejectPrompt: (turn) => turn.runOrdinal === 2,
+        },
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* start;
+        const lead = yield* send(threadId, "Check the logs.");
+        const member = yield* send(threadId, "Check the tests.");
+        yield* finishBatchFixtureTurn(harness, threadId, 0);
+        assert.include(harness.started[1]!.message.text, "Check the tests.");
+        const refused = yield* results([lead, member]);
+        assert.equal(refused.tasks[0]![0], "failed");
+        assert.isNull(refused.tasks[1]![1]);
+        assert.equal(refused.sent, 2);
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make("resume"),
+          threadId,
+        });
+        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        assert.equal(harness.started[2]!.runId, member.id);
+        yield* finishBatchFixtureTurn(harness, threadId, 2, true, "completed", "The tests pass.");
+        const settled = yield* results([lead, member]);
+        assert.deepEqual(settled.tasks[1], ["completed", "The tests pass."]);
+        assert.equal(settled.sent, 3);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
+it.effect("agent messages queued in a delegated thread share a turn and each get its result", () =>
+  Effect.gen(function* () {
+    const { harness, start, send, results } = yield* delegatedChildFixture("shared-turn");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* start;
+      const agents = yield* Effect.forEach(
+        ["Check the logs.", "Check the tests.", "Check the docs."],
+        (text) => send(threadId, text),
+      );
+      const person = yield* send(threadId, "A person's question", undefined, "user");
+      yield* finishBatchFixtureTurn(harness, threadId, 0);
+      assert.lengthOf(harness.started, 2);
+      for (const text of ["Check the logs.", "Check the tests.", "Check the docs."])
+        assert.include(harness.started[1]!.message.text, text);
+      assert.notInclude(harness.started[1]!.message.text, "A person's question");
+      const waiting = yield* results([...agents, person]);
+      assert.deepEqual(
+        waiting.tasks.map(([, result]) => result),
+        [null, null, null, null],
+      );
+      assert.equal(waiting.sent, 1);
+
+      yield* finishBatchFixtureTurn(harness, threadId, 1, true, "completed", "All three are fine.");
+      // The person's message was next, after one agent turn instead of three.
+      assert.lengthOf(harness.started, 3);
+      assert.equal(harness.started[2]!.runId, person.id);
+      const settled = yield* results([...agents, person]);
+      assert.deepEqual(settled.tasks.slice(0, 3), [
+        ["completed", "All three are fine."],
+        ["completed", "All three are fine."],
+        ["completed", "All three are fine."],
+      ]);
+      assert.equal(settled.sent, 4);
+      assert.isNull(settled.tasks[3]![1]);
+      yield* finishBatchFixtureTurn(harness, threadId, 2, true, "completed", "The answer.");
+      const answered = yield* results([...agents, person]);
+      assert.deepEqual(answered.tasks[3], ["completed", "The answer."]);
+      assert.equal(answered.sent, 5);
+      assert.isFalse(
+        (yield* orchestrator.getThreadProjection(threadId)).runs.some(
+          (run) => run.status === "queued",
+        ),
+      );
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect("messages waiting in a delegated thread continue by themselves after a restart", () =>
+  Effect.gen(function* () {
+    const { harness, start, send } = yield* delegatedChildFixture("restart");
+    const store = ProjectionStore.layer.pipe(
+      Layer.provide(NodeCrypto.layerDigest),
+      Layer.provide(harness.databaseLayer),
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* start;
+      const person = yield* send(threadId, "A person's question", undefined, "user");
+      const agent = yield* send(threadId, "Check the logs.");
+      const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+        Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
+      );
+      yield* recovery.reconcile("startup");
+      const held = (yield* orchestrator.getThreadProjection(threadId)).runs.filter(
+        (run) => run.queueHeld === true,
+      );
+      assert.deepEqual(held, []);
+      yield* orchestrator.resumeQueue(threadId, { continuationSettled: true });
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.deepEqual(
+        harness.started.slice(1).map((turn) => turn.runId),
+        [person.id],
+      );
+      yield* finishBatchFixtureTurn(harness, threadId, 1);
+      assert.deepEqual(
+        harness.started.slice(1).map((turn) => turn.runId),
+        [person.id, agent.id],
+      );
+    }).pipe(Effect.provide(Layer.merge(store, harness.layer)));
+  }),
 );

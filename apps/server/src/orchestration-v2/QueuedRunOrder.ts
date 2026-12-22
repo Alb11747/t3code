@@ -303,8 +303,7 @@ export function queuedAgentReportBatch(
   return members;
 }
 
-// Output schemas, delegated startup, plan implementation, and workspace setup bind the run
-// to one message. The caller checks model compatibility against the lead.
+// Output schemas, plan implementation, and workspace setup bind the run to one message. The caller checks model compatibility against the lead.
 function blocksQueuedBatch(run: OrchestrationV2Run) {
   return (
     run.startedAt !== null ||
@@ -315,7 +314,6 @@ function blocksQueuedBatch(run: OrchestrationV2Run) {
     run.keepFullHistory === true ||
     run.freshContext === true ||
     run.outputSchema !== undefined ||
-    run.delegatedTaskId !== undefined ||
     run.sourcePlanRef !== undefined ||
     run.workspacePreparation !== undefined ||
     run.manualContinuationOfRunId !== undefined ||
@@ -327,6 +325,7 @@ function blocksQueuedBatch(run: OrchestrationV2Run) {
 function canJoinQueuedBatch(first: OrchestrationV2Run, next: OrchestrationV2Run) {
   return (
     !blocksQueuedBatch(next) &&
+    canJoinTurnOf(next, first) &&
     ((first.nowDelivery !== true && next.nowDelivery !== true) ||
       (first.explicitQueue !== true &&
         first.queueIntent !== "queue" &&
@@ -345,12 +344,32 @@ function queuedAgentReportText(
   return batchItemText(message);
 }
 
+/** Fork: a wake continues the delegated follow-up it is tagged with, which keeps the wake's own turn. */
+export function continuesDelegatedTask(
+  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage,
+): boolean {
+  return run.delegatedTaskId !== undefined && queueLane(message) !== "message";
+}
+
+/**
+ * Fork: a follow-up settles with the turn it joins, so that turn must be a follow-up's too. Nothing
+ * tracks the work a scheduled prompt or a monitor update leaves behind.
+ */
+export function canJoinTurnOf(
+  run: OrchestrationV2Run,
+  target: OrchestrationV2Run | undefined,
+): boolean {
+  return run.delegatedTaskId === undefined || target?.delegatedTaskId !== undefined;
+}
+
 export function canBatchQueuedMessage(
   run: OrchestrationV2Run,
   message: OrchestrationV2ConversationMessage,
 ): boolean {
   return (
     !blocksQueuedBatch(run) &&
+    !continuesDelegatedTask(run, message) &&
     (message.senderThreadId !== run.threadId || run.inboxOnly === true) &&
     isBatchableAgentMessage(message)
   );

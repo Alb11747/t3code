@@ -2073,7 +2073,194 @@ describe("orchestrator MCP toolkit", () => {
               status: "cancelled",
             });
             yield* invoke("task_status", { taskId: queued.taskId });
+            // The running turn takes in another agent's follow-up, so it is no longer only its
+            // owner's to stop, and the follow-up has no turn of its own to stop.
+            const otherMessageId = MessageId.make("message:other-in-exact-child");
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("other-in-exact-child"),
+              threadId: exactChild.childThreadId,
+              messageId: otherMessageId,
+              text: "Another agent's request",
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: "agent",
+              creationSource: "mcp",
+              senderThreadId: ThreadId.make("thread:other-agent"),
+            });
+            const withOther = yield* orchestrator.getThreadProjection(exactChild.childThreadId);
+            const otherRun = withOther.runs.find((run) => run.userMessageId === otherMessageId)!;
+            const otherMessage = withOther.messages.find((row) => row.id === otherMessageId)!;
+            const joinedAt = {
+              threadId: exactChild.childThreadId,
+              occurredAt: yield* DateTime.now,
+            };
+            const nextRun = withOther.runs.find((run) => run.id === next.runId)!;
+            const joinedSink = yield* EventSink.EventSinkV2;
+            const promotedRun = {
+              ...otherRun,
+              status: "cancelled" as const,
+              completedAt: joinedAt.occurredAt,
+            };
+            const storeJoinedRun = (step: string, run: typeof nextRun) =>
+              joinedSink.write({
+                events: [
+                  {
+                    ...joinedAt,
+                    id: EventId.make(`event:exact-cancel:${step}`),
+                    type: "run.updated",
+                    runId: run.id,
+                    payload: run,
+                  },
+                ],
+              });
+            yield* joinedSink.write({
+              events: [
+                {
+                  ...joinedAt,
+                  id: EventId.make("event:exact-cancel:other-message"),
+                  type: "message.updated",
+                  payload: { ...otherMessage, runId: next.runId },
+                },
+              ],
+            });
+            const cancelNext = { taskId: next.taskId, expectedRunId: next.runId };
+            yield* storeJoinedRun("other-joined", { ...promotedRun, joinedRunId: next.runId });
+            expect((yield* invoke("task_cancel", cancelNext)).isError).toBe(true);
+            expect(
+              (yield* invoke("task_cancel", {
+                taskId: otherRun.delegatedTaskId,
+                expectedRunId: otherRun.id,
+              })).isError,
+            ).toBe(true);
+            // A wake of the shared turn also works for the follow-up that has no result yet.
+            const wakeRun = {
+              ...nextRun,
+              id: RunId.make("run:shared-turn-wake"),
+              ordinal: 9_000,
+              userMessageId: MessageId.make("message:shared-turn-wake"),
+            };
+            yield* storeJoinedRun("wake", wakeRun);
+            expect(
+              (yield* invoke("task_cancel", { taskId: next.taskId, expectedRunId: wakeRun.id }))
+                .isError,
+            ).toBe(true);
+            yield* storeJoinedRun("wake-undone", {
+              ...wakeRun,
+              status: "rolled_back",
+              completedAt: joinedAt.occurredAt,
+            });
+            const joinedApproval: OrchestrationV2RuntimeRequest = {
+              id: RuntimeRequestId.make("request:joined-approval"),
+              nodeId: nextRun.rootNodeId!,
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "command",
+              status: "pending",
+              responseCapability: {
+                type: "live",
+                providerSessionId: withOther.providerSessions[0]!.id,
+              },
+              createdAt: joinedAt.occurredAt,
+              resolvedAt: null,
+            };
+            const storeJoinedApproval = (status: "pending" | "resolved") =>
+              joinedSink.write({
+                events: [
+                  {
+                    ...joinedAt,
+                    id: EventId.make(`event:joined-approval:${status}`),
+                    type: "runtime-request.updated",
+                    payload: { ...joinedApproval, status },
+                  },
+                ],
+              });
+            yield* storeJoinedApproval("pending");
+            expect(
+              (yield* invoke("task_status", { taskId: otherRun.delegatedTaskId }))
+                .structuredContent,
+            ).toMatchObject({
+              status: "running",
+              summary: null,
+              pendingApproval: { requestId: joinedApproval.id, runId: next.runId },
+            });
+            yield* storeJoinedApproval("resolved");
+            const storeAnswer = (runId: RunId, ordinal: number, text: string) =>
+              joinedSink.write({
+                events: [
+                  {
+                    ...joinedAt,
+                    id: EventId.make(`event:answer:${runId}`),
+                    type: "turn-item.updated",
+                    runId,
+                    payload: {
+                      id: TurnItemId.make(`item:answer:${runId}`),
+                      threadId: exactChild.childThreadId,
+                      runId,
+                      nodeId: nextRun.rootNodeId,
+                      providerThreadId: nextRun.providerThreadId,
+                      providerTurnId: null,
+                      nativeItemRef: null,
+                      parentItemId: null,
+                      ordinal,
+                      status: "completed",
+                      title: null,
+                      startedAt: joinedAt.occurredAt,
+                      completedAt: joinedAt.occurredAt,
+                      updatedAt: joinedAt.occurredAt,
+                      type: "assistant_message",
+                      messageId: MessageId.make(`message:answer:${runId}`),
+                      text,
+                      streaming: false,
+                    },
+                  },
+                ],
+              });
+            yield* storeAnswer(next.runId, 900, "Checked half of it.");
             yield* invoke("task_cancel", { taskId: next.taskId });
+            yield* waitForProjection(orchestrator, parentThreadId, (projection) =>
+              projection.subagents.some(
+                (task) => task.id === otherRun.delegatedTaskId && task.status === "interrupted",
+              ),
+            );
+            // Reading the shared turn acknowledges the joined message's result too. Reading only
+            // a later wake's answer does not.
+            const deliveryAfterReading = Effect.fnUntraced(function* (limit: number) {
+              const page = yield* invoke("t3_thread_read", {
+                threadId: exactChild.childThreadId,
+                view: "activity",
+                limit,
+              });
+              const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+              return {
+                page: JSON.stringify(page.structuredContent),
+                state: subagents.find((task) => task.id === otherRun.delegatedTaskId)
+                  ?.completionDelivery?.state,
+              };
+            });
+            yield* storeJoinedRun("wake-ended", {
+              ...wakeRun,
+              status: "completed",
+              completedAt: DateTime.add(yield* DateTime.now, { hours: 1 }),
+            });
+            yield* storeAnswer(wakeRun.id, 9_000_000, "The wake's unrelated answer.");
+            const unrelated = yield* deliveryAfterReading(1);
+            expect(unrelated.page).toContain("The wake's unrelated answer.");
+            expect(unrelated.page).not.toContain("Checked half of it.");
+            expect(unrelated.state).toBe("claimed");
+            expect((yield* deliveryAfterReading(50)).state).toBe("acknowledged");
+            // A message promoted into the turn has no link from its own run, and Send now makes it
+            // the turn's prompt. The turn is still not only its owner's.
+            yield* storeJoinedRun("other-promoted", promotedRun);
+            expect((yield* invoke("task_cancel", cancelNext)).isError).toBe(true);
+            const { runs: endedRuns } = yield* orchestrator.getThreadProjection(
+              exactChild.childThreadId,
+            );
+            yield* storeJoinedRun("next-restarted", {
+              ...endedRuns.find((run) => run.id === next.runId)!,
+              userMessageId: otherMessageId,
+            });
+            expect((yield* invoke("task_cancel", cancelNext)).isError).toBe(true);
             yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
             yield* Ref.set(continuationOffers, []);
 

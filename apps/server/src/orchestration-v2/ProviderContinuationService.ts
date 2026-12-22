@@ -21,7 +21,11 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
-import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import {
+  canJoinTurnOf,
+  continuesDelegatedTask,
+  queuedRunsInDeliveryOrder,
+} from "./QueuedRunOrder.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
@@ -350,7 +354,8 @@ export const layer = Layer.effectDiscard(
               run.queueHeld === true ||
               run.freshContext === true ||
               run.outputSchema !== undefined ||
-              run.delegatedTaskId !== undefined ||
+              continuesDelegatedTask(run, message) ||
+              !canJoinTurnOf(run, activeRun) ||
               (run.startupSteerAtToolBoundary === true &&
                 (activeRun === undefined ||
                   !modelSelectionsEqual(run.modelSelection, activeRun.modelSelection))) ||
