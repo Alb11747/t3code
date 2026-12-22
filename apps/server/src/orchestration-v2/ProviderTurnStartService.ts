@@ -4786,7 +4786,7 @@ export const layer: Layer.Layer<
                 input.launchSlot,
                 run.modelSelection.model,
                 thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
-                (identity, after) =>
+                (identities, after) =>
                   Effect.gen(function* () {
                     const projection = yield* projectionStore.getTurnStartContext(
                       input.threadId,
@@ -4835,7 +4835,8 @@ export const layer: Layer.Layer<
                     if (
                       checked.admission.kind !== "allow" ||
                       !checked.recovered ||
-                      checked.admittedContext?.sourceIdentity !== identity
+                      !checked.admittedContext?.sourceIdentity ||
+                      !identities.has(checked.admittedContext.sourceIdentity)
                     )
                       return;
                     return yield* encodeDelegateRoute([

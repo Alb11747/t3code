@@ -150,7 +150,10 @@ export interface LaunchSlot {
   readonly setResendWaiting?: (waiting: boolean) => Effect.Effect<void, EffectOutboxError>;
 }
 
-type VerifyHub = (identity: string, after: number) => Effect.Effect<string | undefined>;
+type VerifyHub = (
+  identities: ReadonlySet<string>,
+  after: number,
+) => Effect.Effect<string | undefined>;
 interface Job {
   proof?: { hold: QuotaHold; route: string };
   checks?: Queue.Queue<QuotaHold>;
@@ -168,7 +171,11 @@ interface Job {
   ready: Deferred.Deferred<void>;
 }
 interface QuotaHold {
-  readonly delegateHubIdentity?: string;
+  /**
+   * Fork: every proxy behind this hold's refusals. One proxy can appear under several, because its
+   * identity changes while T3 cannot read its account list.
+   */
+  readonly delegateHubIdentities?: ReadonlySet<string> | undefined;
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
@@ -271,6 +278,7 @@ function reconcileQuota(
       at: confirmedAt,
       auth,
       reset,
+      delegateHubIdentities: hold.delegateHubIdentities,
       ...(model !== undefined && { model: typeof model === "string" ? model : window }),
     };
   }
@@ -710,7 +718,7 @@ const make = Effect.gen(function* () {
       const blockedUntil = quotaDeadline(account.quota);
       if (blockedUntil > now) {
         deadline = Math.min(deadline, blockedUntil);
-        if (!account.quota?.delegateHubIdentity || !pending.size) continue;
+        if (!account.quota?.delegateHubIdentities || !pending.size) continue;
         // Only notify the waiting acquisition. Router I/O must never block the scheduler.
         for (const job of pending) {
           if (!job.checks || job.proof?.hold === account.quota) continue;
@@ -853,8 +861,8 @@ const make = Effect.gen(function* () {
           if (verifyHub && checks) {
             const check = Effect.gen(function* () {
               const hold = yield* Queue.take(checks);
-              if (!hold.delegateHubIdentity || job.account.quota !== hold) return;
-              const route = yield* verifyHub(hold.delegateHubIdentity, hold.at);
+              if (!hold.delegateHubIdentities || job.account.quota !== hold) return;
+              const route = yield* verifyHub(hold.delegateHubIdentities, hold.at);
               if (route && job.account.quota === hold && job.account.pending.has(job)) {
                 job.proof = { hold, route };
                 yield* signal;
@@ -884,10 +892,10 @@ const make = Effect.gen(function* () {
           if (current.provider) updateLogin(account, current.provider);
           const hold = account.quota;
           const verified =
-            hold?.delegateHubIdentity &&
+            hold?.delegateHubIdentities &&
             job.proof?.hold === hold &&
             verifyHub &&
-            (yield* verifyHub(hold.delegateHubIdentity, hold.at)) === job.proof.route;
+            (yield* verifyHub(hold.delegateHubIdentities, hold.at)) === job.proof.route;
           const launch = account.launches.get(attemptId);
           if (
             !launch ||
@@ -991,7 +999,9 @@ const make = Effect.gen(function* () {
         ...(!restoring &&
           !modelCooldown &&
           item.failure.class === "usage_limit" &&
-          context?.delegateHubIdentity && { delegateHubIdentity: context.delegateHubIdentity }),
+          context?.delegateHubIdentity && {
+            delegateHubIdentities: new Set([context.delegateHubIdentity]),
+          }),
         ...(restoring && { candidateUntil: reset }),
         ...(awaitingProbe && { probeUntil: Math.min(reset || Infinity, now + OBSERVATION_MS) }),
         auth: restoring ? undefined : auth,
@@ -1010,22 +1020,18 @@ const make = Effect.gen(function* () {
       const quota = current ? reconcileQuota(hold, current, now) : hold;
       if (quota) {
         const previous = account.quota;
-        // Only a live refusal from this same pooled route can be rechecked. A new
-        // refusal invalidates pending proofs even when the reset did not move.
-        if (
-          previous?.reset &&
-          quota.reset &&
-          (previous.delegateHubIdentity || quota.delegateHubIdentity)
-        ) {
-          const same =
-            previous.delegateHubIdentity === quota.delegateHubIdentity
-              ? previous.delegateHubIdentity
-              : undefined;
+        // Only a proxy with a live refusal here can be rechecked, and each attempt proves its
+        // own route. A new refusal invalidates pending proofs even when the reset did not move.
+        const identities = new Set([
+          ...(previous?.delegateHubIdentities ?? []),
+          ...(quota.delegateHubIdentities ?? []),
+        ]);
+        if (previous?.reset && quota.reset && identities.size) {
           account.quota = {
             auth: quota.auth,
             at: Math.max(previous.at, quota.at),
             reset: Math.max(previous.reset, quota.reset),
-            ...(same && { delegateHubIdentity: same }),
+            delegateHubIdentities: identities,
           };
         } else if (!previous || quota.reset > previous.reset) account.quota = quota;
         else if (!previous.reset && !quota.reset) {
@@ -1048,7 +1054,7 @@ const make = Effect.gen(function* () {
       // says nothing about a different model, pin, or funding policy.
       if (succeeded && hubIdentity) {
         for (const account of accounts.values()) {
-          if (account.quota?.delegateHubIdentity !== hubIdentity) continue;
+          if (!account.quota?.delegateHubIdentities?.has(hubIdentity)) continue;
           for (const job of account.pending) delete job.lastCheck;
           yield* signal;
         }

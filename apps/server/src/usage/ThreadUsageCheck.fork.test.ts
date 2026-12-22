@@ -4,11 +4,13 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   ProviderInstanceId,
   ProviderDriverKind,
+  RouterAccountAlias,
   UsageLimitSourceId,
   type ServerProvider,
   type ServerProviderUsageWindow,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -387,4 +389,155 @@ it.effect(
         }).pipe(Effect.provide(layer));
       }),
     ).pipe(Effect.provide(brokerLayer)),
+);
+
+// 2026-12-22: a Codex subagent allowed to use credits waited for a plan reset four days away, with
+// about 15,000 credits left. Its proxy could only attest plan windows, which had no room.
+const LAUNCH = { recoverAfter: NOW - 60_000 };
+const CREDITS = { ...LAUNCH, allowCodexCredits: true };
+const aliasOf = (index: number) => RouterAccountAlias.make(`account-${String(index).repeat(16)}`);
+const chosen = (index: number) => ({
+  sourceId: UsageLimitSourceId.make("fixture"),
+  account: aliasOf(index),
+  stall: false,
+});
+it.effect.each([
+  { name: "exactly enough", credits: [1_000], input: CREDITS, starts: true },
+  { name: "just too few", credits: [999.99], input: CREDITS, starts: false },
+  { name: "no balance", credits: [undefined], input: CREDITS, starts: false },
+  {
+    name: "a failing poll",
+    credits: [15_000],
+    age: 25 * 60_000 + 1,
+    input: CREDITS,
+    starts: false,
+  },
+  { name: "the slowest poll", credits: [15_000], age: 22 * 60_000, input: CREDITS, starts: true },
+  { name: "a future reading", credits: [15_000], age: -1, input: CREDITS, starts: false },
+  { name: "one low account", credits: [15_000, 10], input: CREDITS, starts: false },
+  {
+    name: "only an ended account low",
+    credits: [15_000, 10],
+    ended: 1,
+    input: CREDITS,
+    starts: true,
+  },
+  {
+    name: "a chosen account with enough",
+    credits: [15_000, 10],
+    input: { ...CREDITS, accountChoice: chosen(0) },
+    starts: true,
+  },
+  {
+    name: "a chosen account that is low",
+    credits: [15_000, 10],
+    input: { ...CREDITS, accountChoice: chosen(1) },
+    starts: false,
+  },
+  {
+    name: "a plan-only run",
+    credits: [15_000],
+    input: { ...LAUNCH, planUsageOnly: true },
+    starts: false,
+  },
+  { name: "a run with no funding mark", credits: [15_000], input: LAUNCH, starts: false },
+  {
+    name: "a check outside the launch queue",
+    credits: [15_000],
+    input: { allowCodexCredits: true },
+    starts: false,
+  },
+  {
+    name: "a proxy that reports a limit",
+    credits: [15_000],
+    limited: true,
+    input: CREDITS,
+    starts: false,
+  },
+])(
+  "credits release a held launch, $name: $starts",
+  ({ credits, age = 0, ended, input, limited, starts }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        const endpoint = "https://hub.test";
+        const layer = ThreadUsage.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(AdmissionProbe.CodexAdmissionProbe)({
+                configured: true,
+                route: () => Effect.succeed({ openai_base_url: endpoint }),
+                changes: Stream.never,
+              }),
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.succeed([codexProvider(undefined, endpoint)]),
+                streamChanges: Stream.never,
+              }),
+              Layer.mock(UsageLimitSources.UsageLimitSources)({
+                current: Effect.succeed([
+                  {
+                    id: UsageLimitSourceId.make("fixture"),
+                    kind: "cliproxy",
+                    label: "Hub",
+                    origin: endpoint,
+                    checkedAt: CHECKED,
+                    accounts: credits.map((balance, index) => ({
+                      id: `account-${index}.json`,
+                      routerAlias: aliasOf(index),
+                      driver: ProviderDriverKind.make("codex"),
+                      email: `account-${index}@example.test`,
+                      ...(ended === index ? { subscriptionEndsAt: CHECKED } : {}),
+                      usageLimits: {
+                        checkedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW - age)),
+                        windows: [window("primary", 100)],
+                        usageCredits: {
+                          hasCredits: true,
+                          unlimited: false,
+                          ...(balance === undefined ? {} : { balance }),
+                        },
+                      },
+                    })),
+                  },
+                ]),
+                streamChanges: Stream.never,
+                routerAlias: () => Effect.succeed((name) => name),
+                hub: () =>
+                  Effect.succeed({
+                    kind: "cliproxy",
+                    url: endpoint,
+                    managementKey: "test",
+                    enabled: true,
+                  }),
+                // The deployed router names no account once every plan is used up.
+                nextPick: () =>
+                  Effect.succeed({
+                    account: null,
+                    owner: null,
+                    resetsAt: null,
+                    basis: null,
+                    kind: null,
+                    current: null,
+                    switchBelowContextTokens: null,
+                    ...(limited
+                      ? {
+                          codexAdmission: {
+                            version: 1 as const,
+                            state: "limited" as const,
+                            generation: "router-credential-1",
+                            expires_at: RESET,
+                          },
+                        }
+                      : {}),
+                  }),
+              }),
+            ),
+          ),
+        );
+        const usage = yield* ThreadUsage.ThreadUsageCheck.pipe(Effect.provide(layer));
+        const read = yield* usage.check({ ...input, modelSelection, cwd: "/workspace" });
+        expect(read.recovered !== undefined).toBe(starts);
+        expect(read.context?.sourceIdentity).toBeDefined();
+        if (starts) expect(read.status).toBe("available");
+      }),
+    ),
 );

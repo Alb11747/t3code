@@ -9,7 +9,9 @@ import {
   RunAttemptId,
   ThreadId,
   TurnItemId,
+  UsageLimitSourceId,
   type OrchestrationV2DomainEvent,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
@@ -23,13 +25,46 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
+import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+
+// The usage T3 reads for a used-up plan replaces the hold a refusal started.
+const planReadAfterRefusal = Layer.effect(
+  ProviderRegistry.ProviderRegistry,
+  Effect.map(ProviderRegistry.ProviderRegistry, (base) =>
+    ProviderRegistry.ProviderRegistry.of({
+      ...base,
+      streamChanges: Stream.fromEffect(
+        Effect.gen(function* () {
+          yield* Effect.sleep("30 seconds");
+          const now = yield* DateTime.now;
+          const window = {
+            id: "secondary",
+            label: "Weekly",
+            kind: "weekly",
+            usedPercent: 100,
+            resetsAt: DateTime.formatIso(DateTime.add(now, { days: 1 })),
+          };
+          return [
+            {
+              instanceId: ProviderInstanceId.make("codex"),
+              driver: "codex",
+              auth: { status: "authenticated" },
+              usageLimits: { checkedAt: DateTime.formatIso(now), windows: [window] },
+            } as unknown as ServerProvider,
+          ];
+        }),
+      ),
+    }),
+  ),
+).pipe(Layer.provide(ProviderRegistry.layerEmpty));
 
 it.effect.each([
   "verified",
@@ -38,13 +73,14 @@ it.effect.each([
   "new failure",
   "later evidence",
   "preview refresh",
+  "mixed refusals",
   "native",
 ] as const)("keeps pooled quota recovery scoped to the waiting attempt: %s", (scenario) =>
   Effect.gen(function* () {
     const launches = yield* DelegateLaunches.DelegateLaunches;
     const instance = ProviderInstanceId.make("codex");
     const now = yield* DateTime.now;
-    const fail = (at: DateTime.Utc) =>
+    const fail = (at: DateTime.Utc, delegateHubIdentity: string | undefined = "pool") =>
       launches.observe(
         instance,
         {
@@ -63,11 +99,17 @@ it.effect.each([
         },
         {
           timedRetries: new Map(),
-          ...(scenario === "native" ? {} : { delegateHubIdentity: "pool" }),
+          ...(scenario === "native" || !delegateHubIdentity ? {} : { delegateHubIdentity }),
           model: "gpt-6.1-terra",
         },
       );
     yield* fail(now);
+    if (scenario === "mixed refusals") {
+      // One proxy looks like another, or like none, to a run that starts while T3 cannot read its
+      // accounts. Their refusals used to leave the hold with no early release at all.
+      yield* fail(now, "pool-without-aliases");
+      yield* fail(now, "");
+    }
     yield* TestClock.adjust("1 minute");
     const foreground = RunAttemptId.make("foreground");
     yield* launches.accepted(foreground);
@@ -86,11 +128,12 @@ it.effect.each([
           { capacity: 2, release: Effect.void },
           "gpt-6.3-astra",
           undefined,
-          (identity, after) =>
+          (identities, after) =>
             Effect.gen(function* () {
               if (id !== "child") return;
-              assert.strictEqual(identity, "pool");
-              assert.strictEqual(after, DateTime.toEpochMillis(now));
+              assert.isTrue(identities.has("pool"));
+              const readAfter = scenario === "mixed refusals" ? 30_000 : 0;
+              assert.strictEqual(after, DateTime.toEpochMillis(now) + readAfter);
               yield* Deferred.succeed(checked, undefined);
               if (!available) return;
               checks++;
@@ -114,7 +157,10 @@ it.effect.each([
     else yield* TestClock.adjust("15 minutes");
     assert.deepEqual(
       started,
-      scenario === "verified" || scenario === "later evidence" || scenario === "preview refresh"
+      scenario === "verified" ||
+        scenario === "later evidence" ||
+        scenario === "preview refresh" ||
+        scenario === "mixed refusals"
         ? ["child"]
         : [],
     );
@@ -126,7 +172,12 @@ it.effect.each([
       assert.deepEqual(started, ["child"]);
     }
   }).pipe(
-    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+    Effect.provide(
+      DelegateLaunches.layer.pipe(
+        Layer.provide(ProviderInstanceRegistry.layerEmpty),
+        Layer.provide(scenario === "mixed refusals" ? planReadAfterRefusal : Layer.empty),
+      ),
+    ),
   ),
 );
 
@@ -158,6 +209,23 @@ it.effect.each([
   { driver: "claudeAgent", code: "quota_admission_limited", refused: "foreground", waits: false },
   { driver: "claudeAgent", code: "api_error_429", refused: "delegate", waits: true },
   { driver: "codex", code: "quota_admission_limited", refused: "foreground", waits: true },
+  // 2026-12-22: a Codex subagent hit the plan limit, was allowed to use credits and got a follow-up,
+  // which T3 then held for the plan reset four days away.
+  {
+    driver: "codex",
+    code: "usageLimitExceeded",
+    refused: "delegate",
+    waits: true,
+    credits: "pool",
+  },
+  // Credits on another proxy say nothing about the one that refused.
+  {
+    driver: "codex",
+    code: "usageLimitExceeded",
+    refused: "delegate",
+    waits: true,
+    credits: "other",
+  },
 ] as const)("after $driver $code on a $refused run, another delegate waits: $waits", (scenario) =>
   Effect.gen(function* () {
     const driver = ProviderDriverKind.make(scenario.driver);
@@ -165,6 +233,7 @@ it.effect.each([
     const modelSelection = { instanceId, model: "test-model" };
     const cwd = yield* checkpointWorkspace("delegate-router-refusal");
     const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+    const creditsChecked = yield* Deferred.make<void>();
     const layer = McpToolkitSupport.makeMcpTestBaseLayer({
       prefix: "t3-delegate-router-refusal-",
       name: "delegate-router-refusal",
@@ -179,7 +248,36 @@ it.effect.each([
         }),
       ),
       environmentDescriptor: descriptorOf(EnvironmentId.make("environment:refusal"), "Refusal"),
-    });
+    }).pipe(
+      Layer.provide(
+        "credits" in scenario
+          ? Layer.succeed(ThreadUsage.ThreadUsageCheck, {
+              changes: Stream.never,
+              refreshCodexCreditPolicies: Effect.void,
+              check: Effect.fnUntraced(function* ({ recoverAfter, allowCodexCredits }) {
+                const recovered = recoverAfter !== undefined && allowCodexCredits;
+                if (recovered) yield* Deferred.succeed(creditsChecked, undefined);
+                return {
+                  ...(recovered
+                    ? { status: "available" as const, recovered: "credits" }
+                    : { status: "unknown" as const }),
+                  context: {
+                    route: "hub" as const,
+                    instanceId,
+                    model: modelSelection.model,
+                    funding: allowCodexCredits
+                      ? ("credit-enabled" as const)
+                      : ("plan-only" as const),
+                    generation: "unverified",
+                    sourceId: UsageLimitSourceId.make("hub"),
+                    sourceIdentity: recovered ? scenario.credits : "pool",
+                  },
+                };
+              }),
+            })
+          : Layer.empty,
+      ),
+    );
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -295,6 +393,40 @@ it.effect.each([
       const running = yield* turnRunning;
       yield* delegate("next");
       yield* startNext;
+      if ("credits" in scenario) {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("allow-credits"),
+          threadId: turn.threadId,
+          codexFunding: "allow-credits",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("follow-up"),
+          threadId: turn.threadId,
+          messageId: MessageId.make("message:follow-up"),
+          text: "Try again",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* startNext;
+        yield* Deferred.await(creditsChecked);
+        if (scenario.credits === "other") {
+          yield* TestClock.adjust("1 hour");
+          assert.lengthOf(turns, 2);
+          return;
+        }
+        yield* Fiber.join(running);
+        assert.lengthOf(turns, 3);
+        assert.strictEqual(turns[2]!.turn.threadId, turn.threadId);
+        assert.isTrue(turns[2]!.turn.runtimePolicy.allowCodexCredits);
+        // The sibling without credits still waits, and the follow-up started only once.
+        yield* TestClock.adjust("1 hour");
+        assert.lengthOf(turns, 3);
+        return;
+      }
       if (scenario.waits) {
         yield* TestClock.adjust("179 minutes");
         assert.lengthOf(turns, 2);

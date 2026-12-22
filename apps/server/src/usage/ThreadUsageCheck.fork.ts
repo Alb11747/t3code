@@ -1,4 +1,5 @@
 import { hubSourceIdentity } from "./CodexRouteAdmission.fork.ts";
+import { creditsCoverLaunch } from "./DelegateQuota.fork.ts";
 import { codexRouteBaseUrl } from "../provider/CodexProvider.ts";
 import {
   claudeWindowApplies,
@@ -30,6 +31,7 @@ import * as UsageLimitSources from "./UsageLimitSources.ts";
 import { accountResetAtMs } from "./usageResetSnooze.fork.ts";
 
 export type UsageVerdict = {
+  /** Codex, for `recoverAfter`: the account whose plan has room again, or "credits". */
   readonly recovered?: string;
   /**
    * Codex: the workspace config admission read with the session's launch inputs; null when that
@@ -271,22 +273,37 @@ export const layer = Layer.effect(
               ...(defaultProtection !== undefined ? { defaultProtection } : {}),
             };
             const routed = { config, route: "hub" as const, nativeRoute: false, context };
-            const eligible = pick?.recovered && hubRoutes([source], provider.driver, model);
+            const eligible = hubRoutes([source], provider.driver, model);
+            const accounts = source.accounts.filter(
+              (account) => account.driver === "codex" && eligible(account),
+            );
             if (
-              eligible &&
               pick?.recovered &&
               sourceIdentity &&
-              source.accounts.some(
-                (account) =>
-                  account.driver === "codex" &&
-                  account.routerAlias === pick.recovered &&
-                  eligible(account),
-              )
+              accounts.some((account) => account.routerAlias === pick.recovered)
             )
               return { ...routed, status: "available", recovered: pick.recovered } as const;
             const now = yield* Clock.currentTimeMillis;
             const expiresAt = preview?.expires_at;
             const expired = expiresAt !== undefined && now >= Date.parse(expiresAt);
+            if (
+              input.recoverAfter !== undefined &&
+              allowCredits &&
+              sourceIdentity &&
+              (preview?.state !== "limited" || expired) &&
+              creditsCoverLaunch(
+                accounts.filter(
+                  (account) =>
+                    (!pin ||
+                      account.email === pin ||
+                      (account.routerAlias !== undefined && rename(account.routerAlias) === pin)) &&
+                    (account.subscriptionEndsAt === undefined ||
+                      Date.parse(account.subscriptionEndsAt) > now),
+                ),
+                now,
+              )
+            )
+              return { ...routed, status: "available", recovered: "credits" } as const;
             if (!preview || preview.state === "unknown" || expired)
               return { ...routed, status: "unknown" } as const;
             // A limit needs its deadline; an available preview may omit one.

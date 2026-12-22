@@ -128,6 +128,8 @@ Native and hub readings of one account count once. Missing or future usage times
 
 T3 Code, CodexResets and CLIProxyQuotaRouter share thresholds. Plan-only exhaustion requires a fresh backend `rate_limit_reached` for the window or a credit drop across fresh readings of the same account, plan and full window, at most two minutes apart with resets within 60 seconds. A 100% bar alone is insufficient. A drain remains latched until the anchored reset or a fresh verified reading requested after detection for the same account, known plan and window kind shows below 100% with reset no earlier than the anchor minus 60 seconds. Credit-enabled runs still respect backend limits and exhausted paid fallback. Banked reset claims apply only to the weekly window.
 
+A Codex subagent already allowed to use credits starts despite another run's plan limit while every proxy account it may use has at least 1,000 credits, read by T3 within the last 25 minutes. A missing, older or future balance keeps it waiting. So does a limit T3 cannot tie to that proxy, or one without its own reset time. This grants no permission to spend. Plan-only subagents, subagents without credit permission and Codex outside the proxy keep waiting.
+
 ### account-choice
 
 T3 owns each thread's account and wait preference. Changes increase its version. Repeating the same choice changes nothing. The newest version applies even before a running provider sees it. Moving a conversation off the account that owns its thinking requires explicit consent to drop that thinking.
