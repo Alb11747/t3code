@@ -2828,7 +2828,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       const harness = yield* makeWakeHarnessWithOptions({
         settings: {
           ...DEFAULT_CLAUDE_SETTINGS,
-          launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"${baseUrl}","ANTHROPIC_CUSTOM_HEADERS":"X-Team: blue\\nX-T3-Router-Delegate: 0\\nX-T3-Router-Worker: 0\\nX-T3-Router-Coordinator: 0"}}'`,
+          launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"${baseUrl}","ANTHROPIC_CUSTOM_HEADERS":"X-Team: blue\\nX-T3-Router-Delegate: 0\\nX-T3-Router-Worker: 0\\nX-T3-Router-Coordinator: 0\\nX-T3-Router-Thread: thread:parent"}}'`,
         },
         freshQueueOnReopen: true,
       });
@@ -2871,7 +2871,9 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       const pending = (coordinator: boolean) =>
         harness.runtime.routerCoordinatorPendingForThread!(harness.providerThread, coordinator);
       const headers = () => harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS ?? "";
-      return { harness, turn, finish, pending, headers };
+      // The router knows its main coordinator by T3 thread, in whatever Claude session it runs.
+      const coordinatorHeaders = `X-Team: blue\nX-T3-Router-Coordinator: 1\nX-T3-Router-Thread: ${harness.threadId}`;
+      return { harness, turn, finish, pending, headers, coordinatorHeaders };
     });
 
   it.effect.each([
@@ -2880,12 +2882,16 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     { baseUrl: "https://api.anthropic.com", router: false },
   ])("marks coordinator threads for a quota router only ($baseUrl)", ({ baseUrl, router }) =>
     Effect.gen(function* () {
-      const { harness, turn, finish, pending, headers } = yield* routerMarksHarness(baseUrl);
+      const { harness, turn, finish, pending, headers, coordinatorHeaders } =
+        yield* routerMarksHarness(baseUrl);
 
       yield* harness.runtime.startTurn(turn(1, { routerDelegate: true, routerWorker: true }));
       if (router)
         assert.equal(headers(), "X-Team: blue\nX-T3-Router-Delegate: 1\nX-T3-Router-Worker: 1");
-      else assert.notInclude(headers(), ": 1");
+      else {
+        assert.notInclude(headers(), ": 1");
+        assert.notInclude(headers(), "X-T3-Router-Thread");
+      }
       yield* finish("00000000-0000-4000-8000-000000000a01");
 
       // Marked while its task is still open: Coordinator alone changes. With no background work
@@ -2898,17 +2904,19 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         }),
       );
       assert.lengthOf(harness.processQueues, router ? 2 : 1);
-      if (router) assert.equal(headers(), "X-Team: blue\nX-T3-Router-Coordinator: 1");
-      else assert.notInclude(headers(), ": 1");
+      if (router) assert.equal(headers(), coordinatorHeaders);
+      else {
+        assert.notInclude(headers(), ": 1");
+        assert.notInclude(headers(), "X-T3-Router-Thread");
+      }
       assert.isFalse(yield* pending(true));
     }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
   );
 
   it.effect("keeps a Coordinator change pending only while background work runs", () =>
     Effect.gen(function* () {
-      const { harness, turn, finish, pending, headers } = yield* routerMarksHarness(
-        "https://gateway.example/api",
-      );
+      const { harness, turn, finish, pending, headers, coordinatorHeaders } =
+        yield* routerMarksHarness("https://gateway.example/api");
       yield* harness.runtime.startTurn(turn(1, { routerDelegate: true, routerWorker: true }));
       yield* harness.offerAndWait(wakeTaskStarted);
       yield* harness.offerAndWait(cacheWrite("00000000-0000-4000-8000-000000000a21"));
@@ -2927,6 +2935,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       );
       assert.lengthOf(harness.processQueues, 1);
       assert.include(headers(), "X-T3-Router-Delegate: 1");
+      assert.notInclude(headers(), "X-T3-Router-Thread");
       assert.isTrue(yield* pending(true));
       yield* finish("00000000-0000-4000-8000-000000000a22");
 
@@ -2948,7 +2957,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       assert.isFalse(yield* harness.hasPendingBackgroundWork);
       yield* harness.runtime.startTurn(turn(4, settled));
       assert.lengthOf(harness.processQueues, 2);
-      assert.equal(headers(), "X-Team: blue\nX-T3-Router-Coordinator: 1");
+      assert.equal(headers(), coordinatorHeaders);
       assert.isFalse(yield* pending(true));
     }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
   );

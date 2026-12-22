@@ -18608,7 +18608,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ...(routerPlanOnly ? ["X-T3-Plan-Only: 1"] : []),
                 ...(routerDelegate ? ["X-T3-Router-Delegate: 1"] : []),
                 ...(routerWorker ? ["X-T3-Router-Worker: 1"] : []),
-                ...(routerCoordinator ? ["X-T3-Router-Coordinator: 1"] : []),
+                // The router knows its main coordinator by thread, so main stays main in a new
+                // Claude session. `X-T3-Thread-Id` means something else to the router.
+                ...(routerCoordinator
+                  ? ["X-T3-Router-Coordinator: 1", `X-T3-Router-Thread: ${turnInput.threadId}`]
+                  : []),
               ].join("\n");
             }
             if (dropThinking || router) {

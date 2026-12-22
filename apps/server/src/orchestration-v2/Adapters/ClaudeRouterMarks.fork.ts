@@ -10,7 +10,7 @@ import type { ClaudeAgentSdkQueryOptions } from "./ClaudeAdapter.ts";
 
 // T3 owns the work marks and handles wait-when-out through control/pin.
 export const T3_ROUTER_HEADER =
-  /^\s*x-t3-(?:router-(?:delegate|worker|coordinator)|wait-when-out):/im;
+  /^\s*x-t3-(?:router-(?:delegate|worker|coordinator|thread)|wait-when-out):/im;
 
 export interface ClaudeRouterMarks {
   readonly routerDelegate: boolean;
