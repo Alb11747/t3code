@@ -5650,6 +5650,13 @@ const make = Effect.gen(function* () {
       if (input.path !== undefined) {
         return yield* listThreadsUsingPath(scope, parent?.thread.id ?? null, input, input.path);
       }
+      // Fork: ignoring it would list only active threads, as if the archived one did not exist.
+      if (input.includeArchived === true) {
+        return yield* failure(
+          "invalid_request",
+          "`includeArchived` works only with `path`. Drop it, and pass `archived: true` to list archived threads.",
+        );
+      }
       const projectId = input.allProjects
         ? null
         : yield* resolveProjectTarget(

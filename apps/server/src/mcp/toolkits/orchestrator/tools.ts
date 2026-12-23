@@ -267,7 +267,7 @@ const CreateThreadsTool = Tool.make("create_threads", {
 
 const ThreadListTool = Tool.make("t3_thread_list", {
   description:
-    "Newest first by project or `allProjects`. `clientRequestId` finds your active launch (a miss may be in flight). Pass `stalled: true` for threads the quota router has stalled or held. The stalled and held fields appear only when applicable. `path` (absolute) instead returns what uses that folder, at, inside or above it: `pathMatches` (threads in any project), `projectPathMatches` and `pathBound`; `includeArchived` adds archived and deleted threads.",
+    "Newest first by project or `allProjects`. `clientRequestId` finds your active launch (a miss may be in flight). Pass `stalled: true` for threads the quota router has stalled or held. The stalled and held fields appear only when applicable. `archived: true` lists archived threads instead of active ones. `path` (absolute) instead returns what uses that folder, at, inside or above it: `pathMatches` (threads in any project), `projectPathMatches` and `pathBound`; only there, `includeArchived` adds archived and deleted threads.",
   parameters: OrchestratorMcpThreadListInput,
   success: OrchestratorMcpThreadListResult,
   failure: OrchestratorMcpFailure,

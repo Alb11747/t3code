@@ -663,6 +663,21 @@ export function runForkThreadList<E>({
       assert.equal(filled.pathBound, true);
     }).pipe(Effect.provide(service)),
   );
+
+  // regression: https://github.com/Alb11747/t3code/issues/225
+  it.effect("refuses includeArchived without a path and names archived instead", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const refused = yield* mcp
+        .listThreads(client, { allProjects: true, includeArchived: true })
+        .pipe(Effect.flip);
+      assert.equal(refused.code, "invalid_request");
+      assert.include(refused.message, "`archived: true`");
+      // Clients that fill every optional field send `false`.
+      const filled = yield* mcp.listThreads(client, { allProjects: true, includeArchived: false });
+      assert.isAbove(filled.total, 0);
+    }).pipe(Effect.provide(service)),
+  );
 }
 
 export function runProviderResolutionCases({
