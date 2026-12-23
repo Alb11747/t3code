@@ -19,3 +19,19 @@ export function nearsListEnd(
     (index < LIST_MARGIN || index >= navigation.length - LIST_MARGIN)
   );
 }
+
+/**
+ * Whether a restarted count is still behind the one on screen. Showing it would drop the label to
+ * its first match and turn stepping off until it lists the neighbours again.
+ */
+export function isBehindShownCount(
+  shown: OrchestrationV2SearchThreadResult | null,
+  next: OrchestrationV2SearchThreadResult,
+): boolean {
+  return (
+    shown?.complete === false &&
+    next.complete === false &&
+    (shown.navigation?.length ?? 0) >= LISTED_MESSAGES &&
+    (next.navigation?.length ?? 0) < LISTED_MESSAGES
+  );
+}
