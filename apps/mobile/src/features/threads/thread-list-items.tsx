@@ -1604,6 +1604,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   const rawStatus = resolveThreadListStatus(thread);
   const status = resolveThreadListRowStatus(thread);
+  const timedStatus = status === "action" ? rawStatus : status;
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const liveSyncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>
@@ -2585,10 +2586,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       value={{
         kind: "run",
         label: statusEntry,
+        // Fork: a marked thread that works keeps its working time next to the badge.
         timerStartedAt:
-          status === "preparing" || status === "working"
+          timedStatus === "preparing" || timedStatus === "working"
             ? resolveThreadWorkingStartedAt(thread)
-            : status === "waiting"
+            : timedStatus === "waiting"
               ? (thread.latestRun?.completedAt ?? null)
               : null,
       }}
