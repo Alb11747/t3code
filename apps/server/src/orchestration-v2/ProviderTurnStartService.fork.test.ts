@@ -25,7 +25,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -33,15 +32,17 @@ import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.fork.ts";
 import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
-import { makeCliproxyApi } from "../usage/cliproxyApi.ts";
-import { CodexAdmissionProbe } from "../usage/CodexAdmissionProbe.fork.ts";
+import * as CodexAdmissionProbe from "../usage/CodexAdmissionProbe.fork.ts";
 import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -941,69 +942,81 @@ effectIt.effect("holds a start the quota router limits and starts it when the li
     const sourceId = UsageLimitSourceId.make("hub");
     const config = { openai_base_url: url };
     let state: "limited" | "available" = "limited";
-    const api = yield* makeCliproxyApi.pipe(
-      Effect.provideService(
-        HttpClient.HttpClient,
-        HttpClient.make((request) =>
-          Effect.sync(() =>
-            HttpClientResponse.fromWeb(
-              request,
-              Response.json({
-                codex_admission: {
-                  version: 1,
-                  state,
-                  generation: "router-1",
-                  ...(state === "limited" ? { expires_at: expiresAt } : {}),
-                },
-              }),
-            ),
+    const httpClient = HttpClient.make((request) =>
+      Effect.sync(() =>
+        HttpClientResponse.fromWeb(
+          request,
+          Response.json(
+            new URL(request.url).pathname.endsWith("/control/next")
+              ? {
+                  codex_admission: {
+                    version: 1,
+                    state,
+                    generation: "router-1",
+                    ...(state === "limited" ? { expires_at: expiresAt } : {}),
+                  },
+                }
+              : { files: [] },
           ),
         ),
       ),
-      Effect.provide(NodeCrypto.layer),
     );
-    const usageLayer = ThreadUsage.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.mock(CodexAdmissionProbe)({
-            configured: true,
-            route: () => Effect.succeed(config),
-            changes: Stream.never,
-          }),
-          Layer.mock(ProviderRegistry.ProviderRegistry)({
-            getProviders: Effect.succeed([
+    const usageContext = yield* Layer.build(
+      ThreadUsage.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            CodexAdmissionProbe.layer,
+            Layer.effect(UsageLimitSources.UsageLimitSources, UsageLimitSources.make),
+            ProviderRegistryMock.layer([
               {
                 instanceId: runSelection.instanceId,
                 driver: "codex",
                 auth: { status: "authenticated", type: "customEndpoint", endpoint: url },
               } as ServerProvider,
             ]),
-            streamChanges: Stream.never,
-          }),
-          Layer.mock(UsageLimitSources.UsageLimitSources)({
-            current: Effect.succeed([
-              {
-                id: sourceId,
-                kind: "cliproxy",
-                label: "Hub",
-                origin: url,
-                checkedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
-                accounts: [],
+          ),
+        ),
+        Layer.provide(
+          BackgroundPolicy.layer.pipe(
+            Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+          ),
+        ),
+        Layer.provide(
+          Layer.mergeAll(
+            ServerSettings.layerTest({
+              usageLimitSources: {
+                [sourceId]: { kind: "cliproxy", enabled: true, url, managementKey: "test" },
               },
-            ]),
-            streamChanges: Stream.never,
-            routerAlias: () => Effect.succeed((name) => name),
-            hub: () => Effect.succeed({ url, managementKey: "test" }),
-            nextPick: api.nextPick,
-          }),
+            }),
+            Layer.succeed(SecretResolver.SecretResolver, {
+              label: (provider) => Effect.succeed(provider),
+              read: (references) => Effect.succeed(references.map(() => undefined)),
+              invalidate: () => Effect.void,
+            }),
+            Layer.succeed(HttpClient.HttpClient, httpClient),
+            NodeCrypto.layer,
+          ),
         ),
       ),
     );
+    const usage = yield* Effect.gen(function* () {
+      const probe = yield* CodexAdmissionProbe.CodexAdmissionProbe;
+      yield* probe.register(runSelection.instanceId, {
+        key: "codex-home",
+        configuration: "config",
+        epoch: Effect.succeed("login"),
+        route: () => Effect.succeed(config),
+        read: () => Effect.undefined,
+      });
+      yield* (yield* UsageLimitSources.UsageLimitSources).firstRefreshDone;
+      return yield* ThreadUsage.ThreadUsageCheck;
+    }).pipe(Effect.provide(usageContext));
     const { read, started, runtime } = yield* prepareStart({
+      check: usage.check,
       sessionOverrides: () => ({
         codexRoute: () => Effect.succeed({ route: codexRouteKey(config) }),
       }),
-    }).pipe(Effect.provide(usageLayer));
+    });
     // Only the worker acts from here on, as after a real dispatch.
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(Effect.provide(runtime));
     const work = Effect.awaitAllChildren(worker.drain());
