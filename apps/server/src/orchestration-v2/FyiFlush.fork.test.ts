@@ -60,6 +60,7 @@ import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.fo
 import { queuedAgentReportBatch } from "./QueuedRunOrder.ts";
 import { reportToHoldNoticePrefix } from "./ReportToDeliveryFailure.fork.ts";
 import * as ReportToNotices from "./ReportToNotices.fork.ts";
+import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const MINUTE_MS = 60_000;
@@ -199,6 +200,7 @@ const sendTo = (
     readonly inbox?: boolean;
     readonly flushInMs?: number;
     readonly expireInMs?: number;
+    readonly notice?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -213,7 +215,7 @@ const sendTo = (
       attachments: [],
       dispatchMode: { type: "queue_after_active" },
       createdBy: options.inbox === true ? "agent" : "user",
-      creationSource: options.inbox === true ? "mcp" : "web",
+      creationSource: options.notice === true ? "server" : options.inbox === true ? "mcp" : "web",
       ...(options.inbox === true ? { inboxOnly: true as const } : {}),
       ...(options.expireInMs === undefined
         ? {}
@@ -221,6 +223,15 @@ const sendTo = (
       ...(options.flushInMs === undefined
         ? {}
         : { inboxFlushAt: DateTime.add(now, { milliseconds: options.flushInMs }) }),
+      ...(options.notice === true
+        ? {
+            notification: {
+              source: { kind: "system" as const },
+              outcome: "failed" as const,
+              summary: id,
+            },
+          }
+        : {}),
     });
   });
 
@@ -1301,3 +1312,195 @@ it("resolves delays globally with a whole-value project override", () => {
   expect(resolveFyiFlushDelayMs(settings, "project:quiet", "failure")).toBe(30_000);
   expect(resolveFyiFlushDelayMs(settings, "project:quiet", "hold")).toBe(60 * MINUTE_MS);
 });
+
+const reviewerId = ThreadId.make("thread:reviewer");
+const sourceId = ThreadId.make("thread:source");
+
+/** Two sources and two listeners: the reviewer waits an hour, the owner only for its next turn. */
+const setupSubscriptions = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  yield* setup;
+  for (const threadId of [reviewerId, sourceId])
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${threadId}`),
+      projectId: ProjectId.make("project:fyi"),
+      threadId,
+      title: threadId,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+  yield* orchestrator.dispatch({
+    type: "thread.metadata.update",
+    commandId: CommandId.make("subscribe:reviewer"),
+    threadId: reviewerId,
+    subscribeTo: [{ threadId: childId }, { threadId: sourceId }],
+    subscriptionDeliverWithinMinutes: 60,
+  });
+  yield* orchestrator.dispatch({
+    type: "thread.metadata.update",
+    commandId: CommandId.make("subscribe:owner"),
+    threadId: ownerId,
+    subscribeTo: [{ threadId: sourceId }],
+  });
+  yield* (yield* FyiFlush.FyiFlush).start();
+});
+
+const finishSourceTurn = (threadId: ThreadId, id: string) =>
+  Effect.gen(function* () {
+    yield* sendTo(threadId, id);
+    const run = runFor((yield* runsOf(threadId)).runs, id)!;
+    const now = yield* DateTime.now;
+    yield* observe({
+      type: "run.updated",
+      id: EventId.make(`event:${id}:completed`),
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+    });
+    yield* TestClock.adjust(1);
+    return run.id;
+  });
+
+const statuses = (threadId: ThreadId) =>
+  Effect.map(runsOf(threadId), ({ runs }) => runs.map((run) => run.status));
+
+it.effect("wakes a subscriber once, an hour after the first of its reports", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setupSubscriptions;
+      const first = yield* finishSourceTurn(childId, "first");
+      yield* TestClock.adjust(59 * MINUTE_MS);
+      yield* finishSourceTurn(sourceId, "second");
+      expect(yield* statuses(reviewerId)).toEqual(["queued", "queued"]);
+      yield* TestClock.adjust(MINUTE_MS);
+      const reviewer = yield* runsOf(reviewerId);
+      const lead = reviewer.runs.find((run) => run.status === "starting")!;
+      expect(lead.userMessageId).toContain(first);
+      const message = reviewer.messages.find(({ id }) => id === lead.userMessageId)!;
+      expect(queuedAgentReportBatch(reviewer, lead, message)).toHaveLength(1);
+      // The listener without a deadline keeps its report for its next turn.
+      yield* TestClock.adjust(240 * MINUTE_MS);
+      const waiting = (yield* runsOf(ownerId)).runs.filter((run) =>
+        isSubscriptionNotice(run.userMessageId),
+      );
+      expect(waiting).toHaveLength(1);
+      expect(waiting[0]).toMatchObject({ status: "queued", inboxOnly: true });
+    }),
+  ).pipe(Effect.provide(layerFor())),
+);
+
+it.effect.each(["removed", "archived", "above the reviewer's mode"] as const)(
+  "drops unread reports of a source that is %s, without a turn or an issue on the source",
+  (change) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* setupSubscriptions;
+        yield* finishSourceTurn(sourceId, "unread");
+        const commandId = CommandId.make(`revoke:${change}`);
+        yield* change === "removed"
+          ? orchestrator.dispatch({
+              type: "thread.metadata.update",
+              commandId,
+              threadId: reviewerId,
+              subscribeTo: [{ threadId: childId }],
+            })
+          : change === "archived"
+            ? orchestrator.dispatch({ type: "thread.archive", commandId, threadId: sourceId })
+            : orchestrator.dispatch({
+                type: "thread.runtime-mode.set",
+                commandId,
+                threadId: reviewerId,
+                runtimeMode: "approval-required",
+              });
+        yield* TestClock.adjust(60 * MINUTE_MS);
+        expect(yield* statuses(reviewerId)).toEqual(["cancelled"]);
+        const { turnItems } = yield* runsOf(sourceId);
+        expect(turnItems.some((item) => item.title === "Report delivery issue")).toBe(false);
+      }),
+    ).pipe(Effect.provide(layerFor())),
+);
+
+it.effect.each([
+  ["settled", "reopened"],
+  ["settled", "pinned"],
+  ["snoozed", "past its snooze"],
+  ["snoozed", "pinned"],
+] as const)("keeps a quiet review waiting while its thread is %s until it is %s", ([state, end]) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* setupSubscriptions;
+      yield* finishSourceTurn(sourceId, "while-away");
+      const commandId = CommandId.make(`${state}:reviewer`);
+      yield* state === "settled"
+        ? orchestrator.dispatch({ type: "thread.settle", commandId, threadId: reviewerId })
+        : orchestrator.dispatch({
+            type: "thread.snooze",
+            commandId,
+            threadId: reviewerId,
+            snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 3 })),
+          });
+      yield* TestClock.adjust(120 * MINUTE_MS);
+      // The cache-expiry check may ask for an early flush; it must not bring the thread back.
+      expect(yield* (yield* FyiFlush.FyiFlush).flush(reviewerId)).toBe(false);
+      expect(yield* statuses(reviewerId)).toEqual(["queued"]);
+      if (end === "pinned")
+        yield* orchestrator.dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make("pin:reviewer"),
+          threadId: reviewerId,
+        });
+      if (end === "reopened")
+        yield* orchestrator.dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make("reopen:reviewer"),
+          threadId: reviewerId,
+          reason: "user",
+        });
+      yield* TestClock.adjust(end === "past its snooze" ? 60 * MINUTE_MS : 1);
+      expect(yield* statuses(reviewerId)).toEqual(["starting"]);
+    }),
+  ).pipe(Effect.provide(layerFor())),
+);
+
+it.effect.each(["at its deadline", "early, before the cache expires"] as const)(
+  "lets another timed FYI wake a snoozed subscriber %s",
+  (when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* setupSubscriptions;
+        yield* finishSourceTurn(sourceId, "while-snoozed");
+        yield* orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make("snooze:reviewer"),
+          threadId: reviewerId,
+          // The early flush comes before a snooze end that precedes the notice's own deadline.
+          snoozedUntil: DateTime.formatIso(
+            DateTime.add(yield* DateTime.now, {
+              milliseconds: when === "at its deadline" ? 540 * MINUTE_MS : 89.5 * MINUTE_MS,
+            }),
+          ),
+        });
+        yield* sendTo(reviewerId, "failure", {
+          inbox: true,
+          flushInMs: 90 * MINUTE_MS,
+          // Unlike a direct message, a notice leaves the snooze in place.
+          notice: true,
+        });
+        yield* TestClock.adjust(89 * MINUTE_MS);
+        expect(yield* statuses(reviewerId)).toEqual(["queued", "queued"]);
+        if (when === "at its deadline") yield* TestClock.adjust(MINUTE_MS);
+        else expect(yield* (yield* FyiFlush.FyiFlush).flush(reviewerId)).toBe(true);
+        expect(runFor((yield* runsOf(reviewerId)).runs, "failure")?.status).toBe("starting");
+      }),
+    ).pipe(Effect.provide(layerFor())),
+);

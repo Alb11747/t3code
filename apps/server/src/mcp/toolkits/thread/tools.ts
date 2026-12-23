@@ -29,6 +29,8 @@ import {
   ProjectId,
   AccountName,
   ThreadAccountError,
+  SubscribeToFields,
+  ThreadSubscriptionReadFields,
   clampedPositiveInt,
   COMPACTION_LIMITS_DESCRIPTION,
   CompactionLimitsPatch,
@@ -243,6 +245,7 @@ const threadConfiguration = Schema.Struct({
   reportTo: Schema.optional(Schema.NullOr(ThreadId)),
   reportToEnvironmentId: Schema.optional(EnvironmentId),
   reportOn: Schema.optional(OrchestratorMcpReportOnChoice),
+  ...ThreadSubscriptionReadFields,
   foldChildren: Schema.optional(Schema.Boolean),
   // Fork: CLI Proxy quota-router accounts, present when the provider routes through one.
   account: Schema.optional(
@@ -271,7 +274,7 @@ const CompactBeforeCacheExpires = CompactBeforeCacheExpiresValue.annotate({
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `compactionLimits`, `coordinator`, or `autoSettle`. Set `reportTo` to route notices to another thread (null stops). `environmentId` selects the thread being configured. For a linked reportTo owner, pass its thread link or its thread id and `reportToEnvironmentId`. Set `reportOn: \"never\"` for lineage and sidebar nesting with no notices. Omit `threadId` for this thread. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it. A switch applies at once and rewrites the context cache once; to compact on the warm account first instead, use t3_thread_stall_action `compact` with `account`. Moving off an `owner` account drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
+    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `compactionLimits`, `coordinator`, or `autoSettle`. Set `reportTo` to route notices to another thread (null stops). `environmentId` selects the thread being configured. For a linked reportTo owner, pass its thread link or its thread id and `reportToEnvironmentId`. Set `reportOn: \"never\"` for lineage and sidebar nesting with no notices. Set `subscribeTo` to every source thread whose finished turns this thread reviews (replaces the list, [] clears); they arrive as quiet reports, batched until the next turn or `subscriptionDeliverWithinMinutes` (null: only the next turn). Omit `threadId` for this thread. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it. A switch applies at once and rewrites the context cache once; to compact on the warm account first instead, use t3_thread_stall_action `compact` with `account`. Moving off an `owner` account drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -303,6 +306,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
       description: "Linked environment of the reportTo owner. Pass with the owner thread id.",
     }),
     reportOn: OrchestratorMcpReportOn,
+    ...SubscribeToFields,
     foldChildren: OrchestratorMcpFoldChildren,
     account: Schema.optional(
       Schema.Union([

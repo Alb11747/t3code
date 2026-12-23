@@ -12752,5 +12752,20 @@
   "e25172ff908a8881": "How the thread's agent writes your message and when it asks you something. Your text replaces the default.",
   "ac24e1ad8b653854": "Reset Help me write instructions to default",
   "91e791bf3b38cc9f": "clean up draft help me write typos spelling grammar model instructions personal dictionary composer",
-  "9ae98d3ec6a3536e": "The helper was stopped before it finished."
+  "9ae98d3ec6a3536e": "The helper was stopped before it finished.",
+  "8d05c546c2715f0a": "Could not update subscriptions",
+  "43d5417f51574676": "Subscribe to a thread's reports",
+  "7b09352f3267f212": "Subscriptions",
+  "576bfbb6fecde750": ["Within ", ["hours"], " h"],
+  "121a8f90090d1352": ["Within ", ["minutes"], " min"],
+  "7594db947467c56f": "Subscribed to",
+  "1721647cbfb915eb": ["Batch deadline: ", ["deadline"]],
+  "6d0864558444bd82": "Subscribers",
+  "ced63b45ce2a86b3": "Unavailable thread",
+  "e175a5256e005834": ["Unsubscribe from ", ["title"]],
+  "f240efcd2107d370": "Subscribe to a thread's reports",
+  "73534558470eb90f": "Subscribe to reports",
+  "4b40e480a2e8f2d4": "Subscribers",
+  "321634503a7cc415": "Blocked",
+  "16e6c9bc4afc197b": "Unsubscribe"
 }

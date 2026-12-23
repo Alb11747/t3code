@@ -48,6 +48,7 @@ import {
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import { assertNotLinked } from "../../linkOrigin.ts";
 import { reportOnChoiceOf, resolveReportTo } from "../../reportTo.fork.ts";
+import { readSubscriptions, resolveSubscribeTo } from "../../threadSubscriptions.fork.ts";
 import { readThreadCompactionLimits } from "../../compactionLimits.fork.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -403,12 +404,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       input.autoSettle === undefined &&
       input.reportTo === undefined &&
       input.reportToEnvironmentId === undefined &&
+      input.subscribeTo === undefined &&
+      input.subscriptionDeliverWithinMinutes === undefined &&
       input.reportOn === undefined &&
       input.foldChildren === undefined &&
       input.account === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const { shell, projection } = yield* readThread(input.threadId, ["providerThreads"]);
+        const { shell, projection, threads } = yield* readThread(input.threadId, [
+          "providerThreads",
+        ]);
         const { thread } = projection;
         const threadAccounts = yield* ThreadAccountService.ThreadAccounts;
         const accounts = yield* threadAccounts
@@ -459,6 +464,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             : { reportToEnvironmentId: thread.reportTo.environmentId }),
           ...(thread.reportTo ? { reportOn: reportOnChoiceOf(thread.reportTo) } : {}),
           foldChildren: thread.foldChildren !== false,
+          ...(yield* readSubscriptions(shell, threads)),
           ...(accounts === null
             ? {}
             : {
@@ -627,7 +633,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                     threadId: thread.id,
                     threads,
                   });
+        const subscribeTo =
+          input.subscribeTo &&
+          (yield* resolveSubscribeTo(input.subscribeTo, thread, yield* readCaller(), threads));
         if (
+          subscribeTo !== undefined ||
+          input.subscriptionDeliverWithinMinutes !== undefined ||
           input.compactBeforeCacheExpires !== undefined ||
           input.compactAfterIdle !== undefined ||
           input.compactionLimits !== undefined ||
@@ -659,6 +670,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                 : { codexQuotaWait: input.codexQuotaWait }),
               ...(input.coordinator === undefined ? {} : { routerCoordinator: input.coordinator }),
               ...(reportTo === undefined ? {} : { reportTo }),
+              subscribeTo,
+              subscriptionDeliverWithinMinutes: input.subscriptionDeliverWithinMinutes,
               ...(input.foldChildren === undefined ? {} : { foldChildren: input.foldChildren }),
             })
             .pipe(Effect.mapError(dispatchFailure));
@@ -708,7 +721,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return {
           sequence: yield* required(
             sequence,
-            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `compactionLimits`, `coordinator`, `autoSettle`, `reportTo` or `account",
+            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `compactionLimits`, `coordinator`, `autoSettle`, `reportTo`, `subscribeTo` or `account",
           ),
           ...(modelSelection === undefined ? {} : { modelSelection }),
           ...(accountWarning === undefined ? {} : { accountWarning }),

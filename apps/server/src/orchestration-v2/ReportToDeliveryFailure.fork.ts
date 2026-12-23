@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import type { EventSinkV2Shape } from "./EventSink.ts";
 import { holdNoticePrefix } from "./HoldNotice.fork.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
 
 type Failure = {
   readonly reporterId: ThreadId;
@@ -90,7 +91,9 @@ export const reportToMessageDeliveryFailure = (
   reason: string,
 ) => {
   const source = message.notification?.source;
-  if (source?.kind !== "reporting_thread") return Effect.undefined;
+  // The source never chose its subscribers, so a report one of them missed is no issue of its own.
+  if (source?.kind !== "reporting_thread" || isSubscriptionNotice(message.id))
+    return Effect.undefined;
   if (source.environmentId === undefined)
     return reportToDeliveryFailureEvent(projections, {
       reporterId: source.childThreadId,

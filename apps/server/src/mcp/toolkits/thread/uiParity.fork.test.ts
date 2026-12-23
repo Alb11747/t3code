@@ -592,6 +592,55 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
     }),
   );
 
+  it.effect("saves subscriptions on the listener and reads them back from both sides", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const source = ThreadId.make("thread:review-source");
+      const reviewer = ThreadId.make("thread:review-listener");
+      for (const id of [source, reviewer])
+        yield* threads.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create:" + id),
+          projectId: ProjectId.make("project:ui-parity"),
+          threadId: id,
+          title: id,
+          modelSelection: { instanceId, model: "test" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+      const configure = (id: ThreadId, changes: Record<string, unknown> = {}) =>
+        call("t3_thread_configure", { threadId: id, ...changes }).pipe(Effect.map(resultOf));
+      expect(
+        (yield* configure(reviewer, {
+          subscribeTo: [{ threadId: source }],
+          subscriptionDeliverWithinMinutes: 60,
+        })).isError,
+      ).toBe(false);
+      expect((yield* configure(reviewer)).value).toMatchObject({
+        subscribeTo: [{ threadId: source }],
+        subscriptionDeliverWithinMinutes: 60,
+        reportTo: null,
+      });
+      expect((yield* configure(source)).value).toMatchObject({
+        subscribers: [reviewer],
+        reportTo: null,
+      });
+      expect(yield* configure(source, { subscribers: [] }).pipe(Effect.flip)).toMatchObject({
+        code: -32602,
+      });
+      expect((yield* configure(source)).value.subscribers).toHaveLength(1);
+      expect(
+        (yield* configure(reviewer, { subscribeTo: [], subscriptionDeliverWithinMinutes: null }))
+          .isError,
+      ).toBe(false);
+      expect((yield* configure(source)).value.subscribers).toEqual([]);
+    }),
+  );
+
   it.effect("switches accounts at once and leaves compact-then-move to the stall action", () =>
     Effect.gen(function* () {
       const accountThreadId = ThreadId.make("thread:ui-parity-account");

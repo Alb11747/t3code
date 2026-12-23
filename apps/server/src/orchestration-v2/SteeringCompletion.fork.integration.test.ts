@@ -60,6 +60,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { subscriptionNoticeId } from "./SubscriptionNotice.fork.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -1303,6 +1304,47 @@ it.effect.each([true, false])(
           const threadId = yield* harness.startFirstTurn;
           yield* sendBatchFixture(threadId, "alpha", "agent");
           yield* sendBatchFixture(threadId, "bravo", "command");
+          // A subscribed thread's report comes back like an FYI and is no issue of its source.
+          const sourceId = ThreadId.make("thread:subscribed");
+          const { thread } = yield* orchestrator.getThreadProjection(threadId);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create:subscribed"),
+            threadId: sourceId,
+            projectId: thread.projectId,
+            title: "Subscribed",
+            modelSelection: thread.modelSelection,
+            runtimeMode: "auto",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("subscribe"),
+            threadId,
+            subscribeTo: [{ threadId: sourceId }],
+          });
+          const reportId = subscriptionNoticeId(threadId, sourceId, RunId.make("run:reported"));
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("report:subscribed"),
+            threadId,
+            messageId: reportId,
+            text: "[T3 Code: quiet report]",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+            inboxOnly: true,
+            notification: {
+              source: { kind: "reporting_thread", childThreadId: sourceId },
+              outcome: "completed",
+              summary: "Subscribed finished",
+            },
+          });
           const before = yield* orchestrator.getThreadProjection(threadId);
           const member = before.runs.find((run) => run.userMessageId === "message:bravo")!;
           const lead = before.runs.find((run) => run.userMessageId === "message:alpha")!;
@@ -1324,6 +1366,11 @@ it.effect.each([true, false])(
           const failed = after.runs.find((run) => run.userMessageId === "message:alpha")!;
           assert.isDefined(restored);
           assert.notEqual(restored!.status, "cancelled");
+          assert.include(
+            after.runs.find((run) => run.userMessageId === reportId),
+            { status: "queued", inboxOnly: true },
+          );
+          assert.lengthOf((yield* orchestrator.getThreadProjection(sourceId)).turnItems, 0);
           assert.isUndefined(failed.queuedReportMessageIds);
           assert.isUndefined(failed.queuedBatchMembers);
           if (!rejectionConfirmed) {

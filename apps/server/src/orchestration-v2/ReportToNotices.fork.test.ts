@@ -20,6 +20,7 @@ import {
   ThreadId,
   TurnItemId,
   type ThreadReportTo,
+  type ThreadSubscription,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
@@ -84,7 +85,7 @@ const layerTest = ReportToNotices.layer.pipe(
   Layer.provide(layerDatabase),
   Layer.provideMerge(
     Layer.mergeAll(
-      Layer.mock(RemoteReport.RemoteReportToDelivery)({}),
+      Layer.mock(RemoteReport.RemoteReportToDelivery)({ start: () => Effect.void }),
       EventStore.layerFromOrchestrationEventStore.pipe(
         Layer.provide(OrchestrationEventStore.layer),
         Layer.provide(layerDatabase),
@@ -1485,4 +1486,209 @@ it.effect.each(["delete", "startup-failure", "startup-interruption"] as const)(
       expect(turnItems.filter((item) => item.title === "Report delivery issue")).toHaveLength(1);
       expect(yield* ownerNotices).toHaveLength(1);
     }).pipe(Effect.provide(layerTest)),
+);
+
+const reviewerId = ThreadId.make("thread:reviewer");
+const auditorId = ThreadId.make("thread:auditor");
+
+const createThread = (
+  threadId: ThreadId,
+  extra: {
+    readonly reportTo?: ThreadReportTo;
+    readonly runtimeMode?: "full-access" | "approval-required";
+  } = {},
+) =>
+  Effect.flatMap(Orchestrator.OrchestratorV2, (engine) =>
+    engine.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${threadId}`),
+      projectId: ProjectId.make("project:report-to"),
+      threadId,
+      title: threadId,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      ...extra,
+    }),
+  );
+
+let metadataUpdates = 0;
+const updateThread = (
+  threadId: ThreadId,
+  update: {
+    readonly subscribeTo?: ReadonlyArray<ThreadSubscription>;
+    readonly subscriptionDeliverWithinMinutes?: number | null;
+    readonly reportTo?: ThreadReportTo | null;
+  },
+) =>
+  Effect.flatMap(Orchestrator.OrchestratorV2, (engine) =>
+    engine.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make(`update:${++metadataUpdates}`),
+      threadId,
+      ...update,
+    }),
+  );
+
+/** Runs one turn of `threadId` to its end and returns the event the reactor sees. */
+const finishTurn = (threadId: ThreadId, id: string) =>
+  Effect.gen(function* () {
+    const engine = yield* Orchestrator.OrchestratorV2;
+    yield* send(threadId, id);
+    const { runs } = yield* engine.getThreadProjection(threadId);
+    const event = yield* endRun(
+      runs.find((run) => run.userMessageId === MessageId.make(id))!,
+      "completed",
+    );
+    yield* TestClock.adjust(1);
+    return event;
+  });
+
+const inboxOf = (threadId: ThreadId) =>
+  Effect.flatMap(Orchestrator.OrchestratorV2, (engine) => engine.getThreadProjection(threadId));
+
+it.effect("reports the turns of a subscribed thread once, from the subscription on", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const notices = yield* ReportToNotices.ReportToNotices;
+      yield* setup({ threadId: ownerId, on: "never" });
+      yield* createThread(reviewerId);
+      yield* notices.start();
+      yield* finishTurn(childId, "before");
+      // A client cannot ask for earlier turns by choosing the start itself.
+      const subscribeTo = [{ threadId: childId, boundAt: "1970-01-01T00:00:00.000Z" }];
+      yield* updateThread(reviewerId, { subscribeTo, subscriptionDeliverWithinMinutes: 60 });
+      const [subscription] = (yield* inboxOf(reviewerId)).thread.subscribeTo!;
+      expect(Date.parse(subscription!.boundAt!)).toBeGreaterThan(0);
+      yield* TestClock.adjust(1);
+
+      const ended = yield* finishTurn(childId, "after");
+      yield* notices.handle(ended);
+      yield* notices.recover();
+      const { messages, runs } = yield* inboxOf(reviewerId);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]!.text).toContain("quiet review");
+      expect(messages[0]!.text).toContain(ended.runId);
+      expect(runs[0]).toMatchObject({ status: "queued", inboxOnly: true });
+      expect(DateTime.toEpochMillis(runs[0]!.inboxFlushAt!)).toBe(
+        DateTime.toEpochMillis(ended.occurredAt) + 60 * 60_000,
+      );
+      expect(yield* ownerNotices).toHaveLength(0);
+
+      // Saving the list again keeps a source's start.
+      yield* updateThread(reviewerId, { subscribeTo: [{ threadId: childId }] });
+      expect((yield* inboxOf(reviewerId)).thread.subscribeTo).toEqual([subscription]);
+
+      yield* updateThread(reviewerId, { subscribeTo: [] });
+      yield* TestClock.adjust(1);
+      yield* finishTurn(childId, "unsubscribed");
+      expect((yield* inboxOf(reviewerId)).messages).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("sends an owner that also subscribes one report for a turn, also after it changes", () =>
+  Effect.gen(function* () {
+    const notices = yield* ReportToNotices.ReportToNotices;
+    yield* setup({ threadId: ownerId });
+    yield* createThread(reviewerId);
+    for (const threadId of [ownerId, reviewerId])
+      yield* updateThread(threadId, { subscribeTo: [{ threadId: childId }] });
+    yield* notices.handle(yield* finishTurn(childId, "shared"));
+    expect(yield* ownerNotices).toHaveLength(1);
+    expect((yield* ownerNotices)[0]!.text).toContain("which reports to you");
+    expect((yield* inboxOf(reviewerId)).messages).toHaveLength(1);
+
+    yield* updateThread(childId, { reportTo: null });
+    yield* notices.recover();
+    expect(yield* ownerNotices).toHaveLength(1);
+    expect((yield* inboxOf(reviewerId)).messages).toHaveLength(1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("sends the turns a stop left unreported, also behind a newer turn", () =>
+  Effect.gen(function* () {
+    const notices = yield* ReportToNotices.ReportToNotices;
+    yield* setup({ threadId: ownerId, on: "never" });
+    yield* createThread(reviewerId);
+    yield* updateThread(reviewerId, { subscribeTo: [{ threadId: childId }] });
+    const missed = [yield* finishTurn(childId, "first"), yield* finishTurn(childId, "second")];
+    yield* send(childId, "running");
+    for (let index = 0; index < 5; index += 1) yield* send(childId, `waiting-${index}`);
+    yield* notices.recover();
+    yield* notices.recover();
+    const { messages } = yield* inboxOf(reviewerId);
+    expect(messages).toHaveLength(2);
+    for (const { runId } of missed)
+      expect(messages.filter(({ text }) => text.includes(runId))).toHaveLength(1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("reports a review to the reviewer's owner but not to its subscribers", () =>
+  Effect.gen(function* () {
+    const notices = yield* ReportToNotices.ReportToNotices;
+    yield* setup({ threadId: ownerId, on: "never" });
+    yield* createThread(reviewerId, { reportTo: { threadId: ownerId } });
+    yield* createThread(auditorId);
+    yield* updateThread(reviewerId, { subscribeTo: [{ threadId: childId }] });
+    yield* updateThread(auditorId, { subscribeTo: [{ threadId: reviewerId }] });
+    yield* notices.handle(yield* finishTurn(childId, "reviewed"));
+    const review = (yield* inboxOf(reviewerId)).runs[0]!;
+    yield* notices.handle(yield* endRun(review, "completed"));
+    expect(yield* ownerNotices).toHaveLength(1);
+    expect((yield* inboxOf(auditorId)).messages).toHaveLength(0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("refuses subscriptions that loop, repeat, cross environments or exceed permissions", () =>
+  Effect.gen(function* () {
+    const engine = yield* Orchestrator.OrchestratorV2;
+    const leadId = ThreadId.make("thread:lead");
+    yield* setup({ threadId: ownerId });
+    yield* createThread(leadId);
+    yield* createThread(reviewerId, { reportTo: { threadId: leadId } });
+    yield* createThread(auditorId, { runtimeMode: "approval-required" });
+    const refused = (...args: Parameters<typeof updateThread>) =>
+      updateThread(...args).pipe(
+        Effect.flip,
+        Effect.map((error) => String("cause" in error ? error.cause : error)),
+      );
+    const to = (threadId: ThreadId) => ({ subscribeTo: [{ threadId }] });
+
+    expect(yield* refused(reviewerId, to(reviewerId))).toContain("cannot subscribe to itself");
+    expect(
+      yield* refused(reviewerId, { subscribeTo: [{ threadId: childId }, { threadId: childId }] }),
+    ).toContain("twice");
+    expect(
+      yield* refused(reviewerId, {
+        subscribeTo: [{ threadId: childId, environmentId: EnvironmentId.make("elsewhere") }],
+      }),
+    ).toContain("isn't supported yet");
+    expect(yield* refused(auditorId, to(childId))).toContain("permission mode");
+
+    // child -> owner -> reviewer -> lead: nothing on the way may report back to the child.
+    expect(yield* refused(childId, to(ownerId))).toContain("loop");
+    yield* updateThread(reviewerId, to(ownerId));
+    expect(yield* refused(childId, to(reviewerId))).toContain("loop");
+    expect(yield* refused(leadId, { reportTo: { threadId: childId } })).toContain("loop");
+    expect(yield* refused(reviewerId, { reportTo: { threadId: ownerId } })).toContain("loop");
+    // Unarchiving brings the subscription back, so an archived thread still counts.
+    yield* engine.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("archive:reviewer"),
+      threadId: reviewerId,
+    });
+    expect(yield* refused(childId, to(leadId))).toContain("loop");
+    yield* engine.dispatch({
+      type: "thread.unarchive",
+      commandId: CommandId.make("unarchive:reviewer"),
+      threadId: reviewerId,
+    });
+    // An owner that hears of nothing closes no loop.
+    yield* updateThread(reviewerId, { reportTo: { threadId: ownerId, on: "never" } });
+  }).pipe(Effect.provide(layerTest)),
 );

@@ -94,6 +94,14 @@ Choose how automatic reports reach the coordinator with `reportOn`.
 
 Holds and stalls wake the coordinator in every mode. Failures and requests for input do so in **fyi**, **settle**, and **turn**. A direct message uses its chosen send mode.
 
+### Let a thread review other threads
+
+A reviewer can follow several threads without becoming their coordinator. In web or desktop thread details, choose **Subscribe to reports** and pick a thread on the same environment, or ask an agent to subscribe the reviewer to it.
+
+Each finished turn then arrives as a short report. Reports wait for the reviewer’s next turn. Choose a time, such as **Within 1 h**, to start one turn for all of them that long after the oldest one; a new time applies to later reports. The reviewer speaks up only when it finds a problem.
+
+A snoozed reviewer waits until its snooze ends, and a settled one until you reopen it. A source shown as **Blocked** sends nothing, for example because it is archived or has broader permissions than the reviewer. Its unread reports are dropped too.
+
 ## Keep a thread's context current
 
 Choose **Context note…** from a thread's menu, or search for it in the web or desktop

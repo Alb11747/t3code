@@ -14,6 +14,7 @@ import { projectTurnItemForWire } from "./WireProjection.ts";
 import { hydrateCompactionForkSupport } from "./CompactionSupport.fork.ts";
 import { ATTACHED_FYI_ITEM_SQL } from "./FyiTimeline.fork.ts";
 import { activeStartHold } from "./StartHold.fork.ts";
+import * as ThreadSubscriptions from "./ThreadSubscriptions.fork.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -1225,6 +1226,10 @@ export interface ProjectionStoreV2Shape {
     ownerThreadId?: ThreadId,
     ownerEnvironmentId?: EnvironmentId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2AppThread>, ProjectionStoreV2Error>;
+  readonly getSubscriptions: Effect.Effect<
+    ThreadSubscriptions.SubscriptionIndex,
+    ProjectionStoreV2Error
+  >;
   readonly getPendingReportToRuns: (input: {
     readonly reporterId: ThreadId;
     readonly ownerId?: ThreadId;
@@ -2854,6 +2859,7 @@ export function threadShellFromProjection(
     ...(projection.thread.accountChoice ? { accountChoice: projection.thread.accountChoice } : {}),
     routerCoordinator: projection.thread.routerCoordinator === true,
     ...(projection.thread.reportTo ? { reportTo: projection.thread.reportTo } : {}),
+    ...ThreadSubscriptions.subscriptionShellFields(projection.thread),
     ...(projection.thread.foldChildren === false ? { foldChildren: false } : {}),
     providerInstanceId: projection.thread.providerInstanceId,
     modelSelection: projection.thread.modelSelection,
@@ -3206,6 +3212,7 @@ function shellFromState(input: {
       : {}),
     routerCoordinator: input.state.thread.routerCoordinator === true,
     ...(input.state.thread.reportTo ? { reportTo: input.state.thread.reportTo } : {}),
+    ...ThreadSubscriptions.subscriptionShellFields(input.state.thread),
     ...(input.state.thread.foldChildren === false ? { foldChildren: false } : {}),
     providerInstanceId: input.state.thread.providerInstanceId,
     modelSelection: input.state.thread.modelSelection,
@@ -16033,6 +16040,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadsWithIssueWatches: readOnReader(getThreadsWithIssueWatches),
       getThreadsWithAccountChoices: readOnReader(getThreadsWithAccountChoices),
       getReportingThreads: readOnReader(getReportingThreads),
+      getSubscriptions: ThreadSubscriptions.loadSubscriptions(sql).pipe(
+        NodeSqliteClient.readOnly,
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      ),
       getPendingReportToRuns: readOnReader(getPendingReportToRuns),
       getThreadsByNativeIds: readOnReader(getThreadsByNativeIds),
       getThreadTitles: readOnReader(getThreadTitles),

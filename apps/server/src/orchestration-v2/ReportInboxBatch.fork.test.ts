@@ -11,6 +11,7 @@ import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 import { withMessageReferences } from "./NotificationMailbox.ts";
+import { QUIET_REVIEW_INSTRUCTION, subscriptionNoticeId } from "./SubscriptionNotice.fork.ts";
 import { groupAgentReportOffers } from "./AgentMessageBatch.fork.ts";
 import {
   capLatestReportResult,
@@ -733,4 +734,32 @@ it("orders inbox context before an agent lead and keeps batched prompts in send 
   );
   expect(delivered[0]?.notification).toMatchObject({ completedTurns: 2, fyiCount: 1 });
   expect(delivered.slice(1)).toEqual([earlierPrompt, lead, laterPrompt]);
+});
+
+it("merges the subscription reports of one source as a quiet review, without its FYIs", () => {
+  const source = ThreadId.make("reporter");
+  const quiet = (index: number, result: string) => ({
+    ...report(index, result),
+    id: subscriptionNoticeId(ThreadId.make("reviewer"), source, RunId.make(`run:${index}`)),
+  });
+  const fyi = {
+    ...report(1, ""),
+    text: "Please look at the build.",
+    senderThreadId: source,
+    notification: undefined,
+    creationSource: "mcp" as const,
+  };
+  const first = quiet(0, "First answer.");
+  const delivered = coalesceInboxReports(
+    [first, fyi, quiet(2, "Latest answer.")],
+    first.id,
+    new Set([fyi.id]),
+  );
+  expect(delivered).toHaveLength(2);
+  expect(delivered.find(({ id }) => id === fyi.id)?.text).not.toContain(QUIET_REVIEW_INSTRUCTION);
+  const merged = delivered.find(({ id }) => id === first.id)!;
+  expect(merged.notification).toMatchObject({ completedTurns: 2 });
+  expect(merged.text).toContain(QUIET_REVIEW_INSTRUCTION);
+  expect(merged.text).toContain("First answer.");
+  expect(merged.text).not.toContain("Please look at the build.");
 });

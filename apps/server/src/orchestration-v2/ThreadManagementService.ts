@@ -585,6 +585,7 @@ export interface ThreadManagementServiceShape {
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
   readonly getPromptHelpers: Orchestrator.OrchestratorV2["Service"]["getPromptHelpers"];
   readonly getReportingThreads: Orchestrator.OrchestratorV2["Service"]["getReportingThreads"];
+  readonly getSubscriptions: Orchestrator.OrchestratorV2["Service"]["getSubscriptions"];
   /**
    * What uses the canonical absolute `path`, at it, inside it or above it: retained threads
    * (archived and deleted included) by worktree, task folder, or project root and tracked folders,
@@ -2982,6 +2983,7 @@ const make = Effect.gen(function* () {
     getThreadTitles: orchestrator.getThreadTitles,
     getPromptHelpers: orchestrator.getPromptHelpers,
     getReportingThreads: orchestrator.getReportingThreads,
+    getSubscriptions: orchestrator.getSubscriptions,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     findThreadsUsingPath,
     listProjectThreads,

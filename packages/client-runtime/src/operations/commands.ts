@@ -33,6 +33,7 @@ import {
   type RuntimeRequestId,
   type ThreadGroup,
   type ThreadId,
+  type ThreadSubscription,
   type ThreadToolOverrides,
   type ThreadEnvMode,
   type UploadChatAttachment,
@@ -177,6 +178,8 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly routerCoordinator?: boolean;
   /** Fork: false lists this thread's reporting threads at the top level; null resets it. */
   readonly foldChildren?: boolean | null;
+  readonly subscribeTo?: ReadonlyArray<ThreadSubscription>;
+  readonly subscriptionDeliverWithinMinutes?: number | null;
   readonly planUsageOnly?: boolean;
   readonly expectedEmpty?: boolean;
 }
@@ -884,6 +887,8 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.compactBeforeCacheExpires !== undefined ||
       input.routerCoordinator !== undefined ||
       input.foldChildren !== undefined ||
+      input.subscribeTo !== undefined ||
+      input.subscriptionDeliverWithinMinutes !== undefined ||
       input.planUsageOnly !== undefined ||
       input.codexFunding !== undefined ||
       input.codexQuotaWait !== undefined ||
@@ -904,6 +909,8 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
           ? {}
           : { routerCoordinator: input.routerCoordinator }),
         ...(input.foldChildren === undefined ? {} : { foldChildren: input.foldChildren }),
+        subscribeTo: input.subscribeTo,
+        subscriptionDeliverWithinMinutes: input.subscriptionDeliverWithinMinutes,
         ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
         ...(input.codexFunding === undefined ? {} : { codexFunding: input.codexFunding }),
         ...(input.codexQuotaWait === undefined ? {} : { codexQuotaWait: input.codexQuotaWait }),

@@ -91,6 +91,12 @@ import {
   reportToDeliveryFailureItemId,
 } from "./ReportToDeliveryFailure.fork.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
+import {
+  type SubscriptionIndex,
+  subscriptionAllows,
+  subscriptionReport,
+} from "./ThreadSubscriptions.fork.ts";
 
 /** Results longer than this are left for the owner to read, as delegated results are. */
 const RESULT_INLINE_BYTES = 16 * 1024;
@@ -202,6 +208,13 @@ const make = Effect.gen(function* () {
   // Narrow layers without settings keep every notice immediate.
   const settings = yield* Effect.serviceOption(ServerSettingsService.ServerSettingsService);
 
+  // Kept in memory so a turn's end costs a source without subscribers no read at all.
+  let subscriptions: SubscriptionIndex | undefined;
+  const loadedSubscriptions = Effect.suspend(() =>
+    subscriptions === undefined
+      ? projections.getSubscriptions.pipe(Effect.map((loaded) => (subscriptions ??= loaded)))
+      : Effect.succeed(subscriptions),
+  );
   const holdReactions = yield* KeyedLock.make<ThreadId>();
   // Keyed by child and run: a newer wait end on the run restarts its grace.
   const endedWaitChecks = yield* FiberMap.make<string>();
@@ -422,25 +435,30 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const providerFailure = (run: OrchestrationV2Run) =>
+    run.status !== "failed"
+      ? Effect.succeed(null)
+      : projections
+          .getThreadRecords(run.threadId, ["turnItems"], {
+            turnItemRunIds: [run.id],
+            turnItemTypes: ["error"],
+          })
+          .pipe(Effect.map(({ turnItems }) => latestRootProviderFailure(run, turnItems)));
+
+  // The message this compaction was queued for goes out without it, and its own turn is
+  // reported. Only a usage limit holds that message too.
+  const isSkippedCompaction = (
+    run: OrchestrationV2Run,
+    failure: ReturnType<typeof latestRootProviderFailure>,
+  ) =>
+    run.status === "failed" &&
+    failure?.class !== "usage_limit" &&
+    compactedForMessageId(run.userMessageId) !== undefined;
+
   const onRunEnded = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
     if (!isReportableRun(run)) return;
-    const failure =
-      run.status === "failed"
-        ? yield* projections
-            .getThreadRecords(run.threadId, ["turnItems"], {
-              turnItemRunIds: [run.id],
-              turnItemTypes: ["error"],
-            })
-            .pipe(Effect.map(({ turnItems }) => latestRootProviderFailure(run, turnItems)))
-        : null;
-    // The message this compaction was queued for goes out without it, and its own turn is
-    // reported. Only a usage limit holds that message too.
-    if (
-      run.status === "failed" &&
-      failure?.class !== "usage_limit" &&
-      compactedForMessageId(run.userMessageId) !== undefined
-    )
-      return;
+    const failure = yield* providerFailure(run);
+    if (isSkippedCompaction(run, failure)) return;
     const reset = routerWorkQuotaReset(failure);
     const context = yield* reportingThread(run.threadId, reset !== undefined);
     if (context === undefined) return;
@@ -565,6 +583,56 @@ const make = Effect.gen(function* () {
       const run = latestExecutedRun(recent.runs.filter(({ id }) => !quiet.has(id)));
       if (run === null || !(yield* isQuietCompaction(run))) return run;
       quiet.add(run.id);
+    }
+  });
+
+  /**
+   * Fork: one passive report per subscriber, after the owner's report, which replaces it for an
+   * owner that also subscribes. A turn that a subscription report started is a review, not work
+   * to review, and a quota pause continues by itself.
+   */
+  const reportToSubscribers = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    const listenerIds = (yield* loadedSubscriptions).listenersOf(run.threadId);
+    const { completedAt } = run;
+    if (
+      listenerIds.length === 0 ||
+      completedAt === null ||
+      !isReportableRun(run) ||
+      (run.status === "interrupted" && run.startedAt === null) ||
+      isSubscriptionNotice(run.userMessageId) ||
+      (yield* isQuietCompaction(run))
+    )
+      return;
+    const failure = yield* providerFailure(run);
+    if (isSkippedCompaction(run, failure) || routerWorkQuotaReset(failure) !== undefined) return;
+    const source = yield* projections.findThread(run.threadId);
+    if (source === null) return;
+    const result = (yield* resultText(source.id, run))?.trim();
+    for (const listenerId of listenerIds) {
+      const listener = yield* projections.findThread(listenerId);
+      if (listener === null || !subscriptionAllows(listener, source, completedAt)) continue;
+      const report = subscriptionReport({
+        listener,
+        source,
+        run: { ...run, completedAt },
+        result,
+      });
+      const { messages } = yield* projections.getThreadRecords(listenerId, ["messages"], {
+        messageIds: [
+          report.messageId,
+          ...["finished", "failed"].map(
+            (end) => reportToNoticeIds(source.id, `${run.id}:${end}`).messageId,
+          ),
+        ],
+      });
+      if (messages.length > 0) continue;
+      yield* engine
+        .dispatch(report)
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("sending a subscription report failed", { listenerId, cause }),
+          ),
+        );
     }
   });
 
@@ -929,6 +997,13 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const logFailure = <E>(threadId: ThreadId, effect: Effect.Effect<void, E>) =>
+    effect.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("sending a reportTo notice failed", { threadId, cause }),
+      ),
+    );
+
   // Runs for every domain event; most return before any read.
   const handle: ReportToNotices["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
@@ -940,9 +1015,9 @@ const make = Effect.gen(function* () {
               reconcileCodexHolds(event.threadId, event.payload.id),
             );
           }
-          return yield* event.payload.status === "cancelled"
-            ? onQueueCancelled(event.payload)
-            : onRunEnded(event.payload);
+          if (event.payload.status === "cancelled") return yield* onQueueCancelled(event.payload);
+          yield* logFailure(event.threadId, onRunEnded(event.payload));
+          return yield* reportToSubscribers(event.payload);
         case "thread.settled":
           return yield* onSettled(event.threadId, event.payload.settledAt, event.occurredAt);
         case "runtime-request.updated":
@@ -982,15 +1057,7 @@ const make = Effect.gen(function* () {
           return;
       }
     },
-    (effect, event) =>
-      effect.pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("sending a reportTo notice failed", {
-            threadId: event.threadId,
-            cause,
-          }),
-        ),
-      ),
+    (effect, event) => logFailure(event.threadId, effect),
   );
 
   const recover: ReportToNotices["Service"]["recover"] = Effect.fn("ReportToNotices.recover")(
@@ -1072,6 +1139,23 @@ const make = Effect.gen(function* () {
           }),
         );
       }
+      // Turns are reported as they end, so a stop can cut off only the last few. The turns after
+      // them may already run. A higher limit would send a source's long-blocked reports late.
+      for (const threadId of (yield* loadedSubscriptions).sources()) {
+        yield* logFailure(
+          threadId,
+          Effect.gen(function* () {
+            const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+              // Waiting messages and ones that joined another turn are runs too.
+              latestRunLimit: 50,
+              inboxRuns: "hide",
+            });
+            yield* Effect.forEach(runs.filter(isReportableRun).slice(-5), reportToSubscribers, {
+              discard: true,
+            });
+          }),
+        );
+      }
     },
     Effect.catchCause((cause) =>
       Effect.logWarning("recovering reportTo notices failed", { cause }),
@@ -1082,7 +1166,17 @@ const make = Effect.gen(function* () {
     function* () {
       // Keyed by the reporting thread, so its notices keep their order.
       const reactions = yield* KeyedLock.makeRunner<ThreadId>();
-      const events = yield* engine.domainEventsFromNow().pipe(Effect.orDie);
+      const events = (yield* engine.domainEventsFromNow().pipe(Effect.orDie)).pipe(
+        // In stream order, ahead of the per-thread queues: the next turn's end must see it.
+        Stream.tap((event) =>
+          Effect.sync(() => {
+            if (event.type === "thread.metadata-updated")
+              subscriptions?.set(event.threadId, event.payload.subscribeTo);
+          }),
+        ),
+      );
+      // Loaded after subscribing to events, so a change during the load is applied from there.
+      yield* loadedSubscriptions.pipe(Effect.ignore({ log: "Warn" }));
       yield* forkParked(
         Stream.runForEach(events, (event) =>
           (event.type === "run.updated" &&

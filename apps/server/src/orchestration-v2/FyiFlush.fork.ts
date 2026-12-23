@@ -1,6 +1,7 @@
 import {
   CommandId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -20,6 +21,8 @@ import { isPassiveInboxRun } from "./QueuedRunOrder.ts";
 import { earliestTimedInboxRun, isTimedInboxRun } from "./FyiInbox.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
+import { subscriptionNoticeAllowed } from "./ThreadSubscriptions.fork.ts";
 
 /**
  * Fork: delivers timed FYIs. A thread holding FYIs with deadlines gets one in-memory timer for the
@@ -42,14 +45,20 @@ const ACTIVE_OR_QUEUED = ["queued", "preparing", "starting", "running", "waiting
 
 /**
  * Changes that can make a held-back flush startable: a run is created, ends, queues or is
- * released, or the thread's metadata (a handoff, its mode) changes. An update that leaves a run a
+ * released, the thread's metadata (a handoff, its mode) changes, or its snooze or settlement, which
+ * hold subscription reports back, changes. An update that leaves a run a
  * timed FYI is skipped unless it releases a held queue: a flush records its lead that way.
  */
 const mayChangeEligibility = (event: OrchestrationV2DomainEvent) =>
   event.type === "run.created" ||
   (event.type === "run.updated" &&
     (!isTimedInboxRun(event.payload) || event.payload.queueHeld === false)) ||
-  event.type === "thread.metadata-updated";
+  event.type === "thread.metadata-updated" ||
+  event.type === "thread.snoozed" ||
+  event.type === "thread.unsnoozed" ||
+  // Pinning reopens a settled thread and ends a snooze without the events above.
+  event.type === "thread.pinned" ||
+  event.type === "thread.unsettled";
 
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -60,9 +69,22 @@ export const make = Effect.gen(function* () {
   const watched = new Set<ThreadId>();
 
   const pending = Effect.fn("FyiFlush.pending")(function* (threadId: ThreadId) {
-    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+    const { thread, runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
       runStatuses: [...ACTIVE_OR_QUEUED],
     });
+    // A quiet review never brings back a thread that was put away: it waits out a snooze, and a
+    // settled thread until it is reopened. A turn that starts anyway still takes it along.
+    const { settledAt, snoozedUntil } = thread;
+    const now = yield* DateTime.now;
+    const snoozed = snoozedUntil != null && DateTime.isGreaterThan(snoozedUntil, now);
+    const isQuiet = (run: OrchestrationV2Run) => isSubscriptionNotice(run.userMessageId);
+    const wakes = runs
+      .filter((run) => settledAt === null || !isQuiet(run))
+      .map((run) =>
+        snoozed && run.inboxFlushAt !== undefined && isQuiet(run)
+          ? { ...run, inboxFlushAt: DateTime.max(run.inboxFlushAt, snoozedUntil) }
+          : run,
+      );
     let expiry: { at: number; runId: RunId } | undefined;
     for (const run of runs) {
       if (
@@ -74,7 +96,15 @@ export const make = Effect.gen(function* () {
       const at = DateTime.toEpochMillis(run.inboxExpiresAt);
       if (expiry === undefined || at < expiry.at) expiry = { at, runId: run.id };
     }
-    return { lead: earliestTimedInboxRun(runs), busy: runs.some(isActiveRun), expiry };
+    return {
+      thread,
+      lead: earliestTimedInboxRun(wakes),
+      /** The lead of a flush right now, which can come before any deadline. */
+      ready: earliestTimedInboxRun(wakes.filter((run) => !snoozed || !isQuiet(run))),
+      busy: runs.some(isActiveRun),
+      expiry,
+      timed: runs.some(isTimedInboxRun),
+    };
   });
 
   /** Starts the lead now if the normal start guard allows it. A refusal changes nothing. */
@@ -107,8 +137,30 @@ export const make = Effect.gen(function* () {
 
   const flush: FyiFlush["Service"]["flush"] = Effect.fn("FyiFlush.flush")(
     function* (threadId) {
-      const { lead, busy } = yield* pending(threadId);
+      const { thread, ready: lead, busy } = yield* pending(threadId);
       if (lead === undefined || busy) return false;
+      if (isSubscriptionNotice(lead.userMessageId)) {
+        const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+          messageIds: [lead.userMessageId],
+        });
+        // Checked before the start, which could first pay for a compaction to deliver nothing.
+        if (
+          messages[0] === undefined ||
+          !(yield* subscriptionNoticeAllowed(messages[0], thread, projections.findThread))
+        ) {
+          yield* orchestrator
+            .dispatch({
+              type: "queued-run.cancel",
+              commandId: CommandId.make(
+                `server:subscription-cancel:${lead.userMessageId}:${processStartMs}-${++attempts}`,
+              ),
+              threadId,
+              runId: lead.id,
+            })
+            .pipe(Effect.uninterruptible);
+          return yield* flush(threadId);
+        }
+      }
       return yield* flushRun(threadId, lead.id);
     },
     (effect, threadId) =>
@@ -149,8 +201,8 @@ export const make = Effect.gen(function* () {
   // A refused flush waits for an eligibility change. Expiry must still run during a hold or turn.
   const flushWhenDue = Effect.fn("FyiFlush.flushWhenDue")(
     function* (threadId: ThreadId) {
-      const { lead, busy, expiry } = yield* pending(threadId);
-      if (lead === undefined && expiry === undefined) {
+      const { lead, busy, expiry, timed } = yield* pending(threadId);
+      if (lead === undefined && expiry === undefined && !timed) {
         watched.delete(threadId);
         return;
       }

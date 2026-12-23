@@ -27,6 +27,8 @@ import {
   recordReportToDeliveryFailure,
 } from "./ReportToDeliveryFailure.fork.ts";
 import { activeCodexHoldNotice, CODEX_HOLD_KEY } from "./CodexHoldNotice.fork.ts";
+import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
+import { subscriptionNoticeAllowed } from "./ThreadSubscriptions.fork.ts";
 import {
   isPassiveInboxRun,
   orderQueuedBatchMessages,
@@ -131,6 +133,8 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
       ) {
         const source = message.notification?.source;
         if (source?.kind !== "reporting_thread") return true;
+        if (isSubscriptionNotice(message.id))
+          return yield* subscriptionNoticeAllowed(message, recipient, store.getThreadShell);
         if (source.environmentId !== undefined)
           return recipient !== null && isLiveReportToRecipient(recipient);
         const sender = yield* store.getThreadShell(source.childThreadId);
@@ -228,7 +232,8 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         ...(run.queuedBatchMembers ?? []),
         ...batch.flatMap(({ run, message }) =>
           message.delegatedCompletion !== undefined ||
-          message.notification?.source.kind === "reporting_thread"
+          (message.notification?.source.kind === "reporting_thread" &&
+            !isSubscriptionNotice(message.id))
             ? []
             : [{ runId: run.id, queuePosition: run.queuePosition ?? null }],
         ),

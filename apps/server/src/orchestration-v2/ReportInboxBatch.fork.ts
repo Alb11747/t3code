@@ -4,6 +4,8 @@ import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { markdownFlowNodes } from "@t3tools/shared/markdownChunks";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 
+import { isSubscriptionNotice, QUIET_REVIEW_INSTRUCTION } from "./SubscriptionNotice.fork.ts";
+
 export function inboxTextPreview(text: string | null | undefined): string | undefined {
   const line = text == null ? "" : previewLine(text);
   if (!line) return undefined;
@@ -12,7 +14,7 @@ export function inboxTextPreview(text: string | null | undefined): string | unde
 
 const HUMAN_PROMPT_MARKER = "\n\nPrompt: ";
 const AGENT_PROMPT_MARKER = "\n\nAgent prompt: ";
-const FINAL_MESSAGE_MARKER = "\n\nIts final message:\n";
+export const FINAL_MESSAGE_MARKER = "\n\nIts final message:\n";
 export function reportFullTurnPointer(address: string) {
   return "\n\nRead the full turn with t3_thread_read, " + address + ".";
 }
@@ -602,7 +604,7 @@ export function capLatestReportResult(result: string, promptLength = 0): string 
   return fitLatestReportResult(result, FULL_TEXT_BUDGET - promptLength - TURN_FRAME_BUDGET);
 }
 
-function fitLatestReportResult(result: string, budget: number): string {
+export function fitLatestReportResult(result: string, budget: number): string {
   if (result.length <= budget) return result;
   if (budget < MINIMUM_ELISION_LENGTH) return "Result available in the source thread.";
   return excerpt(result, excerptBlocks(result), budget, "\n\n… [truncated] …\n\n");
@@ -693,7 +695,8 @@ export function coalesceInboxReports<T extends ReportMessage>(
         ? source.environmentId
         : message.linkedSender?.environmentId;
     if (fyi) fyiIds.add(message.id);
-    const key = JSON.stringify([environmentId, threadId]);
+    // A direct FYI from a subscribed thread must not read as part of its quiet review.
+    const key = JSON.stringify([environmentId, threadId, isSubscriptionNotice(message.id)]);
     const group = byReporter.get(key) ?? { messages: [], reports: [] };
     group.messages.push(message);
     if (report) group.reports.push(message);
@@ -774,7 +777,7 @@ export function coalesceInboxReports<T extends ReportMessage>(
         detail,
       },
       text: [
-        `[T3 Code: This reporting thread finished ${group.reports.length} ${group.reports.length === 1 ? "turn" : "turns"}${fyiCount ? ` and sent ${fyiCount} ${fyiCount === 1 ? "FYI" : "FYIs"}` : ""} from ${reportTime(ordered[0]!)} to ${reportTime(ordered.at(-1)!)}.]`,
+        `[T3 Code: This reporting thread finished ${group.reports.length} ${group.reports.length === 1 ? "turn" : "turns"}${fyiCount ? ` and sent ${fyiCount} ${fyiCount === 1 ? "FYI" : "FYIs"}` : ""} from ${reportTime(ordered[0]!)} to ${reportTime(ordered.at(-1)!)}.${isSubscriptionNotice(latest.id) ? ` ${QUIET_REVIEW_INSTRUCTION}` : ""}]`,
         ...(earlierText ? [`${earlierLabel}:\n${earlierText}`] : []),
         `${fullLabel}:\n${fullText}`,
         `Read the full turns with t3_thread_read, threadId ${source.childThreadId}${source.environmentId === undefined ? "" : ` and environmentId ${source.environmentId}`}.`,

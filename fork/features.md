@@ -36,6 +36,10 @@ A GitHub issue watch survives turn completion and counts as awaited work. Anothe
 
 A thread can bind, change or clear one authorized local or linked owner. Default `fyi` puts ordinary results in the inbox and wakes on settlement or interruption. `settle` reports when no work is ready, `turn` after each turn and `never` retains lineage without ordinary reports. [Reporting boundaries](rules.md#reporting-owner)
 
+### Report subscriptions
+
+A thread can subscribe to the finished turns of up to 100 local threads without becoming their owner. Each turn arrives as one short, passive report for a quiet review. Reports wait for the thread's next turn or an optional deadline of up to 24 hours, counted from the oldest unread one. The Subscriptions section in web thread details adds and removes sources, sets the deadline and lists subscribers. Agents use `t3_thread_configure`. Default: no subscriptions and no deadline. [Subscription boundaries](rules.md#report-subscriptions)
+
 ### Owner attention
 
 Notifying owners receive actionable questions, approvals and sign-in requests immediately. Failures use a timed FYI (default one minute) or the next tool boundary for a busy local owner. An authorized owner may answer questions.

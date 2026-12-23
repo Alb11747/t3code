@@ -58,6 +58,7 @@ import { ThreadAccountChoice } from "./threadAccount.fork.ts";
 import { CompactionLimits, CompactionLimitsPatch } from "./compactionLimits.fork.ts";
 import { isTurnEndCompactionMessageId } from "./idleCompactionRun.fork.ts";
 import { ThreadReportTo } from "./threadReportTo.fork.ts";
+import { SubscribeToFields, ThreadSubscriptionFields } from "./threadSubscriptions.fork.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { ThreadContextNote, ThreadContextNoteUpdate } from "./threadContextNote.fork.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
@@ -688,6 +689,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   routerCoordinator: Schema.optional(Schema.Boolean),
   /** Fork: the thread this one reports to, like a delegated child to its parent, without lineage. */
   reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
+  ...ThreadSubscriptionFields,
   /** Time of an explicit unbind, since a fork can also start with reportTo set to null. */
   reportToClearedAt: Schema.optional(IsoDateTime),
   /** Fork: false keeps reporting threads out of this thread's sidebar folder. Absent: true. */
@@ -3047,6 +3049,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** Fork: always sent by servers that support it, so absent means unsupported. */
   routerCoordinator: Schema.optional(Schema.Boolean),
   reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
+  ...ThreadSubscriptionFields,
   foldChildren: Schema.optional(Schema.Boolean),
   planUsageOnly: Schema.optional(Schema.Boolean),
   ...CodexUsagePolicy,
@@ -3162,6 +3165,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   accountChoice: OrchestrationV2ThreadShell.fields.accountChoice,
   routerCoordinator: OrchestrationV2ThreadShell.fields.routerCoordinator,
   reportTo: OrchestrationV2ThreadShell.fields.reportTo,
+  ...ThreadSubscriptionFields,
   foldChildren: OrchestrationV2ThreadShell.fields.foldChildren,
   planUsageOnly: OrchestrationV2ThreadShell.fields.planUsageOnly,
   codexFunding: OrchestrationV2ThreadShell.fields.codexFunding,
@@ -4123,6 +4127,7 @@ export const OrchestrationV2Command = Schema.Union([
     routerCoordinator: Schema.optional(Schema.Boolean),
     /** Fork: null stops reporting. */
     reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
+    ...SubscribeToFields,
     /** Fork: false shows the threads that report to this one at top level; null resets. */
     foldChildren: Schema.optional(Schema.NullOr(Schema.Boolean)),
     planUsageOnly: Schema.optional(Schema.Boolean),

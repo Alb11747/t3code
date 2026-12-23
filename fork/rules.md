@@ -60,6 +60,14 @@ Self-reporting, cycles and delegated recipients are invalid. Local bindings surv
 
 Notices are unique per run or request across retries and restarts. Answered requests and superseded notices disappear. Linked reports retain sender identity through outages. Blocked, inactive or unconfirmed reporting is visible with a reason.
 
+### report-subscriptions
+
+Only the listener's list is saved; a source sees its subscribers but cannot change them. A subscription grants no read, reply, approval or control rights and changes no owner, lineage or task state. Self-subscription, loops through local owners and subscribers (archived threads included), delegated listeners, sources above the listener's permission mode, other link sessions and linked environments are refused.
+
+A source's finished turn gives each subscriber one report across retries, restarts and owner changes, and none if that thread already got the turn's report as owner. Turns that ended before the subscription, that a subscription report started, or that a quota pause cut off, are not reported to subscribers. Permission is rechecked before a wake and at delivery. A report that is no longer allowed is dropped silently and is no delivery issue of its source.
+
+Reports never wake a settled or snoozed thread before it is reopened or the snooze ends. A deadline change applies to later reports.
+
 ### delegation-wakes
 
 Local held prompts produce one owner notice unless the receipt already disclosed the hold. Cancellation before delivery reports unread status. Only the latest undelivered successful follow-up may wake the parent after cancellation. Earlier results remain inspectable.

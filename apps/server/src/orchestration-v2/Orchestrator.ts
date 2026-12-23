@@ -288,6 +288,8 @@ import {
   reportToDeliveryFailureEvent,
   reportToMessageDeliveryFailure,
 } from "./ReportToDeliveryFailure.fork.ts";
+import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
+import * as ThreadSubscriptions from "./ThreadSubscriptions.fork.ts";
 import { isStartAccountNoticeId } from "./StartAccountNotice.fork.ts";
 import {
   activeCodexHoldNotice,
@@ -918,6 +920,10 @@ export interface OrchestratorV2Shape {
     ownerThreadId: ThreadId,
     ownerEnvironmentId?: EnvironmentId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2AppThread>, OrchestratorV2Error>;
+  readonly getSubscriptions: Effect.Effect<
+    ThreadSubscriptions.SubscriptionIndex,
+    OrchestratorV2Error
+  >;
   readonly getThreadEventSequence: (
     threadId: ThreadId,
   ) => Effect.Effect<number, OrchestratorV2Error>;
@@ -4283,11 +4289,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const reportToNoticeIsAllowed = Effect.fnUntraced(function* (
-    message: Pick<OrchestrationV2ConversationMessage, "id" | "notification"> | undefined,
+    message:
+      | (Pick<OrchestrationV2ConversationMessage, "id" | "notification"> & {
+          readonly createdAt?: DateTime.Utc;
+        })
+      | undefined,
     recipient: OrchestrationV2AppThread,
   ) {
     const source = message?.notification?.source;
     if (source?.kind !== "reporting_thread" || message === undefined) return true;
+    if (isSubscriptionNotice(message.id))
+      return yield* ThreadSubscriptions.subscriptionNoticeAllowed(message, recipient, findThread);
     if (source.environmentId !== undefined) return isLiveReportToRecipient(recipient);
     const sender = yield* findThread(source.childThreadId);
     const operationalHold = isReportToHoldNotice(source.childThreadId, message.id);
@@ -8431,6 +8443,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         ? thread.reportToClearedAt
                         : DateTime.formatIso(now),
                 }),
+            ...ThreadSubscriptions.subscriptionUpdate(thread, command, now),
             ...(command.foldChildren === undefined
               ? {}
               : { foldChildren: command.foldChildren ?? true }),
@@ -24883,6 +24896,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : undefined;
       }
     }
+    if (command.type === "thread.metadata.update")
+      yield* ThreadSubscriptions.validate(command, projectionStore).pipe(mapDispatchError(command));
 
     // Recheck under the lock; the user may have raised modes since sender preflight.
     const limit = yield* DispatchModeLimit;
@@ -25547,8 +25562,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }),
     );
     if (
-      (command.type === "thread.create" || command.type === "thread.metadata.update") &&
-      command.reportTo !== undefined
+      ((command.type === "thread.create" || command.type === "thread.metadata.update") &&
+        command.reportTo !== undefined) ||
+      (command.type === "thread.metadata.update" && command.subscribeTo !== undefined)
     ) {
       return yield* reportToWrites.withPermit(
         command.type === "thread.create" && command.importedNativeThread !== undefined
@@ -27169,6 +27185,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),
+    getSubscriptions: projectionStore.getSubscriptions.pipe(Effect.mapError(shellProjectionError)),
     getThreadEventSequence: Effect.fn("OrchestratorV2.getThreadEventSequence")(function (threadId) {
       return eventSink
         .latestSequence({ threadId })
