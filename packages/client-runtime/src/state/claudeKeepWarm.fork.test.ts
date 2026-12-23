@@ -256,7 +256,6 @@ const accountState = (spareUsed: number | null, owner: string | null = null) => 
       : [account("spare@example.com", "account-0000000000000002", spareUsed)]),
   ],
   next: null,
-  steer: null,
   owner: owner === null ? null : RouterAccountAlias.make(owner),
 });
 const pinHold = {
