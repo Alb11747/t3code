@@ -94,7 +94,7 @@ Windows Claude queries release their process tree before replacement.
 
 ### scheduled-outcome
 
-Missing quota data remains visibly unavailable to scheduled checks. A skipped check starts no model turn, changes no historical result or run count and inherits no failure. Script errors, timeouts and invalid model or option choices prevent dispatch.
+Missing quota data remains visibly unavailable to scheduled checks. A skipped check starts no model turn, changes no historical result or run count and inherits no failure. Script errors, timeouts and invalid model or option choices prevent dispatch. A check that wants a run saves its state only once its message is sent. If an open earlier delivery, an edit or a failure prevents that, the next check sees the old state and comes no later than the task's own schedule, so an item is reported twice rather than never.
 
 ## Context and provider continuity
 

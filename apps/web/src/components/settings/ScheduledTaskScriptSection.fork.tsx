@@ -202,7 +202,8 @@ export function ScheduledTaskScriptSection({
                     <Var>
                       <code>ctx.state</code>
                     </Var>
-                    , which is saved after each check. If it throws, the run fails.
+                    , which is saved when the run is skipped or its message is sent. If it throws,
+                    the run fails.
                   </T>
                 </p>
               </div>

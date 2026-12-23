@@ -391,6 +391,13 @@ function iso(value: DateTime.DateTime): string {
 const RUN_OUTCOME_WAIT_MS = 24 * 60 * 60 * 1_000;
 const HELD_OCCURRENCE_ERROR =
   "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.";
+const OPEN_DELIVERY_REASONS = {
+  "unread-steer": "previous steer still unread",
+  awaiting: "previous occurrence still awaiting background work",
+  unread: "previous occurrence is starting or held",
+  queued: "previous occurrence still queued",
+  held: "previous occurrence still queued",
+} as const;
 const UNSUCCESSFUL_RUN_ERRORS = {
   failed: "The run failed.",
   interrupted: "The run was stopped.",
@@ -1589,6 +1596,37 @@ export const layer = Layer.effect(
                     taskError("Could not read the task script.", { taskId: task.id, cause }),
                   ),
                 );
+        const threadMode = scheduledTaskThreadMode(active);
+        const checksQueuedRun =
+          trigger === "scheduled" && active.schedule.type !== "once" && boundThreadId !== null;
+        // A prior occurrence blocks another dispatch.
+        const openDelivery = Effect.fnUntraced(function* (fresh: boolean) {
+          if (!checksQueuedRun || boundThreadId === null) return null;
+          const threadId = ThreadId.make(boundThreadId);
+          // A promoted message has left the queue. Check delivery first so a declined steer
+          // that moves back to the queue is covered by the lookup below.
+          if (
+            pendingMessageId !== null &&
+            active.sendMode === "auto" &&
+            (yield* threadManagement.hasUnreadSteer(threadId, pendingMessageId).pipe(
+              Effect.mapError((cause) =>
+                taskError("Could not check scheduled steer delivery.", {
+                  taskId: active.id,
+                  cause,
+                }),
+              ),
+            ))
+          ) {
+            return { state: "unread-steer" as const };
+          }
+          const occurrence = yield* unfinishedOccurrence(active.id, threadId, fresh).pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          // Queue gives each prompt its own turn, so only a queued copy holds the next one back.
+          return occurrence?.state === "unread" && (active.sendMode !== "auto" || fresh)
+            ? null
+            : occurrence;
+        });
         const evaluation =
           script === undefined || scriptState === null
             ? null
@@ -1600,6 +1638,10 @@ export const layer = Layer.effect(
                 projectId: active.projectId,
                 threadId: boundThreadId,
                 stateJson: scriptState.stateJson,
+                checkOnly: yield* openDelivery(threadMode === "fresh_session").pipe(
+                  Effect.map((open) => open !== null),
+                  Effect.orElseSucceed(() => false),
+                ),
                 modelSelection: active.modelSelection,
                 webhook:
                   webhook === undefined
@@ -1691,90 +1733,69 @@ export const layer = Layer.effect(
             ? `The task script failed: ${evaluation.error ?? "unknown error"}`
             : null;
         // Fork: a script can override the session mode for this occurrence.
-        const threadMode = scheduledTaskThreadMode(active);
         const freshSession = evaluation?.decision?.freshSession ?? threadMode === "fresh_session";
-        // A prior occurrence blocks another dispatch. The check script still runs on schedule, and
-        // its failure shows on the task without ending the watch on that occurrence.
-        const checksQueuedRun =
-          trigger === "scheduled" && active.schedule.type !== "once" && boundThreadId !== null;
-        if (checksQueuedRun && boundThreadId !== null) {
-          const threadId = ThreadId.make(boundThreadId);
-          // A promoted message has left the queue. Check delivery first so a declined steer
-          // that moves back to the queue is covered by the lookup below.
-          if (
-            pendingMessageId !== null &&
+        const prompt = evaluation?.decision?.prompt ?? webhook?.prompt ?? active.prompt;
+        const saveSentScriptState =
+          scriptState === null || evaluation?.outcome !== "run"
+            ? Effect.void
+            : scriptStore.saveSentState({
+                taskId: active.id,
+                stateVersion: scriptState.version,
+                stateJson: evaluation.decision?.stateJson ?? null,
+              });
+        // The check script still runs on schedule while an earlier delivery is open, and its
+        // failure shows on the task without ending the watch on that occurrence.
+        const open = yield* openDelivery(freshSession);
+        if (open !== null && boundThreadId !== null) {
+          const promotes =
+            scriptFailure === null &&
+            open.state === "queued" &&
+            !freshSession &&
+            threadMode === "continue" &&
             active.sendMode === "auto" &&
-            (yield* threadManagement.hasUnreadSteer(threadId, pendingMessageId).pipe(
-              Effect.mapError((cause) =>
-                taskError("Could not check scheduled steer delivery.", {
-                  taskId: active.id,
-                  cause,
-                }),
-              ),
-            ))
-          ) {
-            yield* rescheduleMissedRun(
-              active,
-              startedAt,
-              "previous steer still unread",
-              scriptFailure ?? undefined,
-              scriptNextRunAt,
-            );
+            !isSlashCommand(open.message);
+          // A pause or edit during the lookup wins over promoting the waiting copy.
+          if (promotes && (yield* findTask(active.id))?.updatedAt !== active.updatedAt) {
             return { task: active, threadId: null, dispatchFailed: false };
           }
-          const occurrence = yield* unfinishedOccurrence(active.id, threadId, freshSession).pipe(
-            Effect.orElseSucceed(() => null),
+          // A steering task sends the waiting copy now instead of adding a second one.
+          const steered =
+            promotes &&
+            (yield* threadManagement
+              .steerQueuedRun({
+                threadId: ThreadId.make(boundThreadId),
+                commandId: CommandId.make(
+                  `scheduled-task-steer-queued:${open.runId}:${startedAtIso}`,
+                ),
+                queuedRunId: open.runId,
+              })
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("Could not steer queued scheduled task", {
+                    taskId: active.id,
+                    queuedRunId: open.runId,
+                    reason: error._tag,
+                  }).pipe(Effect.as(false)),
+                ),
+              ));
+          // The waiting copy carries this run's report only if it says the same.
+          const sent = steered && open.message.text === prompt;
+          if (sent) yield* saveSentScriptState;
+          yield* rescheduleMissedRun(
+            active,
+            startedAt,
+            steered
+              ? "previous occurrence steered into the running turn"
+              : OPEN_DELIVERY_REASONS[open.state],
+            scriptFailure ?? (open.state === "held" ? HELD_OCCURRENCE_ERROR : undefined),
+            sent
+              ? scriptNextRunAt
+              : TaskScripts.unsentNextRunAt(
+                  scriptNextRunAt,
+                  nextRunAt(active, startedAt, active.nextRunAt),
+                ),
           );
-          // Queue gives each prompt its own turn, so only a queued copy holds the next one back.
-          const blocks =
-            occurrence?.state !== "unread" || (active.sendMode === "auto" && !freshSession);
-          if (occurrence !== null && blocks) {
-            const promotes =
-              scriptFailure === null &&
-              occurrence.state === "queued" &&
-              !freshSession &&
-              scheduledTaskThreadMode(active) === "continue" &&
-              active.sendMode === "auto" &&
-              !isSlashCommand(occurrence.message);
-            // A pause or edit during the lookup wins over promoting the waiting copy.
-            if (promotes && (yield* findTask(active.id))?.updatedAt !== active.updatedAt) {
-              return { task: active, threadId: null, dispatchFailed: false };
-            }
-            // A steering task sends the waiting copy now instead of adding a second one.
-            const steered =
-              promotes &&
-              (yield* threadManagement
-                .steerQueuedRun({
-                  threadId,
-                  commandId: CommandId.make(
-                    `scheduled-task-steer-queued:${occurrence.runId}:${startedAtIso}`,
-                  ),
-                  queuedRunId: occurrence.runId,
-                })
-                .pipe(
-                  Effect.catch((error) =>
-                    Effect.logWarning("Could not steer queued scheduled task", {
-                      taskId: active.id,
-                      queuedRunId: occurrence.runId,
-                      reason: error._tag,
-                    }).pipe(Effect.as(false)),
-                  ),
-                ));
-            yield* rescheduleMissedRun(
-              active,
-              startedAt,
-              steered
-                ? "previous occurrence steered into the running turn"
-                : occurrence.state === "awaiting"
-                  ? "previous occurrence still awaiting background work"
-                  : occurrence.state === "unread"
-                    ? "previous occurrence is starting or held"
-                    : "previous occurrence still queued",
-              scriptFailure ?? (occurrence.state === "held" ? HELD_OCCURRENCE_ERROR : undefined),
-              scriptNextRunAt,
-            );
-            return { task: active, threadId: null, dispatchFailed: false };
-          }
+          return { task: active, threadId: null, dispatchFailed: false };
         }
         // A pause or edit while the queued-run check awaited wins; the next poll reads the saved task.
         if (checksQueuedRun && (yield* findTask(active.id))?.updatedAt !== active.updatedAt) {
@@ -1840,7 +1861,6 @@ export const layer = Layer.effect(
         yield* notifyChanged;
 
         const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
-        const prompt = evaluation?.decision?.prompt ?? webhook?.prompt ?? active.prompt;
         const compactFirst = evaluation?.decision?.compact === true && !freshSession;
         // The stored selection only seeds fresh threads. A bound run follows the thread's
         // current provider, so it passes none unless following a newer model or the script
@@ -2026,6 +2046,11 @@ export const layer = Layer.effect(
             trigger === "scheduled" || !isSameSchedule(active.schedule, scheduleSource.schedule);
           // A save that pointed the task at another thread mid-run is not refused by this move.
           const movedOff = moved && scheduleSource.threadId === active.threadId;
+          const regularNextRunAt = nextRunAfterRun(
+            { ...scheduleSource, lastRunAt: startedAtIso },
+            completedAt,
+            keepIntervalSlot ? scheduleSource.nextRunAt : null,
+          );
           const completed: ScheduledTask = {
             ...scheduleSource,
             enabled: scheduleSource.enabled && !movedOff,
@@ -2036,12 +2061,10 @@ export const layer = Layer.effect(
               : scriptNextRunAt !== null &&
                   scheduleSource.enabled &&
                   isSameSchedule(scheduleSource.schedule, active.schedule)
-                ? scriptNextRunAt
-                : nextRunAfterRun(
-                    { ...scheduleSource, lastRunAt: startedAtIso },
-                    completedAt,
-                    keepIntervalSlot ? scheduleSource.nextRunAt : null,
-                  ),
+                ? runSucceeded
+                  ? scriptNextRunAt
+                  : TaskScripts.unsentNextRunAt(scriptNextRunAt, regularNextRunAt)
+                : regularNextRunAt,
             lastRunStatus,
             lastRunError,
             lastRunQueued,
@@ -2076,6 +2099,7 @@ export const layer = Layer.effect(
               if (counted.length > 0) written = yield* completion;
             }
           }
+          if (written && runSucceeded) yield* saveSentScriptState;
           // A row recreated mid-run is not this run's, so report what is stored.
           return { recorded: written ? completed : current, written };
         });

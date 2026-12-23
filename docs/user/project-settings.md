@@ -116,8 +116,15 @@ and when its Claude prompt cache expires), and the webhook request. A provider
 that routes through a CLI Proxy hub has its accounts listed under the hub, so
 match them by its `hub.sourceId` rather than by `instanceId`; when the hub's
 accounts can't be read, its own reading appears instead, marked
-`hubAccountsUnavailable`. `ctx.state` is saved after each check, even when the run then fails to start, so a script
-can remember when it last ran. A one-time task skipped without `nextRunAt` does
+`hubAccountsUnavailable`. `ctx.state` lets a script remember what it reported.
+It is saved when the script skips the run or the run's message is sent. If
+nothing is sent, because the task's last message is still waiting, the task
+changed, the script returned something invalid or the run failed to start, the next check gets the old state and can
+report the same thing again. That check comes no later than the task's own
+schedule, even if the script asked for a later `nextRunAt`. A script that keeps
+its own files should leave them unchanged while `ctx.checkOnly` is true: the
+task's last message is still waiting then, so a run would normally send nothing
+new. A one-time task skipped without `nextRunAt` does
 not run, and editing or pausing a task while its script runs cancels that run. **Examples**
 inserts scripts that skip runs while usage is high, run less often when usage
 is low, switch to a cheaper model when usage is nearly used up, and keep a
