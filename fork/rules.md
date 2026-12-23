@@ -6,9 +6,9 @@ These guarantees apply across supported clients, tools, schedules and linked env
 
 ### fyi-wake
 
-FYI arrival never starts, steers or interrupts a turn. Only an expired explicit deadline on an unread FYI may wake the thread. Due FYIs share one wake after any active turn or hold ends. Consumption cancels the deadline, even in a race with the timer. No duplicate delivery or empty wake occurs.
+FYI arrival never starts, steers or interrupts a turn. Only an unread FYI with an explicit deadline may wake the thread, when the deadline expires or shortly before a warm Claude cache does. Due FYIs share one wake after any active turn or hold ends. Consumption cancels the deadline, even in a race with the timer. No duplicate delivery or empty wake occurs.
 
-Due FYIs take priority over idle compaction before a warm Claude cache expires. A timed flush to an idle cold Claude conversation at or above 200k tokens compacts first unless idle compaction is disabled for that provider or thread. Each lead FYI permits one attempt at most. Settled owners stay settled.
+Delivery before a warm Claude cache expires, even well ahead of the deadline, takes priority over idle compaction. A timed flush to an idle cold Claude conversation at or above 200k tokens compacts first unless idle compaction is disabled for that provider or thread. Each lead FYI permits one attempt at most. Settled owners stay settled.
 
 ### fyi-expiry
 
