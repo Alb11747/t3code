@@ -31,6 +31,8 @@ import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { isConfiguredRouterHub } from "../usage/ConfiguredRouterHub.fork.ts";
 import type { EffectOutboxError } from "./EffectOutbox.ts";
 
 // A provider accepts a turn before it sends the first retry. Count recent launches
@@ -296,7 +298,7 @@ interface Account {
   quota?: QuotaHold;
   pressure: Pressure;
   readonly modelResets: Map<string, QuotaHold>;
-  /** Fork: resets the quota router gave refused requests. They pace launches and hold none. */
+  /** Fork: resets of refusals that speak for one account. They pace launches and hold none. */
   readonly routerResets: Set<number>;
   readonly pending: Set<Job>;
   readonly launches: Map<
@@ -455,6 +457,8 @@ export class DelegateLaunches extends Context.Service<
         readonly timedRetries: Map<string, number>;
         /** Fork: the quota router refused this one request; it judges the next one itself. */
         readonly routerRefused?: true;
+        /** Fork: the refused attempt. Only a recent start says that starts come too fast. */
+        readonly attemptId?: RunAttemptId;
         readonly isUsageLoginCurrent?:
           | ((retryLogin?: ServerProvider["auth"]) => boolean)
           | undefined;
@@ -483,6 +487,9 @@ const make = Effect.gen(function* () {
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const providers = Option.getOrUndefined(
     yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+  );
+  const serverSettings = Option.getOrUndefined(
+    yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
   );
   const accounts = new Map<string, Account>();
   const knownAccounts = new WeakMap<ProviderInstance, string>();
@@ -1065,10 +1072,24 @@ const make = Effect.gen(function* () {
         loginChanged(source.provider.auth, auth)
       )
         return yield* signal;
-      if (context?.routerRefused) {
-        // Another account or work class may still have room, so slow launches without a hold.
-        account.routerResets.add(timing.reset);
-        limit(account, now);
+      // Fork: a hub passes on the limit of one of its accounts. Only a cooldown it names for a whole
+      // model, or its own reset for the model, speaks for every account.
+      const pooled =
+        !restoring &&
+        item.failure.class === "usage_limit" &&
+        source.provider?.driver === "claudeAgent" &&
+        serverSettings !== undefined &&
+        (yield* serverSettings.getSettings.pipe(
+          Effect.map(({ usageLimitSources }) =>
+            isConfiguredRouterHub(auth?.endpoint, usageLimitSources),
+          ),
+          Effect.orElseSucceed(() => false),
+        ));
+      const wholeModel = modelCooldown?.resetAt && !modelCooldown.windowId;
+      if (context?.routerRefused || (pooled && !wholeModel)) {
+        // Another account or work class may still have room, so nothing is held.
+        if (timing.reset > now) account.routerResets.add(timing.reset);
+        if (context?.attemptId && account.launches.has(context.attemptId)) limit(account, now);
         return yield* signal;
       }
       if (!checkQuota && !modelCooldown) {
@@ -1094,7 +1115,8 @@ const make = Effect.gen(function* () {
           account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
       }
       if (current) reconcileModels(account, current, now, at);
-      if (!checkQuota) return yield* signal;
+      // Fork: `accountResetAt` is one account's, also when the model is out on all of them.
+      if (!checkQuota || pooled) return yield* signal;
       const quota = current ? reconcileQuota(hold, current, now) : hold;
       if (quota) {
         const previous = account.quota;

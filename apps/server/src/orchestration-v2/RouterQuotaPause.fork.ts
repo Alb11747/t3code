@@ -22,19 +22,22 @@ export function routerWorkQuotaReset(failure: OrchestrationV2ProviderFailure | n
 }
 
 /**
- * Whether the quota router itself refused this one Claude request and named its reset, or held it
- * until someone paused the thread. For Claude only its plugin leads to these codes, so the failure
- * proves the route; a configured endpoint would not. Codex shares `quota_admission_limited`, but
- * its holds also protect funding.
+ * Whether the quota router refused this one Claude request, or held it until someone paused the
+ * thread. For Claude only its plugin leads to these codes. Codex shares `quota_admission_limited`,
+ * but its holds also protect funding. A hub gives its own reset only once every account is spent,
+ * which is no longer about this one request.
  */
-export function claudeRouterRefusal(event: ProviderAdapterEvent) {
+export function claudeRouterRefusal(
+  event: ProviderAdapterEvent,
+  hubReset: string | null | undefined,
+) {
   return (
+    !hubReset &&
     event.type === "turn.terminal" &&
     event.driver === "claudeAgent" &&
-    event.failure?.resetAt != null &&
-    (event.failure.code === ROUTER_WORK_QUOTA_PAUSE ||
-      event.failure.code === "quota_admission_limited" ||
-      event.failure.code === "keep_warm_paused")
+    (event.failure?.code === ROUTER_WORK_QUOTA_PAUSE ||
+      event.failure?.code === "quota_admission_limited" ||
+      event.failure?.code === "keep_warm_paused")
   );
 }
 

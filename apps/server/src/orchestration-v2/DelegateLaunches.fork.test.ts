@@ -32,6 +32,7 @@ import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -545,20 +546,51 @@ it.effect.each([
       yield* Fiber.join(running);
       assert.lengthOf(turns, 3);
       assert.deepEqual((yield* shown).startHeld, nothing);
+      if (scenario.waits) return;
+      // Only a refused start slows the ones after it, not the refusal of a thread already at work.
+      const secondRunning = yield* turnRunning;
+      const secondHeld = yield* watch(
+        (event) => event.type === "run.updated" && event.payload.startHeld != null,
+      );
+      yield* delegate("second");
+      yield* startNext;
+      yield* TestClock.adjust("5 seconds");
+      const first = yield* Effect.raceFirst(
+        Fiber.join(secondHeld).pipe(Effect.as("held")),
+        Fiber.join(secondRunning).pipe(Effect.as("running")),
+      );
+      assert.strictEqual(first, scenario.refused === "delegate" ? "held" : "running");
+      yield* TestClock.adjust("1 minute");
+      yield* Fiber.join(secondRunning);
+      assert.lengthOf(turns, 4);
     }).pipe(Effect.provide(layer));
   }),
 );
 
 it.effect.each([
-  { late: "0 seconds", soon: 7 },
+  { late: "0 seconds", soon: 7, recentStart: true, atOnce: 1 },
   // The queue wakes for the reset itself, so an idle one is not still ramping up later.
-  { late: "10 minutes", soon: 11 },
+  { late: "10 minutes", soon: 11, recentStart: true, atOnce: 1 },
+  // Refusals of running threads used to keep every later start at one per 34 seconds.
+  { late: "0 seconds", soon: 7, recentStart: false, atOnce: 2 },
 ] as const)("a router refusal holds no launch and ramps up $late after its reset", (scenario) =>
   Effect.gen(function* () {
     const launches = yield* DelegateLaunches.DelegateLaunches;
     const instance = ProviderInstanceId.make("claudeAgent");
     const now = yield* DateTime.now;
     const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 3 }));
+    const refused = RunAttemptId.make("refused");
+    if (scenario.recentStart) {
+      const grant = yield* launches.acquire(
+        instance,
+        ThreadId.make("parent:refused"),
+        refused,
+        { capacity: 19, release: Effect.void },
+        "test-model",
+      );
+      assert.isTrue(yield* grant.valid);
+      yield* launches.accepted(refused);
+    }
     yield* launches.observe(
       instance,
       {
@@ -578,10 +610,12 @@ it.effect.each([
       {
         timedRetries: new Map(),
         routerRefused: true,
+        attemptId: refused,
         // An earlier account event can leave a cooldown on the refused turn.
         modelCooldown: { model: "test-model", resetAt, accountResetAt: resetAt },
       },
     );
+    yield* launches.finish(refused, false);
     const started: string[] = [];
     const launch = (id: string) =>
       Effect.gen(function* () {
@@ -603,7 +637,7 @@ it.effect.each([
       TestClock.adjust("1 second").pipe(Effect.repeat({ times: count - 1 }));
     yield* Effect.forEach(["first sibling", "second sibling"], launch);
     yield* seconds(1);
-    assert.lengthOf(started, 1);
+    assert.lengthOf(started, scenario.atOnce);
     // The refusal's own pacing ends once the queue has been quiet for a while.
     yield* TestClock.adjust("1 hour");
     yield* Effect.forEach(["a", "b", "c", "d"], launch);
@@ -622,6 +656,108 @@ it.effect.each([
     Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
   ),
 );
+
+it.effect.each([
+  { name: "one account behind the proxy", source: "http://127.0.0.1:8317", starts: true },
+  { name: "a proxy T3 has no accounts for", source: undefined, starts: false },
+  {
+    name: "every account for the model",
+    source: "http://127.0.0.1:8317",
+    cooldown: "test-model",
+    starts: false,
+  },
+  {
+    // A leftover weekly reset of one account used to hold every model until then.
+    name: "every account for another model",
+    source: "http://127.0.0.1:8317",
+    cooldown: "other-model",
+    starts: true,
+  },
+] as const)("a Claude 429 of $name lets the next delegate start: $starts", (scenario) => {
+  const instanceId = ProviderInstanceId.make("claudeAgent");
+  const provider = {
+    instanceId,
+    driver: "claudeAgent",
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    auth: { status: "authenticated", type: "customEndpoint", endpoint: "http://127.0.0.1:8317" },
+  } as unknown as ServerProvider;
+  return Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 3 }));
+    yield* launches.observe(
+      instanceId,
+      {
+        id: TurnItemId.make("limited"),
+        status: "failed",
+        startedAt: now,
+        updatedAt: now,
+        providerThreadId: null,
+        failure: {
+          class: "usage_limit",
+          code: "api_error_429",
+          message: "Claude API rate limit reached. Try again later.",
+          retryable: true,
+          resetAt,
+        },
+      },
+      {
+        timedRetries: new Map(),
+        attemptId: RunAttemptId.make("limited"),
+        ...("cooldown" in scenario
+          ? { modelCooldown: { model: scenario.cooldown, resetAt, accountResetAt: resetAt } }
+          : {}),
+      },
+    );
+    const started = yield* Deferred.make<void>();
+    yield* launches
+      .acquire(
+        instanceId,
+        ThreadId.make("parent"),
+        RunAttemptId.make("next"),
+        { capacity: 4, release: Effect.void },
+        "test-model",
+      )
+      .pipe(Effect.andThen(Deferred.succeed(started, undefined)), Effect.forkScoped);
+    yield* TestClock.adjust("1 minute");
+    assert.strictEqual(yield* Deferred.isDone(started), scenario.starts);
+    yield* TestClock.adjust("3 hours");
+    yield* Deferred.await(started);
+  }).pipe(
+    Effect.provide(
+      DelegateLaunches.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ProviderInstanceRegistry.layerEmpty,
+            Layer.effect(
+              ProviderRegistry.ProviderRegistry,
+              Effect.map(ProviderRegistry.ProviderRegistry, (base) =>
+                ProviderRegistry.ProviderRegistry.of({
+                  ...base,
+                  getProviders: Effect.succeed([provider]),
+                }),
+              ),
+            ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
+            ServerSettings.layerTest({
+              usageLimitSources:
+                scenario.source === undefined
+                  ? {}
+                  : {
+                      [UsageLimitSourceId.make("hub")]: {
+                        kind: "cliproxy",
+                        url: scenario.source,
+                        managementKey: "",
+                        enabled: true,
+                      },
+                    },
+            }),
+          ),
+        ),
+      ),
+    ),
+    Effect.scoped,
+  );
+});
 
 it.effect.each(["usage_limit", "provider_busy", "checkout_busy", "start_slots"] as const)(
   "names a wait for %s once it lasts, and clears it at the launch",

@@ -71,13 +71,13 @@ it.each([
   ["claudeAgent", ROUTER_WORK_QUOTA_PAUSE, RESET, true],
   ["claudeAgent", "quota_admission_limited", RESET, true],
   ["claudeAgent", "keep_warm_paused", RESET, true],
-  // Recovery cannot resume a refusal that names no reset, so its siblings still wait.
-  ["claudeAgent", "quota_admission_limited", null, false],
+  ["claudeAgent", "quota_admission_limited", null, true],
   ["claudeAgent", "api_error_429", RESET, false],
   ["codex", "quota_admission_limited", RESET, false],
 ] as const)("proves a router refusal of a %s request from %s, reset %s: %s", (...scenario) => {
   const [driver, code, resetAt, proven] = scenario;
   const failure = { class: "usage_limit", code, resetAt };
   const event = { type: "turn.terminal", status: "failed", driver, failure };
-  expect(claudeRouterRefusal(event as never)).toBe(proven);
+  expect(claudeRouterRefusal(event as never, null)).toBe(proven);
+  expect(claudeRouterRefusal(event as never, RESET)).toBe(false);
 });

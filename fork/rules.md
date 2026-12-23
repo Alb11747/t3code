@@ -138,7 +138,7 @@ Explicit account waits, plan-only funding and run-scoped grants retain their sco
 
 Agent-started work carries Worker, delegated work Delegate and coordinator work Coordinator in place of both. Coordinator work is exempt from worker limits. Marks alone do not prove router enforcement. Steers and replies preserve classification. Continuations inherit it. A turn never ends background work or cancels a pending wakeup just to change its marks. It keeps the marks of the running process until that work is over. Claude's recurring jobs do not count, because they would keep the old marks for good.
 
-When the quota router refuses or holds one Claude request and names its reset, other Claude work on that provider still starts and the router judges each request itself.
+When the quota router refuses or holds one Claude request, or the proxy passes on one account's 429, other Claude work on that provider still starts and the router judges each request itself. It waits only when the proxy says the model is out on every account, or when a failure names no reset and T3 reads every account that serves the model as used up. Then only runs on that model wait. A refusal slows further starts only if the refused run had itself just started. Once a refusal's reset passes, starts ramp up again, because refused runs resume together.
 
 Free prompt suggestions never fall back to quota-consuming sampling.
 

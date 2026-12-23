@@ -2179,8 +2179,8 @@ export const layer: Layer.Layer<
                     ? { resetAt: hubReset, accountResetAt: cooldown?.accountResetAt }
                     : cooldown;
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
-                  // Read from the adapter's event: ingestion can add a hub reset the router never gave.
-                  ...(claudeRouterRefusal(event) ? { routerRefused: true } : {}),
+                  ...(claudeRouterRefusal(event, hubReset) ? { routerRefused: true } : {}),
+                  attemptId: input.attempt.id,
                   timedRetries,
                   isUsageLoginCurrent: input.session.isUsageLoginCurrent,
                   model:
