@@ -591,6 +591,7 @@ export const layer: Layer.Layer<
     const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const threadUsage = yield* ThreadUsage.ThreadUsageCheck;
+    const { freshCodexPlan = () => Effect.succeed(false) } = threadUsage;
     const turnNotices = yield* TurnNotices;
     const settings = yield* ServerSettings.ServerSettingsService;
     const worktreeRestore = yield* ThreadWorktreeRestore;
@@ -5119,8 +5120,9 @@ export const layer: Layer.Layer<
                 input.launchSlot,
                 run.modelSelection.model,
                 thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
-                (after) =>
+                (after, full) =>
                   Effect.gen(function* () {
+                    if (!full && !(yield* freshCodexPlan(run.providerInstanceId))) return;
                     const projection = yield* projectionStore.getTurnStartContext(
                       input.threadId,
                       input.runId,

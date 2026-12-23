@@ -245,6 +245,75 @@ it("requires both window observations after the refusal and within the two-minut
   assert.isFalse(ok({ primary: { window_minutes: 10080, used_percent: 5, plan: "pro" } }));
 });
 
+// 2026-12-20, found in review: the router reads usage every 15 minutes and vouches for a reading for
+// 2 minutes. Checks on the same period but 5 minutes apart always missed it, so a held run waited
+// for the reported reset although the plan had room again.
+it.effect("a held run starts soon after the first reading that shows an early reset", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const instance = ProviderInstanceId.make("codex");
+    const now = yield* DateTime.now;
+    const start = DateTime.toEpochMillis(now);
+    const minute = Effect.map(DateTime.now, (at) =>
+      Math.floor((DateTime.toEpochMillis(at) - start) / 60_000),
+    );
+    yield* launches.observe(
+      instance,
+      {
+        id: TurnItemId.make("limit"),
+        status: "failed",
+        startedAt: now,
+        updatedAt: now,
+        providerThreadId: null,
+        failure: {
+          class: "usage_limit",
+          code: "usageLimitExceeded",
+          message: "usage limit",
+          retryable: false,
+          resetAt: DateTime.formatIso(DateTime.add(now, { days: 3 })),
+        },
+      },
+      { timedRetries: new Map(), model: "gpt-6.3-astra" },
+    );
+    const fullChecks: number[] = [];
+    const checked = yield* Deferred.make<void>();
+    let startedAt: number | undefined;
+    yield* Effect.gen(function* () {
+      const grant = yield* launches.acquire(
+        instance,
+        ThreadId.make("parent"),
+        RunAttemptId.make("child"),
+        { capacity: 2, release: Effect.void },
+        "gpt-6.3-astra",
+        undefined,
+        (after, full) =>
+          Effect.gen(function* () {
+            const at = yield* minute;
+            if (full) fullChecks.push(at);
+            yield* Deferred.succeed(checked, undefined);
+            // Readings at minutes 5, 20, 35 and so on. The plan reset at minute 10.
+            const read = Math.floor((at - 5) / 15) * 15 + 5;
+            if (read < 10) return;
+            const observed = DateTime.formatIso(DateTime.add(now, { minutes: read }));
+            const current = DateTime.toEpochMillis(yield* DateTime.now);
+            return freshDelegateWindows({ "5h": observed, "7d": observed }, after, current)
+              ? "route"
+              : undefined;
+          }),
+      );
+      if (yield* grant.valid) startedAt = yield* minute;
+      return yield* Effect.never;
+    }).pipe(Effect.scoped, Effect.forkScoped);
+    yield* Deferred.await(checked);
+    yield* TestClock.adjust("1 minute").pipe(Effect.repeat({ times: 59 }));
+    assert.include([20, 21], startedAt);
+    // Full checks keep their own interval. The last one confirms the route at the launch.
+    assert.deepEqual(fullChecks, [0, 15, startedAt]);
+  }).pipe(
+    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+  ),
+);
+
 // 2026-12-22: the quota router paused one Claude worker, and T3 then held every
 // Claude delegate until that reset though the router had another account for them.
 it.effect.each([

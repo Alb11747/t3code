@@ -1,5 +1,5 @@
 import { hubSourceIdentity } from "./CodexRouteAdmission.fork.ts";
-import { creditsCoverLaunch } from "./DelegateQuota.fork.ts";
+import { creditsCoverLaunch, freshDelegateWindows } from "./DelegateQuota.fork.ts";
 import { codexRouteBaseUrl } from "../provider/CodexProvider.ts";
 import {
   claudeWindowApplies,
@@ -22,6 +22,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
@@ -88,6 +89,11 @@ export class ThreadUsageCheck extends Context.Reference<{
   /** Completes once hub sources first loaded or failed to; until then hub wakes are skipped. */
   readonly codexSourcesReady?: Effect.Effect<void>;
   readonly refreshCodexCreditPolicies: Effect.Effect<void>;
+  /**
+   * Whether a proxy vouches for a fresh plan reading with room on any Codex account. All held runs
+   * share one read, so this only tells one when its own check is worth making.
+   */
+  readonly freshCodexPlan?: (instanceId: ProviderInstanceId) => Effect.Effect<boolean>;
   readonly check: (input: {
     readonly modelSelection: ModelSelection;
     readonly accountChoice?: ThreadAccountChoice | null | undefined;
@@ -147,6 +153,9 @@ function verdict(
   };
 }
 
+// Half the interval at which held runs look.
+const FRESH_PLAN_SHARED_MS = 30_000;
+
 export const layer = Layer.effect(
   ThreadUsageCheck,
   Effect.gen(function* () {
@@ -182,6 +191,29 @@ export const layer = Layer.effect(
       Stream.changes,
       Stream.map(() => undefined),
     );
+    const scope = yield* Effect.scope;
+    const readFreshPlan = Effect.gen(function* () {
+      const hubs = (yield* sources.current).filter(
+        (hub) =>
+          hub.kind === "cliproxy" && hub.accounts.some((account) => account.driver === "codex"),
+      );
+      const fresh = yield* Effect.forEach(
+        hubs,
+        Effect.fnUntraced(function* ({ id }) {
+          const hub = yield* sources.hub(id);
+          if (hub === null) return false;
+          const pick = yield* sources
+            .nextPick(hub, { provider: "codex" })
+            .pipe(Effect.timeoutOption("3 seconds"));
+          const now = yield* Clock.currentTimeMillis;
+          const quota = pick._tag === "Some" ? pick.value?.codexQuota : undefined;
+          return quota?.protected === true && freshDelegateWindows(quota.fresh_windows, 0, now);
+        }),
+        { concurrency: "unbounded" },
+      );
+      return fresh.includes(true);
+    });
+    let freshPlan: { at: number; read: Fiber.Fiber<boolean> } | undefined;
     return {
       routerPolicy: { sources },
       changes: Stream.merge(changes, admission.changes.pipe(Stream.map(() => undefined))),
@@ -189,6 +221,15 @@ export const layer = Layer.effect(
       codexCredentialChanges: admission.changes,
       codexSourcesReady: sources.firstRefreshDone,
       refreshCodexCreditPolicies: sources.refreshCodexCreditPolicies,
+      freshCodexPlan: Effect.fn("ThreadUsageCheck.freshCodexPlan")(function* (instanceId) {
+        const provider = (yield* providers.getProviders).find((p) => p.instanceId === instanceId);
+        if (provider?.driver !== "codex") return false;
+        const now = yield* Clock.currentTimeMillis;
+        // In the layer's scope, so a run that starts meanwhile does not end the others' read.
+        if (!freshPlan || now - freshPlan.at >= FRESH_PLAN_SHARED_MS)
+          freshPlan = { at: now, read: yield* Effect.forkIn(readFreshPlan, scope) };
+        return yield* Fiber.join(freshPlan.read);
+      }),
       check: Effect.fn("ThreadUsageCheck.check")(function* (input) {
         const { instanceId, model } = input.modelSelection;
         const getProvider = providers.getProviders.pipe(

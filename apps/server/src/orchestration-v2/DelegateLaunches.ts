@@ -44,6 +44,9 @@ const BACKOFF_MS = 2_000;
 // is not news. Each report is a stored run update that every client receives.
 const START_HOLD_REPORT_MS = 5_000;
 const START_HOLD_STEP_MS = 60_000;
+// Fork: a quota router reads usage every few minutes and vouches for a reading for 2 minutes, so a
+// held run looks once a minute. Between full checks it looks only for such a reading.
+const HELD_LOOK_MS = 60_000;
 
 type Pressure =
   | { readonly phase: "healthy" }
@@ -160,8 +163,9 @@ export interface LaunchSlot {
 /**
  * Fork: proves that this run's own route can serve it despite a limit seen at `after`, and names
  * that route. Who was refused does not matter, and the proof grants no permission to spend.
+ * Without `full`, it checks the route only if a shared look finds a fresh usage reading.
  */
-type VerifyRoute = (after: number) => Effect.Effect<string | undefined>;
+type VerifyRoute = (after: number, full: boolean) => Effect.Effect<string | undefined>;
 /** Fork: stores why a start is waiting. `stored` is what an earlier process left on this attempt. */
 interface StartHoldReporter {
   readonly stored?: DelegateStartHold | undefined;
@@ -170,7 +174,7 @@ interface StartHoldReporter {
 interface Job {
   proof?: { hold: QuotaHold; route: string };
   checks?: Queue.Queue<QuotaHold>;
-  lastCheck?: { hold: QuotaHold; nextAt: number };
+  lastCheck?: { hold: QuotaHold; nextAt: number; fullAt: number; full: boolean };
   holds?: Queue.Queue<DelegateStartHold>;
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
@@ -793,11 +797,22 @@ const make = Effect.gen(function* () {
           if (!job.checks || job.proof?.hold === account.quota) continue;
           // Quota can refill without a local completion. Use the existing Codex
           // recheck cadence and coalesce each pending attempt's wakeups.
-          if (job.lastCheck?.hold !== account.quota || job.lastCheck.nextAt <= now) {
-            job.lastCheck = { hold: account.quota, nextAt: now + CODEX_USAGE_RECHECK_MS };
+          let last = job.lastCheck?.hold === account.quota ? job.lastCheck : undefined;
+          if (!last || last.nextAt <= now) {
+            const nextAt = now + HELD_LOOK_MS;
+            last =
+              last && last.fullAt > now
+                ? { ...last, nextAt }
+                : {
+                    hold: account.quota,
+                    nextAt,
+                    fullAt: now + CODEX_USAGE_RECHECK_MS,
+                    full: true,
+                  };
+            job.lastCheck = last;
             yield* Queue.offer(job.checks, account.quota);
           }
-          deadline = Math.min(deadline, job.lastCheck.nextAt);
+          deadline = Math.min(deadline, last.nextAt);
         }
       }
       if (blockedUntil <= now && account.quota?.reset) {
@@ -951,7 +966,9 @@ const make = Effect.gen(function* () {
             const check = Effect.gen(function* () {
               const hold = yield* Queue.take(checks);
               if (job.account.quota !== hold) return;
-              const route = yield* verifyRoute(hold.at);
+              const full = job.lastCheck?.full !== false;
+              if (job.lastCheck) job.lastCheck.full = false;
+              const route = yield* verifyRoute(hold.at, full);
               if (route && job.account.quota === hold && job.account.pending.has(job)) {
                 job.proof = { hold, route };
                 yield* signal;
@@ -986,7 +1003,7 @@ const make = Effect.gen(function* () {
             hold &&
             job.proof?.hold === hold &&
             verifyRoute &&
-            (yield* verifyRoute(hold.at)) === job.proof.route;
+            (yield* verifyRoute(hold.at, true)) === job.proof.route;
           const launch = account.launches.get(attemptId);
           if (
             !launch ||

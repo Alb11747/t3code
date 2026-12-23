@@ -189,6 +189,7 @@ it.effect(
         const auth = codexProvider().auth;
         let workspaceRoute: string | undefined = endpoint;
         let recovered: string | undefined;
+        let freshAt: string | undefined;
         let accountEmail = "first@example.test";
         const snapshot = (): UsageLimitSourceSnapshot => ({
           id: sourceId,
@@ -278,6 +279,9 @@ it.effect(
                               state: "available" as const,
                               hold_for_expectation: false,
                               revision: "flat-credit-sample",
+                              ...(freshAt === undefined
+                                ? {}
+                                : { fresh_windows: { "5h": freshAt, "7d": freshAt } }),
                             },
                           }
                         : {
@@ -378,6 +382,25 @@ it.effect(
             status: "unknown",
             context: { sourceIdentity: heldIdentity },
           });
+          // Held runs share one read of the pool, which only says that a full check is worth making.
+          const look = Effect.all(
+            Array.from({ length: 20 }, () => usage.freshCodexPlan!(modelSelection.instanceId)),
+            { concurrency: "unbounded" },
+          );
+          const looks = Effect.gen(function* () {
+            const before = seen.length;
+            const fiber = yield* look.pipe(Effect.forkChild({ startImmediately: true }));
+            yield* TestClock.adjust("3 seconds");
+            const found = new Set(yield* Fiber.join(fiber));
+            return { found: [...found], reads: seen.slice(before) };
+          });
+          freshAt = DateTime.formatIso(yield* DateTime.now);
+          const reads = [{ provider: "codex" }, { provider: "codex" }];
+          expect(yield* looks).toEqual({ found: [true], reads });
+          freshAt = undefined;
+          expect(yield* looks).toEqual({ found: [true], reads: [] });
+          yield* TestClock.adjust("30 seconds");
+          expect(yield* looks).toEqual({ found: [false], reads });
           // Replacing the pool's account changes the source identity a hold compares.
           accountEmail = "replacement@example.test";
           const replaced = yield* usage.check(planOnly);
