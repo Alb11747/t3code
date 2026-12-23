@@ -740,6 +740,8 @@ export const layerWithOptions = (
         const loaded = entry.loadedProviderThreadKeyByThread.get(pending.threadId);
         return loaded !== undefined && isLoadKeyFor(loaded, pending.providerThread);
       };
+      const owesBackgroundWake = (runtime: ProviderAdapter.ProviderAdapterSessionRuntime) =>
+        runtime.owesBackgroundWake ?? Effect.succeed(false);
       const checkWhenIdle = Effect.fnUntraced(function* (
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
         check: Effect.Effect<void | "retry">,
@@ -776,16 +778,20 @@ export const layerWithOptions = (
         });
         let update = requestIdleRelease;
         do {
-          const ready =
+          let ready =
             update === undefined
               ? yield* wait
               : yield* Effect.raceFirst(
                   wait,
                   Deferred.await(update).pipe(Effect.as("update" as const)),
                 );
-          if (!ready) return;
           // Keep listening across timer retries, but consume the update only once while pinned.
-          if (ready === "update") update = undefined;
+          if (ready === "update") {
+            update = undefined;
+            // The agent has yet to hear of work that just ended, so its wake keeps the usual time.
+            if (yield* owesBackgroundWake(runtime)) ready = yield* wait;
+          }
+          if (!ready) return;
         } while ((yield* check) === "retry");
       });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
@@ -2034,6 +2040,16 @@ export const layerWithOptions = (
           ),
         );
 
+      const closingLosesBackgroundWork = Effect.fnUntraced(function* (
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+      ) {
+        if (runtime.backgroundTasksEndWithProcess !== true) return false;
+        if (runtime.hasPendingBackgroundWork && (yield* runtime.hasPendingBackgroundWork)) {
+          return true;
+        }
+        return yield* owesBackgroundWake(runtime);
+      });
+
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -2064,8 +2080,14 @@ export const layerWithOptions = (
           const hasListeningAgentServer = runtimeProcessBound
             ? false
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          // Work that ended since the last check restarts the timer only once its end is recorded.
+          const awaitsWake =
+            !hasPendingRuntimeWork &&
+            entry.pinnedSinceMs !== null &&
+            (yield* owesBackgroundWake(probedRuntime));
           const hasPendingWork =
             hasPendingRuntimeWork ||
+            awaitsWake ||
             hasListeningAgentServer ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
@@ -2083,7 +2105,7 @@ export const layerWithOptions = (
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
             // Closing the process would kill work that ends with it, so only cap pins it would survive.
             const processBound = runtimeProcessBound || hasListeningAgentServer;
-            if (processBound || now - pinnedSinceMs < maxIdlePinMs) {
+            if (processBound || awaitsWake || now - pinnedSinceMs < maxIdlePinMs) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
                 if (
@@ -2095,7 +2117,10 @@ export const layerWithOptions = (
                   return [false, latest] as const;
                 }
                 const updated = new Map(latest);
-                updated.set(key, { ...latestEntry, pinnedSinceMs });
+                updated.set(key, {
+                  ...latestEntry,
+                  pinnedSinceMs: awaitsWake ? null : pinnedSinceMs,
+                });
                 return [true, updated] as const;
               });
               if (!shouldContinuePin) {
@@ -3845,6 +3870,7 @@ export const layerWithOptions = (
                   (existing.superseded && (yield* Deferred.isDone(existing.superseded))))
               ) {
                 // Pins such as a listening dev server must not keep a new turn on a stale catalog or directory.
+                // A stale catalog still waits for background work that would end with the process.
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
                   reason: "manual_shutdown",
@@ -3852,6 +3878,9 @@ export const layerWithOptions = (
                     ? "The thread's working directory changed."
                     : `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
                   keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
+                  ...(!workspaceChanged && {
+                    keepIf: closingLosesBackgroundWork(existing.runtime),
+                  }),
                 });
                 existing = (yield* Ref.get(sessions)).get(key);
                 if (workspaceChanged && existing !== undefined) {

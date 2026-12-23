@@ -18092,6 +18092,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
         );
 
+        // Finished background work owes Claude a wake. From waking up to its first answer, only the
+        // turn it asked for shows that Claude works.
+        const owesBackgroundWake = Effect.gen(function* () {
+          const live = yield* Ref.get(queryContext);
+          if (live?.lastTurn?.owesSubagentWake) return true;
+          if (live && (yield* owedWakeTasksForNativeThread(live.nativeThreadId)).length > 0)
+            return true;
+          const requested = yield* Ref.get(requestedContinuations);
+          return Array.from(requested.values()).some(({ retired }) => retired === null);
+        });
+
         const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           instanceId: adapterOptions.instanceId,
           driver: CLAUDE_PROVIDER,
@@ -18103,16 +18114,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,
-          // Finished background work owes Claude a wake. From waking up to its first answer, only the
-          // turn it asked for shows that Claude works.
-          releaseOnNetworkChange: Effect.gen(function* () {
-            const live = yield* Ref.get(queryContext);
-            if (live?.lastTurn?.owesSubagentWake) return false;
-            if (live && (yield* owedWakeTasksForNativeThread(live.nativeThreadId)).length > 0)
-              return false;
-            const requested = yield* Ref.get(requestedContinuations);
-            return Array.from(requested.values()).every(({ retired }) => retired !== null);
-          }),
+          owesBackgroundWake,
+          releaseOnNetworkChange: Effect.map(owesBackgroundWake, (owes) => !owes),
           hasPendingBackgroundWork: Effect.gen(function* () {
             // A wakeup can be up to an hour out, past the idle timeout, and dies with the process.
             if (

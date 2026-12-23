@@ -1474,6 +1474,81 @@ it.effect.each([false, true])(
     }),
 );
 
+it.effect.each(["during a turn", "between two idle checks"] as const)(
+  "a superseded adapter's session keeps a background command until the agent has its result (ended %s)",
+  (ended) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const closeCount = Ref.get(state).pipe(Effect.map((current) => current.closeCount));
+      const superseded = yield* Deferred.make<void>();
+      const commandRuns = yield* Ref.make(true);
+      const wakeOwed = yield* Ref.make(false);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-superseded-command");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+        const runtime = yield* manager.open(input);
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* runtime.resumeThread({ providerThread });
+        const turn = (runOrdinal: number, during: Effect.Effect<unknown>) =>
+          manager.holdForTurnStart(
+            { providerSessionId, providerThreadId: providerThread.id, runOrdinal },
+            during,
+          );
+        const endCommand = Ref.set(commandRuns, false).pipe(
+          Effect.andThen(Ref.set(wakeOwed, true)),
+        );
+
+        yield* turn(1, Deferred.succeed(superseded, undefined));
+        assert.strictEqual(yield* manager.open(input), runtime);
+
+        if (ended === "during a turn") {
+          yield* turn(2, endCommand);
+          yield* TestClock.adjust("59 seconds");
+          assert.equal(yield* closeCount, 0);
+          assert.strictEqual(yield* manager.open(input), runtime);
+          // The wake's turn hands over the result, so the next turn opens on the new catalog.
+          yield* turn(3, Ref.set(wakeOwed, false));
+          assert.notStrictEqual(yield* manager.open(input), runtime);
+        } else {
+          yield* TestClock.adjust("90 seconds");
+          yield* endCommand;
+          // The check at two minutes finds the command gone, before its end counts as activity.
+          yield* TestClock.adjust("89 seconds");
+          assert.equal(yield* closeCount, 0);
+          // A wake that never comes holds the session no longer than the idle timeout.
+          yield* TestClock.adjust("1 second");
+        }
+        assert.equal(yield* closeCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            maxIdlePinMs: 60_000,
+            hasPendingBackgroundWork: Ref.get(commandRuns),
+            runtime: { owesBackgroundWake: Ref.get(wakeOwed) },
+            superseded,
+          }),
+        ),
+      );
+    }),
+);
+
 const NO_MAC = "00:00:00:00:00:00";
 it.effect.each<{
   readonly outcome: string;
