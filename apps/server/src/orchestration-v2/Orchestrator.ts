@@ -24106,6 +24106,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           payload: {
             ...thread,
             accountChoice: command.accountChoice,
+            ...(command.lateMove === undefined ? {} : { accountLateMove: command.lateMove }),
             ...(command.accountMovedAt === undefined
               ? {}
               : { accountMovedAt: command.accountMovedAt }),

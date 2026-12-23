@@ -4,6 +4,7 @@ import {
   type OrchestrationV2TurnItem,
   sameThreadAccountChoice,
   type ThreadAccountChoice,
+  type ThreadAccountLateMove,
   ProviderInstanceId,
   ProviderThreadId,
   type ServerProvider,
@@ -438,15 +439,17 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       listed: (input.pins ?? []) as ReadonlyArray<object> | undefined,
       sent: [] as Pin[],
       unpinned: [] as Array<string>,
+      late: null as ThreadAccountLateMove | null,
       readMeanwhile: Effect.void as Effect.Effect<unknown>,
       pin: input.pin ?? (Effect.undefined as Effect.Effect<undefined, UsageLimitSourceError>),
     };
     const start = Effect.gen(function* () {
       const routing = yield* ThreadAccountRouting.make;
-      yield* routing.saveChoicesWith((_threadId, replaces, next) =>
+      yield* routing.saveChoicesWith((_threadId, replaces, next, late) =>
         Effect.sync(() => {
           if (!sameThreadAccountChoice(world.stored, replaces)) return false;
           world.stored = next;
+          if (late !== undefined) world.late = late;
           return true;
         }),
       );
@@ -511,7 +514,11 @@ describe("ThreadAccountRouting.prepareTurn", () => {
     ) {
       const fiber = yield* routing
         .prepareTurn({
-          appThread: { id: threadId, accountChoice: world.stored } as never,
+          appThread: {
+            id: threadId,
+            accountChoice: world.stored,
+            accountLateMove: world.late,
+          } as never,
           providerThread: {
             id: PROVIDER_THREAD,
             driver: "claudeAgent",
@@ -570,14 +577,14 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       choice: {},
       pin: Effect.fail(new UsageLimitSourceError({ detail: "503" })),
       sent: 3,
-      stored: "marked" as const,
+      stored: "cleared" as const,
     },
     {
-      name: "does not send it again when the reply is lost",
+      name: "is back on Automatic at once when the call gets no answer in time",
       choice: {},
       pin: Effect.never,
       sent: 1,
-      stored: "marked" as const,
+      stored: "cleared" as const,
     },
     {
       name: "leaves an old thread where it is and drops its plain pin",
@@ -596,12 +603,12 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       stored: "marked" as const,
     },
     {
-      name: "keeps the mark when the router took the move but its answer was lost",
+      name: "never sends a move again whose answers were lost",
       choice: {},
       pin: Effect.fail(new UsageLimitSourceError({ detail: "reset" })),
       lands: true,
       sent: 3,
-      stored: "marked" as const,
+      stored: "cleared" as const,
     },
     {
       name: "removes a wait that ended while the router was away",
@@ -651,7 +658,7 @@ describe("ThreadAccountRouting.prepareTurn", () => {
               ? "owed"
               : "marked",
       ).toBe(entry.stored);
-      if (entry.stored !== "marked") return;
+      if (entry.stored !== "marked" && entry.pin === undefined) return;
       // The turn's request used the move, confirmed or not: no later turn sends it again.
       world.listed = [];
       world.pin = Effect.undefined;
@@ -660,6 +667,54 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       yield* turn(restarted, 7);
       expect(world.sent).toHaveLength(entry.sent);
       expect(world.stored).toBeNull();
+    }),
+  );
+
+  // The router lead's test, December 23, 2026: a write that took 5 seconds arrived after message 1
+  // had run on its usual account, and message 2 then moved the warm thread.
+  it.effect("removes a move that arrives after its turn went on, and no other pin", () =>
+    Effect.gen(function* () {
+      const { world, start, turn } = oneTimeMoves({ choice: {}, pin: Effect.never });
+      yield* turn(yield* start, 1);
+      const pin = {
+        session: "native",
+        account: CHOICE.account,
+        move: true,
+        expires_at: world.sent[0]!.expiresAt,
+      };
+      const restarted = yield* start;
+      // Somebody else's move to the same account.
+      world.listed = [{ ...pin, expires_at: "2026-11-20T00:00:00.000Z" }];
+      yield* turn(restarted, 2);
+      expect(world.unpinned).toEqual([]);
+      // Routers write the same time in their own format.
+      world.listed = [{ ...pin, expires_at: pin.expires_at.replace("Z", "+00:00") }];
+      yield* turn(restarted, 3);
+      expect(world.unpinned).toEqual(["native"]);
+      expect(world.late).toBeNull();
+      expect(world.sent).toHaveLength(1);
+    }),
+  );
+
+  it.effect("pins a newer waiting choice again after a late move replaced its pin", () =>
+    Effect.gen(function* () {
+      const { world, start, turn } = oneTimeMoves({ choice: {}, pin: Effect.never });
+      const routing = yield* start;
+      yield* turn(routing, 1);
+      world.pin = Effect.undefined;
+      world.stored = { ...CHOICE, instanceId: "claude" } as never;
+      yield* turn(routing, 2);
+      world.listed = [
+        {
+          session: "native",
+          account: CHOICE.account,
+          move: true,
+          expires_at: world.sent[0]!.expiresAt,
+        },
+      ];
+      yield* turn(routing, 3);
+      expect(world.unpinned).toEqual(["native"]);
+      expect(world.sent.map(({ stall }) => stall)).toEqual([false, true, true]);
     }),
   );
 

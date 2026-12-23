@@ -2,6 +2,7 @@ import {
   CommandId,
   MessageId,
   type ThreadAccountChoice,
+  type ThreadAccountLateMove,
   threadAccountChoiceFor,
   threadAccountMoveSent,
   type OrchestrationV2AppThread,
@@ -39,6 +40,8 @@ const TURN_PIN_TIMEOUT = "3 seconds";
 // Each pin restarts the router's hold on the session and labels it cold, so a turn re-sends an
 // unchanged pin only once it is this close to expiring (Dec 9: a busy thread re-pinned every turn).
 const PIN_RENEW_BEFORE_MS = 24 * 60 * 60 * 1000;
+// How long a router call without an answer can still arrive; turns look for its pin until then.
+const LATE_MOVE_MS = 10 * 60 * 1000;
 // Applying a move reads the router's pick, pins and records the choice: a few hub round trips.
 const MOVE_TIMEOUT = "10 seconds";
 
@@ -221,8 +224,10 @@ export interface OwedUnpin {
  */
 export type SaveAccountChoice = (
   threadId: ThreadId,
-  replaces: ThreadAccountChoice,
+  replaces: ThreadAccountChoice | null,
   next: ThreadAccountChoice | null,
+  /** Also stores, or with null forgets, a move that can still arrive. */
+  lateMove?: ThreadAccountLateMove | null,
 ) => Effect.Effect<boolean>;
 
 /** Fork: renews a thread's quota-router account choice when a turn starts. */
@@ -377,7 +382,7 @@ export const make = Effect.gen(function* () {
 
   // The session's pins on the choice's account; undefined when the router does not answer.
   const pinsOf = Effect.fn("ThreadAccountRouting.pinsOf")(
-    function* (choice: ThreadAccountChoice, session: string) {
+    function* (choice: Pick<ThreadAccountChoice, "sourceId" | "account">, session: string) {
       const hub = yield* sources.hub(choice.sourceId);
       if (hub === null) return undefined;
       const { pins } = yield* sources.control(choice.sourceId, hub);
@@ -391,7 +396,7 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => undefined),
   );
   const removePin = Effect.fn("ThreadAccountRouting.removePin")(
-    function* (threadId: ThreadId, choice: ThreadAccountChoice, session: string) {
+    function* (threadId: ThreadId, choice: Pick<ThreadAccountChoice, "sourceId">, session: string) {
       const hub = yield* sources.hub(choice.sourceId);
       if (hub !== null) yield* sources.unpin(hub, [session], threadId);
     },
@@ -425,6 +430,32 @@ export const make = Effect.gen(function* () {
     return yield* saveChoice(thread.id, choice, null);
   });
 
+  // A move that arrived after its own turn went on would take the now warm thread away. Only that
+  // very pin goes: a person's or another tool's has another expiry.
+  const dropLateMove = Effect.fn("ThreadAccountRouting.dropLateMove")(function* (
+    thread: OrchestrationV2AppThread,
+  ) {
+    const late = thread.accountLateMove;
+    // A fork copies its source's record.
+    if (late == null || late.threadId !== thread.id) return;
+    const pins = yield* pinsOf(late, late.session);
+    if (pins === undefined) return;
+    const arrived = pins.some(
+      (pin) =>
+        pin.move === true &&
+        pin.stall !== true &&
+        pin.expires_at !== undefined &&
+        Date.parse(pin.expires_at) === Date.parse(late.expiresAt),
+    );
+    if (arrived) {
+      // It can have replaced a newer choice's waiting pin, which this turn then sends again.
+      confirmedPins.delete(thread.id);
+      yield* removePin(thread.id, late, late.session);
+    } else if ((yield* Clock.currentTimeMillis) - Date.parse(late.sentAt) < LATE_MOVE_MS) return;
+    const choice = thread.accountChoice ?? null;
+    yield* saveChoice(thread.id, choice, choice, null);
+  });
+
   /**
    * Sends a choice's one-time move for the turn about to start. The mark is stored before the
    * router call, so neither a restart nor a lost reply sends the move twice, and never with
@@ -454,6 +485,7 @@ export const make = Effect.gen(function* () {
       ...choice,
       movePin: { threadId, session, sentAt: DateTime.formatIso(now) },
     };
+    const expiresAt = controlExpiry(now);
     const account = (yield* sources.routerAlias(choice.sourceId))(choice.account);
     sendingMoves.add(threadId);
     yield* Effect.gen(function* () {
@@ -463,7 +495,7 @@ export const make = Effect.gen(function* () {
           sessions: [session],
           account,
           stall: false,
-          expiresAt: controlExpiry(now),
+          expiresAt,
           move: true,
           threadId,
         })
@@ -476,7 +508,17 @@ export const make = Effect.gen(function* () {
             Effect.logWarning("Could not confirm the thread's move to its chosen account.", {
               threadId,
               cause,
-            }),
+            }).pipe(
+              // It can still arrive, so later turns look for it.
+              Effect.andThen(
+                saveChoice(threadId, sent, null, {
+                  ...sent.movePin,
+                  sourceId: choice.sourceId,
+                  account: choice.account,
+                  expiresAt,
+                }),
+              ),
+            ),
           ),
         );
     }).pipe(Effect.ensuring(Effect.sync(() => void sendingMoves.delete(threadId))));
@@ -490,6 +532,7 @@ export const make = Effect.gen(function* () {
       threadAccountChoiceFor(input.appThread.accountChoice, input.providerThread.providerInstanceId)
         ?.sourceId,
     );
+    if (!input.stallOnly) yield* dropLateMove(input.appThread);
     // The move pinned and recorded the new account itself; this turn's thread record predates it.
     // Like any move's next turn, it drops thinking the old account signed, if it had an owner.
     const moved = input.stallOnly

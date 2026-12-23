@@ -704,6 +704,14 @@ export function runOrchestratorControlReadsForkSuite<E, S>({
           movedAt: secondAt,
         },
       });
+      const lateMove = {
+        threadId,
+        sourceId: choice.sourceId,
+        account: choice.account,
+        session: "second",
+        sentAt: secondAt,
+        expiresAt: "2026-11-21T00:00:00.000Z",
+      };
       // Clearing a used move must not take away an account picked since.
       yield* orchestrator.dispatch({
         type: "thread.account-choice.set",
@@ -726,7 +734,9 @@ export function runOrchestratorControlReadsForkSuite<E, S>({
         threadId,
         accountChoice: null,
         replaces: { ...choice, instanceId },
+        lateMove,
       });
+      assert.deepEqual((yield* projections.getThread(threadId)).accountLateMove, lateMove);
       const thread = yield* projections.getThread(threadId);
       assert.isNull(thread.accountChoice);
       assert.deepEqual(thread.accountMovedAtByProviderThread, {

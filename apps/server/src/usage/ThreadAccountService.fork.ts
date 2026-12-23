@@ -464,7 +464,7 @@ export const make = Effect.gen(function* () {
 
   // A repeated command id would replay the old receipt instead of writing.
   let savedMoves = 0;
-  yield* accountRouting.saveChoicesWith((threadId, replaces, accountChoice) =>
+  yield* accountRouting.saveChoicesWith((threadId, replaces, accountChoice, lateMove) =>
     Effect.gen(function* () {
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const result = yield* orchestrator.dispatch({
@@ -473,6 +473,7 @@ export const make = Effect.gen(function* () {
         threadId,
         accountChoice,
         replaces,
+        ...(lateMove === undefined ? {} : { lateMove }),
       });
       return result.storedEvents.length > 0;
     }).pipe(

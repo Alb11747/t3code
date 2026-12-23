@@ -54,7 +54,7 @@ import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { CodexAdmissionContext } from "./providerUsageLimits.ts";
 import { ClaudeKeepWarmHold } from "./claudeKeepWarm.fork.ts";
-import { ThreadAccountChoice } from "./threadAccount.fork.ts";
+import { ThreadAccountChoice, ThreadAccountLateMove } from "./threadAccount.fork.ts";
 import { CompactionLimits, CompactionLimitsPatch } from "./compactionLimits.fork.ts";
 import { isTurnEndCompactionMessageId } from "./idleCompactionRun.fork.ts";
 import { ThreadReportTo } from "./threadReportTo.fork.ts";
@@ -704,6 +704,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   accountMovedAtByProviderThread: Schema.optional(
     Schema.Record(ProviderThreadId, Schema.Record(TrimmedNonEmptyString, IsoDateTime)),
   ),
+  accountLateMove: Schema.optional(Schema.NullOr(ThreadAccountLateMove)),
   compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
   /** Fork: the limits this thread sets itself; read them with `resolveCompactionLimits`. */
   compactionLimits: Schema.optional(CompactionLimits),
@@ -4631,7 +4632,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     accountChoice: Schema.NullOr(ThreadAccountChoice),
     /** Changes nothing unless the thread still stores this choice. */
-    replaces: Schema.optional(ThreadAccountChoice),
+    replaces: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
+    lateMove: Schema.optional(Schema.NullOr(ThreadAccountLateMove)),
     accountMovedAt: Schema.optional(IsoDateTime),
     accountMove: Schema.optional(
       Schema.Struct({

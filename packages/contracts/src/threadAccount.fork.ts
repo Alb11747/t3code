@@ -45,6 +45,20 @@ export const ThreadAccountChoice = Schema.Struct({
 });
 export type ThreadAccountChoice = typeof ThreadAccountChoice.Type;
 
+/**
+ * Fork: a one-time move whose router call got no answer in time, so it can still arrive after the
+ * thread went on. `expiresAt` names exactly this pin among any others the router lists.
+ */
+export const ThreadAccountLateMove = Schema.Struct({
+  threadId: ThreadId,
+  sourceId: UsageLimitSourceId,
+  account: RouterAccountAlias,
+  session: Schema.String,
+  sentAt: IsoDateTime,
+  expiresAt: IsoDateTime,
+});
+export type ThreadAccountLateMove = typeof ThreadAccountLateMove.Type;
+
 /** Fork: whether the choice's one-time move was sent, so the choice says nothing about later turns. */
 export const threadAccountMoveSent = (choice: ThreadAccountChoice | null | undefined): boolean =>
   choice?.movePin?.session !== undefined;
