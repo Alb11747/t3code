@@ -17,13 +17,17 @@ import {
   ThreadId,
   UsageLimitSourceId,
   type OrchestrationV2ThreadProjection,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { HttpClient, HttpClientResponse } from "effect/http";
 
 import {
   expandAssistantCitationsForProvider,
@@ -33,7 +37,12 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.fork.ts";
 import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
+import { makeCliproxyApi } from "../usage/cliproxyApi.ts";
+import { CodexAdmissionProbe } from "../usage/CodexAdmissionProbe.fork.ts";
 import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -917,6 +926,108 @@ effectIt.effect(
         evidenceExpiresAt: DateTime.formatIso(nextDeadline),
       });
     }),
+);
+
+// The router's answer, the usage check, the hold and the outbox are real here: tests of each alone
+// miss a `codex_admission` that one of them drops, which would start the run into a spent account
+// or leave it waiting.
+effectIt.effect("holds a start the quota router limits and starts it when the limit ends", () =>
+  Effect.gen(function* () {
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    const limitEnds = DateTime.makeUnsafe(now + 2 * 60 * 60_000);
+    const expiresAt = DateTime.formatIso(limitEnds);
+    yield* TestClock.setTime(now);
+    const url = "https://hub.test";
+    const sourceId = UsageLimitSourceId.make("hub");
+    const config = { openai_base_url: url };
+    let state: "limited" | "available" = "limited";
+    const api = yield* makeCliproxyApi.pipe(
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() =>
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                codex_admission: {
+                  version: 1,
+                  state,
+                  generation: "router-1",
+                  ...(state === "limited" ? { expires_at: expiresAt } : {}),
+                },
+              }),
+            ),
+          ),
+        ),
+      ),
+      Effect.provide(NodeCrypto.layer),
+    );
+    const usageLayer = ThreadUsage.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(CodexAdmissionProbe)({
+            route: () => Effect.succeed(config),
+            changes: Stream.never,
+          }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([
+              {
+                instanceId: runSelection.instanceId,
+                driver: "codex",
+                auth: { status: "authenticated", type: "customEndpoint", endpoint: url },
+              } as ServerProvider,
+            ]),
+            streamChanges: Stream.never,
+          }),
+          Layer.mock(UsageLimitSources.UsageLimitSources)({
+            current: Effect.succeed([
+              {
+                id: sourceId,
+                kind: "cliproxy",
+                label: "Hub",
+                origin: url,
+                checkedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+                accounts: [],
+              },
+            ]),
+            streamChanges: Stream.never,
+            routerAlias: () => Effect.succeed((name) => name),
+            hub: () => Effect.succeed({ url, managementKey: "test" }),
+            nextPick: api.nextPick,
+          }),
+        ),
+      ),
+    );
+    const { read, started, runtime } = yield* prepareStart({
+      sessionOverrides: () => ({
+        codexRoute: () => Effect.succeed({ route: codexRouteKey(config) }),
+      }),
+    }).pipe(Effect.provide(usageLayer));
+    // Only the worker acts from here on, as after a real dispatch.
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(Effect.provide(runtime));
+    const work = Effect.awaitAllChildren(worker.drain());
+
+    yield* work;
+    const held = yield* read;
+    expect(held).toMatchObject({
+      status: "starting",
+      codexUsageHold: {
+        reason: "usage-limit",
+        resetAt: expiresAt,
+        admissionContext: { route: "hub", sourceId, generation: "router-1" },
+      },
+    });
+    expect(yield* worker.nextClaimableAt()).toEqual(Option.some(limitEnds));
+    yield* TestClock.setTime(DateTime.toEpochMillis(limitEnds) - 1);
+    yield* work;
+    expect(started).toHaveLength(0);
+
+    state = "available";
+    yield* TestClock.setTime(DateTime.toEpochMillis(limitEnds));
+    yield* work;
+    expect(yield* read).toMatchObject({ id: held.id, status: "running", codexUsageHold: null });
+    expect(started.map((turn) => turn.runId)).toEqual([held.id]);
+  }),
 );
 
 effectIt.effect.each([
