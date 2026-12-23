@@ -2,6 +2,7 @@ import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { previewAccount } from "@t3tools/client-runtime/thread-account-guard";
+import { formatUpcomingTime } from "@t3tools/client-runtime/state/upcomingTime";
 import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
 import {
   type EnvironmentId,
@@ -26,7 +27,6 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import { useDeadlinePassed, useNowMinuteMs } from "../../lib/clock";
-import { formatUpcomingTime } from "../../lib/upcomingTime.fork";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { noteThreadAccountChange } from "../../state/thread-account-send-guard.fork";

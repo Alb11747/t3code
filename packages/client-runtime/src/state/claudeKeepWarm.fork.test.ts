@@ -1,4 +1,5 @@
 import {
+  type DelegateStartHold,
   EventId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -14,6 +15,7 @@ import {
   heldRunIsCompaction,
   keepWarmHoldActions,
   keepWarmHoldCopy,
+  startWaitLabel,
   threadWait,
   stalledRollupLabel,
   stalledSubagentsByThread,
@@ -186,6 +188,36 @@ describe("subagentWaitsByThread", () => {
     expect(subagentWaitStatusLabel(wait)).toBe("Waiting to launch");
     expect(subagentWaitDetail(wait)).toBe("Waiting to launch · usage limit reached");
     expect(stalledRollupLabel([wait])).toBe("1 waiting to launch");
+  });
+});
+
+describe("startWaitLabel", () => {
+  // Both mobile apps said only "Waiting" for a delegated run T3 had not launched.
+  it("names the wait in a list row, and adds the reason and start for an open thread", () => {
+    const until = "2026-12-10T15:00:00.000Z";
+    const open = (reason: DelegateStartHold["reason"], at: string | null) =>
+      startWaitLabel({ startHeld: { reason, until: at } }, undefined, () => "3:00 PM");
+    expect(startWaitLabel({ startHeld: { reason: "usage_limit", until } })).toBe(
+      "Waiting to launch",
+    );
+    expect(open("usage_limit", until)).toBe("Waiting to launch · usage limit until 3:00 PM");
+    expect(open("usage_limit", null)).toBe("Waiting to launch · usage limit reached");
+    expect(open("provider_busy", null)).toBe("Waiting to launch · provider is busy");
+    expect(open("checkout_busy", null)).toBe("Waiting to launch · worktree in use");
+    expect(open("start_slots", null)).toBe("Waiting to launch · other agents starting first");
+    expect(startWaitLabel({})).toBeNull();
+  });
+
+  it("keeps a Codex hold's own wording", () => {
+    const codexUsageHold = {
+      token: EventId.make("codex-hold"),
+      reason: "usage-limit" as const,
+      resetAt: null,
+    };
+    expect(startWaitLabel({ codexUsageHold })).toBe("Waiting for Codex quota");
+    expect(startWaitLabel({ codexUsageHold: { ...codexUsageHold, reason: "paused" } })).toBe(
+      "Codex is paused",
+    );
   });
 });
 

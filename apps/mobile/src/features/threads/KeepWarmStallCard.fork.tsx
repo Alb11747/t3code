@@ -12,6 +12,7 @@ import { threadContextTokens } from "@t3tools/client-runtime/state/context-windo
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
+import { formatUpcomingTime } from "@t3tools/client-runtime/state/upcomingTime";
 import {
   type ClaudeKeepWarmAction,
   type ClaudeKeepWarmActionInput,
@@ -34,7 +35,6 @@ import { confirmThreadAccountForSend } from "../../state/thread-account-send-gua
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
-import { formatUpcomingTime } from "../../lib/upcomingTime.fork";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 
 /**

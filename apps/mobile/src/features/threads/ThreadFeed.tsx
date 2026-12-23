@@ -2376,6 +2376,7 @@ function renderFeedEntry(
     | "workspaceRoot"
     | "worktreeSetup"
     | "codexHoldLabel"
+    | "toolCallVisibility"
   > & {
     /** The fold row of the turn the worktree setup handed off to. */
     readonly setupFoldRowId: string | null;
@@ -2526,7 +2527,12 @@ function renderFeedEntry(
   }
 
   if (entry.type === "thinking") {
-    if (props.codexHoldLabel != null) return null;
+    if (props.codexHoldLabel != null) {
+      // Fork: the turn's fold says what the run waits for, and zen has no fold.
+      return props.toolCallVisibility === "zen" ? (
+        <Text className="py-1 text-sm text-foreground-muted">{props.codexHoldLabel}</Text>
+      ) : null;
+    }
     return (
       <ThreadThinkingRow
         detailRef={props.detailRef}
@@ -5489,6 +5495,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             setupFoldRowId,
             worktreeSetup: props.worktreeSetup,
             codexHoldLabel: props.codexHoldLabel ?? null,
+            toolCallVisibility: props.toolCallVisibility ?? "showAll",
             setupDetailsOpen,
             onOpenSetupDetails: openSetupDetails,
             onEditPendingMessage: props.onEditPendingMessage,

@@ -32,6 +32,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
+  startWaitLabel,
   threadShowsKeepWarmStall,
   threadWait,
   waitKindLabel,
@@ -1618,7 +1619,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     status === "working" || status === "waiting" || (status === "ready" && !isUnread && !showsWoke)
       ? (thread.stalledSubagentThreadIds?.length ?? 0)
       : 0;
-  const codexHold = status === "waiting" ? thread.source.codexUsageHold : null;
+  const startWait = status === "waiting" ? startWaitLabel(thread.source, m) : null;
   // Fork: name the router's kind (Stalled keeps a warm cache, Held waits cold), never both as one.
   // As on web, a waiting parent with held subagents shows their rollup over its own wait.
   const ownWait =
@@ -1629,13 +1630,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     m,
   );
   const statusEntry =
-    codexHold != null || stalling || stalledSubagentCount > 0
+    startWait !== null || stalling || stalledSubagentCount > 0
       ? {
           label:
-            codexHold != null
-              ? codexHold.reason === "paused"
-                ? msg("Codex is paused")
-                : msg("Waiting for Codex quota")
+            startWait !== null
+              ? startWait
               : ownWait !== null
                 ? waitKindLabel(ownWait.kind, m)
                 : stalledSubagentCount > 0

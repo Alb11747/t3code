@@ -84,6 +84,7 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
+import { useStartWaitLabel } from "../../state/startWait.fork.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -1009,7 +1010,8 @@ const RunFold = memo(function RunFold(props: {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const { toggleFold, openAgents } = useActions();
+  const { threadRef, toggleFold, openAgents } = useActions();
+  const startWait = useStartWaitLabel(threadRef);
   const { entry } = props;
   const active = !entry.expanded && entry.agents?.active;
   const count = !entry.expanded && (active || entry.agents?.total);
@@ -1026,7 +1028,7 @@ const RunFold = memo(function RunFold(props: {
           );
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
-  const nowMs = useSecondClock(working);
+  const nowMs = useSecondClock(working && startWait === null);
   const hasDeferredWork = (entry.deferredWorkItemIds?.length ?? 0) > 0;
   const error =
     !working && hasDeferredWork && props.foldLoadFailed === true
@@ -1034,9 +1036,10 @@ const RunFold = memo(function RunFold(props: {
       : null;
   const loading = !working && entry.expanded && hasDeferredWork && error === null;
   const label = working
-    ? m(
+    ? (startWait ??
+      m(
         msg`Working for ${{ duration: formatDuration(Math.max(0, nowMs - Date.parse(workingSince)), m) }}`,
-      )
+      ))
     : error === null
       ? entry.label
       : `${entry.label} · ${error}`;
@@ -1173,6 +1176,7 @@ const ThinkingRow = memo(function ThinkingRow(props: {
 }) {
   const m = useMessages();
   const { threadRef } = useActions();
+  const startWait = useStartWaitLabel(threadRef);
   const { streamingSource } = props.entry;
   const liveText = useAtomValue(
     streamingSource !== undefined
@@ -1183,7 +1187,11 @@ const ThinkingRow = memo(function ThinkingRow(props: {
   );
   const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
   const label =
-    props.entry.providerStartingLabel ?? liveLabel ?? props.entry.label ?? m(msg("Thinking"));
+    startWait ??
+    props.entry.providerStartingLabel ??
+    liveLabel ??
+    props.entry.label ??
+    m(msg("Thinking"));
   return (
     <View
       layout={{
@@ -1196,7 +1204,7 @@ const ThinkingRow = memo(function ThinkingRow(props: {
       }}
     >
       <ShimmerWorkContent
-        active
+        active={startWait === null}
         label={label}
         icon={props.entry.waitingOnSubagents ? "robot" : "brain"}
       />

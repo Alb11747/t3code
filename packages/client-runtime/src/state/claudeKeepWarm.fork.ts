@@ -310,6 +310,27 @@ export function startHoldLabel(
   }
 }
 
+/**
+ * Fork: why a thread's run has not started: a Codex hold, or T3's own launch queue. Null when
+ * neither holds it. A list row omits `formatTime` and names only the wait; an open thread passes it
+ * and also gets the queue's reason and expected start.
+ */
+export function startWaitLabel(
+  source: Pick<EnvironmentThreadShell["source"], "codexUsageHold" | "startHeld">,
+  resolve: M = mSource,
+  formatTime?: (iso: string) => string,
+): string | null {
+  if (source.codexUsageHold != null) {
+    return source.codexUsageHold.reason === "paused"
+      ? resolve(msg("Codex is paused"))
+      : resolve(msg("Waiting for Codex quota"));
+  }
+  if (source.startHeld == null) return null;
+  return formatTime === undefined
+    ? resolve(msg("Waiting to launch"))
+    : startHoldLabel(source.startHeld, formatTime, resolve);
+}
+
 export const waitKindLabel = (kind: ClaudeWaitKind, resolve: M = mSource): string =>
   kind === "held" ? resolve(msg("Held")) : resolve(msg("Stalled"));
 

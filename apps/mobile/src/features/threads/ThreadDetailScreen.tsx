@@ -174,6 +174,7 @@ import {
 import { editPendingThreadMessage } from "../../state/edit-pending-thread-message";
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadDevicePreviewCount } from "../../state/device";
+import { useStartWaitLabel } from "../../state/startWait.fork";
 import { useSubagentWaits } from "../../state/subagentWaits.fork";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
 import { previewEnvironment, useThreadServerBrowserTabCount } from "../../state/preview";
@@ -668,7 +669,7 @@ function ThreadDetailBody(
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
-  const codexHold = props.selectedThread.source.codexUsageHold;
+  const startWaitLabel = useStartWaitLabel(props.selectedThreadDetailRef);
   const editingRunId = props.queuedRunEdit?.runId ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
   useEffect(() => {
@@ -1845,12 +1846,7 @@ function ThreadDetailBody(
     threadTitle: props.selectedThread.title,
     latestRun: props.activityRun,
     activeWorkStartedAt: props.activeWorkStartedAt,
-    codexHoldLabel:
-      codexHold?.reason === "paused"
-        ? gt`Codex is paused`
-        : codexHold
-          ? gt`Waiting for Codex quota`
-          : null,
+    codexHoldLabel: startWaitLabel,
     runlessWorkActive: props.runlessWorkActive ?? false,
     listRef,
     freeze,

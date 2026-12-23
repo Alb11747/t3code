@@ -2,6 +2,7 @@ import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { startWaitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
   formatWorkingDurationLabel,
@@ -534,6 +535,13 @@ const DONE_STATUS: StatusEntry = {
   color: (theme) => theme.done,
 };
 
+/** Fork: a run that has not started; the row names its wait in place of this label. */
+const START_WAIT_STATUS: StatusEntry = {
+  label: msg("Waiting to launch"),
+  icon: "pause",
+  color: (theme) => theme.warningForeground,
+};
+
 const preloadedTones = new WeakSet<ThreadRowTone>();
 
 /** Draws every symbol a row can show in `tone` once, before a row needs one inside its bind. */
@@ -542,11 +550,13 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
   preloadedTones.add(tone);
   const attention = tone.status ?? theme.warningForeground;
   preloadIcons([
-    ...[...Object.values(STATUS_BY_STATUS), GOAL_STATUS, DONE_STATUS].map((entry) => ({
-      name: entry.icon,
-      size: 13,
-      color: tone.status ?? entry.color(theme),
-    })),
+    ...[...Object.values(STATUS_BY_STATUS), GOAL_STATUS, DONE_STATUS, START_WAIT_STATUS].map(
+      (entry) => ({
+        name: entry.icon,
+        size: 13,
+        color: tone.status ?? entry.color(theme),
+      }),
+    ),
     { name: "alarm.fill", size: 13, color: tone.status ?? theme.working },
     { name: "alarm", size: 12, color: tone.status === null ? theme.working : tone.muted },
     { name: "exclamationmark.triangle", size: 11, color: attention },
@@ -588,14 +598,19 @@ function threadCardStatus(
     isActive: false,
     isSelected: selected,
   });
+  // English, which the row translates like every other status label.
+  const startWait =
+    status === "waiting" && thread.source !== undefined ? startWaitLabel(thread.source) : null;
   return {
     status,
     showsWoke,
     entry:
       status === "working" && thread.goal?.status === "active"
         ? GOAL_STATUS
-        : // A completion read from rows that are still checking in can be old news.
-          (STATUS_BY_STATUS[status] ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
+        : startWait !== null
+          ? { ...START_WAIT_STATUS, label: startWait }
+          : // A completion read from rows that are still checking in can be old news.
+            (STATUS_BY_STATUS[status] ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
     /** When the timer after the label started, or null for no timer. */
     timerStartedAt: !showsTimer
       ? null
