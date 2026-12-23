@@ -265,6 +265,7 @@ export function idleWaitSignal(
     // The user means to come back to a snoozed thread.
     (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
     pendingGuestMessageCount(thread.guestShare) > 0 ||
+    thread.needsAttention != null ||
     runtimeRequests.some(isPendingMessageUserInput) ||
     backgroundWorkHoldsCompletion(backgroundWork) ||
     backgroundWork.some(isPullRequestWatchTask)

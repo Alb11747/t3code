@@ -59,6 +59,7 @@ export * from "./messageSearchMcp.fork.ts";
 export * from "./peerLink.ts";
 export * from "./threadMetadataMcp.ts";
 export * from "./threadContextNote.fork.ts";
+export * from "./threadNeedsAttention.fork.ts";
 export * from "./threadPullRequest.ts";
 export * from "./threadSearch.ts";
 export * from "./threadTags.ts";
