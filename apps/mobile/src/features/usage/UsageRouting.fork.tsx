@@ -1,5 +1,11 @@
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  accountReleaseCopy,
+  groupAccountHolds,
+  releasedHoldKeys,
+  type RoutingHold,
+} from "@t3tools/client-runtime/state/accountHolds";
 import { waitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -13,6 +19,8 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -32,7 +40,7 @@ export function routesThreads(source: UsageLimitSourceSnapshot): boolean {
 }
 
 /**
- * Fork: a CLI Proxy hub's pins, as its quota router lists them. Renders nothing while
+ * Fork: a CLI Proxy hub's pins and held requests, as its quota router lists them. Renders nothing while
  * loading, on a read failure (stock hubs have no control endpoint) or with nothing to show.
  */
 export function UsageRouting(props: {
@@ -53,12 +61,20 @@ export function UsageRouting(props: {
   const permitted = useAtomValue(
     serverEnvironment.setThreadAccount.permissionAtom(props.environmentId),
   );
+  const runAccountRelease = useAtomCommand(orchestrationEnvironment.claudeKeepWarmAccountRelease, {
+    reportFailure: false,
+  });
+  const releasePermitted = useAtomValue(
+    orchestrationEnvironment.claudeKeepWarmAccountRelease.permissionAtom(props.environmentId),
+  );
+  const [ran, setRan] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const routing = query.data;
+  const heldAccounts = groupAccountHolds(routing?.held, ran);
   if (
     !routing ||
-    (routing.pins.length === 0 && !routing.held?.length && !routing.margins?.length)
+    (routing.pins.length === 0 && heldAccounts.length === 0 && !routing.margins?.length)
   ) {
     return null;
   }
@@ -85,6 +101,30 @@ export function UsageRouting(props: {
       setError(cause instanceof Error ? cause.message : gt`Could not change the routing.`);
     }
     query.refresh();
+  }
+
+  async function runAccount(account: string, holds: ReadonlyArray<RoutingHold>) {
+    setPending(true);
+    setError(null);
+    const result = await runAccountRelease({
+      environmentId,
+      input: { sourceId: source.id, account },
+    });
+    setPending(false);
+    query.refresh();
+    // Dialogs, since this section goes away once nothing is held.
+    if (AsyncResult.isFailure(result)) {
+      const cause = squashAtomCommandFailure(result);
+      Dialog.alert(
+        gt`Could not run ${{ account: nameOf(account) }}'s held threads`,
+        cause instanceof Error ? cause.message : gt`An error occurred.`,
+      );
+      return;
+    }
+    const release = result.value;
+    setRan((current) => new Set([...current, ...releasedHoldKeys(holds, release)]));
+    const { title, description } = accountReleaseCopy(release, nameOf(account), messages);
+    Dialog.alert(title, description);
   }
 
   return (
@@ -127,27 +167,51 @@ export function UsageRouting(props: {
           />
         );
       })}
-      {routing.held?.length ? (
+      {heldAccounts.length > 0 ? (
         <Text className="text-xs text-foreground-muted">
           <T>Waiting for quota</T>
         </Text>
       ) : null}
-      {routing.held?.map((hold) => (
-        <Row
-          key={`held:${hold.thread?.id ?? hold.session}:${hold.account}:${hold.kind}`}
-          title={titleOf(hold.thread, hold.session)}
-          detail={[
-            hold.account ? nameOf(hold.account) : gt`Unknown account`,
-            waitLabel(
-              {
-                kind: hold.kind === "keep_warm" ? "stalled" : "held",
-                reason: hold.reason ?? null,
-              },
-              messages,
-            ),
-            hold.resetAt ? gt`resets ${{ time: at(hold.resetAt) }}` : undefined,
-          ]}
-        />
+      {heldAccounts.some((entry) => entry.runnable > 0) ? (
+        <Text className="text-xs text-foreground-muted">
+          <T>
+            Run now skips the router's reserves for an account's waiting threads, each until its own
+            reset. A thread can still move to another account once this one runs out.
+          </T>
+        </Text>
+      ) : null}
+      {heldAccounts.map(({ account, holds, runnable, atLimit }) => (
+        <View key={`account:${account ?? "unknown"}`}>
+          <Row
+            title={account === null ? gt`Unknown account` : nameOf(account)}
+            detail={[atLimit ? gt`At its limit` : undefined]}
+            action={
+              account === null || runnable === 0
+                ? undefined
+                : {
+                    label: runnable === 1 ? gt`Run now` : gt`Run all ${{ count: runnable }} now`,
+                    disabled: pending || !releasePermitted,
+                    onPress: () => void runAccount(account, holds),
+                  }
+            }
+          />
+          {holds.map((hold) => (
+            <Row
+              key={`${hold.thread?.id ?? hold.session}:${hold.kind}`}
+              title={titleOf(hold.thread, hold.session)}
+              detail={[
+                waitLabel(
+                  {
+                    kind: hold.kind === "keep_warm" ? "stalled" : "held",
+                    reason: hold.reason ?? null,
+                  },
+                  messages,
+                ),
+                hold.resetAt ? gt`resets ${{ time: at(hold.resetAt) }}` : undefined,
+              ]}
+            />
+          ))}
+        </View>
       ))}
       {routing.margins?.length ? (
         <Text className="text-xs text-foreground-muted">
@@ -181,22 +245,25 @@ function Row(props: {
     | { readonly label: string; readonly disabled: boolean; readonly onPress: () => void }
     | undefined;
 }) {
+  const detail = props.detail.filter(Boolean).join(" · ");
   return (
     <View className="min-h-11 flex-row items-center gap-3">
       <View className="min-w-0 flex-1">
         <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
           {props.title}
         </Text>
-        <Text className="text-xs text-foreground-muted" numberOfLines={2}>
-          {props.detail.filter(Boolean).join(" · ")}
-        </Text>
+        {detail ? (
+          <Text className="text-xs text-foreground-muted" numberOfLines={2}>
+            {detail}
+          </Text>
+        ) : null}
       </View>
       {props.action ? (
         <Pressable
           accessibilityRole="button"
           disabled={props.action.disabled}
           onPress={props.action.onPress}
-          className="min-h-11 justify-center px-2 active:opacity-60"
+          className="min-h-11 justify-center px-2 active:opacity-60 disabled:opacity-45"
         >
           <Text className="text-sm font-t3-medium text-primary">{props.action.label}</Text>
         </Pressable>

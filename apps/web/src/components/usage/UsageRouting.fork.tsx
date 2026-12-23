@@ -1,5 +1,10 @@
 import { T, Var, useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  accountReleaseCopy,
+  groupAccountHolds,
+  releasedHoldKeys,
+} from "@t3tools/client-runtime/state/accountHolds";
 import { waitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import {
   type AtomCommandResult,
@@ -89,18 +94,8 @@ function RoutingSection(props: {
   const threadActionPermitted = useAtomValue(
     orchestrationEnvironment.claudeKeepWarmAction.permissionAtom(environmentId),
   );
-  // The refresh after a run can still list a request the router is about to forward. Its next hold
-  // has another `releaseAt`, so it shows again.
   const [ran, setRan] = useState<ReadonlySet<string>>(new Set());
-  const holdKey = (hold: {
-    readonly thread: { readonly id: ThreadId } | null;
-    readonly releaseAt: string;
-  }) => `${hold.thread?.id}:${hold.releaseAt}`;
-  const held = (routing.held ?? []).filter((hold) => !ran.has(holdKey(hold)));
-  const heldByAccount = new Map<string | null, typeof held>();
-  for (const hold of held) {
-    heldByAccount.set(hold.account, [...(heldByAccount.get(hold.account) ?? []), hold]);
-  }
+  const heldAccounts = groupAccountHolds(routing.held, ran);
   const nameOf = (alias: string) => {
     const account = source.accounts.find((candidate) => candidate.routerAlias === alias);
     return account ? accountLabel(account) : alias;
@@ -162,30 +157,13 @@ function RoutingSection(props: {
       });
       return;
     }
-    const { released, skipped, failed } = result.value;
-    const done = held.filter(
-      (hold) => hold.account === account && hold.thread && released.includes(hold.thread.id),
-    );
-    setRan((current) => new Set([...current, ...done.map(holdKey)]));
-    const problems = [
-      ...failed.map((entry) => entry.detail),
-      ...skipped.map((entry) => entry.reason),
-    ];
+    const release = result.value;
+    const holds = heldAccounts.find((entry) => entry.account === account)?.holds ?? [];
+    setRan((current) => new Set([...current, ...releasedHoldKeys(holds, release)]));
     toastManager.add({
-      type: failed.length > 0 ? "warning" : released.length > 0 ? "success" : "info",
-      title:
-        released.length === 0
-          ? gt`No held threads ran on ${{ account: nameOf(account) }}`
-          : released.length === 1
-            ? gt`Ran 1 held thread on ${{ account: nameOf(account) }}`
-            : gt`Ran ${{ released: released.length }} held threads on ${{ account: nameOf(account) }}`,
-      description: [
-        skipped.length > 0 ? gt`${{ count: skipped.length }} skipped.` : undefined,
-        failed.length > 0 ? gt`${{ count: failed.length }} failed.` : undefined,
-        ...new Set(problems),
-      ]
-        .filter(Boolean)
-        .join(" "),
+      type:
+        release.failed.length > 0 ? "warning" : release.released.length > 0 ? "success" : "info",
+      ...accountReleaseCopy(release, nameOf(account), messages),
     });
   }
 
@@ -251,70 +229,65 @@ function RoutingSection(props: {
           })}
         </div>
       ) : null}
-      {held.length > 0 ? (
+      {heldAccounts.length > 0 ? (
         <div className="flex flex-col gap-1">
           <h3 className="text-xs text-muted-foreground">
             <T>Waiting for quota</T>
           </h3>
-          {[...heldByAccount].map(([account, holds]) => {
-            const threads = new Set(
-              holds.flatMap((hold) => (hold.runNow && hold.thread ? [hold.thread.id] : [])),
-            ).size;
-            return (
-              <div key={account ?? "unknown"} className="flex flex-col">
-                <div className="flex min-h-7 items-center gap-2 text-sm">
-                  <span className="min-w-0 flex-1 truncate font-medium">
-                    {account === null ? gt`Unknown account` : nameOf(account)}
+          {heldAccounts.map(({ account, holds, runnable, atLimit }) => (
+            <div key={account ?? "unknown"} className="flex flex-col">
+              <div className="flex min-h-7 items-center gap-2 text-sm">
+                <span className="min-w-0 flex-1 truncate font-medium">
+                  {account === null ? gt`Unknown account` : nameOf(account)}
+                </span>
+                {atLimit ? (
+                  <span className="text-xs text-muted-foreground">
+                    <T>At its limit</T>
                   </span>
-                  {threads === 0 && holds.some((hold) => hold.accountSpent) ? (
-                    <span className="text-xs text-muted-foreground">
-                      <T>At its limit</T>
-                    </span>
-                  ) : null}
-                  {account === null || threads === 0 ? null : (
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={busy || !releasePermitted}
-                            onClick={() => void runAccount(account)}
-                          >
-                            {threads === 1 ? gt`Run now` : gt`Run all ${{ count: threads }} now`}
-                          </Button>
-                        }
-                      />
-                      <TooltipPopup side="top">
-                        <T>
-                          Skips the router's reserves for these threads, each until its own reset. A
-                          thread can still move to another account once this one runs out.
-                        </T>
-                      </TooltipPopup>
-                    </Tooltip>
-                  )}
-                </div>
-                {holds.map((hold) => (
-                  <RoutingRow
-                    key={`${hold.thread?.id ?? hold.session}:${hold.kind}`}
-                    title={sessionTitle(hold.thread, hold.session)}
-                    detail={[
-                      waitLabel(
-                        {
-                          kind: hold.kind === "keep_warm" ? "stalled" : "held",
-                          reason: hold.reason ?? null,
-                        },
-                        messages,
-                      ),
-                      resets(hold.resetAt),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  />
-                ))}
+                ) : null}
+                {account === null || runnable === 0 ? null : (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={busy || !releasePermitted}
+                          onClick={() => void runAccount(account)}
+                        >
+                          {runnable === 1 ? gt`Run now` : gt`Run all ${{ count: runnable }} now`}
+                        </Button>
+                      }
+                    />
+                    <TooltipPopup side="top">
+                      <T>
+                        Skips the router's reserves for these threads, each until its own reset. A
+                        thread can still move to another account once this one runs out.
+                      </T>
+                    </TooltipPopup>
+                  </Tooltip>
+                )}
               </div>
-            );
-          })}
+              {holds.map((hold) => (
+                <RoutingRow
+                  key={`${hold.thread?.id ?? hold.session}:${hold.kind}`}
+                  title={sessionTitle(hold.thread, hold.session)}
+                  detail={[
+                    waitLabel(
+                      {
+                        kind: hold.kind === "keep_warm" ? "stalled" : "held",
+                        reason: hold.reason ?? null,
+                      },
+                      messages,
+                    ),
+                    resets(hold.resetAt),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                />
+              ))}
+            </div>
+          ))}
         </div>
       ) : null}
       {routing.releases?.length ? (

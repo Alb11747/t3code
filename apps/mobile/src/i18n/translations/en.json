@@ -7353,5 +7353,14 @@
   "174b2c35626ac59f": ["The new account needs a new Claude process. New messages wait, because starting it now would stop: ", ["work"]],
   "a1d3d37446fced0b": ["Continue on ", ["name"]],
   "b47822980d6e1709": "Turn off the Codex credit block",
-  "5fdde25b80225af0": "Let every Codex request use paid credits. No credit reserve is kept, so runs can spend all remaining paid credits. Your default and each thread's choice are kept and apply again when you turn this off. Turns already running keep their credit access."
+  "5fdde25b80225af0": "Let every Codex request use paid credits. No credit reserve is kept, so runs can spend all remaining paid credits. Your default and each thread's choice are kept and apply again when you turn this off. Turns already running keep their credit access.",
+  "81c28660a40d61da": ["No held threads ran on ", ["account"]],
+  "0fde33cbb365ef10": ["Ran 1 held thread on ", ["account"]],
+  "5079a13e647d7c13": ["Ran ", ["released"], " held threads on ", ["account"]],
+  "b52326bb7a3d3569": [["count"], " skipped."],
+  "a1a500f34e28f220": [["count"], " failed."],
+  "864637661ae69906": ["Could not run ", ["account"], "'s held threads"],
+  "7a70b2f5ef606891": "At its limit",
+  "b507605e601e4bc4": ["Run all ", ["count"], " now"],
+  "aa0329309745c295": "Run now skips the router's reserves for an account's waiting threads, each until its own reset. A thread can still move to another account once this one runs out."
 }
