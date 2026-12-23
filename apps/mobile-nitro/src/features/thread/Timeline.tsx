@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { subagentRowWaitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -1864,6 +1865,7 @@ function Subagents({
     projectedItem.item.type === "subagent" ? [projectedItem.item] : [],
   );
   const reach = useLinkedThreadReach(threadRef.environmentId, agents);
+  const waits = useAtomValue(environmentThreadShells.subagentWaitsAtom(threadRef.environmentId));
   return (
     <View layout={ACTIVITY_GROUP_END}>
       {agents.map((agent) => {
@@ -1873,7 +1875,12 @@ function Subagents({
           reach.ownConnection,
           reach.isLinked,
         );
-        const presentation = resolveSubagentRowPresentation(agent, target !== null, m);
+        const presentation = resolveSubagentRowPresentation(
+          agent,
+          target !== null,
+          m,
+          subagentRowWaitLabel(agent, waits, m),
+        );
         return (
           <Pressable
             key={agent.id}

@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   normalizeProviderAccentColor,
@@ -5,8 +6,7 @@ import {
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
-import { subagentWaitStatusLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
-import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
+import { subagentRowWaitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
 import type {
   EnvironmentId,
@@ -25,13 +25,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { cn } from "../../lib/cn";
-import {
-  useEnvironmentServerConfig,
-  useProject,
-  useQuietThreadShell,
-  useThreadShell,
-} from "../../state/entities";
-import { useRelatedThreadWait } from "../../state/subagentWaits.fork";
+import { useEnvironmentServerConfig, useProject, useQuietThreadShell } from "../../state/entities";
+import { environmentThreadShells } from "../../state/threads";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import {
   resolveSubagentRowPresentation,
@@ -55,25 +50,15 @@ type SubagentRowSubagent = Pick<
   readonly driver?: OrchestrationV2Subagent["driver"] | undefined;
 };
 
-/** Fork: the router wait label (Stalled, Held) of a held active child, or null. */
+/** Fork: the router wait label (Stalled, Held) of an active child, or null. */
 export function useSubagentHeldStatusLabel(
   environmentId: EnvironmentId,
   subagent: Pick<OrchestrationV2Subagent, "childThreadId" | "status">,
 ): string | null {
   const messages = useMessages();
-  const childShell = useThreadShell(
-    subagent.childThreadId === null ? null : scopeThreadRef(environmentId, subagent.childThreadId),
+  return useAtomValue(environmentThreadShells.subagentWaitsAtom(environmentId), (waits) =>
+    subagentRowWaitLabel(subagent, waits, messages),
   );
-  const held =
-    childShell != null &&
-    isActiveSubagentStatus(subagent.status) &&
-    childShell.keepWarmStalled === true;
-  const wait = useRelatedThreadWait(
-    environmentId,
-    held ? subagent.childThreadId : null,
-    childShell,
-  );
-  return held ? subagentWaitStatusLabel(wait, messages) : null;
 }
 
 export function SubagentRow(props: {

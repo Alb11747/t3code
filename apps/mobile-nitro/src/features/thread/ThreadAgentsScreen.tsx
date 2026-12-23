@@ -1,5 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { subagentRowWaitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveWorkflowGroups,
@@ -353,6 +354,7 @@ function AgentRowBody(props: {
   const m = useMessages();
   const { row, tree } = props;
   const { environmentId, reach } = tree;
+  const waits = useAtomValue(environmentThreadShells.subagentWaitsAtom(environmentId));
   const displaySubagent =
     row.subagent ??
     (row.childShell !== null
@@ -376,7 +378,12 @@ function AgentRowBody(props: {
       : row.childThreadId !== null
         ? { environmentId, threadId: row.childThreadId }
         : null;
-  const presentation = resolveSubagentRowPresentation(displaySubagent, target !== null, m);
+  const presentation = resolveSubagentRowPresentation(
+    displaySubagent,
+    target !== null,
+    m,
+    subagentRowWaitLabel(displaySubagent, waits, m),
+  );
 
   return (
     <TreeRow

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { subagentRowWaitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import type {
   EnvironmentThreadShell,
   ThreadStructureTurnItem,
@@ -217,6 +218,7 @@ function SectionTitle(props: { readonly text: string }) {
 }
 
 function AgentRow(props: {
+  readonly environmentId: EnvironmentId;
   readonly row: Sections["agents"][number];
   readonly target: SubagentThreadTarget | null;
   readonly onOpen: (target: SubagentThreadTarget, title: string) => void;
@@ -225,7 +227,15 @@ function AgentRow(props: {
   const m = useMessages();
   const { row, target } = props;
   const { agent, request, item } = row;
-  const info = agent ? resolveSubagentRowPresentation(agent, target !== null, m) : null;
+  const waits = useAtomValue(environmentThreadShells.subagentWaitsAtom(props.environmentId));
+  const info = agent
+    ? resolveSubagentRowPresentation(
+        agent,
+        target !== null,
+        m,
+        subagentRowWaitLabel(agent, waits, m),
+      )
+    : null;
   const title = (agent?.title ? info?.title : undefined) ?? item.label;
   const progress = subagentCardDetail(info?.detail || agent?.prompt.slice(0, 500));
   const status =
@@ -643,6 +653,7 @@ export function ThreadBackgroundWorkScreen() {
             </View>
             {agents.map((row) => (
               <AgentRow
+                environmentId={environmentId}
                 key={row.item.taskId}
                 row={row}
                 target={subagentThreadTarget(

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { subagentRowWaitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import { presentPendingBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
@@ -165,7 +166,14 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                   reach.ownConnection,
                   reach.isLinked,
                 );
-                const info = agent ? resolveSubagentRowPresentation(agent, !!child, m) : null;
+                const info = agent
+                  ? resolveSubagentRowPresentation(
+                      agent,
+                      !!child,
+                      m,
+                      subagentRowWaitLabel(agent, subagentWaits, m),
+                    )
+                  : null;
                 const title = agent?.title ? info?.title : item.label;
                 const progress = subagentCardDetail(info?.detail || agent?.prompt.slice(0, 500));
                 const status =

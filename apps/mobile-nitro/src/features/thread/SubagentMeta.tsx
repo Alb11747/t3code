@@ -61,6 +61,8 @@ export function toneColor(theme: Theme, tone: SubagentRowTone): string {
   switch (tone) {
     case "working":
       return theme.working;
+    case "stalled":
+      return theme.warningForeground;
     case "completed":
       return theme.online;
     case "failed":

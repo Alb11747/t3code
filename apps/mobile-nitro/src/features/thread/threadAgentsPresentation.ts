@@ -22,7 +22,7 @@ import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
 
-export type SubagentRowTone = "working" | "completed" | "failed" | "stopped";
+export type SubagentRowTone = "working" | "stalled" | "completed" | "failed" | "stopped";
 
 export function orderAgentsSheetRows<T extends Pick<OrchestrationV2Subagent, "status">>(
   subagents: ReadonlyArray<T>,
@@ -99,13 +99,17 @@ export function resolveSubagentRowPresentation(
   >,
   canOpenRemote = false,
   resolve: MessageResolver = m,
+  /** Fork: the held child's wait label (Stalled, Held), or null when it is not held. */
+  heldStatusLabel: string | null = null,
 ): SubagentRowPresentation {
   const live = isActiveSubagentStatus(subagent.status);
   return {
     title: rowTitle(subagent, resolve),
     detail: subagentCardPreview(subagent),
-    statusLabel: subagentStatusLabel(orchestrationV2SubagentDisplayStatus(subagent), resolve),
-    tone: rowTone(subagent.status),
+    statusLabel:
+      heldStatusLabel ??
+      subagentStatusLabel(orchestrationV2SubagentDisplayStatus(subagent), resolve),
+    tone: heldStatusLabel === null ? rowTone(subagent.status) : "stalled",
     live,
     canOpenThread:
       subagent.childThreadId !== null || (subagent.remoteChild !== undefined && canOpenRemote),

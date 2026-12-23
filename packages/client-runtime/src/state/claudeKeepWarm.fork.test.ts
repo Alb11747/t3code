@@ -19,6 +19,7 @@ import {
   threadWait,
   stalledRollupLabel,
   stalledSubagentsByThread,
+  subagentRowWaitLabel,
   subagentWaitDetail,
   subagentWaitStatusLabel,
   subagentWaitsByThread,
@@ -91,6 +92,14 @@ describe("subagentWaitsByThread", () => {
     expect(subagentWaitDetail(subagentWaitsByThread(threads).get(nativeId))).toBe(
       "Held · short-session cap",
     );
+    const waits = subagentWaitsByThread(threads);
+    const row = { childThreadId: nativeId, status: "running" as const };
+    expect(subagentRowWaitLabel(row, waits)).toBe("Held");
+    expect(subagentRowWaitLabel({ ...row, status: "completed" }, waits)).toBeNull();
+    // The hold names one subagent, so its siblings keep their run status.
+    expect(
+      subagentRowWaitLabel({ ...row, childThreadId: ThreadId.make("sibling") }, waits),
+    ).toBeNull();
     const ended = threads.map((thread) => ({ ...thread, keepWarmStalled: false }));
     expect(stalledSubagentsByThread(ended).size).toBe(0);
     expect(subagentWaitsByThread(ended).size).toBe(0);

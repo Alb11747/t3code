@@ -23,7 +23,12 @@ import { TREE_TEXT_INSET, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
 import { useThreadShell } from "../../state/entities";
-import { SubagentProviderSegment, useSubagentProvider, type SubagentProvider } from "./SubagentRow";
+import {
+  SubagentProviderSegment,
+  useSubagentHeldStatusLabel,
+  useSubagentProvider,
+  type SubagentProvider,
+} from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import {
   nextWorkflowSelection,
@@ -71,7 +76,12 @@ export function ThreadWorkflowGroup(props: {
   const rail = workflowRail(group, m);
   const open = rail.find((item) => item.key === selected);
   const label = group.workflow.workflowName ?? group.workflow.title;
-  const { statusLabel, tone } = resolveSubagentRowPresentation(props.subagent, false, m);
+  const { statusLabel, tone } = resolveSubagentRowPresentation(
+    props.subagent,
+    false,
+    m,
+    useSubagentHeldStatusLabel(props.environmentId, props.subagent),
+  );
   const stop = useSubagentStop({ environmentId: props.environmentId, subagent: props.subagent });
 
   return (

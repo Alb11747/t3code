@@ -11,6 +11,7 @@ import {
   hasHoldAccountChoice,
   type ClaudeKeepWarmHold,
   type DelegateStartHold,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type RunId,
   type ThreadAccountState,
@@ -23,6 +24,7 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { EnvironmentThreadShell, ThreadStructureTurnItem } from "./models.ts";
+import { isActiveSubagentStatus } from "./subagentRuntime.ts";
 
 /**
  * The hold behind the active run's newest keep-warm stall notice: an open one, or one the user
@@ -210,6 +212,20 @@ export function subagentWaitStatusLabel(
 ): string {
   if (wait === undefined) return resolve(msg("Stalled or held"));
   return wait.viaSubagent ? resolve(msg("Subagent waiting")) : subagentWaitKindLabel(wait, resolve);
+}
+
+/**
+ * The wait a subagent's row shows instead of its run status, or null. A native subagent has no run,
+ * so only `waits` knows its hold; an ended subagent shows its result even if the hold lingers.
+ */
+export function subagentRowWaitLabel(
+  subagent: Pick<OrchestrationV2Subagent, "childThreadId" | "status">,
+  waits: ReadonlyMap<ThreadId, SubagentWait>,
+  resolve: M = mSource,
+): string | null {
+  if (subagent.childThreadId === null || !isActiveSubagentStatus(subagent.status)) return null;
+  const wait = waits.get(subagent.childThreadId);
+  return wait === undefined ? null : subagentWaitStatusLabel(wait, resolve);
 }
 
 export const subagentWaitKindLabel = (

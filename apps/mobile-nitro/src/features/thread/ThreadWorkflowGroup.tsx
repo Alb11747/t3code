@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { subagentRowWaitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -44,6 +45,7 @@ const NO_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 
 const RAIL_ICON: Record<WorkflowRailTone, string> = {
   working: "circle.inset.filled",
+  stalled: "pause",
   completed: "checkmark.circle.fill",
   failed: "xmark.circle.fill",
   stopped: "circle",
@@ -78,7 +80,13 @@ export function ThreadWorkflowGroup(props: {
   const rail = workflowRail(group, m);
   const open = rail.find((item) => item.key === selected);
   const label = group.workflow.workflowName ?? group.workflow.title;
-  const { statusLabel, tone } = resolveSubagentRowPresentation(props.subagent, false, m);
+  const waits = useAtomValue(environmentThreadShells.subagentWaitsAtom(props.environmentId));
+  const { statusLabel, tone } = resolveSubagentRowPresentation(
+    props.subagent,
+    false,
+    m,
+    subagentRowWaitLabel(props.subagent, waits, m),
+  );
   const stop = useSubagentStop({ environmentId: props.environmentId, subagent: props.subagent });
 
   return (
