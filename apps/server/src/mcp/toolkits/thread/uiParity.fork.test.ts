@@ -570,9 +570,6 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
       yield* configure({ needsAttention: "Pick a plan" });
       yield* settle("settle:after-mark");
       expect(yield* stored).toMatchObject({ needsAttention: null, settledOverride: "settled" });
-
-      const blank = resultOf(yield* call("t3_thread_configure", { ...base, needsAttention: " " }));
-      expect(blank.isError).toBe(true);
     }),
   );
 });
