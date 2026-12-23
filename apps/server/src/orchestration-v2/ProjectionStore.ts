@@ -341,6 +341,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "pinnedAt"
   | "autoSettleDisabledAt"
   | "autoSettleAlwaysAt"
+  | "needsAttention"
   | "snoozedUntil"
   | "snoozedAt"
   | "latestRunId"
@@ -2982,6 +2983,9 @@ export function threadShellFromProjection(
 
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     autoSettleAlwaysAt: projection.thread.autoSettleAlwaysAt ?? null,
+    ...(projection.thread.needsAttention
+      ? { needsAttention: projection.thread.needsAttention }
+      : {}),
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
@@ -3298,6 +3302,9 @@ function shellFromState(input: {
 
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     autoSettleAlwaysAt: input.state.thread.autoSettleAlwaysAt ?? null,
+    ...(input.state.thread.needsAttention
+      ? { needsAttention: input.state.thread.needsAttention }
+      : {}),
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),

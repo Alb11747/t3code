@@ -903,7 +903,11 @@ type ThreadStatusInput = Pick<
   source?:
     | Pick<
         SidebarThreadSummary["source"],
-        "codexUsageHold" | "startHeld" | "pendingRuntimeRequest" | "latestRunQuiet"
+        | "codexUsageHold"
+        | "startHeld"
+        | "pendingRuntimeRequest"
+        | "latestRunQuiet"
+        | "needsAttention"
       >
     | undefined;
   blockedOnThreadWait?: boolean | undefined;
@@ -1359,6 +1363,15 @@ export function resolveThreadStatusPill(input: {
             : msg("Offline"),
       colorClass: "text-sidebar-muted-foreground",
       dotClass: "bg-sidebar-muted-foreground",
+      pulse: false,
+    };
+  }
+
+  if (thread.source?.needsAttention != null) {
+    return {
+      label: msg("Needs you"),
+      colorClass: "text-indigo-600 dark:text-indigo-300/90",
+      dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
       pulse: false,
     };
   }

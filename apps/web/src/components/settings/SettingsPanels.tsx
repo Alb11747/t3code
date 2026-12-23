@@ -2151,7 +2151,7 @@ export function CompactIdleThreadsRow() {
 }
 
 const WAITING_THREADS_HELP = msg(
-  "Waiting threads have a watched PR or issue, awaited work, a scheduled task or webhook, or a pending question, machine link, guest message, or proposed plan.",
+  "Waiting threads have a watched PR or issue, awaited work, a scheduled task or webhook, a Needs you mark, or a pending question, machine link, guest message, or proposed plan.",
 );
 
 const IDLE_COMPACTION_TIER_ROWS = {

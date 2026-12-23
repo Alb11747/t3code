@@ -543,6 +543,8 @@ export const make = Effect.gen(function* () {
           event.type === "thread.snoozed" ||
           event.type === "thread.settled" ||
           event.type === "thread.unsettled" ||
+          // Fork: choosing an auto-settle behavior clears a needs-attention mark.
+          event.type === "thread.auto-settle-set" ||
           event.type === "thread.pull-request-link-updated" ||
           (event.type === "thread.pull-request-synced" &&
             event.payload.pullRequests?.some((pr) => pr.watch !== undefined) === true) ||
