@@ -14,6 +14,7 @@ import * as Scope from "effect/Scope";
 import {
   ProviderAdapterCapabilitiesError,
   ProviderAdapterOpenSessionError,
+  ProviderAdapterProtocolError,
   ProviderAdapter,
   type ProviderAdapterError,
 } from "./ProviderAdapter.ts";
@@ -62,6 +63,9 @@ export interface LazyProviderAdapterOptions<Module, E, R> {
     input: ProviderSelectionTransitionInput,
   ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterError>;
   readonly hasNeedsOwnTurn?: boolean;
+  /** Fork: the adapter has these methods, and calling one loads it. */
+  readonly hasIdleCompactionRouting?: boolean;
+  readonly hasEndpointCheck?: boolean;
   readonly loadModule: () => Promise<Module>;
   readonly create: (
     module: Module,
@@ -121,6 +125,19 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
     },
   );
 
+  // After a restart these can be the first call, and "unavailable" would skip the compaction.
+  const loadFor = (purpose: string) =>
+    Cache.get(cache, "adapter").pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderAdapterProtocolError({
+            driver: options.driver,
+            detail: `Could not load the adapter for ${purpose}`,
+            cause,
+          }),
+      ),
+    );
+
   return ProviderAdapter.of({
     instanceId: options.instanceId,
     preload,
@@ -149,6 +166,25 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
             loaded?.needsOwnTurn ? loaded.needsOwnTurn(input) : Effect.succeed(false),
         }
       : {}),
+    ...(options.hasIdleCompactionRouting
+      ? {
+          idleCompactionRouting: (input) =>
+            Effect.flatMap(
+              loadFor("idle compaction"),
+              (adapter) =>
+                adapter.idleCompactionRouting?.(input) ?? Effect.succeed("unavailable" as const),
+            ),
+        }
+      : {}),
+    ...(options.hasEndpointCheck
+      ? {
+          checkEndpointReachable: (input) =>
+            Effect.flatMap(
+              loadFor("the endpoint check"),
+              (adapter) => adapter.checkEndpointReachable?.(input) ?? Effect.succeed(null),
+            ),
+        }
+      : {}),
     openSession: Effect.fn("ProviderAdapter.lazyOpenSession")(function* (input) {
       const adapter = yield* Cache.get(cache, "adapter").pipe(
         Effect.mapError(
@@ -164,6 +200,33 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
     }),
   });
 });
+
+type OptionalMember = {
+  [K in keyof ProviderAdapter["Service"]]-?: undefined extends ProviderAdapter["Service"][K]
+    ? K
+    : never;
+}[keyof ProviderAdapter["Service"]];
+type NoneLost<Lost extends never> = Lost;
+/**
+ * Fork: the wrapper copies members by name, so a new optional one fails here until it is listed.
+ * Before listing it, pass it on above and set its option in each driver that has it.
+ * @public
+ */
+export type LostLazyAdapterMembers = NoneLost<
+  Exclude<
+    OptionalMember,
+    | "checksVersionAtHandshake"
+    | "retired"
+    | "requiresInstallationWhileRunning"
+    | "preload"
+    | "viewedIdlePolicy"
+    | "idleCompactionRouting"
+    | "checkEndpointReachable"
+    | "needsOwnTurn"
+    // ProviderInstanceRegistry adds this one to the wrapped adapter.
+    | "superseded"
+  >
+>;
 
 export interface LazyProviderTextGenerationOptions<E, R> {
   readonly driver: ProviderDriverKind;
