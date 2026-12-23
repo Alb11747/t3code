@@ -19,6 +19,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -300,6 +301,47 @@ const turnEvents = Effect.fnUntraced(function* (
   ] satisfies OrchestrationV2DomainEvent[];
 });
 
+// A running first turn in a known native session, the only kind a restart can resume.
+const resumableTurnEvents = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const now = yield* DateTime.now;
+  const { providerThreads, runs } = yield* orchestrator.getThreadProjection(threadId);
+  const providerSessionId = ProviderSessionId.make(threadId);
+  return [
+    {
+      id: EventId.make(`${threadId}:session`),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: providerSessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilities,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    },
+    {
+      id: EventId.make(`${threadId}:provider-thread`),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        ...providerThreads.find((thread) => thread.id === runs[0]!.providerThreadId)!,
+        providerSessionId,
+        status: "active",
+        nativeThreadRef: { driver: adapter.driver, nativeId: "native", strength: "strong" },
+      },
+    },
+    ...(yield* turnEvents(threadId, "running")),
+  ] satisfies OrchestrationV2DomainEvent[];
+});
+
 const resultSent = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   yield* orchestrator.streamDomainEventsFrom(0).pipe(
@@ -439,44 +481,9 @@ it.effect.each([1, 2])(
       yield* createWatchingThread(parentThreadId, 1);
       yield* send(parentThreadId, "start", "start_immediately");
       const childThreadId = yield* delegate(parentThreadId, "review");
-      const now = yield* DateTime.now;
-      const { providerThreads, runs } = yield* orchestrator.getThreadProjection(parentThreadId);
-      const cut = runs[0]!;
-      const providerSessionId = ProviderSessionId.make("parent");
       yield* (yield* EventSink.EventSinkV2).write({
         events: [
-          // Only a turn in a known native session can resume.
-          {
-            id: EventId.make("session"),
-            type: "provider-session.attached",
-            threadId: parentThreadId,
-            occurredAt: now,
-            payload: {
-              id: providerSessionId,
-              driver: adapter.driver,
-              providerInstanceId: instanceId,
-              status: "ready",
-              cwd: "/repo",
-              model: modelSelection.model,
-              capabilities: CodexProviderCapabilities,
-              createdAt: now,
-              updatedAt: now,
-              lastError: null,
-            },
-          },
-          {
-            id: EventId.make("provider-thread"),
-            type: "provider-thread.updated",
-            threadId: parentThreadId,
-            occurredAt: now,
-            payload: {
-              ...providerThreads.find((thread) => thread.id === cut.providerThreadId)!,
-              providerSessionId,
-              status: "active",
-              nativeThreadRef: { driver: adapter.driver, nativeId: "native", strength: "strong" },
-            },
-          },
-          ...(yield* turnEvents(parentThreadId, "running")),
+          ...(yield* resumableTurnEvents(parentThreadId)),
           ...(yield* turnEvents(childThreadId, "completed")),
         ],
       });
@@ -510,4 +517,154 @@ it.effect.each([1, 2])(
       ),
     );
   },
+);
+
+const automaticMessage = (threadId: ThreadId, text: string) =>
+  Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
+    orchestrator.dispatch({
+      type: "message.dispatch",
+      createdBy: "agent",
+      creationSource: "server",
+      commandId: CommandId.make(`${threadId}:${text}`),
+      threadId,
+      messageId: MessageId.make(`${threadId}:${text}`),
+      text,
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+    }),
+  );
+
+const turnStarts = Effect.fnUntraced(function* (messageId: string) {
+  yield* (yield* Orchestrator.OrchestratorV2).streamDomainEventsFrom(0).pipe(
+    Stream.filter(
+      (event) =>
+        event.type === "run.updated" &&
+        event.payload.userMessageId === messageId &&
+        event.payload.status === "starting",
+    ),
+    Stream.take(1),
+    Stream.runDrain,
+  );
+});
+
+// The state and "of" of each run, in the order the thread shows them.
+const runStates = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const { runs } = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+    return runs.map(
+      (run) =>
+        `${run.status}${run.restartContinuationOfRunId === undefined ? "" : ` resume of ${runs.findIndex(({ id }) => id === run.restartContinuationOfRunId)}`}`,
+    );
+  });
+
+// Any other automatic message took the place of the resumed turn in the same way.
+it.effect.each([1, 2])(
+  "resumes a cut-off turn before an automatic message, restarts: %i",
+  (count) =>
+    Effect.gen(function* () {
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { recover } = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const threadId = ThreadId.make("thread");
+      yield* createWatchingThread(threadId, 1);
+      yield* send(threadId, "start", "start_immediately");
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: yield* resumableTurnEvents(threadId),
+      });
+      yield* recover;
+      if (count === 2) {
+        // The second restart cuts off the resumed turn before the provider starts it.
+        yield* worker.runOnce();
+        yield* TestClock.adjust("1 millis");
+        yield* recover;
+      }
+      yield* automaticMessage(threadId, "notice");
+      // A later message must not start the one already waiting.
+      yield* automaticMessage(threadId, "second notice");
+      yield* worker.runOnce();
+      assert.sameMembers(yield* runStates(threadId), [
+        "cancelled",
+        ...(count === 2 ? ["cancelled resume of 0"] : []),
+        "queued",
+        "queued",
+        `starting resume of ${count - 1}`,
+      ]);
+    }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }))),
+);
+
+it.effect("starts a person's message at once instead of resuming a cut-off turn", () =>
+  Effect.gen(function* () {
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const { recover } = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+    const threadId = ThreadId.make("thread");
+    yield* createWatchingThread(threadId, 1);
+    yield* send(threadId, "start", "start_immediately");
+    yield* (yield* EventSink.EventSinkV2).write({ events: yield* resumableTurnEvents(threadId) });
+    yield* recover;
+    yield* automaticMessage(threadId, "notice");
+    yield* send(threadId, "new plan", "start_immediately");
+    yield* worker.runOnce();
+    assert.deepEqual(yield* runStates(threadId), ["cancelled", "queued", "starting"]);
+  }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }))),
+);
+
+it.effect("starts a message that began to wait just as the resume was declined", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const { recover } = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+    const threadId = ThreadId.make("thread");
+    yield* createWatchingThread(threadId, 1);
+    yield* send(threadId, "start", "start_immediately");
+    yield* (yield* EventSink.EventSinkV2).write({ events: yield* resumableTurnEvents(threadId) });
+    yield* recover;
+    // Declining starts the queue first and settles the effect after it, so this message arrives
+    // when nothing else will start it.
+    const claimed = Option.getOrThrow(yield* outbox.claimNext({ workerId: "worker" }));
+    assert.equal(claimed.request.type, "provider-runtime.continue");
+    yield* automaticMessage(threadId, "notice");
+    assert.deepEqual(yield* runStates(threadId), ["cancelled", "queued"]);
+    const started = yield* turnStarts(`${threadId}:notice`).pipe(Effect.forkChild);
+    yield* outbox.succeed({ effectId: claimed.id, workerId: "worker" });
+    yield* Fiber.join(started);
+    assert.deepEqual(yield* runStates(threadId), ["cancelled", "starting"]);
+  }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }))),
+);
+
+/** Declines without newer work, so nothing but the decision itself can start what waits. */
+const settleRestartEffect = Effect.gen(function* () {
+  const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const claimed = Option.getOrThrow(yield* outbox.claimNext({ workerId: "worker" }));
+  assert.equal(claimed.request.type, "provider-runtime.continue");
+  yield* outbox.succeed({ effectId: claimed.id, workerId: "worker" });
+});
+
+it.effect("starts a server message past a person's held message once the resume is declined", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const { recover } = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+    const threadId = ThreadId.make("thread");
+    yield* createWatchingThread(threadId, 1);
+    yield* send(threadId, "start", "start_immediately");
+    yield* send(threadId, "held", "queue_after_active");
+    const held = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+    yield* sink.write({
+      events: [
+        ...(yield* resumableTurnEvents(threadId)),
+        {
+          id: EventId.make("held"),
+          type: "run.updated",
+          threadId,
+          runId: held.id,
+          occurredAt: yield* DateTime.now,
+          payload: { ...held, queueHeld: true },
+        },
+      ],
+    });
+    yield* recover;
+    yield* automaticMessage(threadId, "notice");
+    assert.deepEqual(yield* runStates(threadId), ["cancelled", "queued", "queued"]);
+    const started = yield* turnStarts(`${threadId}:notice`).pipe(Effect.forkChild);
+    yield* settleRestartEffect;
+    yield* Fiber.join(started);
+  }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }))),
 );

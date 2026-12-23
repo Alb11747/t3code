@@ -4768,17 +4768,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return unheld.length > 0;
       }
       // An open restart continuation resumes the cut turn first; it starts the queue when done.
-      if (
-        options?.userStarted !== true &&
-        options?.continuationSettled !== true &&
-        failedRun !== null
-      ) {
-        const continuation = yield* effectOutbox.get(`effect:restart-continuation:${failedRun.id}`);
-        if (
-          Option.isSome(continuation) &&
-          (continuation.value.status === "pending" || continuation.value.status === "running")
-        )
-          return;
+      const cutRun =
+        options?.userStarted !== true && options?.continuationSettled !== true && failedRun !== null
+          ? yield* cutRunAwaitingRestart(failedRun)
+          : undefined;
+      if (cutRun !== undefined) {
+        // Fork: the queue's own start passes over an FYI, and its deadline is tried only once.
+        if (options?.inboxFlush === true) yield* startAfterRestartDecision(cutRun, options);
+        return;
       }
       if (
         endedRunId !== undefined &&
@@ -12319,6 +12316,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )
         ? (latestRun ?? undefined)
         : undefined;
+    // Fork: a turn a restart cut off resumes before an automatic message, which would count as newer
+    // work and cancel the resume (rules.md#restart-delivery). A person's message replaces it.
+    const cutRun =
+      activeRun === undefined &&
+      latestRun !== null &&
+      command.restartContinuationOfRunId === undefined &&
+      (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
+      (command.createdBy !== "user" || command.scheduledTaskId !== undefined) &&
+      command.deliveryIntent !== "restart"
+        ? yield* cutRunAwaitingRestart(latestRun).pipe(mapDispatchError(command))
+        : undefined;
+    if (cutRun !== undefined) yield* startAfterRestartDecision(cutRun, { latestRunEnded: true });
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
@@ -12423,6 +12432,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       worktreeMissingRun ??
       steerFollowUpSource ??
       deferredRun ??
+      cutRun ??
       stoppedQueueRun ??
       compactionLoopRun ??
       releasedSteer ??
@@ -12869,6 +12879,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !skipsInheritedHold &&
           // Fork: it would have started now, past the held queue.
           waitsForBackgroundWork === undefined &&
+          (cutRun === undefined || queueBehindRun !== cutRun || stoppedQueueRun !== undefined) &&
           queuedRunStop?.skipsHeldQueue !== true)
           ? { queueHeld: true }
           : // Record the release even if the client send itself is the only queued run.
@@ -21920,6 +21931,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const awaitsRestartContinuation = (run: OrchestrationV2Run) =>
     getRestartContinuation(run).pipe(Effect.map(Option.exists(isPendingRestartContinuation)));
+
+  /** Fork: the run whose restart continuation still has to start or be declined. */
+  const cutRunAwaitingRestart = Effect.fn("Orchestrator.cutRunAwaitingRestart")(function* (
+    latest: OrchestrationV2Run,
+  ) {
+    // Another restart can cut off a continuation before it starts, so it never becomes `latest`.
+    const { runs } = yield* projectionStore.getThreadRecords(latest.threadId, ["runs"], {
+      runIds: [latest.id],
+      includeRestartContinuations: true,
+    });
+    const run = latestRestartContinuation(runs, latest);
+    return (yield* awaitsRestartContinuation(run)) ? run : undefined;
+  });
+
+  const restartDecisionWaits = yield* FiberMap.make<string>();
+  /**
+   * A declined continuation starts the queue just before its effect settles, so a message that
+   * queued in between needs this second start.
+   */
+  const startAfterRestartDecision = (
+    { id, threadId }: OrchestrationV2Run,
+    options: {
+      readonly latestRunEnded?: boolean;
+      readonly queuedRunId?: RunId;
+      readonly inboxFlush?: boolean;
+    },
+  ): Effect.Effect<void> =>
+    effectOutbox.awaitSettled(`effect:restart-continuation:${id}`).pipe(
+      Effect.andThen(threadDispatch.withLock(threadId, startNextQueuedRun(threadId, options))),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to start a message after a restart", { threadId, cause }),
+      ),
+      FiberMap.run(restartDecisionWaits, `${id}:${options.queuedRunId ?? ""}`, {
+        onlyIfMissing: true,
+      }),
+      Effect.asVoid,
+    );
 
   const restartBlocksAutoSettlement = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
     const continuation = yield* getRestartContinuation(run);
