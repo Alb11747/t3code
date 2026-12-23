@@ -292,7 +292,7 @@ export function createDraft(
     enabled: true,
     startFromOrigin: true,
     runtimeMode: "full-access",
-    sendMode: "queue",
+    sendMode: "auto",
     gateScript: "",
   };
 }

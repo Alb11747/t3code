@@ -776,9 +776,7 @@ function ScheduledTaskEditor(props: {
       ...(currentDraft.threadId === null && savedThreadId !== null ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: currentDraft.threadMode } : {}),
       // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
-      ...(currentDraft.sendMode === (task?.sendMode ?? "queue")
-        ? {}
-        : { sendMode: currentDraft.sendMode }),
+      ...(currentDraft.sendMode === task?.sendMode ? {} : { sendMode: currentDraft.sendMode }),
       workspaceStrategy:
         currentDraft.workspace === "root"
           ? { type: "root" }

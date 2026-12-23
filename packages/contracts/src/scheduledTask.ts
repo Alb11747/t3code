@@ -336,10 +336,6 @@ export const ScheduledTask = Schema.Struct({
   followLatestModel: Schema.optionalKey(Schema.Boolean),
   /** Fork: the thread that threads this task creates report to. */
   reportTo: Schema.optionalKey(ThreadReportTo),
-  /**
-   * Fork: how a bound run's prompt reaches its thread. Older tasks without a choice use `queue`.
-   */
-  delivery: Schema.optionalKey(Schema.Literals(["auto", "queue"])),
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 
@@ -402,8 +398,6 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   followLatestModel: Schema.optional(Schema.Boolean),
   /** Fork: omitted keeps the stored value; null removes it. */
   reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
-  /** Fork: omitted keeps the stored value. */
-  delivery: Schema.optional(Schema.Literals(["auto", "queue"])),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

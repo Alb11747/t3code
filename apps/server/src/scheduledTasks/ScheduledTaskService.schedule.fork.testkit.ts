@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   RunId,
+  type ScheduledTask,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -108,12 +109,11 @@ export function runScheduledTaskServiceScheduleForkSuite({
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 
-  it.effect("skips overdue Auto intervals after a held occurrence settles", () =>
+  it.effect("keeps one held Auto occurrence, then sends again once it settles", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
       const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
       const tick = Effect.flatten(Ref.get(runDueWork));
-      const held = yield* Deferred.make<void>();
       const settled = yield* Deferred.make<OrchestrationV2Run>();
       const occurrences = yield* Ref.make<
         ReadonlyArray<{ run: OrchestrationV2Run; message: OrchestrationV2ConversationMessage }>
@@ -154,13 +154,24 @@ export function runScheduledTaskServiceScheduleForkSuite({
               }),
             getThreadRecords: () =>
               Ref.get(occurrences).pipe(
-                Effect.map((current) => ({ runs: current.map(({ run }) => run) }) as never),
+                Effect.map(
+                  (current) =>
+                    ({
+                      runs: current.map(({ run }) => run),
+                      messages: current.map(({ message }) => message),
+                    }) as never,
+                ),
               ),
+            getThreadEventSequence: () => Effect.succeed(0),
+            streamStoredEventsFrom: () => Stream.never,
             getProjectThreadRecords: (_thread, _fields, filter) =>
               Ref.get(occurrences).pipe(
                 Effect.map(
                   (current) =>
                     ({
+                      runs: current
+                        .map(({ run }) => run)
+                        .filter((run) => filter?.runIds?.includes(run.id)),
                       messages: current
                         .map(({ message }) => message)
                         .filter((message) => filter?.messageIds?.includes(message.id)),
@@ -169,7 +180,6 @@ export function runScheduledTaskServiceScheduleForkSuite({
               ),
             waitForThread: ({ runId }) =>
               Effect.gen(function* () {
-                yield* Deferred.succeed(held, undefined);
                 const run = yield* Deferred.await(settled);
                 if (run.id !== runId) return yield* Effect.never;
                 return { run } as never;
@@ -190,7 +200,7 @@ export function runScheduledTaskServiceScheduleForkSuite({
             title: "Check progress",
             prompt: "Check progress",
             enabled: true,
-            delivery: "auto",
+            sendMode: "auto",
             schedule: { type: "interval", everyMs: 60_000 },
             projectId: "project-auto",
             threadId: "thread:auto",
@@ -201,17 +211,34 @@ export function runScheduledTaskServiceScheduleForkSuite({
           }),
         );
 
+        // Due runs are forked, so each step waits for the row it stores.
+        const stored = (matches: (row: ScheduledTask) => boolean) =>
+          service.subscribeList().pipe(
+            Stream.flatMap(({ tasks }) => Stream.fromIterable(tasks)),
+            Stream.filter((row) => row.id === task.id && matches(row)),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+
         yield* TestClock.adjust("1 minute");
         yield* tick;
-        yield* Deferred.await(held);
-        const [first] = yield* Ref.get(occurrences);
-        expect(first?.run.queueHeld).toBe(true);
-        for (let interval = 0; interval < 3; interval++) {
+        expect(yield* stored((row) => row.runCount === 1)).toMatchObject({
+          lastRunStatus: "succeeded",
+          lastRunQueued: true,
+        });
+        for (const next of ["09:03", "09:04", "09:05"]) {
           yield* TestClock.adjust("1 minute");
           yield* tick;
+          expect(
+            yield* stored((row) => row.nextRunAt === `2026-07-01T${next}:00.000Z`),
+          ).toMatchObject({
+            lastRunStatus: "failed",
+            lastRunError: expect.stringContaining("held in the thread queue"),
+            runCount: 1,
+          });
         }
+        const [first] = yield* Ref.get(occurrences);
         expect(yield* Ref.get(occurrences)).toHaveLength(1);
-        expect((yield* service.list()).tasks[0]?.lastRunStatus).toBe("running");
 
         const completed: OrchestrationV2Run = {
           ...first!.run,
@@ -220,20 +247,14 @@ export function runScheduledTaskServiceScheduleForkSuite({
         };
         yield* Ref.set(occurrences, [{ run: completed, message: first!.message }]);
         yield* Deferred.succeed(settled, completed);
-        const outcome = yield* service.subscribeList().pipe(
-          Stream.flatMap(({ tasks }) => Stream.fromIterable(tasks)),
-          Stream.filter((row) => row.id === task.id && row.lastRunStatus === "succeeded"),
-          Stream.runHead,
-        );
-
+        expect(yield* stored((row) => row.lastRunInProgress !== true)).toMatchObject({
+          lastRunStatus: "succeeded",
+          lastRunError: null,
+          nextRunAt: "2026-07-01T09:05:00.000Z",
+        });
+        yield* TestClock.adjust("1 minute");
         yield* tick;
-        expect(yield* Ref.get(occurrences)).toHaveLength(1);
-        expect(Option.getOrThrow(outcome).nextRunAt).toBe("2026-07-01T09:05:00.000Z");
-        yield* TestClock.adjust("59 seconds");
-        yield* tick;
-        expect(yield* Ref.get(occurrences)).toHaveLength(1);
-        yield* TestClock.adjust("1 second");
-        yield* tick;
+        yield* stored((row) => row.runCount === 2);
         expect(yield* Ref.get(occurrences)).toHaveLength(2);
       }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

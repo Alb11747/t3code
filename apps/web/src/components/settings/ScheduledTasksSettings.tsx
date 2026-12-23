@@ -255,7 +255,7 @@ const EMPTY_DRAFT: DraftState = {
   threadId: "",
   savedThreadId: "",
   threadMode: "new_thread",
-  sendMode: "queue",
+  sendMode: "auto",
   workspaceMode: "worktree",
   baseRef: "",
   startFromOrigin: true,
@@ -1940,7 +1940,7 @@ function ScheduledTaskEditorForm({
       ...(draft.threadId === "" && draft.savedThreadId !== "" ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
       // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
-      ...(draft.sendMode === (task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
+      ...(draft.sendMode === task?.sendMode ? {} : { sendMode: draft.sendMode }),
       workspaceStrategy: workspaceStrategyFromDraft(
         { ...draft, baseRef: worktreeBaseRef },
         noProject,

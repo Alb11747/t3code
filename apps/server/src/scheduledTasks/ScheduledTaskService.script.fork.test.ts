@@ -15,10 +15,13 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -26,6 +29,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import { ClaudeKeepWarm } from "../provider/ClaudeKeepWarm.fork.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -87,6 +91,8 @@ const harness = Effect.gen(function* () {
   const sends = yield* Ref.make<ReadonlyArray<string>>([]);
   const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
   const beforeQueueRead = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+  const unreadSteer = yield* Ref.make(false);
+  const routerHeldRun = yield* Ref.make<RunId | null>(null);
   const heldOccurrence = yield* Ref.make<{
     readonly run: OrchestrationV2Run;
     readonly message: OrchestrationV2ConversationMessage;
@@ -113,6 +119,15 @@ const harness = Effect.gen(function* () {
                 ),
         }),
         ManagedPolicy.layerTest(),
+        Layer.succeed(ClaudeKeepWarm, {
+          ...ClaudeKeepWarm.defaultValue(),
+          find: () =>
+            Ref.get(routerHeldRun).pipe(
+              Effect.map((runId) =>
+                runId === null ? null : ({ session: {}, turn: { runId, hold: {} } } as never),
+              ),
+            ),
+        }),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({
           launch: (launch) =>
             Ref.update(launches, (all) => [...all, launch.initialMessage?.text ?? ""]).pipe(
@@ -127,6 +142,7 @@ const harness = Effect.gen(function* () {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           acceptedThreadForCommand: (commandId) =>
             Effect.sync(() => receipts.get(commandId) ?? null),
+          hasUnreadSteer: () => Ref.get(unreadSteer),
           getThreadRecords: () =>
             Ref.getAndSet(beforeQueueRead, Effect.void).pipe(
               Effect.flatten,
@@ -196,6 +212,8 @@ const harness = Effect.gen(function* () {
     seen,
     during,
     runDueWork,
+    unreadSteer,
+    routerHeldRun,
     heldOccurrence,
     beforeQueueRead,
     layer: Layer.merge(
@@ -308,78 +326,97 @@ it.effect("a script test rejects an alias that moved to another project", () =>
   ),
 );
 
-it.effect.each(["run", "skip", "error", "settled during check", "fixed time settled"] as const)(
-  "keeps checking a pending Auto delivery without replacing its outcome (%s)",
-  (outcome) =>
+it.effect.each([
+  { check: "run", unread: true, sends: [] },
+  { check: "error", unread: true, sends: [] },
+  { check: "skip", unread: false, sends: [] },
+  { check: "run", unread: false, sends: ["continue Reply ok."] },
+] as const)(
+  "checks an auto task again within one turn (check: $check, last prompt unread: $unread)",
+  ({ check, unread, sends }) =>
     run((service, test) =>
       Effect.gen(function* () {
         const { task } = yield* service.upsert(
-          yield* decodeInput({
-            ...input,
-            threadId: "thread-bound",
-            delivery: "auto",
-            schedule:
-              outcome === "fixed time settled"
-                ? { type: "fixed_time", timeOfDay: "13:00", timeZone: "UTC" }
-                : input.schedule,
-          }),
+          yield* decodeInput({ ...input, threadId: "thread-bound", sendMode: "auto" }),
         );
-        // Model the saved dispatch while its receiving turn is still queued.
-        yield* test.sql`UPDATE scheduled_tasks SET last_run_status = 'running',
-          last_run_at = ${task.createdAt}, last_run_queued = 1,
+        // The turn that received the last prompt is still running.
+        yield* test.sql`UPDATE scheduled_tasks SET last_run_status = 'succeeded',
+          last_run_at = ${task.createdAt}, run_count = 1,
           pending_outcome_thread_id = 'thread-bound', pending_outcome_message_id = 'pending'
           WHERE task_id = ${task.id}`;
-        const later = NOW + 3 * 3_600_000;
+        yield* Ref.set(test.unreadSteer, unread);
+        const failed = check === "error";
+        const later = NOW + (failed ? 2 : 3) * 3_600_000;
         yield* Ref.set(
           test.next,
           evaluation(
-            outcome === "error"
+            failed
               ? { error: "boom" }
-              : { run: outcome === "run", stateJson: '{"n":1}', nextRunAtMs: later },
+              : { run: check === "run", stateJson: '{"n":1}', nextRunAtMs: later },
           ),
         );
-        if (outcome === "settled during check" || outcome === "fixed time settled") {
-          yield* Ref.set(
-            test.during,
-            `UPDATE scheduled_tasks SET last_run_status = 'succeeded', run_count = 1,
-              last_run_queued = 0, pending_outcome_thread_id = NULL, pending_outcome_message_id = NULL,
-              next_run_at = ${outcome === "fixed time settled" ? "next_run_at" : "'2026-11-13T14:00:00.000Z'"}`,
-          );
-        }
         yield* TestClock.adjust("1 hour");
-        yield* Effect.flatten(Ref.get(test.runDueWork));
-        expect(yield* Ref.get(test.seen)).toHaveLength(1);
-        expect(yield* Ref.get(test.sends)).toEqual([]);
-        if (outcome === "fixed time settled") {
-          // Settlement leaves fixed-time slots in place. A second poll must not repeat the check.
-          yield* Effect.flatten(Ref.get(test.runDueWork));
-          expect(yield* Ref.get(test.seen)).toHaveLength(1);
-          expect((yield* service.list()).tasks[0]).toMatchObject({
-            lastRunStatus: "succeeded",
-            runCount: 1,
-            nextRunAt: DateTime.formatIso(DateTime.makeUnsafe(later)),
-          });
-          return;
-        }
-        if (outcome === "settled during check") {
-          expect((yield* service.list()).tasks[0]).toMatchObject({
-            lastRunStatus: "succeeded",
-            runCount: 1,
-            nextRunAt: "2026-11-13T14:00:00.000Z",
-          });
-          return;
-        }
-        expect((yield* service.list()).tasks[0]).toMatchObject({
-          lastRunStatus: "running",
-          lastRunAt: task.createdAt,
-          lastRunQueued: true,
-          lastRunInProgress: true,
-          runCount: 0,
-          nextRunAt: DateTime.formatIso(
-            DateTime.makeUnsafe(outcome === "error" ? NOW + 2 * 3_600_000 : later),
+        const checked = yield* service.subscribeList().pipe(
+          Stream.filter(
+            ({ tasks }) =>
+              tasks[0]?.nextRunAt === DateTime.formatIso(DateTime.makeUnsafe(later)) &&
+              tasks[0].lastRunStatus !== "running",
           ),
-          script: { state: outcome === "error" ? null : '{"n":1}', lastCheck: { outcome } },
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Effect.flatten(Ref.get(test.runDueWork));
+        const stored = Option.getOrThrow(yield* Fiber.join(checked)).tasks[0];
+        expect(yield* Ref.get(test.seen)).toHaveLength(1);
+        expect(yield* Ref.get(test.sends)).toEqual(sends);
+        expect(stored).toMatchObject({
+          lastRunStatus: failed ? "failed" : "succeeded",
+          lastRunError: failed ? "The task script failed: boom" : null,
+          runCount: 1 + sends.length,
+          script: { state: failed ? null : '{"n":1}', lastCheck: { outcome: check } },
         });
+        if (sends.length === 0) {
+          expect(stored).toMatchObject({ lastRunAt: task.createdAt, lastRunInProgress: true });
+        }
+      }),
+    ),
+);
+
+it.effect.each([
+  { sendMode: "auto", turn: "starting", held: false, sends: [] },
+  { sendMode: "auto", turn: "running", held: true, sends: [] },
+  { sendMode: "auto", turn: "running", held: false, sends: ["continue Reply ok."] },
+  { sendMode: "queue", turn: "running", held: true, sends: ["continue Reply ok."] },
+] as const)(
+  "decides whether to send again while the last turn is $turn (mode: $sendMode, router-held: $held)",
+  ({ sendMode, turn, held, sends }) =>
+    run((service, test) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
+          yield* decodeInput({ ...input, threadId: "thread-bound", sendMode }),
+        );
+        const messageId = MessageId.make("message:last-occurrence");
+        const runId = RunId.make("run:last-occurrence");
+        yield* Ref.set(test.heldOccurrence, {
+          run: { id: runId, status: turn, userMessageId: messageId } as OrchestrationV2Run,
+          message: {
+            id: messageId,
+            scheduledTaskId: task.id,
+          } as OrchestrationV2ConversationMessage,
+        });
+        if (held) yield* Ref.set(test.routerHeldRun, runId);
+        yield* TestClock.adjust("1 hour");
+        const checked = yield* service.subscribeList().pipe(
+          Stream.filter(
+            ({ tasks }) =>
+              tasks[0]?.nextRunAt !== task.nextRunAt && tasks[0]?.lastRunStatus !== "running",
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Effect.flatten(Ref.get(test.runDueWork));
+        yield* Fiber.join(checked);
+        expect(yield* Ref.get(test.sends)).toEqual(sends);
       }),
     ),
 );

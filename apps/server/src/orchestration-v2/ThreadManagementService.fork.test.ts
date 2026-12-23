@@ -69,13 +69,19 @@ it.effect.each([
     ordinal: 1,
     status: "running",
     activeAttemptId,
+    providerThreadId: "provider-thread:router-hold",
+    providerInstanceId: ProviderInstanceId.make("claudeAgent"),
   };
   const heldTurn = {
     threadId,
     runId,
     providerTurnId,
     session: "native-claude",
-    hold: { resetAt: "2026-11-22T04:00:00Z", releaseAt: "2026-11-22T03:40:00Z" },
+    hold: {
+      resetAt: "2026-11-22T04:00:00Z",
+      releaseAt: "2026-11-22T03:40:00Z",
+      released: false,
+    },
   };
   const session = {
     turn: Effect.succeed(heldTurn),
@@ -118,6 +124,19 @@ it.effect.each([
                 ],
                 messages: dispatched.length === 0 ? [] : [{ id: messageId, runId: queuedRunId }],
                 turnItems: [],
+                runtimeRequests: [],
+                providerThreads: [
+                  {
+                    id: active.providerThreadId,
+                    providerSessionId: "provider-session:router-hold",
+                  },
+                ],
+                providerSessions: [
+                  {
+                    id: "provider-session:router-hold",
+                    capabilities: { turns: { supportsActiveSteering: true } },
+                  },
+                ],
               }) as unknown as OrchestrationV2ThreadProjection,
           ),
         dispatch: (command) =>
@@ -168,6 +187,15 @@ it.effect.each([
         heldRunId: runId,
       }),
     );
+    if (!parks) {
+      // The task's next interval must not steer the waiting copy into the held turn either.
+      const promote = threads.steerQueuedRun({ threadId, commandId, queuedRunId });
+      expect(yield* promote).toBe(false);
+      expect(dispatched).toHaveLength(1);
+      heldTurn.hold.released = true;
+      expect(yield* promote).toBe(true);
+      expect(dispatched[1]).toMatchObject({ type: "queued-message.promote-to-steer", queuedRunId });
+    }
   }).pipe(
     Effect.provide(
       Layer.merge(

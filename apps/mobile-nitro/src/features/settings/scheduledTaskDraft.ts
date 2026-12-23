@@ -196,7 +196,7 @@ export function createDraft(
     modelSelectionIsExplicit: false,
     schedule: DEFAULT_SCHEDULE,
     threadMode: "new_thread",
-    sendMode: "queue",
+    sendMode: "auto",
     workspace: "worktree",
     baseRef: "",
     checkoutPath: "",

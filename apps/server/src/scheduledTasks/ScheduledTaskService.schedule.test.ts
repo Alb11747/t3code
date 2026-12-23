@@ -162,8 +162,8 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
         title: "Check progress",
         prompt: "Check progress",
         enabled: true,
-        // Fork: new bound tasks default to Auto delivery; this covers the queued path.
-        delivery: "queue",
+        // Fork: new bound tasks default to `auto`; this covers the queued path.
+        sendMode: "queue",
         schedule: { type: "interval", everyMs: 60_000 },
         projectId,
         threadId,
@@ -314,7 +314,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
           title: "Check once",
           prompt: "Check once",
           enabled: true,
-          delivery: "queue",
+          sendMode: "queue",
           schedule: {
             type: "once",
             runAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { seconds: 60 })),

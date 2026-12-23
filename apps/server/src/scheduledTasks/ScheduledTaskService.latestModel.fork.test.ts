@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -67,6 +68,7 @@ const providers = [
 ] as unknown as ReadonlyArray<ServerProvider>;
 
 const harness = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
   const launches = yield* Ref.make<ReadonlyArray<ModelSelection>>([]);
   const sends = yield* Ref.make<ReadonlyArray<ModelSelection | undefined>>([]);
   const threadSelection: ModelSelection = input.modelSelection as never;
@@ -102,7 +104,7 @@ const harness = Effect.gen(function* () {
       ),
     ),
   );
-  return { launches, sends, layer };
+  return { launches, sends, sql, layer };
 });
 
 const run = <A, E>(
@@ -175,4 +177,47 @@ it.effect("a following bound task moves its thread to the newest model", () =>
       expect(yield* Ref.get(sends)).toEqual([newest, undefined]);
     }),
   ),
+);
+
+it.effect.each([
+  { sendMode: "queue", delivery: "auto", expected: "auto" },
+  { sendMode: "auto", delivery: "queue", expected: "auto" },
+  { sendMode: "queue", delivery: "queue", expected: "queue" },
+  { sendMode: "queue", delivery: null, expected: "queue" },
+] as const)(
+  "a task stored with sendMode $sendMode and delivery $delivery sends as $expected",
+  ({ sendMode, delivery, expected }) =>
+    run((service, { sql }) =>
+      Effect.gen(function* () {
+        const bound = { ...input, threadId: "thread-bound" };
+        const { task } = yield* service.upsert(yield* decodeInput(bound));
+        // The shape saved while the fork kept its own `delivery` beside upstream's `sendMode`.
+        const store = sql`
+          UPDATE scheduled_tasks SET send_mode = ${sendMode}, model_selection_json = ${JSON.stringify(
+            {
+              ...input.modelSelection,
+              followLatestModel: true,
+              ...(delivery === null ? {} : { delivery }),
+            },
+          )} WHERE task_id = ${task.id}`;
+        const stored = sql`
+          SELECT send_mode, json_extract(model_selection_json, '$.delivery') AS delivery
+          FROM scheduled_tasks WHERE task_id = ${task.id}`;
+
+        yield* store;
+        expect((yield* service.list()).tasks[0]?.sendMode).toBe(expected);
+
+        // Moving to the family's newest model rewrites the JSON that held `delivery`.
+        yield* service.runNow({ id: task.id });
+        expect(yield* stored).toEqual([{ send_mode: expected, delivery: null }]);
+
+        yield* store;
+        expect((yield* service.upsert(yield* decodeInput(bound))).task.sendMode).toBe(expected);
+        expect(yield* stored).toEqual([{ send_mode: expected, delivery: null }]);
+
+        yield* store;
+        yield* service.upsert(yield* decodeInput({ ...bound, sendMode: "queue" }));
+        expect((yield* service.list()).tasks[0]?.sendMode).toBe("queue");
+      }),
+    ),
 );

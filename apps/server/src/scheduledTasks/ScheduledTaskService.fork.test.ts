@@ -215,7 +215,7 @@ it.effect("a paused one-time task run by hand before its time is kept", () =>
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:paused-once"),
-        delivery: "queue",
+        sendMode: "queue",
         title: "Release notes",
         prompt: "Draft the release notes",
         enabled: true,

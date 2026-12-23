@@ -880,7 +880,6 @@ it.effect.each([
         title: "Quota bookkeeping",
         sendMode: outcome.mode,
         prompt: "Update the notes",
-        delivery: "queue",
         enabled: true,
         schedule: { type: "interval", everyMs: 60_000 },
         projectId,
@@ -1061,8 +1060,8 @@ it.effect("a one-time task is removed once its turn completes", () =>
         id: ScheduledTaskId.make("task:once"),
         title: "Release notes",
         prompt: "Draft the release notes",
-        // Fork: new bound tasks default to Auto delivery; this covers the queued path.
-        delivery: "queue",
+        // Fork: new bound tasks default to `auto`; this covers the queued path.
+        sendMode: "queue",
         enabled: true,
         schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
         projectId,
@@ -1134,7 +1133,7 @@ it.effect("a joined one-time task is removed once the receiving turn completes",
       const dispatched = service.subscribeList().pipe(
         Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
         Stream.filter(
-          (current) => current?.lastRunStatus === "running" && current.nextRunAt === null,
+          (current) => current?.lastRunStatus === "succeeded" && current.nextRunAt === null,
         ),
         Stream.runHead,
       );
@@ -1247,8 +1246,6 @@ it.effect("a declined steer reads as queued until its own run starts, however lo
         id: ScheduledTaskId.make("task:watchdog"),
         title: "Watchdog",
         sendMode: "auto",
-        // Fork: Auto delivery would hold the run open; this covers upstream's steering send mode.
-        delivery: "queue",
         prompt: "Check on the subagents",
         enabled: true,
         schedule: { type: "interval", everyMs: 1_200_000 },

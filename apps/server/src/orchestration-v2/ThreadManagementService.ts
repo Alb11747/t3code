@@ -1481,6 +1481,11 @@ const make = Effect.gen(function* () {
     const steerableRun = latestSteerableRun(target);
     // Early exits only; the orchestrator decides again under the thread lock.
     if (steerableRun === undefined) return false;
+    // Fork: `sendToThread` queues scheduled prompts behind a router-held turn, so they stay there.
+    const routerHold = yield* keepWarm.find(input.threadId);
+    if (routerHold?.turn.runId === steerableRun.id && routerHold.turn.hold.released !== true) {
+      return false;
+    }
     const turns = providerTurnCapabilities(target, steerableRun);
     if (
       turns?.supportsActiveSteering !== true ||

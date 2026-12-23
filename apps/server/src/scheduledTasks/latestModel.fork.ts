@@ -27,7 +27,6 @@ const decodeFlag = Schema.decodeUnknownOption(
       followLatestModel: Schema.optional(Schema.Boolean),
       planUsageOnly: Schema.optional(Schema.Boolean),
       reportTo: Schema.optional(ThreadReportTo),
-      delivery: Schema.optional(Schema.Literals(["auto", "queue"])),
     }),
   ),
 );
@@ -39,19 +38,32 @@ export function readTaskModelFlags(modelSelectionJson: string) {
   return Option.getOrElse(decodeFlag(modelSelectionJson), () => ({}));
 }
 
+const decodeSavedAuto = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ delivery: Schema.Literal("auto") })),
+);
+
+/** Tasks saved before the fork's `delivery` merged into `sendMode` steer if either says `auto`. */
+export const readSendMode = (row: {
+  readonly send_mode: string;
+  readonly model_selection_json: string;
+}) => (Option.isSome(decodeSavedAuto(row.model_selection_json)) ? "auto" : row.send_mode);
+
+/** `readSendMode` for a write that replaces the JSON, so the saved choice moves to its column. */
+export const savedSendMode = (sql: SqlClient.SqlClient) => sql`
+  CASE WHEN json_extract(scheduled_tasks.model_selection_json, '$.delivery') = 'auto'
+    THEN 'auto' ELSE scheduled_tasks.send_mode END`;
+
 export function modelSelectionJson(task: {
   readonly modelSelection: ModelSelection;
   readonly followLatestModel?: boolean | undefined;
   readonly planUsageOnly?: boolean | undefined;
   readonly reportTo?: ThreadReportTo | undefined;
-  readonly delivery?: "auto" | "queue" | undefined;
 }): string {
   return JSON.stringify({
     ...task.modelSelection,
     ...(task.followLatestModel ? { followLatestModel: true } : {}),
     ...(task.planUsageOnly ? { planUsageOnly: true } : {}),
     ...(task.reportTo ? { reportTo: task.reportTo } : {}),
-    ...(task.delivery === undefined ? {} : { delivery: task.delivery }),
   });
 }
 

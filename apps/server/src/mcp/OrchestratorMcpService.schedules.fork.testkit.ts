@@ -76,7 +76,7 @@ export function runOrchestratorMcpServiceSchedulesForkSuite({
               signature: { header: "x-signature", encoding: "hex", prefix: "sha256=", secret },
             },
             enabled: true,
-            delivery: "queue",
+            sendMode: "queue",
             workspaceStrategy: { type: "root" },
             modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
             runtimeMode: "full-access",

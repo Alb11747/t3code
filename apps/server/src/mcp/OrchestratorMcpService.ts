@@ -431,7 +431,6 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     ...(task.reportTo === undefined
       ? {}
       : { reportTo: task.reportTo.threadId, reportOn: reportOnChoiceOf(task.reportTo) }),
-    delivery: task.delivery ?? "queue",
     modelSelection: task.modelSelection,
     ...(task.script === undefined
       ? {}
@@ -4143,7 +4142,6 @@ const make = Effect.gen(function* () {
                 threads: threadManagement,
               }),
             }),
-        ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
         ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
@@ -4317,7 +4315,6 @@ const make = Effect.gen(function* () {
                       threads: threadManagement,
                     }),
                   }),
-          ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
           // Omitted keeps the stored mode, which may be one only Settings offers.
           ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
           runtimeMode: existing.runtimeMode,
