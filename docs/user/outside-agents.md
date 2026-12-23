@@ -86,7 +86,7 @@ full history. Connected agents make the same choice with `contextPolicy` on
 before starting a turn. Warm and smaller conversations need no choice.
 You can also request compaction for an existing Codex conversation with the same
 option. An agent sending to its own busy thread can compact after its current
-turn and deliver its message after successful compaction in one call. Other
+turn and deliver its message after the compaction in one call. Other
 threads must be idle to request compaction.
 To skip compaction while messages are still waiting for the thread, add
 `--max-pending-messages <n>` (agents: `maxPendingMessages`). The send is refused
@@ -96,5 +96,6 @@ compaction waiting for the current turn checks again when it would start. Pass
 The message is the first turn after its compaction: subagent reports, scheduled
 prompts and other sends that arrive meanwhile wait behind it. A `/compact` you
 send while an unguarded compaction is pending joins it instead of compacting twice.
-If compaction fails or is stopped, the message stays queued. Cancel that queued
-message before resending with `keep` if you want to continue with the full history.
+If compaction fails, the message takes its normal place in the queue and goes out
+with the full history, and the thread says so. If someone stops the compaction,
+the message stays queued until the queue is resumed.

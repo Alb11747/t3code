@@ -1123,7 +1123,7 @@ export const OrchestrationV2Run = Schema.Struct({
       providerTurnId: ProviderTurnId,
     }),
   ),
-  /** This message cannot run until the referenced compaction succeeds. */
+  /** This message waits until the referenced compaction succeeds or ends without success. */
   afterCompactionMessageId: Schema.optional(MessageId),
   maxPendingMessages: Schema.optional(NonNegativeInt),
   keepFullHistory: Schema.optional(Schema.Literal(true)),

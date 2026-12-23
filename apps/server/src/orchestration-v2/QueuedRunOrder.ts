@@ -476,7 +476,7 @@ function withBoundarySteersFirst(
 /**
  * A message sent with a compaction is the first turn after it: it follows its queued compaction
  * directly, or leads the queue once that compaction has started. Nothing else, however urgent,
- * runs in between. A follow-up whose compaction failed is held and loses this place.
+ * runs in between. A follow-up whose compaction ended without success loses this place.
  */
 function withCompactionFollowUpsNext(
   runs: ReadonlyArray<OrchestrationV2Run>,

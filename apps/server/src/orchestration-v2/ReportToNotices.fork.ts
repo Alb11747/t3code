@@ -24,6 +24,7 @@ import {
   type ThreadId,
   type ThreadReportTo,
   TurnItemId,
+  compactedForMessageId,
   isIdleCompactionMessageId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -409,19 +410,24 @@ const make = Effect.gen(function* () {
 
   const onRunEnded = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
     if (!isReportableRun(run)) return;
-    const reset =
+    const failure =
       run.status === "failed"
         ? yield* projections
             .getThreadRecords(run.threadId, ["turnItems"], {
               turnItemRunIds: [run.id],
               turnItemTypes: ["error"],
             })
-            .pipe(
-              Effect.map(({ turnItems }) =>
-                routerWorkQuotaReset(latestRootProviderFailure(run, turnItems)),
-              ),
-            )
-        : undefined;
+            .pipe(Effect.map(({ turnItems }) => latestRootProviderFailure(run, turnItems)))
+        : null;
+    // The message this compaction was queued for goes out without it, and its own turn is
+    // reported. Only a usage limit holds that message too.
+    if (
+      run.status === "failed" &&
+      failure?.class !== "usage_limit" &&
+      compactedForMessageId(run.userMessageId) !== undefined
+    )
+      return;
+    const reset = routerWorkQuotaReset(failure);
     const context = yield* reportingThread(run.threadId, reset !== undefined);
     if (context === undefined) return;
     if (yield* isQuietCompaction(run)) return;

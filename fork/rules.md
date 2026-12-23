@@ -72,7 +72,7 @@ Failure, Stop, pending requests, background work, snoozes and pins prevent autom
 
 ### restart-delivery
 
-Interrupted agents remain visible after a crash or restart. Safe work resumes automatically. Otherwise the owner receives an alert or the thread shows an error. Undelivered queued messages resume in order, including those in a delegated thread. A turn started during a restart is not cancelled as leftover work. Each result found by then is sent once, after the turn the restart interrupted in that thread has resumed. Every other message that no person sent waits for that turn too, unless it asks to interrupt. A person's message replaces the resume. Stop, usage, provider failure, failed compaction and uncertain provider acceptance holds remain in force.
+Interrupted agents remain visible after a crash or restart. Safe work resumes automatically. Otherwise the owner receives an alert or the thread shows an error. Undelivered queued messages resume in order, including those in a delegated thread. A turn started during a restart is not cancelled as leftover work. Each result found by then is sent once, after the turn the restart interrupted in that thread has resumed. Every other message that no person sent waits for that turn too, unless it asks to interrupt. A person's message replaces the resume. Stop, usage, provider failure and uncertain provider acceptance holds remain in force.
 
 Batched FYIs stay with a verified continuation of the same prompt. If a fresh session replaces the one that had them, it gets them again. Declined recovery or uncertain delivery leaves unconfirmed messages available for inspection without loss or automatic replay. Outstanding deadlines survive restart. Only startup losses within five minutes count together. Exhausted recovery warns the thread and parent.
 
@@ -88,9 +88,9 @@ Missing quota data remains visibly unavailable to scheduled checks. A skipped ch
 
 ### compact-and-send
 
-Failed prerequisite compaction holds the dependent message. Scheduled compaction is independent. Automatic cold wakes still run after failed preparation unless a hold prevents dispatch.
+A message whose prerequisite compaction ends without success stops waiting and takes its normal place in the queue, with its full history. During a usage limit it waits like every other message. After Stop it stays held until the queue resumes. A refusal by the sender's pending-message limit holds it until someone sends or removes it. When it stays held or goes out without its compaction, the thread shows why and the sending agent gets one notice, unless its task report says so. Scheduled compaction is independent. Automatic cold wakes still run after failed preparation unless a hold prevents dispatch.
 
-Prerequisites survive restart. A continuation starts at most once. Automatic dispatch and agent promotion require successful prerequisite compaction. A person's explicit Send now can release a message from pending or failed compaction.
+Prerequisites survive restart. A continuation starts at most once. Automatic dispatch waits while the prerequisite compaction can still succeed. Agent promotion requires its success. A person's explicit Send now can release a message from pending or failed compaction.
 
 ### compaction-notice
 
@@ -146,7 +146,7 @@ Native and hub readings of one account count once. Missing or future usage times
 
 ### limit-continuation
 
-Choosing a model on another provider or account in the composer never moves a thread by itself. Continuing a run that a usage limit stopped saves the chosen model for later work that names none, and the new turn continues the same conversation. A message the limited provider took stays in the history and is not requested again. A message it never took becomes the new turn's request. Queued messages that name the limited provider or account move to the chosen model and keep their order, even when someone picked that model on purpose, because the server cannot tell that from the composer's default. What only the old conversation can use is cancelled instead: an account move's pending compaction, and a notice whose output the limited provider still holds. That output is lost, as with Stop. A message waiting on that compaction, or on one that already finished, stops waiting and takes its normal place in the queue. One waiting on a failed compaction stays held. Messages that name another provider keep it. An ordinary message to another provider moves nothing.
+Choosing a model on another provider or account in the composer never moves a thread by itself. Continuing a run that a usage limit stopped saves the chosen model for later work that names none, and the new turn continues the same conversation. A message the limited provider took stays in the history and is not requested again. A message it never took becomes the new turn's request. Queued messages that name the limited provider or account move to the chosen model and keep their order, even when someone picked that model on purpose, because the server cannot tell that from the composer's default. What only the old conversation can use is cancelled instead: an account move's pending compaction, and a notice whose output the limited provider still holds. That output is lost, as with Stop. A message waiting on that compaction, or on one that already finished, stops waiting and takes its normal place in the queue. One waiting on a failed compaction goes out without it. Messages that name another provider keep it. An ordinary message to another provider moves nothing.
 
 ### codex-credit-limits
 

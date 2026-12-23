@@ -208,7 +208,43 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
             threadId,
             runId: first.id,
             occurredAt: now,
-            payload: { ...first, status: "completed", startedAt: now, completedAt: now },
+            // Its sender's limit refused this compaction, so the message behind it stays held.
+            payload: {
+              ...first,
+              status: "cancelled",
+              maxPendingMessages: 0,
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: "event:ui-parity-refused" as never,
+            type: "turn-item.updated",
+            threadId,
+            runId: first.id,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("turn-item:ui-parity-refused"),
+              threadId,
+              runId: first.id,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              type: "error",
+              status: "failed",
+              title: "Compaction refused",
+              failure: makeProviderFailure({
+                message: "Too many messages wait.",
+                code: "compaction_backlog",
+                class: "validation_error",
+              }),
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
           },
           ...[compacting, queued].map((run) => ({
             id: `event:ui-parity-hold-${run.id}` as never,
@@ -251,7 +287,7 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         messageId: "first",
         attachment: "attached",
         receivingRunId: first.id,
-        runStatus: "completed",
+        runStatus: "cancelled",
         providerDelivery: "unknown",
         acknowledgement: "unknown",
       });
@@ -403,7 +439,7 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         expect((yield* receipt("first")).value).toMatchObject({
           providerDelivery: late ? "confirmed" : "unknown",
           acknowledgement: "unknown",
-          runStatus: "completed",
+          runStatus: "cancelled",
         });
       }
       yield* sink.write({

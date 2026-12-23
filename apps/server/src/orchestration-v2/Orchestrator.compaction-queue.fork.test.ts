@@ -19,6 +19,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -300,7 +301,7 @@ it.effect.each([
   { outcome: "completed", compacted: true, beforeSend: true, destinationChanged: false },
   { outcome: "completed", compacted: true, beforeSend: true, destinationChanged: true },
 ] as const)(
-  "releases a message only after successful compaction ($outcome, compacted=$compacted, beforeSend=$beforeSend, destinationChanged=$destinationChanged)",
+  "starts a message after its compaction, with the full history if it did nothing ($outcome, compacted=$compacted, beforeSend=$beforeSend, destinationChanged=$destinationChanged)",
   ({ outcome, compacted, beforeSend, destinationChanged }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -424,78 +425,13 @@ it.effect.each([
       yield* orchestrator.dispatch(send);
       const current = yield* orchestrator.getThreadRecords(threadId, ["runs", "messages"]);
       const next = current.runs.find((run) => run.userMessageId === messageId)!;
-      expect(next.status).toBe(compacted ? "starting" : "queued");
+      expect(next.status).toBe("starting");
       expect(current.messages.filter((message) => message.id === messageId)).toHaveLength(1);
-      if (!compacted) {
-        expect(next.afterCompactionMessageId).toBe(compactMessageId);
-        yield* orchestrator.dispatch({
-          type: "queued-run.start",
-          threadId,
-          runId: next.id,
-          commandId: CommandId.make("force:start-after-compact"),
-          requestedBy: "agent",
-        });
-        expect(
-          (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs.find(
-            (run) => run.id === next.id,
-          )?.status,
-        ).toBe("queued");
-        const promotion = yield* orchestrator
-          .dispatch({
-            type: "queued-message.promote-to-steer",
-            commandId: CommandId.make("force:steer-after-compact"),
-            threadId,
-            queuedRunId: next.id,
-            targetRunId: compactRun.id,
-            requestedBy: "agent",
-          })
-          .pipe(Effect.result);
-        expect(promotion._tag).toBe("Failure");
-        const sendNow = {
-          threadId,
-          commandId: CommandId.make("send-now:after-compact"),
-          ...(outcome === "failed"
-            ? {
-                type: "queued-message.promote-to-steer" as const,
-                queuedRunId: next.id,
-                targetRunId: compactRun.id,
-                interrupt: true as const,
-              }
-            : { type: "queued-run.start" as const, runId: next.id }),
-        } as const;
-        yield* orchestrator.dispatch(sendNow);
-        yield* orchestrator.dispatch(sendNow);
-        yield* orchestrator.dispatch(send);
-        const sent = yield* orchestrator.getThreadRecords(threadId, ["runs", "messages"]);
-        const started = sent.runs.find((run) => run.id === next.id)!;
-        expect(started.status).toBe("starting");
-        expect(started.afterCompactionMessageId).toBeUndefined();
-        expect(started.keepFullHistory).toBe(true);
-        expect(sent.messages.filter((message) => message.id === messageId)).toEqual(
-          current.messages.filter((message) => message.id === messageId),
-        );
-        if (beforeSend && outcome === "failed") {
-          yield* endCompaction(threadId, compactRun, true);
-          yield* sink.write({
-            events: [
-              {
-                id: EventId.make("event:send-now-ended"),
-                type: "run.updated",
-                threadId,
-                runId: next.id,
-                occurredAt: now,
-                payload: { ...started, status: "completed", startedAt: now, completedAt: now },
-              },
-            ],
-          });
-          yield* orchestrator.resumeQueuedRuns;
-          yield* orchestrator.dispatch(sendNow);
-          const after = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
-          expect(after.runs.filter((run) => run.userMessageId === messageId)).toMatchObject([
-            { id: next.id, status: "completed" },
-          ]);
-        }
-      }
+      // One sent after its compaction succeeded starts directly and never waits on it.
+      expect(next.afterCompactionMessageId).toBe(
+        compacted && !beforeSend ? compactMessageId : undefined,
+      );
+      expect(next.keepFullHistory === true).toBe(!compacted);
     }).pipe(Effect.provide(layerTest)),
 );
 
@@ -796,7 +732,9 @@ it.effect.each([true, false])(
       const compaction = compacted ? compactMessageId : userCompactId;
       expect(runOf(userCompactId) !== undefined).toBe(!compacted);
       expect(runOf(MessageId.make(`${laterMessageId}:compact`))).toBeUndefined();
-      for (const id of [messageId, secondMessageId, laterMessageId]) {
+      // The first message of a failed compaction is already on its way.
+      if (!compacted) expect(runOf(messageId)?.status).toBe("starting");
+      for (const id of [...(compacted ? [messageId] : []), secondMessageId, laterMessageId]) {
         expect(runOf(id)).toMatchObject({ status: "queued", afterCompactionMessageId: compaction });
         expect(runOf(id)?.queueHeld).not.toBe(true);
       }
@@ -832,6 +770,66 @@ it.effect("compact and send commits its compaction and message in one command", 
       afterCompactionMessageId: compactionMessageId,
     });
     expect(sent.storedEvents.filter(({ event }) => event.type === "run.created")).toHaveLength(2);
+    // An agent can't move the message ahead of a compaction that can still succeed.
+    const promotion = yield* orchestrator
+      .dispatch({
+        type: "queued-message.promote-to-steer",
+        commandId: CommandId.make("promote:compact-first"),
+        threadId,
+        queuedRunId: runs.find((run) => run.userMessageId === messageId)!.id,
+        targetRunId: runs.find((run) => run.userMessageId === compactionMessageId)!.id,
+        requestedBy: "agent",
+      })
+      .pipe(Effect.result);
+    expect(promotion._tag).toBe("Failure");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("two messages behind a compaction that did nothing go out one after the other", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("thread:two-uncompacted");
+    const { compactMessageId, compactRun, messageId } = yield* compactionPair(threadId);
+    const secondId = MessageId.make("message:second-uncompacted");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send:second-uncompacted"),
+      threadId,
+      messageId: secondId,
+      text: "And then",
+      attachments: [],
+      afterCompactionMessageId: compactMessageId,
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    // Claude can finish the run although nothing was compacted.
+    yield* endCompaction(
+      threadId,
+      compactRun,
+      false,
+      CommandId.make("command:runtime-reconcile:a"),
+    );
+    const now = yield* DateTime.now;
+    yield* sink.write({
+      commandId: CommandId.make("command:runtime-reconcile:b"),
+      events: [
+        {
+          id: EventId.make("event:two-uncompacted-completed"),
+          type: "run.updated",
+          threadId,
+          runId: compactRun.id,
+          occurredAt: now,
+          payload: { ...compactRun, status: "completed", completedAt: now },
+        },
+      ],
+    });
+    yield* orchestrator.resumeQueuedRuns;
+    const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+    const both = runs.filter((run) => [messageId, secondId].includes(run.userMessageId));
+    expect(both.map((run) => run.status).sort()).toEqual(["queued", "starting"]);
+    expect(both.some((run) => run.queueHeld === true)).toBe(false);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -896,8 +894,14 @@ it.effect("a compaction that finished without compacting does not stall the queu
     });
     yield* orchestrator.resumeQueuedRuns;
     const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
-    expect(runs.find((run) => run.userMessageId === messageId)?.queueHeld).toBe(true);
-    expect(runs.find((run) => run.userMessageId === reportId)?.status).toBe("starting");
+    const message = runs.find((run) => run.userMessageId === messageId);
+    expect(message?.queueHeld).not.toBe(true);
+    // Both go out, one after the other.
+    expect(
+      [message, runs.find((run) => run.userMessageId === reportId)]
+        .map((run) => run?.status)
+        .sort(),
+    ).toEqual(["queued", "starting"]);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -1152,7 +1156,7 @@ it.effect("a restart continuation that declines starts the queue behind it", () 
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("an agent's send is not held behind a follow-up its failed compaction holds", () =>
+it.effect("an agent's send is not held behind a follow-up whose compaction failed", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const threadId = ThreadId.make("thread:agent-after-failed-compaction");
@@ -1186,8 +1190,151 @@ it.effect("an agent's send is not held behind a follow-up its failed compaction 
       creationSource: "mcp",
     });
     const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
-    expect(runs.find((run) => run.userMessageId === messageId)?.queueHeld).toBe(true);
-    expect(runs.find((run) => run.userMessageId === agentId)?.status).toBe("starting");
+    expect(runs.find((run) => run.userMessageId === messageId)?.status).toBe("starting");
+    expect(runs.find((run) => run.userMessageId === agentId)?.queueHeld).not.toBe(true);
     expect(runs.find((run) => run.userMessageId === laterId)?.queueHeld).not.toBe(true);
   }).pipe(Effect.provide(layerTest)),
+);
+
+const senderId = ThreadId.make("thread:compaction-sender");
+
+/** A thread whose agent asked another for "compact, then this message". */
+const compactionFromAgent = Effect.fn("compactionFromAgent")(function* (threadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  for (const id of [senderId, threadId]) {
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${id}`),
+      threadId: id,
+      projectId: ProjectId.make("project:uncompacted"),
+      title: id,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+  }
+  const messageId = MessageId.make("message:from-agent");
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make("send:from-agent"),
+    threadId,
+    messageId,
+    text: "Continue",
+    attachments: [],
+    compactFirst: true,
+    senderThreadId: senderId,
+    dispatchMode: { type: "queue_after_active" },
+    createdBy: "agent",
+    creationSource: "mcp",
+  });
+  const compactRun = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs.find(
+    (run) => run.userMessageId === `${messageId}:compact`,
+  )!;
+  const waiting = Effect.map(orchestrator.getThreadRecords(threadId, ["runs"]), ({ runs }) =>
+    runs.find((run) => run.userMessageId === messageId)!,
+  );
+  const notice = orchestrator.streamDomainEventsFrom(0).pipe(
+    Stream.filter(
+      (event) =>
+        event.type === "run.created" &&
+        event.threadId === senderId &&
+        event.payload.userMessageId.startsWith("message:uncompacted:"),
+    ),
+    Stream.take(1),
+    Stream.runDrain,
+  );
+  const notices = Effect.map(
+    orchestrator.getThreadRecords(senderId, ["runs", "messages"]),
+    ({ runs, messages }) =>
+      runs
+        .filter((run) => run.userMessageId.startsWith("message:uncompacted:"))
+        .map((run) => ({
+          passive: run.inboxOnly === true,
+          text: messages.find((message) => message.id === run.userMessageId)?.text ?? "",
+        })),
+  );
+  const shown = Effect.map(orchestrator.getThreadProjection(threadId), ({ turnItems }) =>
+    turnItems.flatMap((item) => (item.type === "system_notice" ? [item.title] : [])),
+  );
+  return { compactRun, messageId, notice, notices, shown, waiting };
+});
+
+it.effect.each(["failed", "cut off by a restart"] as const)(
+  "a message goes out, and its sender hears it once, when its compaction is %s",
+  (end) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("thread:uncompacted");
+      const { compactRun, notice, notices, shown, waiting } = yield* compactionFromAgent(threadId);
+      if (end === "failed") {
+        yield* endCompaction(threadId, compactRun, false);
+      } else {
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          commandId: CommandId.make("command:runtime-reconcile:compaction"),
+          events: [
+            {
+              id: EventId.make("event:compaction-cut"),
+              type: "run.updated",
+              threadId,
+              runId: compactRun.id,
+              occurredAt: now,
+              payload: { ...compactRun, status: "cancelled", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+      }
+      yield* orchestrator.resumeQueuedRuns;
+      yield* notice;
+      yield* orchestrator.resumeQueuedRuns;
+      expect(yield* waiting).toMatchObject({ status: "starting", keepFullHistory: true });
+      expect((yield* waiting).afterCompactionMessageId).toBeUndefined();
+      expect(yield* shown).toEqual(["Message sent without compaction"]);
+      const [told, ...more] = yield* notices;
+      expect(more).toEqual([]);
+      expect(told?.passive).toBe(true);
+      expect(told?.text).toContain("goes out with the thread's full history");
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["interrupted", "failed"] as const)(
+  "a message Stop holds waits until the queue resumes, and says so (compaction %s)",
+  (end) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("thread:compaction-stopped");
+      const { compactRun, notice, notices, shown, waiting } = yield* compactionFromAgent(threadId);
+      yield* holdRuns(threadId, [yield* waiting]);
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:compaction-stopped"),
+            type: "run.updated",
+            threadId,
+            runId: compactRun.id,
+            occurredAt: now,
+            payload: { ...compactRun, status: end, startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* notice;
+      expect(yield* waiting).toMatchObject({ status: "queued", queueHeld: true });
+      expect(yield* shown).toEqual(["Message still waiting"]);
+      expect((yield* notices).map(({ passive }) => passive)).toEqual([false]);
+      yield* orchestrator.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make("resume:compaction-stopped"),
+        threadId,
+      });
+      expect((yield* waiting).status).toBe("starting");
+      expect(yield* shown).toEqual(["Message sent without compaction"]);
+      expect(yield* notices).toHaveLength(1);
+    }).pipe(Effect.provide(layerTest)),
 );

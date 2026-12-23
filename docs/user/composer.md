@@ -173,7 +173,7 @@ Type `:skill-name` to use the same skill picker as a text expander on web, deskt
 - Provider commands must start the message. `/model` and `$` skills work on any line.
 - `/fork` opens a new thread with the conversation through the last completed agent reply.
 - `/compact` reduces context usage when supported by the provider.
-- **Compact and send** compacts the conversation, then runs your message as the first turn if compaction succeeds. Right-click the send button on web and desktop or press `mod+Alt+Shift+Enter`. On mobile, long-press the send button. While the agent works, both actions wait in the queue.
+- **Compact and send** compacts the conversation, then runs your message as the first turn. If compaction fails, your message goes out with the full history. Right-click the send button on web and desktop or press `mod+Alt+Shift+Enter`. On mobile, long-press the send button. While the agent works, both actions wait in the queue.
 - `/clear` starts a fresh provider session in the same thread (earlier messages and diffs stay visible above a **New session** divider).
 - After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.
 - Use **Fork** beside a completed compaction to branch after its turn finishes when the provider supports that boundary. Automatic compaction forks include the rest of the turn. With Claude, use **Fork** beside a `/compact` marker or fork from the assistant reply after automatic compaction.

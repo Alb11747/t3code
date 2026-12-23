@@ -1,10 +1,11 @@
-import type {
-  NodeId,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2Run,
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadProjection,
-  RunId,
+import {
+  compactedForMessageId,
+  type NodeId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+  type RunId,
 } from "@t3tools/contracts";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 
@@ -38,6 +39,7 @@ export function followUpOwnedRuns(
     }
   }
   const compactionWaiter = new Map<string, RunId>();
+  const byMessageId = new Map(runs.map((run) => [String(run.userMessageId), run.id]));
   for (const run of runs) {
     if (run.afterCompactionMessageId !== undefined) {
       compactionWaiter.set(run.afterCompactionMessageId, run.id);
@@ -52,7 +54,9 @@ export function followUpOwnedRuns(
       const causeId =
         wakeParent.get(run.id) ??
         run.restartContinuationOfRunId ??
-        compactionWaiter.get(run.userMessageId);
+        compactionWaiter.get(run.userMessageId) ??
+        // The message stopped waiting once its compaction failed or a person sent it.
+        byMessageId.get(compactedForMessageId(run.userMessageId) ?? "");
       if (causeId === undefined || seen.has(causeId)) return undefined;
       const cause = byId.get(causeId);
       if (cause === undefined) {

@@ -353,6 +353,7 @@ import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { returnContinuedBatches } from "./ContinuedBatchDelivery.fork.ts";
+import { makeUncompactedMessages } from "./UncompactedMessage.fork.ts";
 import { receivingTurnAccepted } from "./ProviderTurnAcceptance.fork.ts";
 import {
   isAutomaticCompletionRun,
@@ -4488,6 +4489,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return wake === undefined ? undefined : { wakeRunId: wake.id };
   });
 
+  // Fork: what happens to a message whose compaction ended without success.
+  const { prerequisiteCompaction, releaseUncompacted, noteHeldUncompacted } =
+    yield* makeUncompactedMessages({
+      projectionStore,
+      projectionError: (threadId, cause) => new OrchestratorProjectionError({ threadId, cause }),
+      compactionSucceeded,
+      writeSystemEvents,
+      dispatch: (command) => dispatchWithReceipt(command),
+    });
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -4581,14 +4592,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
           );
         } else if (
-          // A message whose compaction failed is held, and the rest of the queue goes on.
+          // Fork: a message whose compaction was refused is held, and the rest of the queue goes on.
           options?.queuedRunId === undefined &&
-          storedQueuedRun.afterCompactionMessageId !== undefined &&
-          !(yield* compactionSucceeded(
-            threadId,
-            storedQueuedRun.afterCompactionMessageId,
-            projection.runs,
-          ))
+          ["pending", "refused"].includes((yield* prerequisiteCompaction(storedQueuedRun)).state)
         ) {
           yield* writeSystemEvents([
             {
@@ -4673,14 +4679,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         waitingForBackgroundWork.delete(threadId);
         return;
       }
-      if (
-        storedQueuedRun.afterCompactionMessageId !== undefined &&
-        !(yield* compactionSucceeded(
-          threadId,
-          storedQueuedRun.afterCompactionMessageId,
-          projection.runs,
-        ))
-      ) {
+      const prerequisite = yield* prerequisiteCompaction(storedQueuedRun);
+      if (prerequisite.state === "pending" && prerequisite.run.status === "queued")
+        return { wakeRunId: prerequisite.run.id };
+      if (prerequisite.state === "pending" || prerequisite.state === "refused") {
         if (storedQueuedRun.queueHeld !== true) {
           yield* writeSystemEvents([
             {
@@ -4771,7 +4773,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !pastFailure &&
         // Fork: T3 chose to compact, so its failure costs the queue nothing. The next message meets
         // a usage limit by itself, and recovers with the right prompt.
+        // The message a compaction was sent with goes out without it and meets the provider too.
         !(failedRun !== null && isIdleCompactionMessageId(failedRun.userMessageId)) &&
+        !projection.messages.some(
+          (message) =>
+            message.id === failedRun?.userMessageId && isCompactionCommandMessage(message),
+        ) &&
         failureClass !== "validation_error" &&
         failedRun?.providerInstanceId === queuedRun.providerInstanceId;
       if (worktreeMissing || instanceDisabled || providerFailed) {
@@ -4821,6 +4828,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // Fork: the queue's own start passes over an FYI, and its deadline is tried only once.
         if (options?.inboxFlush === true) yield* startAfterRestartDecision(cutRun, options);
         return;
+      }
+      if (prerequisite.state === "ended") {
+        yield* releaseUncompacted(storedQueuedRun, prerequisite.run);
+        return "released" as const;
       }
       if (
         endedRunId !== undefined &&
@@ -4946,9 +4957,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const retiredByCompaction = yield* readProviderThreadsRetiredByCompaction(projection);
       // A run queued before a fresh run started is bound to the conversation that run left behind.
       const compactedRun =
-        queuedRun.afterCompactionMessageId === undefined
-          ? undefined
-          : projection.runs.find((run) => run.userMessageId === queuedRun.afterCompactionMessageId);
+        queuedRun.afterCompactionMessageId === undefined ? undefined : prerequisite.run;
       const compactedThread =
         compactedRun === undefined
           ? undefined
@@ -5792,14 +5801,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
   );
 
+  /** Fork: each release needs a fresh read, and its message may no longer come first. */
+  const startPastReleases = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
+    startNextQueuedRunOnce(...args).pipe(
+      Effect.repeat({ while: (result) => result === "released" }),
+    );
+
   // A failed guarded compaction, or a run exempt from the provider failure hold, can leave more
   // work to start. A second pass starts the first such run.
   const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
-    startNextQueuedRunOnce(...args).pipe(
+    startPastReleases(...args).pipe(
       Effect.flatMap((result) => {
         if (typeof result === "object") {
           const { inboxFlush: _inboxFlush, ...origin } = args[1] ?? {};
-          return startNextQueuedRunOnce(args[0], { ...origin, queuedRunId: result.wakeRunId });
+          return startPastReleases(args[0], { ...origin, queuedRunId: result.wakeRunId });
         }
         if (result === "compaction-refused") {
           const {
@@ -5808,9 +5823,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             inboxFlush: _inboxFlush,
             ...origin
           } = args[1] ?? {};
-          return startNextQueuedRunOnce(args[0], origin);
+          return startPastReleases(args[0], origin);
         }
-        return result === true ? startNextQueuedRunOnce(args[0]) : Effect.void;
+        return result === true ? startPastReleases(args[0]) : Effect.void;
       }),
     );
 
@@ -12390,7 +12405,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "agent" &&
       command.creationSource === "mcp" &&
       command.deliveryIntent !== "restart" &&
-      // A follow-up held for its failed compaction holds only itself.
+      // A follow-up held after its compaction ended holds only itself.
       projection.runs.some(
         (run) =>
           run.status === "queued" &&
@@ -12834,7 +12849,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
-      // A follow-up held for its failed compaction holds only itself. A compaction's
+      // A follow-up held after its compaction ended holds only itself. A compaction's
       // message is held exactly when its compaction is.
       const queueIsHeld =
         requiredCompactionRun !== undefined
@@ -25238,7 +25253,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     if (
-      (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
+      (command.type === "message.dispatch" &&
+        (command.steerFollowUpOfRunId !== undefined ||
+          // Fork: its compaction may already be over.
+          command.afterCompactionMessageId !== undefined)) ||
       (command.type === "thread.handoff.update" &&
         command.expected === "pending" &&
         (command.handoff === null || command.handoff.state === "failed"))
@@ -25867,6 +25885,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Failed to start the next queued V2 run", { threadId, cause }),
+            ),
+          );
+        yield* threadDispatch
+          .withLock(threadId, noteHeldUncompacted(run))
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to say why a message still waits", { threadId, cause }),
             ),
           );
         // Outside this thread's lock: the notice takes the sender's.

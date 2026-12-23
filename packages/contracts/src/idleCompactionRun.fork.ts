@@ -30,3 +30,12 @@ export const isUnfinishedIdleCompactionRun = (run: {
     ? run.status !== "completed"
     : isIdleCompactionMessageId(run.userMessageId) &&
       ["failed", "interrupted", "cancelled"].includes(run.status));
+
+/** The suffix of the `/compact` that Compact and send queues ahead of a message. */
+const PREREQUISITE_COMPACTION_SUFFIX = ":compact";
+
+/** Fork: the message a Compact and send compaction was queued for, also once it stopped waiting. */
+export const compactedForMessageId = (compactionMessageId: string): string | undefined =>
+  compactionMessageId.endsWith(PREREQUISITE_COMPACTION_SUFFIX)
+    ? compactionMessageId.slice(0, -PREREQUISITE_COMPACTION_SUFFIX.length)
+    : undefined;
