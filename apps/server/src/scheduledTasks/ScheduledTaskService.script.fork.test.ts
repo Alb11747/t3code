@@ -560,7 +560,7 @@ it.effect("a skip reports this check separately from the previous failure", () =
       const failed = yield* service.runNow({ id: task.id });
       yield* Ref.set(next, evaluation({ run: false, reason: "usage low" }));
       // An edit while the script runs keeps this check from being saved.
-      yield* Ref.set(during, "UPDATE fork_scheduled_task_scripts SET source = 'return true;'");
+      yield* Ref.set(during, "UPDATE fork_scheduled_task_scripts SET source = 'edited'");
       const skipped = yield* service.runNow({ id: task.id });
       expect(skipped).toMatchObject({
         threadId: null,
