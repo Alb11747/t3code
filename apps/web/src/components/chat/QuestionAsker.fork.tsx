@@ -18,7 +18,7 @@ import {
   usePromptHelperStore,
   waitsAfterRestart,
   workingHelperRef,
-} from "./promptHelper.fork";
+} from "./promptHelperLogic.fork";
 
 const NO_THREAD_ATOM = Atom.make(null);
 

@@ -42,7 +42,7 @@ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { liveWorkEntryLabel } from "./MessagesTimeline.logic";
 import type { PromptAssistInput } from "./PromptAssist.fork";
 import { MentionWarnings } from "./PromptCleanup.fork";
-import { commentsById, snapshotWholeDraft } from "./promptCleanup.fork";
+import { commentsById, snapshotWholeDraft } from "./promptCleanupLogic.fork";
 import {
   type PromptHelperRun,
   type PromptHelperReply,
@@ -53,7 +53,7 @@ import {
   usePromptHelperStore,
   workingHelperRef,
   writtenPrompt,
-} from "./promptHelper.fork";
+} from "./promptHelperLogic.fork";
 
 const NO_HELPER_ATOM = Atom.make(null);
 

@@ -3,14 +3,14 @@ import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contract
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { CleanupDraft } from "./promptCleanup.fork";
+import type { CleanupDraft } from "./promptCleanupLogic.fork";
 import {
   chooseAsker,
   promptHelperReply,
   type PromptHelperRun,
   startedFrom,
   writtenPrompt,
-} from "./promptHelper.fork";
+} from "./promptHelperLogic.fork";
 
 const file = "[a.ts](src/a.ts)";
 const draft = (prompt: string): CleanupDraft => ({

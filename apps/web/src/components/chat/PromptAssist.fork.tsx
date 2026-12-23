@@ -21,7 +21,7 @@ import { BackgroundThreadContext } from "./backgroundThread";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { useComposerMenuProps } from "./composerEventScope";
 import { usePromptCleanup } from "./PromptCleanup.fork";
-import type { AppliedCleanup, CleanupDraft } from "./promptCleanup.fork";
+import type { AppliedCleanup, CleanupDraft } from "./promptCleanupLogic.fork";
 import { type PromptHelperAgent, usePromptHelper } from "./PromptHelper.fork";
 import { isSideChatCommandTarget, isSideChatShortcutTarget } from "./useChatShortcuts";
 import { OPEN_MODAL_DIALOG_SELECTOR } from "./useComposerStash";

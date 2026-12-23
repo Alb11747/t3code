@@ -9,7 +9,7 @@ import {
   draftIsUnchanged,
   isSafeCleanup,
   snapshotDraft,
-} from "./promptCleanup.fork";
+} from "./promptCleanupLogic.fork";
 
 const review: ReviewCommentContext = {
   id: "rc1",

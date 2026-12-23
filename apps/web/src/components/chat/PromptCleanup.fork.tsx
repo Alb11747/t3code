@@ -23,7 +23,7 @@ import {
   setCleanupRun,
   snapshotDraft,
   usePromptCleanupStore,
-} from "./promptCleanup.fork";
+} from "./promptCleanupLogic.fork";
 
 /** Connects a composer to Clean up: its status line and draft. */
 export function usePromptCleanup(input: PromptAssistInput) {

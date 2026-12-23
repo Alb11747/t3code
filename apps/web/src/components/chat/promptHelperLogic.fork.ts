@@ -23,7 +23,7 @@ import {
   type CleanupDraft,
   commentsById,
   snapshotWholeDraft,
-} from "./promptCleanup.fork";
+} from "./promptCleanupLogic.fork";
 
 /** One use of Help me write. Its progress and result are read from the helper thread itself. */
 export interface PromptHelperRun {
