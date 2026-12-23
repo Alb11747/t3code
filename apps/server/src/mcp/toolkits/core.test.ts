@@ -592,6 +592,9 @@ const coreFixtures = {
   client,
   declaredFailure,
   threadToolkitWithProviders,
+  clientScope,
+  layerThreadServer,
+  scheduledTask,
 };
 export type CoreFixtures = typeof coreFixtures;
 runCoreForkSuite(coreFixtures);

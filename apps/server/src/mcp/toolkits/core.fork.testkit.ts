@@ -25,7 +25,47 @@ export function runCoreForkSuite({
   client,
   declaredFailure,
   threadToolkitWithProviders,
+  clientScope,
+  layerThreadServer,
+  scheduledTask,
 }: CoreFixtures) {
+  it.effect("run_scheduled_task_now reports a skip beside the previous failure", () => {
+    const task = {
+      ...scheduledTask("task-checked", "full-access"),
+      lastRunStatus: "failed" as const,
+      lastRunError: "earlier failure",
+      runCount: 1,
+    };
+    const scriptCheck = { at: task.createdAt, outcome: "skip", message: "nothing due" };
+    return Effect.gen(function* () {
+      const server = yield* serverService;
+      const result = yield* server
+        .callTool({ name: "run_scheduled_task_now", arguments: { taskId: task.id } })
+        .pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            clientScope("full-access"),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(result.structuredContent).toMatchObject({
+        threadId: null,
+        scriptCheck,
+        lastRunStatus: "failed",
+        lastRunError: "earlier failure",
+        runCount: 1,
+      });
+    }).pipe(
+      Effect.provide(
+        layerThreadServer({
+          wrapScheduledTasks: () => ({
+            list: () => Effect.succeed({ tasks: [task] }),
+            runNow: () => Effect.succeed({ task, threadId: null, scriptCheck }),
+          }),
+        }),
+      ),
+    );
+  });
   it.effect(
     "t3_queue hides inbox-only messages from list and read without scanning history",
     () => {
