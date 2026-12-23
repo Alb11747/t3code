@@ -386,7 +386,7 @@ describe("PrepareRestart", () => {
           Layer.mock(Orchestrator.OrchestratorV2)({
             hasUnsettledCheckpointCapture: () => Effect.succeed(false),
             streamStoredEventsFrom: log.streamStoredEventsFrom,
-            domainEventsFromNow: Effect.succeed(log.streamDomainEvents),
+            domainEventsFromNow: () => Effect.succeed(log.streamDomainEvents),
             dispatch: (command) =>
               Effect.gen(function* () {
                 if (command.type !== "message.dispatch") {
@@ -486,7 +486,7 @@ describe("PrepareRestart", () => {
           Layer.mock(Orchestrator.OrchestratorV2)({
             hasUnsettledCheckpointCapture: () => Effect.succeed(false),
             streamStoredEventsFrom: () => Stream.empty,
-            domainEventsFromNow: Effect.succeed(Stream.empty),
+            domainEventsFromNow: () => Effect.succeed(Stream.empty),
             dispatch: () =>
               Effect.sync(() => {
                 dispatches++;
@@ -542,7 +542,7 @@ describe("PrepareRestart", () => {
           Layer.mock(Orchestrator.OrchestratorV2)({
             hasUnsettledCheckpointCapture: () => Effect.succeed(false),
             streamStoredEventsFrom: log.streamStoredEventsFrom,
-            domainEventsFromNow: Effect.succeed(log.streamDomainEvents),
+            domainEventsFromNow: () => Effect.succeed(log.streamDomainEvents),
             dispatch: (command) =>
               Effect.gen(function* () {
                 if (command.type !== "message.dispatch") {
@@ -633,7 +633,7 @@ describe("PrepareRestart", () => {
           }),
           Layer.mock(Orchestrator.OrchestratorV2)({
             hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-            domainEventsFromNow: Effect.succeed(log.streamDomainEvents),
+            domainEventsFromNow: () => Effect.succeed(log.streamDomainEvents),
             streamStoredEventsFrom: (input) => {
               observedAfterSequence = input?.afterSequence;
               return log.streamStoredEventsFrom(input);
@@ -711,7 +711,7 @@ describe("PrepareRestart", () => {
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
           hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-          domainEventsFromNow: Effect.succeed(Stream.empty),
+          domainEventsFromNow: () => Effect.succeed(Stream.empty),
           streamStoredEventsFrom: () =>
             Stream.fail(
               new Orchestrator.OrchestratorDomainEventStreamError({
@@ -792,7 +792,7 @@ describe("PrepareRestart", () => {
             Layer.mock(Orchestrator.OrchestratorV2)({
               hasUnsettledCheckpointCapture: () => Effect.succeed(false),
               streamStoredEventsFrom: log.streamStoredEventsFrom,
-              domainEventsFromNow: Effect.succeed(log.streamDomainEvents),
+              domainEventsFromNow: () => Effect.succeed(log.streamDomainEvents),
               dispatch: (command) =>
                 Effect.gen(function* () {
                   dispatches++;
@@ -871,7 +871,7 @@ describe("PrepareRestart", () => {
           Layer.mock(Orchestrator.OrchestratorV2)({
             hasUnsettledCheckpointCapture: () => Effect.succeed(false),
             streamStoredEventsFrom: log.streamStoredEventsFrom,
-            domainEventsFromNow: Effect.succeed(log.streamDomainEvents),
+            domainEventsFromNow: () => Effect.succeed(log.streamDomainEvents),
             dispatch: (command) =>
               Effect.gen(function* () {
                 if (command.type !== "message.dispatch") {

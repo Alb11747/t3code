@@ -136,7 +136,7 @@ const makeThread = Effect.fnUntraced(function* (options: {
     ) {
       const now = yield* DateTime.now;
       const reported = DateTime.add(now, { seconds: 1 });
-      const stream = yield* orchestrator.domainEventsFromNow;
+      const stream = yield* orchestrator.domainEventsFromNow();
       const started = yield* stream.pipe(
         Stream.flatMap((next) =>
           (next.type === "run.created" || next.type === "run.updated") &&

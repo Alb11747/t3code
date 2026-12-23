@@ -10,10 +10,10 @@ import type { OrchestratorV2Shape } from "./Orchestrator.ts";
 export const DOMAIN_EVENT_RESUBSCRIBE_DELAY = Duration.seconds(10);
 
 /**
- * Fork: reacts to every domain event from now on and, unlike a bare `runForEach`, survives a
- * failed event stream. Each subscription captures its start before `catchUp` runs, so the
- * catch-up (a recovery scan) covers events from before it and later ones replay in order.
- * A stream that ends without failing stops the watch, as before.
+ * Fork: reacts to domain events from now on, except streamed message, node and turn-item updates.
+ * Survives a failed stream: each subscription captures its start before `catchUp` runs, so that
+ * recovery scan covers events from before it and later ones replay in order.
+ * A stream that ends without failing stops the watch.
  */
 export const watchDomainEvents = Effect.fn("DomainEventWatch.watch")(function* <R>(
   orchestrator: Pick<OrchestratorV2Shape, "domainEventsFromNow">,
@@ -22,7 +22,7 @@ export const watchDomainEvents = Effect.fn("DomainEventWatch.watch")(function* <
 ) {
   for (;;) {
     const ended = yield* Effect.gen(function* () {
-      const events = yield* orchestrator.domainEventsFromNow;
+      const events = yield* orchestrator.domainEventsFromNow("lifecycle");
       yield* options.catchUp;
       yield* Stream.runForEach(events, onEvent);
     }).pipe(

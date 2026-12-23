@@ -111,17 +111,19 @@ const layerRemoteOutbox = (peer: Peer) =>
 // The first event stream fails, as a store outage would; resubscribing reads the real one.
 const layerFailingFirstStream = Layer.effect(
   Orchestrator.OrchestratorV2,
-  Effect.map(Orchestrator.OrchestratorV2, (orchestrator) => {
-    let subscriptions = 0;
-    return {
-      ...orchestrator,
-      domainEventsFromNow: Effect.suspend(() =>
-        subscriptions++ === 0
-          ? Effect.succeed(Stream.die(new Error("event stream lost")))
-          : orchestrator.domainEventsFromNow,
-      ),
-    };
-  }),
+  Effect.map(
+    Orchestrator.OrchestratorV2,
+    (orchestrator): Orchestrator.OrchestratorV2["Service"] => {
+      let subscriptions = 0;
+      return {
+        ...orchestrator,
+        domainEventsFromNow: (reactor) =>
+          subscriptions++ === 0
+            ? Effect.succeed(Stream.die(new Error("event stream lost")))
+            : orchestrator.domainEventsFromNow(reactor),
+      };
+    },
+  ),
 );
 const layerFor = (
   fyiFlushDelays?: FyiFlushDelays,

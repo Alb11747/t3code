@@ -931,7 +931,9 @@ export interface OrchestratorV2Shape {
   }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   readonly streamDomainEvents: Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
   /** Capture the latest sequence now, before a parked consumer starts reading. */
-  readonly domainEventsFromNow: Effect.Effect<
+  readonly domainEventsFromNow: (
+    reactor?: ReactorEventStream,
+  ) => Effect.Effect<
     Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>,
     OrchestratorV2Error
   >;
@@ -27190,7 +27192,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       ),
     streamDomainEvents: domainEventsFromLatest(),
-    domainEventsFromNow: domainEventsFromNow(),
+    domainEventsFromNow,
     streamDomainEventsFrom,
     streamReactorEvents: (reactor, afterSequence) =>
       afterSequence === undefined

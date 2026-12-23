@@ -440,16 +440,17 @@ export function runIdleCompactionForkSuite({
               BackgroundCompactionService.layer,
               Layer.mock(Orchestrator.OrchestratorV2)({
                 hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-                domainEventsFromNow: Effect.succeed(
-                  Stream.make({
-                    id: EventId.make("idle-completed"),
-                    type: "run.updated",
-                    threadId,
-                    runId,
-                    occurredAt: at(),
-                    payload: data.runs[0]!,
-                  }),
-                ),
+                domainEventsFromNow: () =>
+                  Effect.succeed(
+                    Stream.make({
+                      id: EventId.make("idle-completed"),
+                      type: "run.updated",
+                      threadId,
+                      runId,
+                      occurredAt: at(),
+                      payload: data.runs[0]!,
+                    }),
+                  ),
                 dispatch: () =>
                   Effect.sync(() => {
                     dispatches++;
@@ -583,7 +584,7 @@ export function runIdleCompactionForkSuite({
           scheduledTasks,
           Layer.succeed(Orchestrator.OrchestratorV2, {
             ...engine,
-            domainEventsFromNow: Effect.succeed(events),
+            domainEventsFromNow: () => Effect.succeed(events),
             dispatch: (command) =>
               Effect.sync(() => {
                 dispatched.push(command.commandId);
@@ -978,7 +979,7 @@ export function runIdleCompactionForkSuite({
               }),
               Layer.succeed(Orchestrator.OrchestratorV2, {
                 ...engine,
-                domainEventsFromNow: Effect.succeed(Stream.never),
+                domainEventsFromNow: () => Effect.succeed(Stream.never),
               }),
               Layer.succeed(ProjectionStore.ProjectionStoreV2, {
                 ...store,

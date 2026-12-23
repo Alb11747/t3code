@@ -188,7 +188,7 @@ it.effect.each([
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
           hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-          domainEventsFromNow: Effect.succeed(Stream.empty),
+          domainEventsFromNow: () => Effect.succeed(Stream.empty),
           dispatch: (command) =>
             Effect.sync(() => {
               actions.push(`dispatch ${command.commandId}`);
@@ -260,7 +260,7 @@ it.effect("sends waiting FYIs once a move pending at the window start is cleared
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
           hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-          domainEventsFromNow: Effect.succeed(Stream.fromQueue(events)),
+          domainEventsFromNow: () => Effect.succeed(Stream.fromQueue(events)),
           dispatch: (command) =>
             Effect.sync(() => {
               actions.push(`dispatch ${command.commandId}`);
@@ -337,9 +337,10 @@ it.effect("resubscribes after the event stream fails and rechecks the threads it
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
           hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-          domainEventsFromNow: Effect.sync(() =>
-            subscriptions++ === 0 ? Stream.die(new Error("event stream lost")) : Stream.never,
-          ),
+          domainEventsFromNow: () =>
+            Effect.succeed(
+              subscriptions++ === 0 ? Stream.die(new Error("event stream lost")) : Stream.never,
+            ),
           dispatch: (command) =>
             Effect.sync(() => {
               actions.push(`dispatch ${command.commandId}`);

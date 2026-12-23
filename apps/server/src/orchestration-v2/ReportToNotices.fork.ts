@@ -1013,7 +1013,7 @@ const make = Effect.gen(function* () {
     function* () {
       // Keyed by the reporting thread, so its notices keep their order.
       const reactions = yield* KeyedLock.makeRunner<ThreadId>();
-      const events = yield* engine.domainEventsFromNow.pipe(Effect.orDie);
+      const events = yield* engine.domainEventsFromNow().pipe(Effect.orDie);
       yield* forkParked(
         Stream.runForEach(events, (event) =>
           (event.type === "run.updated" &&
