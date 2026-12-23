@@ -294,7 +294,8 @@ import { useCompactionAccountNote } from "./threadAccountSendGuard.fork";
 import { FileLinkOpenerContext } from "../files/fileLinkOpener";
 import { openFileLinkFromChat } from "../files/FilePreviewDialog";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
-import { usePromptCleanup } from "./PromptCleanup.fork";
+import { usePromptAssist } from "./PromptAssist.fork";
+import { type QuestionAskerProps, QuestionAskerRow } from "./QuestionAsker.fork";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import {
@@ -434,6 +435,8 @@ export interface ChatComposerHandle {
   addDroppedFiles: (files: File[]) => void;
   /** Fork: starts Clean up; null where this composer does not offer it. */
   readonly cleanUpDraft: (() => void) | null;
+  /** Fork: starts Help me write; null where this composer does not offer it. */
+  readonly helpMeWrite: (() => void) | null;
   readonly acceptsNewAttachments: boolean;
   /**
    * Stages files only when this composer belongs to `threadRef`: null for another thread, else
@@ -541,6 +544,9 @@ export interface ChatComposerProps {
   >;
 
   activeThreadId: ThreadId | null;
+  /** Fork: the thread whose question is open: this one, or its prompt helper. */
+  questionThreadId: ThreadId | null;
+  questionAsker: QuestionAskerProps | null;
   activeThread: Thread | undefined;
   activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
   /** Fork: the thread's context size, for the account picker's cold-write note. */
@@ -777,6 +783,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     supportsMultipleModels,
     onMultipleModelSelectionsChange: setMultipleModelSelections,
     activeThreadId,
+    questionThreadId,
+    questionAsker,
     activeThread,
     activeThreadRuns,
     readPromptHistory,
@@ -862,7 +870,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingQuestionIndex,
   } = usePendingUserInputDraft({
     environmentId,
-    activeThreadId,
+    activeThreadId: questionThreadId,
     activePendingUserInput: incomingPendingUserInputs[0] ?? null,
     supportsQuestionAttachments,
   });
@@ -908,7 +916,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingUserInputs[0] && activePendingProgress?.activeQuestion
       ? questionAttachmentDraftId(
           environmentId,
-          activeThreadId!,
+          questionThreadId!,
           pendingUserInputs[0].requestId,
           activePendingProgress.activeQuestion.id,
         )
@@ -934,9 +942,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const questionRequest = pendingUserInputs[0];
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the open question request so off-screen voice commits ignore requests resolved afterward
   useLayoutEffect(() => {
-    if (!activeThreadId || !questionRequest) return;
-    trackPendingUserInputRequest(environmentId, activeThreadId, questionRequest.requestId);
-  }, [activeThreadId, environmentId, questionRequest]);
+    if (!questionThreadId || !questionRequest) return;
+    trackPendingUserInputRequest(environmentId, questionThreadId, questionRequest.requestId);
+  }, [questionThreadId, environmentId, questionRequest]);
   // Publish eligibility before async captures can observe a question the UI has already closed.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the open question's attachment draft in the module tracker before async captures read it
   useLayoutEffect(() => {
@@ -946,14 +954,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       requestKeys: questionRequest.questions.map((question) =>
         questionAttachmentDraftId(
           environmentId,
-          activeThreadId!,
+          questionThreadId!,
           questionRequest.requestId,
           question.id,
         ),
       ),
     });
   }, [
-    activeThreadId,
+    questionThreadId,
     environmentId,
     questionAttachmentTarget,
     questionRequest,
@@ -1888,7 +1896,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId,
     linkedEnvironments,
     activeThread,
-    activeThreadId,
+    activeThreadId: questionThreadId,
     composerDraftTarget,
     attachmentDraftTarget,
     attachmentTargetKey,
@@ -2405,13 +2413,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activeQuestionForSpeech = activePendingProgress?.activeQuestion ?? null;
   const questionVoicePersistentDraft =
     questionAttachmentTarget &&
-    activeThreadId &&
+    questionThreadId &&
     questionRequest &&
     activePendingProgress &&
     activeQuestionForSpeech
       ? createPendingUserInputVoicePersistentDraft({
           environmentId,
-          threadId: activeThreadId,
+          threadId: questionThreadId,
           requestId: questionRequest.requestId,
           question: activeQuestionForSpeech,
           questionIndex: activePendingProgress.questionIndex,
@@ -2485,11 +2493,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // Another question in the same card may still be recording or transcribing while on the last question.
   const otherQuestionVoiceActive =
     speechInput.busyElsewhere &&
-    activeThreadId !== null &&
+    questionThreadId !== null &&
     activePendingUserInput !== null &&
     hasActiveVoiceInputForQuestionRequest(
       environmentId,
-      activeThreadId,
+      questionThreadId,
       activePendingUserInput.requestId,
       activePendingUserInput.questions,
     );
@@ -3436,7 +3444,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           }
         : null,
   });
-  const promptCleanup = usePromptCleanup({
+  const readAssistDraft = () => ({
+    prompt: promptRef.current,
+    reviewComments: composerReviewComments,
+    previewAnnotations: composerPreviewAnnotations,
+  });
+  const promptAssist = usePromptAssist({
     threadRef: routeThreadRef,
     projectId: activeProjectId,
     available:
@@ -3447,13 +3460,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !speechInput.freezesEditor,
     busy: isSendBusy || composerSendHeld,
     hidden: hiddenThread,
-    prompt,
-    keybindings,
-    readDraft: () => ({
-      prompt: promptRef.current,
+    draft: {
+      prompt,
       reviewComments: composerReviewComments,
       previewAnnotations: composerPreviewAnnotations,
-    }),
+    },
+    keybindings,
+    agent: {
+      driver: selectedProvider,
+      modelSelection: selectedModelSelection,
+      runtimeMode,
+      attachmentCount: composerImages.length + composerFiles.length,
+      workspaceRoot: gitCwd ?? undefined,
+    },
+    readDraft: readAssistDraft,
     hasUnsavedComment: () => composerEditorRef.current?.hasUnsavedComment() === true,
     readSelection: () => composerEditorRef.current?.readSelectionRange(),
     replaceDraft: (text, { focus, records }) => {
@@ -3668,7 +3688,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 }),
           },
         ];
-  if (promptCleanup.banner) bannerItems = [...bannerItems, promptCleanup.banner];
+  if (promptAssist.banners.length > 0) bannerItems = [...bannerItems, ...promptAssist.banners];
   const shelfItems = hasBlockingComposerTopDrawer
     ? bannerItems.filter(
         (item) =>
@@ -4660,7 +4680,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         composerEditorRef.current?.focusAt(cursor);
       },
       addDroppedFiles: addComposerAttachmentsAndFocus,
-      cleanUpDraft: promptCleanup.start,
+      cleanUpDraft: promptAssist.cleanUp,
+      helpMeWrite: promptAssist.helpMeWrite,
       acceptsNewAttachments: !speechInput.freezesEditor,
       attachFilesToThread: (threadRef, files, options) => {
         if (!composerBelongsToThread(threadRef)) return null;
@@ -4971,7 +4992,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
     }),
     [
-      promptCleanup.start,
+      promptAssist.cleanUp,
+      promptAssist.helpMeWrite,
       activeThread,
       activeThreadId,
       addComposerAttachments,
@@ -5187,6 +5209,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
                 {pendingUserInputs.length > 0 ? (
                   <FileLinkOpenerContext value={openFileLinkFromChat}>
+                    {questionAsker ? <QuestionAskerRow {...questionAsker} /> : null}
                     <ComposerPendingUserInputPanel
                       pendingUserInputs={pendingUserInputs}
                       cwd={gitCwd ?? undefined}
@@ -5572,10 +5595,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton || promptCleanup.button ? (
+                {composerAttachButton || promptAssist.button ? (
                   <div className="me-2 flex items-center">
                     {composerAttachButton}
-                    {promptCleanup.button}
+                    {promptAssist.button}
                   </div>
                 ) : null}
                 {keys.length > 0 ? (

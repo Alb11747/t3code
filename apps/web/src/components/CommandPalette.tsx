@@ -84,6 +84,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  MessageCircleQuestionMarkIcon,
   SpellCheckIcon,
   SquarePenIcon,
   TextSearchIcon,
@@ -971,9 +972,17 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
   const composerHandleRef = useComposerHandleContext();
   const cleanUpDraft = useStableCallback(() => composerHandleRef?.current?.cleanUpDraft?.());
-  const supportsPromptCleanup =
-    environments.find((environment) => environment.environmentId === currentProjectEnvironmentId)
-      ?.serverConfig?.environment.capabilities.promptCleanup === true;
+  const helpMeWrite = useStableCallback(() => {
+    const start = composerHandleRef?.current?.helpMeWrite;
+    if (start) return start();
+    toastManager.add({
+      type: "info",
+      title: gt`Help me write needs a Claude thread with no open question.`,
+    });
+  });
+  const promptCapabilities = environments.find(
+    (environment) => environment.environmentId === currentProjectEnvironmentId,
+  )?.serverConfig?.environment.capabilities;
   const scratchTargetEnvironmentId = scratchEnvironmentId(
     currentProjectEnvironmentId,
     lastSelectedMachine,
@@ -1737,7 +1746,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (previewPanelThreadRef !== null && supportsPromptCleanup) {
+  if (previewPanelThreadRef !== null && promptCapabilities?.promptCleanup) {
     actionItems.push({
       kind: "action",
       value: "action:clean-up-draft",
@@ -1746,6 +1755,18 @@ function OpenCommandPaletteDialog(props: {
       icon: <SpellCheckIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "composer.cleanUp",
       run: async () => cleanUpDraft(),
+    });
+  }
+
+  if (previewPanelThreadRef !== null && promptCapabilities?.promptHelper) {
+    actionItems.push({
+      kind: "action",
+      value: "action:help-me-write",
+      title: gt`Help me write`,
+      searchTerms: ["help me write", "prompt", "draft", "refine", "improve", "message"],
+      icon: <MessageCircleQuestionMarkIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "composer.helpMeWrite",
+      run: async () => helpMeWrite(),
     });
   }
 

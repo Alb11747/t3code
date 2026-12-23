@@ -583,6 +583,7 @@ export interface ThreadManagementServiceShape {
   readonly findAppOwnedTaskThreadId: Orchestrator.OrchestratorV2["Service"]["findAppOwnedTaskThreadId"];
   readonly getThreadLinkMetadata: Orchestrator.OrchestratorV2["Service"]["getThreadLinkMetadata"];
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
+  readonly getPromptHelpers: Orchestrator.OrchestratorV2["Service"]["getPromptHelpers"];
   readonly getReportingThreads: Orchestrator.OrchestratorV2["Service"]["getReportingThreads"];
   /**
    * What uses the canonical absolute `path`, at it, inside it or above it: retained threads
@@ -2974,6 +2975,7 @@ const make = Effect.gen(function* () {
       },
     ),
     getThreadTitles: orchestrator.getThreadTitles,
+    getPromptHelpers: orchestrator.getPromptHelpers,
     getReportingThreads: orchestrator.getReportingThreads,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     findThreadsUsingPath,

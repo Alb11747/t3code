@@ -101,6 +101,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+shift+t", command: "themeEditor.toggle" },
   { key: "mod+s", command: "composer.stash", when: "!terminalFocus" },
   { key: "mod+alt+k", command: "composer.cleanUp", when: "!terminalFocus" },
+  { key: "mod+alt+shift+k", command: "composer.helpMeWrite", when: "!terminalFocus" },
   {
     key: "escape",
     command: "thread.stop",

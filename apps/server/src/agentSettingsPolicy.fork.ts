@@ -247,6 +247,7 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   threadTitleInstructions: "agent",
   promptCleanupModelSelection: "agent",
   promptCleanupInstructions: "agent",
+  promptWritingInstructions: "agent",
   promptCleanupUsesChat: "agent",
   promptCleanupProtectsCode: "agent",
   branchNamingMode: "agent",

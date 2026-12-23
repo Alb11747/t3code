@@ -1697,6 +1697,8 @@ export default function ChatView(props: ChatViewProps) {
     setLocalDraftErrorsByDraftId,
   });
   const {
+    questionThreadId,
+    questionAsker,
     pendingApprovals,
     pendingUserInputs,
     activePendingApproval,
@@ -4434,7 +4436,7 @@ export default function ChatView(props: ChatViewProps) {
                   awaitingUser={
                     activePendingApproval !== null
                       ? "approval"
-                      : activePendingUserInput !== null ||
+                      : (activePendingUserInput !== null && questionAsker?.asker !== "helper") ||
                           // A secret request has no runtime request; the shell carries it.
                           activeThreadShell?.hasPendingUserInput === true
                         ? "input"
@@ -4656,7 +4658,9 @@ export default function ChatView(props: ChatViewProps) {
                                 environmentId={environmentId}
                                 attachmentUploadsCapabilityKnown={attachmentUploadsCapabilityKnown}
                                 supportsAttachmentUploads={supportsAttachmentUploads}
-                                supportsQuestionAttachments={supportsQuestionAttachments}
+                                supportsQuestionAttachments={
+                                  supportsQuestionAttachments && questionAsker?.asker !== "helper"
+                                }
                                 maxFileAttachmentBytes={maxFileAttachmentBytes}
                                 indirectUploadRoute={indirectRoute}
                                 routeKind={routeKind}
@@ -4737,6 +4741,8 @@ export default function ChatView(props: ChatViewProps) {
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}
                                 pendingUserInputs={pendingUserInputs}
+                                questionThreadId={questionThreadId}
+                                questionAsker={questionAsker}
                                 activePendingIsResponding={activePendingIsResponding}
                                 respondingRequestIds={respondingRequestIds}
                                 runtimeMode={runtimeMode}

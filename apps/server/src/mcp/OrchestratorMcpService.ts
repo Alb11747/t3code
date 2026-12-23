@@ -1520,8 +1520,9 @@ function threadDetail(
   report: {
     readonly ownerTitles: Readonly<Record<string, string>>;
     readonly reporting: ReadonlyArray<{ readonly id: ThreadId; readonly title: string }>;
+    readonly promptHelpers: ReadonlyArray<{ readonly id: ThreadId; readonly title: string }>;
     readonly reportToInactive?: string;
-  } = { ownerTitles: {}, reporting: [] },
+  } = { ownerTitles: {}, reporting: [], promptHelpers: [] },
 ): OrchestratorMcpThreadDetail {
   const pendingQuestionRequestIds = liveQuestionRequestIds(projection);
   const backgroundWork = threadBackgroundWork(shell);
@@ -1585,6 +1586,15 @@ function threadDetail(
       ? {}
       : {
           reportingThreads: report.reporting.map((thread) => ({
+            threadId: thread.id,
+            title: thread.title,
+            link: threadLinkFor(scope, thread.id, thread.title),
+          })),
+        }),
+    ...(report.promptHelpers.length === 0
+      ? {}
+      : {
+          promptHelpers: report.promptHelpers.map((thread) => ({
             threadId: thread.id,
             title: thread.title,
             link: threadLinkFor(scope, thread.id, thread.title),
@@ -5852,6 +5862,9 @@ const make = Effect.gen(function* () {
           ...(yield* reportToInactiveReason(shell)),
           reporting: yield* threadManagement
             .getReportingThreads(target.thread.id)
+            .pipe(Effect.orElseSucceed(() => [])),
+          promptHelpers: yield* threadManagement
+            .getPromptHelpers(target.thread.id)
             .pipe(Effect.orElseSucceed(() => [])),
         },
       );

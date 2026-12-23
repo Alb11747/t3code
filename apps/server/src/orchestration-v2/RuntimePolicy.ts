@@ -3,6 +3,7 @@ import {
   managedRuntimeModeCeilingMessage,
   ModelSelection,
   OrchestrationV2AppThread,
+  PROMPT_HELPER_DRIVERS,
   ProjectId,
   ProviderInstanceId,
   effectiveCompactionLimits,
@@ -154,6 +155,16 @@ export const layerFromProjectStore: Layer.Layer<
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
+        if (
+          input.thread.lineage.promptHelper &&
+          (instance === undefined || !PROMPT_HELPER_DRIVERS.has(instance.driverKind))
+        ) {
+          return yield* new RuntimePolicyResolveError({
+            projectId: input.thread.projectId,
+            providerInstanceId: input.modelSelection.instanceId,
+            cause: "This provider cannot keep a prompt helper from changing files.",
+          });
+        }
         const snapshot = instance === undefined ? undefined : yield* instance.snapshot.getSnapshot;
         // Fork: every provider start, resume and fork resolves this policy, as do T3's own
         // compactions, so one reading of the rules reaches them all.
@@ -207,7 +218,9 @@ export const layerFromProjectStore: Layer.Layer<
             input.thread.runtimeMode,
             snapshot?.supportedRuntimeModes,
           ),
-          interactionMode: input.thread.interactionMode,
+          ...(input.thread.lineage.promptHelper
+            ? { interactionMode: "default" as const, promptHelper: true }
+            : { interactionMode: input.thread.interactionMode }),
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(compactionLimits === undefined ? {} : { compactionLimits }),

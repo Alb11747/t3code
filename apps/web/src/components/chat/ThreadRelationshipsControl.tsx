@@ -826,13 +826,15 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   // Transfers can outlive their endpoints, so wait for the lookup before rendering a transfer-only row.
   const visibleRelationships = relationshipRows.filter(
     ({ threadId, edge }) =>
-      edge.kind === "subagent" ||
-      !unlistedThreadIds.includes(threadId) ||
-      Object.hasOwn(resolvedThreadTitles, threadId) ||
-      ((!threadTitles.isSuccess || threadTitles.isPending) &&
-        (edge.kind !== "transfer" ||
-          graph.nodes.get(threadId)?.missing !== true ||
-          threadTitles.error !== null)),
+      // Fork: Help me write shows its own work, so its hidden threads are not listed.
+      !graph.nodes.get(threadId)?.thread?.lineage.promptHelper &&
+      (edge.kind === "subagent" ||
+        !unlistedThreadIds.includes(threadId) ||
+        Object.hasOwn(resolvedThreadTitles, threadId) ||
+        ((!threadTitles.isSuccess || threadTitles.isPending) &&
+          (edge.kind !== "transfer" ||
+            graph.nodes.get(threadId)?.missing !== true ||
+            threadTitles.error !== null))),
   );
   const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
 

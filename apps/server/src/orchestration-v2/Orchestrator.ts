@@ -906,6 +906,13 @@ export interface OrchestratorV2Shape {
     readonly key: string;
     readonly ancestorKeys: ReadonlyArray<string>;
   }) => Effect.Effect<PathUseCandidates, OrchestratorV2Error>;
+  /** Fork: hidden threads in which Help me write drafted messages for this one, newest first. */
+  readonly getPromptHelpers: (
+    parentThreadId: ThreadId,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly id: ThreadId; readonly title: string }>,
+    OrchestratorV2Error
+  >;
   /** Fork: unarchived threads whose reportTo names this thread. */
   readonly getReportingThreads: (
     ownerThreadId: ThreadId,
@@ -3101,29 +3108,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .findThread(threadId)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
+  const readLiveNestedThreads = (threadId: ThreadId) =>
+    projectionStore
+      .listLiveNestedThreads(threadId)
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+
   /** Side chats live inside their parent, so deleting or archiving the parent takes them too. */
-  const liveSideChatIds = Effect.fn("Orchestrator.liveSideChatIds")(
-    function* (threadId: ThreadId) {
-      const { contextTransfers } = yield* projectionStore
-        .getThreadRecords(threadId, ["contextTransfers"])
-        .pipe(
-          Effect.catchTags({
-            ProjectionStoreThreadNotFoundError: () => Effect.succeed({ contextTransfers: [] }),
-          }),
-        );
-      const sideChatIds: Array<ThreadId> = [];
-      for (const transfer of contextTransfers) {
-        if (transfer.type !== "fork" || transfer.sourceThreadId !== threadId) continue;
-        const child = yield* projectionStore.findThread(transfer.targetThreadId);
-        if (child?.lineage.sideChat === true && child.deletedAt === null) {
-          sideChatIds.push(child.id);
-        }
-      }
-      return sideChatIds;
-    },
-    (effect, threadId) =>
-      effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-  );
+  const liveSideChatIds = Effect.fn("Orchestrator.liveSideChatIds")(function* (threadId: ThreadId) {
+    // By lineage, because a draft's prompt helper is older than its parent and has no transfer.
+    const nested = yield* readLiveNestedThreads(threadId);
+    return nested.flatMap((child) =>
+      child.sideChat && child.parentThreadId === threadId ? [child.threadId] : [],
+    );
+  });
 
   /**
    * Deleting a thread also takes its side chats and the subagents working for it, nested ones too.
@@ -3133,12 +3130,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const liveDeletionCascadeIds = Effect.fn("Orchestrator.liveDeletionCascadeIds")(function* (
     threadId: ThreadId,
   ) {
-    const sideChatIds = yield* liveSideChatIds(threadId);
-    const nested = yield* projectionStore
-      .listLiveNestedThreads(threadId)
-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-    const visited = new Set([threadId, ...sideChatIds]);
-    const queue = [threadId, ...sideChatIds];
+    const nested = yield* readLiveNestedThreads(threadId);
+    const visited = new Set([threadId]);
+    const queue = [threadId];
     for (let index = 0; index < queue.length; index += 1) {
       for (const child of nested) {
         if (child.parentThreadId !== queue[index] || visited.has(child.threadId)) continue;
@@ -7008,12 +7002,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { launchedFrom: command.launchedFrom }),
       ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
-      lineage: {
-        parentThreadId: null,
-        relationshipToParent: null,
-        rootThreadId: command.threadId,
-        ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
-      },
+      lineage:
+        command.promptHelperFor === undefined
+          ? {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: command.threadId,
+              ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
+            }
+          : {
+              parentThreadId: command.promptHelperFor,
+              relationshipToParent: "fork",
+              rootThreadId: command.promptHelperFor,
+              sideChat: true,
+              promptHelper: true,
+            },
       forkedFrom: null,
       createdAt: now,
       updatedAt: now,
@@ -9646,6 +9649,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         targetThreadId: command.targetThreadId,
         ...(command.title === undefined ? {} : { title: command.title }),
         ...(command.sideChat ? { sideChat: true } : {}),
+        ...(command.promptHelper ? { promptHelper: true } : {}),
         ...(group === undefined ? {} : { group }),
         createdBy: command.createdBy,
         creationSource: command.creationSource,
@@ -27130,6 +27134,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),
+    getPromptHelpers: Effect.fn("OrchestratorV2.getPromptHelpers")(function* (parentThreadId) {
+      const nested = yield* readLiveNestedThreads(parentThreadId);
+      return nested
+        .filter((child) => child.promptHelper && child.parentThreadId === parentThreadId)
+        .slice(-10)
+        .toReversed()
+        .map(({ threadId, title }) => ({ id: threadId, title }));
+    }),
     getReportingThreads: Effect.fn("OrchestratorV2.getReportingThreads")(
       function (ownerThreadId, ownerEnvironmentId) {
         return projectionStore

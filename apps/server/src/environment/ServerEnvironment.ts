@@ -294,6 +294,7 @@ export const make = Effect.gen(function* () {
       environmentName: true,
       compactionRules: true,
       promptCleanup: true,
+      promptHelper: true,
       projectCloneTracking: true,
       projectOrganization: true,
       ignoredFileListing: true,

@@ -1,4 +1,8 @@
-import { DEFAULT_PROMPT_CLEANUP_INSTRUCTIONS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import {
+  DEFAULT_PROMPT_CLEANUP_INSTRUCTIONS,
+  DEFAULT_PROMPT_WRITING_INSTRUCTIONS,
+  DEFAULT_SERVER_SETTINGS,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 import { useRef, useState } from "react";
@@ -25,6 +29,7 @@ import { DeviceEditorLock, DictionaryEditor, ModelOverrideRow } from "./VoiceSet
 const {
   promptCleanupModelSelection,
   promptCleanupInstructions,
+  promptWritingInstructions,
   promptCleanupUsesChat,
   promptCleanupProtectsCode,
 } = DEFAULT_SERVER_SETTINGS;
@@ -33,11 +38,12 @@ const {
 export const PROMPT_CLEANUP_DEFAULTS = {
   promptCleanupModelSelection,
   promptCleanupInstructions,
+  promptWritingInstructions,
   promptCleanupUsesChat,
   promptCleanupProtectsCode,
 };
 
-/** One collapsed row holding everything about the composer's Clean up. */
+/** One collapsed row holding everything about the composer's Clean up and Help me write. */
 export function PromptCleanupSettings() {
   const { id, title } = useSearchableSetting()("prompt-cleanup");
   const { connectedEnvironments } = useSettingsScope();
@@ -75,6 +81,10 @@ function PromptCleanupRows() {
   const gt = useGT();
   const settings = useScopedSettings();
   const update = useUpdateScopedSettings();
+  const { connectedEnvironments } = useSettingsScope();
+  const writes = connectedEnvironments.some(
+    ({ serverConfig }) => serverConfig?.environment.capabilities.promptHelper === true,
+  );
   const words = useClientSettings(({ speechCustomWords }) => speechCustomWords);
   return (
     <>
@@ -85,7 +95,22 @@ function PromptCleanupRows() {
         switchLabel={gt`Use a separate Clean up model`}
         notSavedTitle={gt`Clean up model not saved`}
       />
-      <CleanupInstructions />
+      <InstructionsRow
+        settingKey="promptCleanupInstructions"
+        title={gt`Clean up instructions`}
+        description={gt`The whole prompt for Clean up. Your text replaces the default.`}
+        resetLabel={gt`Reset Clean up instructions to default`}
+        standard={DEFAULT_PROMPT_CLEANUP_INSTRUCTIONS}
+      />
+      {writes ? (
+        <InstructionsRow
+          settingKey="promptWritingInstructions"
+          title={gt`Help me write instructions`}
+          description={gt`How the thread's agent writes your message and when it asks you something. Your text replaces the default.`}
+          resetLabel={gt`Reset Help me write instructions to default`}
+          standard={DEFAULT_PROMPT_WRITING_INSTRUCTIONS}
+        />
+      ) : null}
       <SettingsRow
         serverScoped
         settingKeys={["promptCleanupUsesChat"]}
@@ -133,10 +158,23 @@ function PromptCleanupRows() {
   );
 }
 
-function CleanupInstructions() {
+function InstructionsRow({
+  settingKey,
+  title,
+  description,
+  resetLabel,
+  standard,
+}: {
+  readonly settingKey: "promptCleanupInstructions" | "promptWritingInstructions";
+  readonly title: string;
+  readonly description: string;
+  readonly resetLabel: string;
+  /** The text an empty setting stands for. */
+  readonly standard: string;
+}) {
   const gt = useGT();
-  const saved = useScopedSettings(({ promptCleanupInstructions }) => promptCleanupInstructions);
-  const mixed = useScopedSettingsMixed(["promptCleanupInstructions"]);
+  const saved = useScopedSettings((settings) => settings[settingKey]);
+  const mixed = useScopedSettingsMixed([settingKey]);
   const update = useUpdateScopedSettings();
   const { targets } = useSettingsScope();
   const scopeKey = targets.map(({ environmentId }) => environmentId).join(",");
@@ -144,24 +182,21 @@ function CleanupInstructions() {
   return (
     <SettingsRow
       serverScoped
-      settingKeys={["promptCleanupInstructions"]}
-      title={gt`Clean up instructions`}
-      description={gt`The whole prompt for Clean up. Your text replaces the default.`}
+      settingKeys={[settingKey]}
+      title={title}
+      description={description}
       resetAction={
         mixed || saved !== "" ? (
-          <SettingResetButton
-            ariaLabel={gt`Reset Clean up instructions to default`}
-            onClick={() => update({ promptCleanupInstructions: "" })}
-          />
+          <SettingResetButton ariaLabel={resetLabel} onClick={() => update({ [settingKey]: "" })} />
         ) : null
       }
     >
       <div className="mt-3 max-w-2xl pb-3.5">
         <Textarea
           key={`${scopeKey}:${mixed}:${saved}`}
-          aria-label={gt`Clean up instructions`}
+          aria-label={title}
           rows={6}
-          defaultValue={mixed ? "" : saved || DEFAULT_PROMPT_CLEANUP_INSTRUCTIONS}
+          defaultValue={mixed ? "" : saved || standard}
           placeholder={
             mixed ? gt`Mixed. Enter instructions to apply to all selected targets.` : undefined
           }
@@ -172,10 +207,10 @@ function CleanupInstructions() {
             if (!edited.current) return;
             edited.current = false;
             const typed = event.target.value.trim();
-            const next = typed === DEFAULT_PROMPT_CLEANUP_INSTRUCTIONS ? "" : typed;
-            if (mixed || next !== saved) update({ promptCleanupInstructions: next });
+            const next = typed === standard ? "" : typed;
+            if (mixed || next !== saved) update({ [settingKey]: next });
             // An emptied field means the default, which has to show again.
-            if (next === "") event.target.value = DEFAULT_PROMPT_CLEANUP_INSTRUCTIONS;
+            if (next === "") event.target.value = standard;
           }}
         />
       </div>

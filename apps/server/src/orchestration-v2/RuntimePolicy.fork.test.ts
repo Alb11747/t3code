@@ -147,3 +147,29 @@ it.layer(layer)("RuntimePolicyV2 compaction limits", (it) => {
     }),
   );
 });
+
+it.layer(layer)("RuntimePolicyV2 prompt helpers", (it) => {
+  it.effect("marks a helper for a driver that can enforce it and refuses any other", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const helper = (instanceId: ProviderInstanceId) => {
+        const input = thread(instanceId, {
+          interactionMode: "plan",
+          lineage: {
+            parentThreadId: ThreadId.make("thread:parent"),
+            relationshipToParent: "fork",
+            rootThreadId: ThreadId.make("thread:parent"),
+            sideChat: true,
+            promptHelper: true,
+          },
+        });
+        return policy.resolve({ thread: input, modelSelection: input.modelSelection });
+      };
+      const resolved = yield* helper(claude);
+      assert.isTrue(resolved.promptHelper);
+      assert.equal(resolved.interactionMode, "default");
+      const refused = yield* helper(codex).pipe(Effect.flip);
+      assert.instanceOf(refused, RuntimePolicy.RuntimePolicyResolveError);
+    }),
+  );
+});

@@ -436,6 +436,7 @@ export function runForkChildLookup<E, F, X>({
               getThreadRecords: () => Effect.succeed(idleThreadProjection(thread)),
               getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(thread)),
               getReportingThreads: () => Effect.succeed([]),
+              getPromptHelpers: () => Effect.succeed([]),
               getRunCount: () => Effect.succeed(1),
               getTimelinePage: (_threadId, options) =>
                 Effect.succeed({
@@ -496,6 +497,7 @@ export function runForkChildLookup<E, F, X>({
           getThreadRecords: projection,
           getProjectThreadRecords: ({ threadId }) => projection(threadId),
           getReportingThreads: () => Effect.succeed([]),
+          getPromptHelpers: () => Effect.succeed([]),
           getRunCount: () => Effect.succeed(0),
           getTimelinePage: () =>
             Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),

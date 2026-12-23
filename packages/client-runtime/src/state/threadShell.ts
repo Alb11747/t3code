@@ -712,6 +712,8 @@ export function createEnvironmentThreadShellAtoms(input: {
       for (const thread of threads) {
         const parentId = thread.lineage.parentThreadId;
         if (thread.lineage.sideChat !== true || parentId === null) continue;
+        // Fork: the composer shows a prompt helper's work and questions; no list does.
+        if (thread.lineage.promptHelper) continue;
         byParent ??= new Map();
         const siblings = byParent.get(parentId);
         if (siblings) siblings.push(thread);
@@ -1053,6 +1055,7 @@ export function createEnvironmentThreadShellAtoms(input: {
         const parent = thread.lineage.parentThreadId;
         if (
           parent !== null &&
+          !thread.lineage.promptHelper &&
           (thread.lineage.relationshipToParent === "subagent" || thread.lineage.sideChat === true)
         ) {
           addChild({ environmentId, threadId: parent }, environmentId, thread);

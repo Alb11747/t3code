@@ -71,6 +71,7 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { toastManager } from "../ui/toast";
 
 import type { ChatComposerHandle } from "./ChatComposer";
+import { usePromptHelperQuestions } from "./QuestionAsker.fork";
 import { returnPreparingComposerImagesFromThread } from "./preparingComposerImages";
 import { notifyIfDraftWorkPending } from "./pendingDraftWork";
 
@@ -295,7 +296,6 @@ export function usePendingThreadRequests(input: {
     environmentId,
     activeThreadId,
     serverProjection,
-    supportsQuestionAttachments,
     composerDraftTarget,
     setComposerDraftPrompt,
     promptRef,
@@ -342,19 +342,32 @@ export function usePendingThreadRequests(input: {
     pendingRequests.approvals.length === 0
       ? NO_PENDING_APPROVALS
       : derivePendingApprovals(pendingRequests.approvals);
-  const pendingUserInputs =
+  const mainUserInputs =
     pendingRequests.userInputs.length === 0
       ? NO_PENDING_USER_INPUTS
       : derivePendingUserInputs(pendingRequests.userInputs);
+  // Fork: a prompt helper asks through this composer, and its answers go to its own thread.
+  const {
+    asker,
+    questionThreadId,
+    pendingUserInputs,
+    askerProps: questionAsker,
+  } = usePromptHelperQuestions({
+    environmentId,
+    activeThreadId,
+    mainUserInputs,
+    respond: (requestId, answers) => void onRespondToUserInput(requestId, answers),
+  });
+  const supportsQuestionAttachments = asker !== "helper" && input.supportsQuestionAttachments;
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const activePendingRequestKey = userInputDraftKey(
     environmentId,
-    activeThreadId,
+    questionThreadId,
     activePendingUserInput?.requestId,
   );
   const draftScope = {
     environmentId,
-    activeThreadId,
+    activeThreadId: questionThreadId,
     activePendingUserInput,
     supportsQuestionAttachments,
   };
@@ -405,14 +418,18 @@ export function usePendingThreadRequests(input: {
     requestId: RuntimeRequestId,
     answers: Record<string, unknown>,
   ) => {
-    if (!activeThreadId || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+    if (
+      !activeThreadId ||
+      !questionThreadId ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    )
       return;
     const pendingInput = pendingUserInputs.find((input) => input.requestId === requestId);
     if (!pendingInput || pendingInput.responseCapability === "not_resumable") return;
-    const responseKey = JSON.stringify([environmentId, activeThreadId, requestId]);
+    const responseKey = JSON.stringify([environmentId, questionThreadId, requestId]);
     if (userInputResponsesInFlight.current.has(responseKey)) return;
     userInputResponsesInFlight.current.add(responseKey);
-    const answerDraftKey = userInputDraftKey(environmentId, activeThreadId, requestId);
+    const answerDraftKey = userInputDraftKey(environmentId, questionThreadId, requestId);
     const answerDraftBeforePreparation = usePendingUserInputAnswers.getState()[answerDraftKey];
     setRespondingUserInputRequestIds((existing) =>
       existing.includes(requestId) ? existing : [...existing, requestId],
@@ -430,7 +447,7 @@ export function usePendingThreadRequests(input: {
       const questionDrafts = pendingInput.questions.map((question) => {
         const target = questionAttachmentDraftId(
           environmentId,
-          activeThreadId,
+          questionThreadId,
           requestId,
           question.id,
         );
@@ -496,10 +513,13 @@ export function usePendingThreadRequests(input: {
       const result = await respondToThreadUserInput({
         environmentId,
         input: {
-          threadId: activeThreadId,
+          threadId: questionThreadId,
           requestId,
           answers: providerAnswers,
-          ...questionAnswerModel(pendingInput, serverProjection?.thread.modelSelection, pick),
+          // The composer's pick is for the main agent; a helper stays on its own model.
+          ...(asker === "helper"
+            ? {}
+            : questionAnswerModel(pendingInput, serverProjection?.thread.modelSelection, pick)),
           ...(attachmentsByQuestionId.size > 0
             ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
             : {}),
@@ -521,14 +541,14 @@ export function usePendingThreadRequests(input: {
   };
 
   const onDismissUserInput = async (requestId: RuntimeRequestId) => {
-    if (!activeThreadId) return;
+    if (!activeThreadId || !questionThreadId) return;
 
     setRespondingUserInputRequestIds((existing) =>
       existing.includes(requestId) ? existing : [...existing, requestId],
     );
     const result = await dismissThreadUserInput({
       environmentId,
-      input: { threadId: activeThreadId, requestId },
+      input: { threadId: questionThreadId, requestId },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
@@ -558,8 +578,11 @@ export function usePendingThreadRequests(input: {
     }
     // The option replaces the custom answer. Anything typed there is the user's text, so it
     // goes back to the thread draft instead of vanishing, with what was attached to it.
+    // A helper's result only applies to an unchanged draft, so its text stays out of it.
     const displacedAnswer =
-      readPendingUserInputDraft(draftScope).activePendingDraftAnswers[questionId]?.customAnswer;
+      asker === "helper"
+        ? undefined
+        : readPendingUserInputDraft(draftScope).activePendingDraftAnswers[questionId]?.customAnswer;
     const currentPrompt =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
     const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);
@@ -574,7 +597,7 @@ export function usePendingThreadRequests(input: {
     // The answer can be attachments alone, so they leave the question with or without text.
     // Without room for them the option is not taken: they would be sent with it.
     const attachmentIds =
-      activeThreadId && questionTarget
+      asker !== "helper" && activeThreadId && questionTarget
         ? setQuestionAttachmentsAside(questionTarget, composerDraftTarget, {
             environmentId,
             threadId: activeThreadId,
@@ -703,12 +726,12 @@ export function usePendingThreadRequests(input: {
       readPendingUserInputDraft(draftScope);
     if (!activePendingProgress) return;
     if (
-      activeThreadId &&
+      questionThreadId &&
       activePendingProgress.activeQuestion &&
       notifyIfDraftWorkPending(
         questionAttachmentDraftId(
           environmentId,
-          activeThreadId,
+          questionThreadId,
           activePendingUserInput.requestId,
           activePendingProgress.activeQuestion.id,
         ),
@@ -719,10 +742,10 @@ export function usePendingThreadRequests(input: {
     }
     if (activePendingProgress.isLastQuestion) {
       if (
-        activeThreadId &&
+        questionThreadId &&
         hasActiveVoiceInputForQuestionRequest(
           environmentId,
-          activeThreadId,
+          questionThreadId,
           activePendingUserInput.requestId,
           activePendingUserInput.questions,
         )
@@ -751,6 +774,8 @@ export function usePendingThreadRequests(input: {
   );
 
   return {
+    questionThreadId,
+    questionAsker,
     pendingApprovals,
     pendingUserInputs,
     activePendingApproval,

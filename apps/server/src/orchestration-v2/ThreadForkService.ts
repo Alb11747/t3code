@@ -104,6 +104,7 @@ export interface ThreadForkServiceV2Shape {
     readonly targetThreadId: ThreadId;
     readonly title?: string;
     readonly sideChat?: boolean;
+    readonly promptHelper?: boolean;
     /** The group the fork joins: its source's, or one made for both. Not for a side chat. */
     readonly group?: ThreadGroup;
     readonly createdBy: OrchestrationV2Actor;
@@ -196,6 +197,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           rootThreadId: sourceLineage.rootThreadId,
           ...(contextThreadId === null ? {} : { sideChatContextThreadId: contextThreadId }),
           ...(input.sideChat ? { sideChat: true } : {}),
+          ...(input.sideChat && input.promptHelper ? { promptHelper: true } : {}),
         },
         forkedFrom:
           sourceRun === null

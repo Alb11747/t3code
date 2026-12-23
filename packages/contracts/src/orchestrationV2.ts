@@ -268,6 +268,11 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   sideChat: Schema.optional(Schema.Boolean),
   /** On a regular fork of a side chat, the thread that supplied the side chat's context. */
   sideChatContextThreadId: Schema.optional(ThreadId),
+  /**
+   * Fork: a side chat that Help me write runs. It cannot change files and no list shows it. The
+   * parent may be a draft that no server thread exists for yet.
+   */
+  promptHelper: Schema.optional(Schema.Boolean),
   /** An agent step of a workflow run, which the thread's `workflowRun` names. */
   workflowStep: Schema.optional(Schema.Boolean),
 });
@@ -3912,6 +3917,8 @@ export const OrchestrationV2Command = Schema.Union([
     routerCoordinator: Schema.optional(Schema.Boolean),
     reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
     foldChildren: Schema.optional(Schema.Boolean),
+    /** Fork: makes this a prompt helper for a draft, by the id the draft's thread will get. */
+    promptHelperFor: Schema.optional(ThreadId),
     planUsageOnly: Schema.optional(Schema.Boolean),
     compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
     compactionLimits: Schema.optional(CompactionLimits),
@@ -4481,6 +4488,8 @@ export const OrchestrationV2Command = Schema.Union([
     sourcePoint: OrchestrationV2ThreadForkSourcePoint,
     title: Schema.optional(TrimmedNonEmptyString),
     sideChat: Schema.optional(Schema.Boolean),
+    /** Fork: with `sideChat`, makes the side chat a prompt helper. */
+    promptHelper: Schema.optional(Schema.Boolean),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({

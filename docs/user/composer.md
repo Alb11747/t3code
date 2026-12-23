@@ -102,7 +102,7 @@ Rewinding removes later messages from the active thread and provider history (re
 
 ## Clean up a draft
 
-On web and desktop, press **Clean up draft** beside the attach button, `Cmd+Option+K` (macOS) or `Ctrl+Alt+K` (Windows/Linux) to fix typos, grammar and shorthand before you send. Select text first to clean up only that part. It never sends the message, and **Undo** brings back your text and any comments it corrected inside attached quotes, review comments and browser annotations.
+On web and desktop, open **Improve draft** (the pencil beside the attach button) and choose **Clean up**, or press `Cmd+Option+K` (macOS) or `Ctrl+Alt+K` (Windows/Linux) to fix typos, grammar and shorthand before you send. Select text first to clean up only that part. It never sends the message, and **Undo** brings back your text and any comments it corrected inside attached quotes, review comments and browser annotations.
 
 - If the draft has a problem that corrections cannot fix, such as a contradiction, a note appears above the composer, sometimes with **Apply suggestion**.
 - You can switch threads while it runs. If you edit or send the draft in the meantime, your draft stays as it is and you can **Copy result**.
@@ -110,6 +110,18 @@ On web and desktop, press **Clean up draft** beside the attach button, `Cmd+Opti
 - The draft and a short excerpt of the recent chat go to your [text generation model](./text-generation.md), without tools or project files.
 
 Change the model or the instructions, turn off the chat excerpt or code protection, and add words to your [personal dictionary](./voice-input.md#improve-recognition-and-cleanup) in **Settings → Threads → Text generation → Advanced → Prompt cleanup**.
+
+## Help me write
+
+On web and desktop, in threads that run Claude, open **Improve draft** and choose **Help me write**, or press `Cmd+Option+Shift+K` (macOS) or `Ctrl+Alt+Shift+K` (Windows/Linux). The thread's agent looks at your draft, the conversation and the project, and writes the message for you. You can start from a few words or an empty composer. It never sends the message and cannot change files.
+
+- It may ask up to three questions first. **Skip, use best guess** lets it decide what you leave open.
+- A line above the composer shows what it is doing, with **Stop**.
+- The finished message replaces your draft, and **Undo** brings the draft back. If you edited or sent the draft in the meantime, choose **Replace draft** to use the message.
+- **Refine again** in the same menu improves the message further.
+- If the thread's own agent has a question too, **Switch** moves between the two. Each answer goes to the agent that asked.
+
+It uses the thread's model and counts toward its usage. Change how it writes in **Settings → Threads → Text generation → Advanced → Prompt cleanup**.
 
 ## Prompt stash
 

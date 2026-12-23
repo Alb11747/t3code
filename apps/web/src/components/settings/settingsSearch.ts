@@ -1264,7 +1264,9 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/threads",
     scope: "environment",
     searchTerms: [
-      msg("clean up draft typos spelling grammar model instructions personal dictionary composer"),
+      msg(
+        "clean up draft help me write typos spelling grammar model instructions personal dictionary composer",
+      ),
     ],
   },
   {

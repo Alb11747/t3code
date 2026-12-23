@@ -186,6 +186,10 @@ User-only settings include secrets, credentials, tokens, authentication, pairing
 
 Clean up edits a draft and never sends, answers or follows it. The model runs without tools or project files and sees attached objects, and with protection on also code, links and paths, only as placeholders. A result that adds, drops, repeats or moves a placeholder is rejected. Quoted passages never change, and with protection on a comment keeps its old text if its code, links or paths would change. Every tag of a request and its reply carries a value new to that request, so text in a draft or chat cannot pass for one. Any failure, and any edit or send during the run, leaves the draft as it is.
 
+### prompt-helper
+
+A prompt helper (`lineage.promptHelper`) only reads and asks, on every turn, whoever starts it and in whatever mode its thread runs. It keeps its thread's system prompt, tool list and MCP servers, so it reads the thread's prompt cache and the thread's own next turn loses nothing. Only a provider that can enforce this without touching them runs helpers, and the server refuses any other. A tool that is not on the list of reading tools is refused, including tools added later. Nobody watches a helper, so what its thread's mode would ask about is refused. An answer goes only to the thread that asked. Text typed into a helper's question never enters the draft.
+
 ### approval-authority
 
 Owner decisions on command, file and permission approvals require full access. Auto-mode children may message their verified direct parent without gaining broader access.

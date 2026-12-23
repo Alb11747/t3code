@@ -88,6 +88,7 @@
     "promptCleanupProtectsCode": { "value": true, "locked": true },
     "promptCleanupUsesChat": { "value": true, "locked": true },
     "promptSuggestionsEnabled": { "value": true, "locked": true },
+    "promptWritingInstructions": { "value": "", "locked": true },
     "providerDisplayNamesMigrated": { "value": false, "locked": true },
     "providerHealthRefreshInterval": { "value": 300000, "locked": true },
     "providerInstances": { "value": {}, "locked": true },

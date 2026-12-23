@@ -86,6 +86,8 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   ),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  /** Fork: a prompt helper, which must not change files. Set only for `PROMPT_HELPER_DRIVERS`. */
+  promptHelper: Schema.optional(Schema.Boolean),
   cwd: Schema.NullOr(Schema.String),
   approvalPolicy: Schema.optional(Schema.Unknown),
   sandboxPolicy: Schema.optional(Schema.Unknown),

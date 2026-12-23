@@ -49,6 +49,18 @@ function recordText(draft: CleanupDraft): PromptRecordText {
   ]);
 }
 
+export const commentsById = (draft: CleanupDraft): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    [...recordText(draft)].map(([id, { comment }]) => [id, comment ?? ""] as const),
+  );
+
+/** The whole draft with its code readable, for a helper that may rewrite any of it. */
+export const snapshotWholeDraft = (draft: CleanupDraft): CleanupSnapshot => ({
+  draft,
+  masked: maskPrompt(draft.prompt, { records: recordText(draft), protectCode: false }),
+  protectCode: false,
+});
+
 /** Takes the selected range, or the whole draft when nothing is selected. */
 export function snapshotDraft(
   draft: CleanupDraft,

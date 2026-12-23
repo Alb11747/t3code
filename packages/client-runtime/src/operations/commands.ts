@@ -102,6 +102,18 @@ export interface DeleteProjectInput extends CommandMetadata {
   readonly snapshotSequence?: number;
 }
 
+export interface CreateThreadInput extends CommandMetadata {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly modelSelection: ModelSelection;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+  readonly promptHelperFor?: ThreadId;
+}
+
 export interface ThreadCommandInput extends CommandMetadata {
   readonly threadId: ThreadId;
 }
@@ -318,6 +330,7 @@ export interface ForkThreadFromRunInput extends CommandMetadata {
 }
 
 export interface ForkSideChatInput extends CommandMetadata {
+  readonly promptHelper?: boolean;
   readonly sourceThreadId: ThreadId;
   readonly targetThreadId: ThreadId;
   readonly title?: string;
@@ -635,6 +648,26 @@ export const deleteProject = Effect.fn("EnvironmentCommands.deleteProject")(func
       ? {}
       : { expectedThreadIds: input.expectedThreadIds }),
     ...(input.snapshotSequence === undefined ? {} : { snapshotSequence: input.snapshotSequence }),
+  });
+});
+
+export const createThread = Effect.fn("EnvironmentCommands.createThread")(function* (
+  input: CreateThreadInput,
+) {
+  return yield* dispatch({
+    type: "thread.create",
+    commandId: yield* allocateCommandId(input),
+    createdBy: "user",
+    creationSource: input.creationSource ?? "web",
+    threadId: input.threadId,
+    projectId: input.projectId,
+    title: input.title,
+    modelSelection: input.modelSelection,
+    runtimeMode: input.runtimeMode,
+    interactionMode: input.interactionMode,
+    branch: input.branch,
+    worktreePath: input.worktreePath,
+    ...(input.promptHelperFor === undefined ? {} : { promptHelperFor: input.promptHelperFor }),
   });
 });
 
@@ -1338,6 +1371,7 @@ export const forkSideChat = Effect.fn("EnvironmentCommands.forkSideChat")(functi
       targetThreadId: input.targetThreadId,
       sourcePoint: { type: "latest_stable" },
       sideChat: true,
+      ...(input.promptHelper ? { promptHelper: true } : {}),
       ...(input.title === undefined ? {} : { title: input.title }),
     }),
   );

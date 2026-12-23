@@ -977,6 +977,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   reportTo: Schema.optional(OrchestratorMcpThreadReportTo),
   /** Fork: threads that report to this one; absent when none. */
   reportingThreads: Schema.optional(Schema.Array(OrchestratorMcpReportingThread)),
+  /** Fork: hidden threads in which Help me write drafted messages for this one; absent when none. */
+  promptHelpers: Schema.optional(Schema.Array(OrchestratorMcpReportingThread)),
   /** Fork: false when this thread's reporting threads show at top level. */
   foldChildren: Schema.optional(Schema.Literal(false)),
   /** Fork: the CLI Proxy account chosen for the thread's requests; absent or null is automatic. */

@@ -198,6 +198,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   compactionRules: Schema.optionalKey(Schema.Boolean),
   /** Fork: serves `promptCleanup.run`. */
   promptCleanup: Schema.optionalKey(Schema.Boolean),
+  /** Fork: runs prompt helpers. Older servers would start an ordinary side chat that can write. */
+  promptHelper: Schema.optionalKey(Schema.Boolean),
   desktopAppUpdate: Schema.optionalKey(Schema.Boolean),
   /** The desktop app switches update tracks when a server update request names one. */
   desktopAppChannelSwitch: Schema.optionalKey(Schema.Boolean),

@@ -8,7 +8,11 @@ import {
 } from "@t3tools/contracts";
 import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { mentionedFiles, parsePromptReply } from "@t3tools/shared/promptAssist.fork";
+import {
+  mentionedFiles,
+  parsePromptReply,
+  promptObjectRules,
+} from "@t3tools/shared/promptAssist.fork";
 import { resolvePromptCleanupModelSelection } from "@t3tools/shared/serverSettings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -41,24 +45,6 @@ const errorSummary = (detail: string) =>
   detail.length <= ERROR_MAX_CHARS
     ? detail
     : (detail.split("ERROR: ").at(-1) ?? detail).slice(-ERROR_MAX_CHARS);
-
-/** Rules for `⟦n⟧` objects that hold for every prompt-assist model, whatever the instructions say. */
-export const promptObjectRules = (objects: ReadonlyArray<PromptObjectLegend>): string =>
-  objects.length === 0
-    ? ""
-    : `
-⟦1⟧, ⟦2⟧ and so on stand for objects inside the draft, such as attached files, quotes and code. Copy each one exactly as written, once, in its place, and never write your own. This is what they stand for:
-<objects>
-${objects
-  .map(({ n, kind, label, quote, comment }) =>
-    [
-      `⟦${n}⟧ ${kind}: ${label}`,
-      ...(quote ? [`  Quoted passage, which cannot change: ${JSON.stringify(quote)}`] : []),
-      ...(comment ? [`  The user's comment ${n}: ${JSON.stringify(comment)}`] : []),
-    ].join("\n"),
-  )
-  .join("\n")}
-</objects>`;
 
 /** @public */
 export function buildPromptCleanupPrompt(input: {

@@ -1991,6 +1991,7 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   promptCleanupInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  promptWritingInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   promptCleanupUsesChat: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   promptCleanupProtectsCode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   branchNamingMode: BranchNamingMode.pipe(
@@ -2816,6 +2817,7 @@ export const ServerSettingsPatch = Schema.Struct({
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
   promptCleanupModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   promptCleanupInstructions: Schema.optionalKey(TrimmedString),
+  promptWritingInstructions: Schema.optionalKey(TrimmedString),
   promptCleanupUsesChat: Schema.optionalKey(Schema.Boolean),
   promptCleanupProtectsCode: Schema.optionalKey(Schema.Boolean),
   branchNamingMode: Schema.optionalKey(BranchNamingMode),

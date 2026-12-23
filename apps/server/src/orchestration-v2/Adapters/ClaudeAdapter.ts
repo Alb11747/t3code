@@ -36,6 +36,7 @@ import {
   providerRetryWindowExpired,
 } from "./ProviderRetryWindow.fork.ts";
 import { claudeThinkingRecoveryEnvironment } from "./ClaudeThinkingRecovery.fork.ts";
+import { asPromptHelperQuery, promptHelperRequestDenial } from "./ClaudePromptHelper.fork.ts";
 import { claudeGatewayQuotaFailure } from "./claudeGatewayQuota.fork.ts";
 import {
   awaitClaudeQuestionWait,
@@ -4702,6 +4703,8 @@ function readOnlyPolicyAllowsGlobalReads(
 function permissionModeForClaudeRuntimePolicy(
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
 ): PermissionMode {
+  // Bypass would skip the ask rules that back up the helper's tool hook.
+  if (runtimePolicy.promptHelper) return "default";
   if (runtimePolicy.interactionMode === "plan") {
     return "plan";
   }
@@ -17307,6 +17310,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 } satisfies PermissionResult);
           }
 
+          if (context.input.runtimePolicy.promptHelper) {
+            const denial = promptHelperRequestDenial(toolName, toolInput, {
+              runtimeMode: context.input.runtimePolicy.runtimeMode,
+              matchedAskRule: callbackOptions.matchedAskRule,
+            });
+            const { toolUseID } = callbackOptions;
+            return (
+              denial === null
+                ? { behavior: "allow", updatedInput: toolInput, toolUseID }
+                : { behavior: "deny", message: denial, toolUseID }
+            ) satisfies PermissionResult;
+          }
+
           if (toolName === "ExitPlanMode") {
             const markdown = claudeProposedPlan(nativeToolInput);
             if (markdown !== null && heldToolUseIds(context).has(nativeRequestId)) {
@@ -18838,6 +18854,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             UserPromptSubmit: [{ hooks: [onUserPromptSubmit] }],
             PostToolBatch: [{ timeout: CLAUDE_HOOK_TIMEOUT_SECONDS, hooks: [postToolBatch] }],
           };
+          if (turnInput.runtimePolicy.promptHelper) {
+            queryOptions = asPromptHelperQuery(queryOptions);
+          }
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
               environment: adapterOptions.environment,
