@@ -58,9 +58,12 @@ export function resolveBackgroundThreadRunStatus(thread: {
     | "latestRunQuiet"
     | "latestRunStopRequested"
     | "pendingBackgroundTasks"
-  >;
+  > &
+    Parameters<typeof notifyingNeedsAttention>[0];
 }): OrchestrationV2RunStatus | null {
   const status = thread.latestRun?.status ?? null;
+  // Fork: the mark spoke for this run. A silent ending keeps clearing the mark from reading "Done".
+  if (status === "completed" && notifyingNeedsAttention(thread.source)) return "rolled_back";
   if (
     status === "completed" &&
     (thread.source.latestRunStopRequested === true ||

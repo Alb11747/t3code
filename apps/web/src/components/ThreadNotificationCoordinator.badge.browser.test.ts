@@ -149,7 +149,7 @@ const thread = {
   pendingRequestId: "request-1",
   session: null as { status: string } | null,
   latestTurn: { turnId: "turn", state: "running", completedAt: null as string | null },
-  requestedAt: "2026-09-13T07:00:00.000Z",
+  startedAt: "2026-09-13T07:00:00.000Z",
   needsAttention: null as { reason: string; at: string } | null,
 };
 let focused = false;
@@ -198,9 +198,8 @@ function toV2ThreadShell(input: typeof thread) {
     visibleItemCount: 0,
     createdAt: SHELL_NOW,
     updatedAt: SHELL_NOW,
-    latestRunRequestedAt: DateTime.makeUnsafe(input.requestedAt),
     needsAttention: input.needsAttention,
-    latestRunStartedAt: SHELL_NOW,
+    latestRunStartedAt: DateTime.makeUnsafe(input.startedAt),
     latestRunCompletedAt: latestTurn.completedAt
       ? DateTime.makeUnsafe(latestTurn.completedAt)
       : undefined,
@@ -576,7 +575,7 @@ it("notifies once for a needs-attention mark in place of its own run's completio
   state.shells.set("one", shell(first));
 
   // A later run reports its own end even while the mark stays; a new mark notifies again.
-  const later = { requestedAt: "2026-09-13T07:03:00.000Z" };
+  const later = { startedAt: "2026-09-13T07:03:00.000Z" };
   const second = { ...later, ...done("turn-2", "2026-09-13T07:04:00.000Z") };
   state.shells.set("one", shell({ ...later, needsAttention: mark }));
   state.shells.set("one", shell({ ...second, needsAttention: mark }));

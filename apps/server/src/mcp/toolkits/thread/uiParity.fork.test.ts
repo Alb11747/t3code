@@ -559,6 +559,18 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
       expect((yield* threads.getThreadShell(markedId))?.needsAttention).toBeUndefined();
       expect((yield* read).autoSettle).toBe("when_done");
 
+      // A new mark also wakes a snoozed thread.
+      yield* threads.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make("snooze:before-mark"),
+        ...base,
+        snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 1 })),
+      });
+      expect((yield* stored).snoozedUntil).not.toBeNull();
+      yield* configure({ needsAttention: "Approve the transfer" });
+      expect(yield* stored).toMatchObject({ snoozedUntil: null, snoozedAt: null });
+      yield* configure({ needsAttention: null });
+
       // One call can change both. Later, a choice or a settle on its own ends the mark.
       yield* configure({ autoSettle: "never", needsAttention: "Pick a plan" });
       const both = yield* stored;

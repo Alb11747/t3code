@@ -15,23 +15,24 @@ export type ThreadNeedsAttention = typeof ThreadNeedsAttention.Type;
 export const McpNeedsAttention = Schema.optional(
   Schema.NullOr(ThreadNeedsAttentionReason).annotate({
     description:
-      "Keeps the thread open and shows Needs you in the sidebar until cleared. Pass a short reason when the user must do or decide something after this turn; it notifies them once. null clears it: do that as soon as it is handled. Settling the thread or changing `autoSettle` clears it too. The auto-settle choice stays as it was.",
+      "Keeps the thread open and shows Needs you in the sidebar until cleared. Pass a short reason when the user must do or decide something after this turn; it notifies them once. null clears it: do that as soon as it is handled. Settling the thread or changing `autoSettle` clears it too. Setting or clearing it never changes the auto-settle choice. For a question, use the question tool instead. A subagent's mark notifies nobody: report to the parent.",
   }),
 );
 
 /**
  * The mark while it speaks for the latest run, for notifications: it replaces that run's
- * completion notice. A failed run, or one requested after the mark, reports its own end.
+ * completion notice. A failed run, or one started after the mark, reports its own end.
+ * The start counts, because a message can be queued before the mark and run after it.
  */
 export const notifyingNeedsAttention = (thread: {
   readonly needsAttention?: ThreadNeedsAttention | null | undefined;
-  readonly latestRunRequestedAt?: DateTime.Utc | null | undefined;
+  readonly latestRunStartedAt?: DateTime.Utc | null | undefined;
   readonly status?: string | undefined;
 }): ThreadNeedsAttention | null => {
   const mark = thread.needsAttention;
   if (mark == null || thread.status === "failed") return null;
-  const requestedAt = thread.latestRunRequestedAt;
-  return requestedAt == null || Date.parse(mark.at) >= DateTime.toEpochMillis(requestedAt)
+  const startedAt = thread.latestRunStartedAt;
+  return startedAt == null || Date.parse(mark.at) >= DateTime.toEpochMillis(startedAt)
     ? mark
     : null;
 };
