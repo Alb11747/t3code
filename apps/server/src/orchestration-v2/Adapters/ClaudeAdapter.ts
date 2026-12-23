@@ -8183,6 +8183,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const subagentToolCalls = new Map<string, ActiveClaudeToolCall>();
         const pendingSubagentLaunchesByToolUseId = new Map<string, PendingClaudeSubagentLaunch>();
         const settledTurnByNativeThread = new Map<string, ActiveClaudeTurnContext>();
+        // Fork: the router hold shown on a running subagent; see `showSubagentHold`.
+        let subagentHold: {
+          readonly taskId: string;
+          readonly hold: ClaudeKeepWarmHold | null;
+        } | null = null;
         const subagentStopOutcomes = new Map<
           string,
           Deferred.Deferred<ProviderAdapter.ProviderAdapterSubagentOutcome>
@@ -11124,6 +11129,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               childThreadId: task.childThreadId,
               prompt: task.prompt,
               ...(task.progress === undefined ? {} : { progress: task.progress }),
+              ...(subagentHold?.taskId === input.taskId
+                ? { routerHold: task.status === "running" ? subagentHold.hold : null }
+                : {}),
               result: task.result,
             },
           });
@@ -20384,6 +20392,65 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
           );
         yield* keepWarm.register({
+          subagents: Effect.gen(function* () {
+            const live = yield* Ref.get(queryContext);
+            if (live === null) return null;
+            const requesters = [...(yield* Ref.get(sessionSubagentsByTaskId))].flatMap(
+              ([taskId, subagent]) =>
+                ClaudeKeepWarm.subagentRequesters(
+                  taskId,
+                  subagent.task,
+                  !live.subagentsFromEarlierProcesses.has(subagent),
+                ),
+            );
+            return subagentHold !== null || requesters.some(({ running }) => running)
+              ? { session: live.nativeThreadId, requesters }
+              : null;
+          }),
+          showSubagentHold: Effect.fnUntraced(
+            function* (wait) {
+              const previous = subagentHold;
+              const taskId =
+                wait?.taskIds.find((id) => id === previous?.taskId) ?? wait?.taskIds[0];
+              const subagent =
+                taskId === undefined
+                  ? undefined
+                  : (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
+              const next =
+                wait === null || taskId === undefined || subagent === undefined
+                  ? null
+                  : {
+                      taskId,
+                      hold: wait.named
+                        ? { ...wait.hold, subagentThreadId: subagent.childThreadId }
+                        : wait.hold,
+                    };
+              if (Equal.equals(next, previous)) return;
+              const ended =
+                previous === null || previous.taskId === next?.taskId
+                  ? null
+                  : { taskId: previous.taskId, hold: null };
+              const context =
+                (yield* Ref.get(activeTurn)) ?? (yield* Ref.get(queryContext))?.lastTurn;
+              for (const shown of [ended, next]) {
+                const task =
+                  shown === null
+                    ? undefined
+                    : (yield* Ref.get(sessionSubagentsByTaskId)).get(shown.taskId)?.task;
+                if (shown === null || task === undefined || context == null) continue;
+                subagentHold = shown;
+                yield* updateClaudeSubagentNode({
+                  context,
+                  taskId: shown.taskId,
+                  status: "running",
+                  onlyIfRunningInRun: task.runId,
+                });
+              }
+              subagentHold = next;
+            },
+            // The next poll retries, so a busy session must not hold up the others.
+            (effect) => sdkMessageLock.withPermitsIfAvailable(1)(effect).pipe(Effect.asVoid),
+          ),
           turn: Ref.get(activeTurn).pipe(
             Effect.map((context) =>
               context === null || context.keepWarm?.ended === true

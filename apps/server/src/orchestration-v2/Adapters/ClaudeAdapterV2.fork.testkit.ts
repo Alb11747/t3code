@@ -1937,6 +1937,43 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         assert.equal(harness.terminalEvents()[0]?.status, "completed");
         // The moved subagent still runs, so the idle parent keeps background work.
         assert.isTrue(yield* harness.hasPendingBackgroundWork);
+        // Its wait now shows on its own row, since no turn runs that could show it.
+        assert.isNull(yield* session.turn);
+        const subagents = yield* session.subagents!;
+        assert.equal(subagents?.session, WAKE_NATIVE_SESSION);
+        assert.deepEqual(
+          subagents?.requesters.map(({ agentId, running }) => [agentId, running]),
+          [[TASK_ID, true]],
+        );
+        const subagentItems = () =>
+          harness.events.flatMap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "subagent"
+              ? [event.turnItem]
+              : [],
+          );
+        const shownBefore = subagentItems().length;
+        const wait = {
+          kind: "pin",
+          resetAt: DateTime.formatIso(DateTime.add(now, { hours: 3 })),
+          releaseAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+        } as const;
+        const named = { hold: wait, taskIds: [TASK_ID], named: true };
+        yield* session.showSubagentHold!(named);
+        yield* session.showSubagentHold!(named);
+        yield* session.showSubagentHold!(null);
+        yield* session.showSubagentHold!({ ...named, named: false });
+        yield* session.showSubagentHold!(null);
+        yield* harness.until(() => subagentItems().length >= shownBefore + 4);
+        const [held, ended, unnamed, cleared] = subagentItems().slice(shownBefore);
+        assert.deepInclude(held, {
+          status: "running",
+          routerHold: { ...wait, subagentThreadId: held!.childThreadId! },
+        });
+        assert.equal(ended?.status, "running");
+        assert.isNull(ended?.routerHold);
+        assert.deepEqual(unnamed?.routerHold, wait);
+        assert.isNull(cleared?.routerHold);
+        assert.lengthOf(subagentItems(), shownBefore + 4);
 
         // The router releases the subagent; its result wakes the idle parent.
         yield* harness.offerAndWait(

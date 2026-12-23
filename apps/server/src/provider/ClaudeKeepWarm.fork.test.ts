@@ -16,6 +16,7 @@ import {
   type SettingsSecretValue,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
@@ -508,6 +509,91 @@ it.effect("drops held rows without a known kind instead of guessing one", () => 
     yield* TestClock.adjust("30 seconds");
     assert.deepEqual(unmarked.shown, [null]);
     assert.deepEqual(other.shown, [null]);
+  }).pipe(Effect.provide(layer), Effect.scoped);
+});
+
+// Dec 22, 2026: a background subagent waited at the router for 4.75 hours, 2.6 of them after its
+// parent's turn had ended, when nothing showed the wait.
+it.effect("shows a subagent's wait after its parent's turn, until the row ends", () => {
+  const row = {
+    session: "parent",
+    kind: "pin",
+    reason: "short_cap",
+    since: "2026-11-03T13:00:00Z",
+    release_at: hold.releaseAt,
+    reset_at: hold.resetAt,
+  };
+  const subagentRow = (agent: string, minute: number) => ({
+    ...row,
+    agent_id: agent,
+    since: `2026-11-03T13:0${minute}:00Z`,
+  });
+  const control: { status: number; body: unknown } = {
+    status: 200,
+    body: {
+      held: [subagentRow("b", 5), subagentRow("a", 0), { ...row, root_request: true }],
+    },
+  };
+  // The second router never answers with a control view, as when it is offline.
+  const { layer, requests } = fixture(control, "key", "offline");
+  return Effect.gen(function* () {
+    const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const shown: Array<ClaudeKeepWarm.ClaudeSubagentWait | null> = [];
+    let requesters: ReadonlyArray<ClaudeKeepWarm.ClaudeSubagentRequester> = [];
+    const agent = (
+      agentId: string,
+      options?: { taskId?: string; minute?: number; ended?: true },
+    ) => ({
+      agentId,
+      taskId: options?.taskId ?? agentId,
+      running: options?.ended !== true,
+      startedAt: DateTime.makeUnsafe(`2026-11-03T13:0${options?.minute ?? 0}:00Z`),
+    });
+    yield* keepWarm.register({
+      ...fakeSession("parent", 1).session,
+      turn: Effect.succeed(null),
+      subagents: Effect.sync(() =>
+        requesters.length === 0 ? null : { session: "parent", requesters },
+      ),
+      showSubagentHold: (wait) => Effect.sync(() => void shown.push(wait)),
+    });
+    yield* TestClock.adjust("30 seconds");
+    assert.lengthOf(requests, 0, "an idle session with no subagent needs no router read");
+
+    requesters = [agent("a"), agent("b")];
+    const wait = { ...hold, kind: "pin", routerReason: "short_cap", reason: "short_cap" } as const;
+    const waits = (named: boolean, ...taskIds: string[]) => ({ hold: wait, taskIds, named });
+    const next = TestClock.adjust("30 seconds").pipe(Effect.map(() => shown.splice(0)));
+    assert.deepEqual(yield* next, [waits(true, "a")]);
+    // A renewed `since` does not move the wait to the other subagent.
+    control.body = { held: [subagentRow("b", 6), subagentRow("a", 1)] };
+    assert.deepEqual(yield* next, [waits(true, "a")]);
+    // The router keeps a stopped subagent's row until that hold's own limit.
+    requesters = [agent("a", { ended: true }), agent("b", { minute: 5 })];
+    assert.deepEqual(yield* next, [waits(true, "b")]);
+    control.body = { held: [subagentRow("a", 1)] };
+    assert.deepEqual(yield* next, [null]);
+    // A router before 0.75 names no agent: only those that had started by then can wait.
+    control.body = { held: [row] };
+    requesters = [agent("a"), agent("b", { minute: 5 })];
+    assert.deepEqual(yield* next, [waits(true, "a")]);
+    requesters = [agent("a"), agent("b")];
+    assert.deepEqual(yield* next, [waits(false, "a", "b")]);
+    requesters = [agent("b", { minute: 5 })];
+    assert.deepEqual(yield* next, [null]);
+    // A workflow's member waits on the workflow's row; an unknown agent's wait has no name.
+    control.body = { held: [subagentRow("member", 1), subagentRow("a-nested", 1)] };
+    requesters = [agent("flow"), agent("member", { taskId: "flow" })];
+    assert.deepEqual(yield* next, [waits(true, "flow")]);
+    control.body = { held: [subagentRow("a-nested", 1)] };
+    assert.deepEqual(yield* next, [waits(false, "flow")]);
+    // A failed read of the router that holds it is no evidence that the wait ended.
+    control.status = 500;
+    assert.deepEqual(yield* next, []);
+    // The root's own request is not a subagent's.
+    control.status = 200;
+    control.body = { held: [{ ...row, root_request: true }] };
+    assert.deepEqual(yield* next, [null]);
   }).pipe(Effect.provide(layer), Effect.scoped);
 });
 

@@ -20,6 +20,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
   type RunId,
   type ThreadId,
   type ThreadReportTo,
@@ -129,9 +130,13 @@ export const finishedReportToNoticeMessageId = (
 /**
  * A reportTo notice for a Claude router wait, labeled with the router's kind and reason. A stall
  * keeps its cache warm and a move would rewrite it cold, so the notice must never suggest one. A
- * hold is cold, where moving to an account with quota costs nothing extra.
+ * hold is cold, where moving to an account with quota costs nothing extra. A `native` subagent runs
+ * in its parent's session, so nothing can move it alone.
  */
-export function keepWarmHoldNotice(hold: ClaudeKeepWarmHold): {
+export function keepWarmHoldNotice(
+  hold: ClaudeKeepWarmHold,
+  native = false,
+): {
   readonly state: ClaudeWaitKind;
   readonly reason: string | null;
   readonly body: string;
@@ -140,6 +145,7 @@ export function keepWarmHoldNotice(hold: ClaudeKeepWarmHold): {
   const account = hold.account === undefined ? "its account" : `account ${hold.account}`;
   const because =
     wait.reason === null ? "" : ` The router's reason: ${routerReasonText(wait.reason)}.`;
+  const nativeAdvice = "It runs in your session and continues on its own, so just wait for it.";
   if (wait.kind === "stalled") {
     const until = hold.resetUnknown
       ? `The router checks again at ${hold.releaseAt}.`
@@ -147,7 +153,11 @@ export function keepWarmHoldNotice(hold: ClaudeKeepWarmHold): {
     return {
       state: "stalled",
       reason: wait.reason,
-      body: `It is stalled on ${account}.${because} ${until} Its prompt cache is kept warm, and it resumes on its own; just wait for it. Do not move it to another account (t3_thread_configure or a stall switch): a move rewrites its whole cache cold.`,
+      body: `It is stalled on ${account}.${because} ${until} ${
+        native
+          ? nativeAdvice
+          : "Its prompt cache is kept warm, and it resumes on its own; just wait for it. Do not move it to another account (t3_thread_configure or a stall switch): a move rewrites its whole cache cold."
+      }`,
     };
   }
   // The router reports no reset for an account it cannot use right now; it names the next check.
@@ -158,7 +168,11 @@ export function keepWarmHoldNotice(hold: ClaudeKeepWarmHold): {
   return {
     state: "held",
     reason: wait.reason,
-    body: `It is held on ${account} ${until}.${because}${pinned} Its prompt cache is cold. It continues on its own when the hold ends; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure).`,
+    body: `It is held on ${account} ${until}.${because}${pinned} ${
+      native
+        ? nativeAdvice
+        : "Its prompt cache is cold. It continues on its own when the hold ends; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure)."
+    }`,
   };
 }
 
@@ -649,8 +663,45 @@ const make = Effect.gen(function* () {
     const owner: ThreadReportTo | undefined =
       task !== undefined ? { threadId: task.ownerId } : (thread.reportTo ?? undefined);
     if (owner === undefined) return;
+    yield* sendClaudeWait({ thread, runId: run.id, owner, hold, taskId: task?.task.id });
+  });
+
+  /** Fork: tells the parent that a native subagent waits; the subagent has no run to report it. */
+  const onNativeSubagentWait = Effect.fnUntraced(function* (
+    item: Extract<OrchestrationV2TurnItem, { type: "subagent" }>,
+    childThreadId: ThreadId,
+    runId: RunId,
+    hold: ClaudeKeepWarmHold,
+  ) {
+    const thread = yield* projections.findThread(childThreadId);
+    if (thread == null || thread.deletedAt !== null) return;
+    yield* sendClaudeWait({
+      thread,
+      runId,
+      owner: { threadId: item.threadId },
+      hold,
+      taskId: item.subagentId,
+      native: true,
+    });
+  });
+
+  const sendClaudeWait = Effect.fnUntraced(function* ({
+    thread,
+    runId,
+    owner,
+    hold,
+    taskId,
+    native = false,
+  }: {
+    readonly thread: OrchestrationV2AppThread;
+    readonly runId: RunId;
+    readonly owner: ThreadReportTo;
+    readonly hold: ClaudeKeepWarmHold;
+    readonly taskId: OrchestrationV2Subagent["id"] | undefined;
+    readonly native?: boolean;
+  }) {
     // Generations count across owners, so a new owner never reuses an earlier owner's id.
-    const [latest] = yield* sentClaudeWaitNotices(thread.id, run.id).pipe(
+    const [latest] = yield* sentClaudeWaitNotices(thread.id, runId).pipe(
       Effect.provideService(SqlClient, sql),
     );
     let generation = 1;
@@ -667,22 +718,28 @@ const make = Effect.gen(function* () {
       }
       generation = latest.generation + 1;
     }
-    const notice = keepWarmHoldNotice(hold);
+    const notice = keepWarmHoldNotice(hold, native);
+    const nextCheck = `The next router release or check is at ${hold.releaseAt}.`;
+    const subject = !native
+      ? "Delegated task"
+      : hold.subagentThreadId === undefined
+        ? "One of your built-in subagents"
+        : `Your built-in subagent in ${threadName(thread)}`;
     yield* send({
       thread,
       owner,
       key: "",
-      ids: claudeHoldNoticeIds(thread.id, run.id, hold, generation),
-      ...(task === undefined ? {} : { delegated: { taskId: task.task.id } }),
+      ids: claudeHoldNoticeIds(thread.id, runId, hold, generation),
+      ...(taskId === undefined ? {} : { delegated: { taskId } }),
       flush: "hold",
       text:
-        task === undefined
+        taskId === undefined
           ? `[T3 Code: ${threadName(thread)}, which reports to you, is ${notice.state}.]\n\n${notice.body}`
-          : `[T3 Code: delegated task ${task.task.id} in ${threadName(thread)} is ${notice.state}. The next router release or check is at ${hold.releaseAt}.]\n\n${notice.body}`,
+          : `[T3 Code: ${native ? subject : `delegated task ${taskId} in ${threadName(thread)}`} is ${notice.state}. ${nextCheck}]\n\n${notice.body}`,
       outcome: "updated",
       wait: notice.state,
       ...(notice.reason === null ? {} : { waitReason: notice.reason }),
-      summary: `${task === undefined ? threadName(thread) : "Delegated task"} is ${notice.state}`,
+      summary: `${taskId === undefined ? threadName(thread) : subject} is ${notice.state}`,
     });
   });
 
@@ -734,6 +791,10 @@ const make = Effect.gen(function* () {
         ? []
         : [thread.reportTo.threadId]),
       ...(delegated === undefined ? [] : [delegated.ownerId]),
+      // Without the run, this is a native subagent: its parent got the notice.
+      ...(runs[0] === undefined && thread.lineage.parentThreadId !== null
+        ? [thread.lineage.parentThreadId]
+        : []),
     ]);
     const prefix = claudeRunHoldNoticePrefix(threadId, runId);
     for (const ownerId of owners) {
@@ -752,6 +813,19 @@ const make = Effect.gen(function* () {
       }
     }
   });
+
+  // The next poll can show the same wait again, so check once the grace has passed.
+  const checkEndedWait = (threadId: ThreadId, runId: RunId) =>
+    FiberMap.run(
+      endedWaitChecks,
+      `${threadId}\u0000${runId}`,
+      Effect.sleep(Duration.millis(QUOTA_PIN_HOLD_GRACE_MS)).pipe(
+        Effect.andThen(dropEndedWait(threadId, runId)),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("dropping an ended wait notice failed", { cause }),
+        ),
+      ),
+    );
 
   const cancelQueued = (owner: ThreadReportTo, childThreadId: ThreadId, key: string) =>
     cancelQueuedMessage(owner, childThreadId, reportToNoticeIds(childThreadId, key).messageId);
@@ -889,24 +963,19 @@ const make = Effect.gen(function* () {
               summary: "Delegated completion held",
             });
           }
+          if (item.type === "subagent") {
+            const { childThreadId, routerHold, runId } = item;
+            if (routerHold === undefined || childThreadId === null || runId === null) return;
+            // Recovery cancels a subagent without clearing its hold.
+            return yield* routerHold === null || item.status !== "running"
+              ? checkEndedWait(childThreadId, runId)
+              : onNativeSubagentWait(item, childThreadId, runId, routerHold);
+          }
           if (item.type !== "system_notice" || item.keepWarm === undefined) return;
           if (item.status === "running" && !item.keepWarm.released)
             return yield* onClaudeWait(event.threadId, item, item.keepWarm);
-          // A wait that ended before the owner read its notice no longer needs it. The next poll
-          // can show the same wait again, so check once the grace has passed.
-          const runId = item.runId;
-          if (runId !== null) {
-            yield* FiberMap.run(
-              endedWaitChecks,
-              `${event.threadId}\u0000${runId}`,
-              Effect.sleep(Duration.millis(QUOTA_PIN_HOLD_GRACE_MS)).pipe(
-                Effect.andThen(dropEndedWait(event.threadId, runId)),
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("dropping an ended wait notice failed", { cause }),
-                ),
-              ),
-            );
-          }
+          // A wait that ended before the owner read its notice no longer needs it.
+          if (item.runId !== null) yield* checkEndedWait(event.threadId, item.runId);
           return;
         }
         default:
@@ -1026,6 +1095,7 @@ const make = Effect.gen(function* () {
           event.type === "runtime-request.updated" ||
           (event.type === "turn-item.updated" &&
             (event.payload.type === "system_notice" ||
+              (event.payload.type === "subagent" && event.payload.routerHold !== undefined) ||
               (event.payload.type === "error" &&
                 event.payload.id.startsWith(DELEGATED_COMPLETION_HOLD_PREFIX))))
             ? reactions.run(event.threadId, handle(event))

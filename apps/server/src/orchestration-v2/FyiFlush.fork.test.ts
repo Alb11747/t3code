@@ -28,6 +28,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -141,7 +142,7 @@ const layerFor = (
     Layer.provideMerge(
       (variant.peer !== undefined
         ? layerRemoteOutbox(variant.peer)
-        : Layer.mock(RemoteReport.RemoteReportToDelivery)({})
+        : Layer.mock(RemoteReport.RemoteReportToDelivery)({ start: () => Effect.void })
       ).pipe(
         Layer.provideMerge(
           Layer.mergeAll(
@@ -602,6 +603,132 @@ it.effect("gives a linked owner's returning wait its own full delay", () => {
     }),
   ).pipe(Effect.provide(layerFor(undefined, codexAdapter, { peer })));
 });
+
+// Dec 22, 2026: native subagents waited at the router for hours and their parent never heard of it.
+it.effect("tells a parent once about its native subagent's wait, and drops it when it ends", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      yield* (yield* FyiFlush.FyiFlush).start();
+      const parentRun = yield* childRun("starts-subagent");
+      const now = yield* DateTime.now;
+      const nativeId = ThreadId.make("thread:native");
+      const subagentId = NodeId.make("node:native");
+      const { thread: parent } = yield* runsOf(childId);
+      // The parent is itself a delegate, which the usual reporting rules would skip.
+      const asSubagentOf = (id: ThreadId, parentThreadId: ThreadId) => ({
+        type: "thread.created" as const,
+        id: EventId.make(`event:created:${id}`),
+        threadId: id,
+        occurredAt: now,
+        payload: {
+          ...parent,
+          id,
+          title: "Audit",
+          reportTo: undefined,
+          lineage: {
+            parentThreadId,
+            relationshipToParent: "subagent" as const,
+            rootThreadId: ownerId,
+          },
+        },
+      });
+      yield* (yield* EventSink.EventSinkV2).write({ events: [asSubagentOf(nativeId, childId)] });
+      let update = 0;
+      const show = (
+        routerHold: ClaudeKeepWarmHold | null,
+        status: "running" | "cancelled" = "running",
+      ) =>
+        Effect.gen(function* () {
+          const at = yield* DateTime.now;
+          update += 1;
+          return {
+            type: "turn-item.updated",
+            id: EventId.make(`event:native:${update}`),
+            threadId: childId,
+            occurredAt: at,
+            payload: {
+              type: "subagent",
+              id: TurnItemId.make("item:native"),
+              threadId: childId,
+              runId: parentRun.id,
+              nodeId: subagentId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status,
+              title: "Audit",
+              startedAt: now,
+              completedAt: null,
+              updatedAt: at,
+              subagentId,
+              origin: "provider_native",
+              driver: ProviderDriverKind.make("claudeAgent"),
+              providerInstanceId: instanceId,
+              childThreadId: nativeId,
+              prompt: "Audit the change.",
+              result: null,
+              routerHold,
+            },
+          } satisfies OrchestrationV2DomainEvent;
+        });
+      const notices = Effect.map(runsOf(childId), ({ messages, runs }) =>
+        messages
+          .filter(({ notification }) => notification?.source.kind === "delegated_task")
+          .map((message) => ({
+            text: message.text,
+            wait: message.notification?.wait,
+            status: runs.find((run) => run.userMessageId === message.id)?.status,
+          })),
+      );
+      const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 5 }));
+      const wait = { ...stall(resetAt), subagentThreadId: nativeId };
+      const held = { ...wait, kind: "pin" as const };
+      // Through the reactor's own subscription, whose filter once dropped these updates.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const events = yield* (yield* Orchestrator.OrchestratorV2).domainEventsFromNow();
+          const sent = (count: number) =>
+            events.pipe(
+              Stream.filter((event) => event.type === "run.created"),
+              Stream.take(count),
+              Stream.runDrain,
+              Effect.forkScoped,
+            );
+          const [first, second] = [yield* sent(1), yield* sent(2)];
+          yield* (yield* ReportToNotices.ReportToNotices).start();
+          const sink = yield* EventSink.EventSinkV2;
+          const poll = Effect.fnUntraced(function* (hold: ClaudeKeepWarmHold | null) {
+            yield* sink.write({ events: [yield* show(hold)] });
+          });
+          yield* poll(wait);
+          // The router moves its next check.
+          yield* poll({ ...wait, releaseAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })) });
+          // A notice is dropped if its wait ends before it is sent.
+          yield* Fiber.join(first);
+          // One poll misses the row, then the wait ends and another begins.
+          for (const hold of [null, wait, null, held]) yield* poll(hold);
+          yield* Fiber.join(second);
+        }),
+      );
+      expect(yield* notices).toMatchObject([
+        { wait: "stalled", status: "queued" },
+        { wait: "held", status: "queued" },
+      ]);
+      expect((yield* notices)[0]!.text).toContain('Your built-in subagent in Thread "Audit"');
+      expect((yield* notices)[0]!.text).toContain("claude3");
+      yield* TestClock.adjust(46_000);
+      expect((yield* notices).map(({ status }) => status)).toEqual(["cancelled", "queued"]);
+
+      // Restart recovery cancels the subagent and leaves its last hold on the row.
+      yield* observe(yield* show(held, "cancelled"));
+      yield* TestClock.adjust(46_000);
+      expect((yield* notices).map(({ status }) => status)).toEqual(["cancelled", "cancelled"]);
+    }),
+  ).pipe(Effect.provide(layerFor())),
+);
 
 // fork.5 audit, Dec 10, 2026: cancellation did not cross machines, so a peer owner still got a
 // stall notice 15 minutes after a short stall ended (router rule wait-reports).

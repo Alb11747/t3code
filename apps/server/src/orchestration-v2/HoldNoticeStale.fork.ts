@@ -4,7 +4,7 @@ import { SqlClient } from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import { QUOTA_PIN_HOLD_GRACE_MS } from "../provider/ClaudeKeepWarm.fork.ts";
-import type { RunId, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2AppThread, RunId, ThreadId } from "@t3tools/contracts";
 
 import {
   claudeRunHoldNoticePrefix,
@@ -50,6 +50,28 @@ export const currentWaitItems = Effect.fn("HoldNotice.currentWaitItems")(functio
 });
 
 /**
+ * The wait shown on a provider-native subagent, read from its row in the parent. The subagent has
+ * no run, so its notices name the parent's run that started it.
+ */
+const nativeSubagentWait = Effect.fn("HoldNotice.nativeSubagentWait")(function* (
+  projections: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  child: Pick<OrchestrationV2AppThread, "id" | "lineage">,
+  runId: RunId,
+) {
+  const { parentThreadId, relationshipToParent } = child.lineage;
+  if (parentThreadId === null || relationshipToParent !== "subagent") return undefined;
+  const { turnItems } = yield* projections.getThreadRecords(parentThreadId, ["turnItems"], {
+    turnItemRunIds: [runId],
+    turnItemTypes: ["subagent"],
+  });
+  for (const item of turnItems) {
+    if (item.type === "subagent" && item.childThreadId === child.id && item.status === "running")
+      return item.routerHold;
+  }
+  return undefined;
+});
+
+/**
  * Whether a Claude wait notice describes a wait that is over. Undefined for any other message.
  * A hold item that ended within the poll grace still counts: the next poll often sees the same
  * wait again after a router re-place or retry.
@@ -60,8 +82,16 @@ export const claudeHoldNoticeIsStale = Effect.fn("HoldNotice.isStale")(function*
 ) {
   const notice = parseClaudeHoldNotice(messageId);
   if (notice === undefined) return undefined;
-  const { run, items } = yield* currentWaitItems(projections, notice.childThreadId, notice.runId);
-  if (run === undefined || !ACTIVE_RUN_STATUSES.has(run.status)) return true;
+  const { thread, run, items } = yield* currentWaitItems(
+    projections,
+    notice.childThreadId,
+    notice.runId,
+  );
+  if (run === undefined) {
+    const hold = yield* nativeSubagentWait(projections, thread, notice.runId);
+    return hold == null || !sameClaudeWait(notice, hold);
+  }
+  if (!ACTIVE_RUN_STATUSES.has(run.status)) return true;
   const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
   return !items.some(
     (item) =>

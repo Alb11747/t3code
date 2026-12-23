@@ -21,6 +21,17 @@ describe("subagent shell events", () => {
         expect(shouldPublishShellApplicationEvent(notice, subagents)).toBe(true);
       }
     }
+    // The subagent thread's own native subagent waits, then runs on.
+    for (const routerHold of [keepWarm, null, undefined]) {
+      const item = {
+        event: {
+          threadId: "child",
+          type: "turn-item.updated",
+          payload: { type: "subagent", status: "running", routerHold },
+        },
+      } as ApplicationStoredEvent;
+      expect(shouldPublishShellApplicationEvent(item, subagents)).toBe(routerHold !== undefined);
+    }
     expect(
       shouldPublishShellApplicationEvent(
         stored("child", "turn-item.updated", "system_notice"),

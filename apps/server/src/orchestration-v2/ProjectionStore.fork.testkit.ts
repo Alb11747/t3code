@@ -50,7 +50,7 @@ export function runProjectionStoreForkSuite<E>({
   traceSqlStatements: () => { tracer: Tracer.Tracer; statements: string[] };
 }) {
   it.effect.each([false, true])(
-    "shells show only the active run's hold (compaction: %s)",
+    "shells show only the active run's or a native subagent's hold (compaction: %s)",
     (compact) =>
       Effect.gen(function* () {
         yield* verifyKeepWarmShell(yield* addRolledBackRecoveryCandidate("keep-warm"), compact);

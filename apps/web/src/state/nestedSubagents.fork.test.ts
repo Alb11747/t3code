@@ -103,4 +103,21 @@ describe("deriveNestedSubagentTree", () => {
     expect(tree.runningCount).toBe(0);
     expect(rowsOf(tree)).toEqual({ child: ["quota-grandchild@1:stalled"] });
   });
+
+  it("shows a native subagent as stalled when only its parent's hold names it", () => {
+    const tree = deriveNestedSubagentTree(root, [
+      shell("root", null),
+      {
+        ...shell("child", "root", { status: "completed", held: true }),
+        keepWarmHold: {
+          releaseAt: "2026-12-22T14:00:00.000Z",
+          resetAt: "2026-12-22T15:00:00.000Z",
+          subagentThreadId: "native" as typeof root,
+        },
+      },
+      shell("native", "child"),
+    ]);
+
+    expect(rowsOf(tree)).toEqual({ child: ["native@1:stalled"] });
+  });
 });

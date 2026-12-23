@@ -59,6 +59,13 @@ const threadIsHeld = (
   thread: Pick<OrchestrationV2ThreadShell, "keepWarmStalled" | "codexUsageHold" | "startHeld">,
 ) => thread.keepWarmStalled === true || thread.codexUsageHold != null || thread.startHeld != null;
 
+/**
+ * The native subagent a thread's hold names. It has no run, so its own shell never shows the wait.
+ */
+const heldNativeSubagent = (
+  thread: Pick<OrchestrationV2ThreadShell, "keepWarmStalled" | "keepWarmHold">,
+) => (thread.keepWarmStalled === true ? thread.keepWarmHold?.subagentThreadId : undefined);
+
 const NO_STALLED_SUBAGENTS: ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> = new Map();
 
 /**
@@ -70,16 +77,20 @@ export function stalledSubagentsByThread(
   threads: ReadonlyArray<
     Pick<
       OrchestrationV2ThreadShell,
-      "id" | "lineage" | "keepWarmStalled" | "codexUsageHold" | "startHeld"
+      "id" | "lineage" | "keepWarmStalled" | "keepWarmHold" | "codexUsageHold" | "startHeld"
     >
   >,
 ): ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> {
   const isSubagent = (thread: Pick<OrchestrationV2ThreadShell, "lineage">) =>
     thread.lineage.relationshipToParent === "subagent" && thread.lineage.sideChat !== true;
   const held = threads.filter((thread) => isSubagent(thread) && threadIsHeld(thread));
-  if (held.length === 0) return NO_STALLED_SUBAGENTS;
-  const byId = new Map(threads.map((thread) => [thread.id, thread] as const));
   const stalled = new Map<ThreadId, ThreadId[]>();
+  for (const thread of threads) {
+    const subagentId = heldNativeSubagent(thread);
+    if (subagentId !== undefined) stalled.set(thread.id, [subagentId]);
+  }
+  if (held.length === 0) return stalled.size === 0 ? NO_STALLED_SUBAGENTS : stalled;
+  const byId = new Map(threads.map((thread) => [thread.id, thread] as const));
   for (const thread of held) {
     const seen = new Set<ThreadId>([thread.id]);
     let child = thread;
@@ -144,8 +155,13 @@ export function subagentWaitsByThread(
   const isSubagent = (thread: Pick<OrchestrationV2ThreadShell, "lineage">) =>
     thread.lineage.relationshipToParent === "subagent" && thread.lineage.sideChat !== true;
   const held = threads.filter((thread) => isSubagent(thread) && threadIsHeld(thread));
-  if (held.length === 0) return NO_SUBAGENT_WAITS;
   const waits = new Map<ThreadId, SubagentWait>();
+  for (const thread of threads) {
+    const subagentId = heldNativeSubagent(thread);
+    if (subagentId !== undefined)
+      waits.set(subagentId, { ...heldThreadWait(thread)!, viaSubagent: false });
+  }
+  if (held.length === 0) return waits.size === 0 ? NO_SUBAGENT_WAITS : waits;
   for (const thread of held) {
     waits.set(thread.id, { ...heldThreadWait(thread)!, viaSubagent: false });
   }

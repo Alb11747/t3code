@@ -2710,6 +2710,12 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
       prompt: Schema.String,
       progress: Schema.optional(Schema.String),
+      /**
+       * Fork: a quota-router hold on one of the thread's running native subagents. The router names
+       * only their session, so `subagentThreadId` is set when this is the one that waits. Null on
+       * the update that ends it, so the thread's shell refreshes.
+       */
+      routerHold: Schema.optional(Schema.NullOr(ClaudeKeepWarmHold)),
       result: Schema.NullOr(Schema.String),
       /** Omitted on the wire by body deduplication or `compactItemBodies`; restore from subagent `subagentId` or fetch via `getTurnItem`. */
       promptOmitted: DedupedBodyMarker,

@@ -6012,7 +6012,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
     {
       ...shell("thread:b-snoozed", "project:b", true, true, true),
       ...activeHold,
-      keepWarmHold: { ...stall, account: "warm@example.com" },
+      keepWarmHold: {
+        ...stall,
+        account: "warm@example.com",
+        subagentThreadId: ThreadId.make("thread:b-native"),
+      },
     },
     {
       ...shell("thread:a-awaiting-command", "project:a", false),
@@ -6163,7 +6167,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         listed.threads.map((thread) => [thread.stalled, thread.held, thread.accountHold]),
         [
           [undefined, held, held],
-          [{ kind: "keep_warm", ...stall }, undefined, undefined],
+          [
+            {
+              kind: "keep_warm",
+              ...stall,
+              subagentThreadId: ThreadId.make("thread:b-native"),
+            },
+            undefined,
+            undefined,
+          ],
         ],
       );
       assert.deepStrictEqual(

@@ -3,9 +3,11 @@ import {
   EventId,
   IDLE_COMPACTION_TEXT,
   MessageId,
+  NodeId,
+  ProviderDriverKind,
   RunId,
+  ThreadId,
   TurnItemId,
-  type ThreadId,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -137,4 +139,42 @@ export const verifyKeepWarmShell = Effect.fn("verifyKeepWarmShell")(function* (
     payload: { ...run, status: "completed", completedAt: at },
   });
   yield* assertStalled(false, true);
+
+  // A native subagent has no run, so its wait shows on the parent, also once the parent is idle.
+  const subagentThreadId = ThreadId.make("keep-warm:native-subagent");
+  const routerHold = { ...notice.keepWarm!, subagentThreadId };
+  const {
+    keepWarm: _keepWarm,
+    message: _message,
+    ...item
+  } = { ...notice, id: TurnItemId.make("keep-warm:subagent") };
+  for (const held of [true, false]) {
+    yield* store.apply({
+      id: EventId.make(`keep-warm:subagent:${held}`),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: at,
+      payload: {
+        ...item,
+        type: "subagent",
+        subagentId: NodeId.make("keep-warm:subagent"),
+        origin: "provider_native",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerInstanceId: initial.thread.providerInstanceId,
+        childThreadId: subagentThreadId,
+        prompt: "Review the change.",
+        result: null,
+        ...(held ? { routerHold } : {}),
+      },
+    });
+    const listed = (yield* store.getShellSnapshot()).threads.find((shell) => shell.id === threadId);
+    const direct = threadShellFromProjection(yield* store.getThreadProjection(threadId));
+    for (const shell of [yield* store.getThreadShell(threadId), listed, direct]) {
+      assert.isNull(shell?.activeRunId);
+      assert.deepEqual(shell?.keepWarmHold ?? null, held ? routerHold : null);
+    }
+    // A stalled-only thread list reads just these threads.
+    const indexed = (yield* store.listActiveShellIndex()).find(({ id }) => id === threadId);
+    assert.isTrue(indexed?.mayBeLive);
+  }
 });

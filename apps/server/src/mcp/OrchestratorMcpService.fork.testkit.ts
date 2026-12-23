@@ -581,8 +581,8 @@ export function runForkThreadList<E>({
         ["spare@example.com"],
       );
       assert.deepStrictEqual(
-        second.threads.map((thread) => thread.stalled?.kind),
-        ["keep_warm"],
+        second.threads.map(({ stalled }) => [stalled?.kind, stalled?.subagentThreadId]),
+        [["keep_warm", ThreadId.make("thread:b-native")]],
       );
       assert.equal(second.nextCursor, null);
     }).pipe(Effect.provide(service)),

@@ -164,6 +164,8 @@ interface RouterHold {
   readonly rootRequest?: true;
   /** When the router began holding the request. */
   readonly since?: string;
+  /** The Claude subagent that sent the request, from router 0.75. */
+  readonly agentId?: string;
 }
 
 const Control = Schema.Struct({
@@ -211,6 +213,7 @@ const Control = Schema.Struct({
           account: Schema.optional(Schema.String),
           since: Schema.optional(Schema.String),
           root_request: Schema.optional(Schema.Boolean),
+          agent_id: Schema.optional(Schema.String),
           release_at: Schema.String,
           reset_at: Schema.optional(Schema.NullOr(Schema.String)),
           window: Schema.optional(Schema.String),
@@ -462,6 +465,7 @@ export function routerHolds(control: ControlState): {
           : {}),
         ...(held.root_request === true ? { rootRequest: true as const } : {}),
         ...(since === null ? {} : { since }),
+        ...(held.agent_id ? { agentId: held.agent_id } : {}),
       },
     ];
   });

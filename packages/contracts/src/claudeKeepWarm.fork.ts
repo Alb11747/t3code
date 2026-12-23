@@ -50,6 +50,8 @@ export const ClaudeKeepWarmHold = Schema.Struct({
   quotaWaitSince: Schema.optionalKey(IsoDateTime),
   /** The held account: its email, or the proxy's alias for it when the email is unknown. */
   account: Schema.optionalKey(Schema.String),
+  /** The provider-native subagent whose request waits, when it is known not to be the thread's own. */
+  subagentThreadId: Schema.optionalKey(ThreadId),
   /** Set on the ended notice of a hold the user released, while holds stay off (until `resetAt`). */
   released: Schema.optionalKey(Schema.Boolean),
   /** A release still exists but its tier or usage ceiling permits a live wait. */
@@ -217,6 +219,8 @@ export const OrchestratorMcpThreadStall = Schema.Struct({
   routerReason: Schema.optional(Schema.String),
   /** The router knows no reset; `resetAt` repeats `releaseAt`. */
   resetUnknown: Schema.optional(Schema.Literal(true)),
+  /** The thread's built-in subagent that waits, when known; the thread itself may be idle. */
+  subagentThreadId: Schema.optional(ThreadId),
   protectedReserve: Schema.optional(Schema.Literal(true)),
   usageHoldOverride: Schema.optional(Schema.Literal(true)),
   /** The used share of the limit, and the share at which the router's reserve starts. */
@@ -237,6 +241,8 @@ export const OrchestratorMcpThreadAccountHold = Schema.Struct({
   reason: Schema.optional(Schema.Literal("short_cap")),
   /** The router's reason for the hold, verbatim. */
   routerReason: Schema.optional(Schema.String),
+  /** The thread's built-in subagent that waits, when known; the thread itself may be idle. */
+  subagentThreadId: Schema.optional(ThreadId),
   protectedReserve: Schema.optional(Schema.Literal(true)),
   waitingForAccount: Schema.optional(Schema.Literal(true)),
   usageHoldOverride: Schema.optional(Schema.Literal(true)),

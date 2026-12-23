@@ -68,6 +68,32 @@ describe("stalledSubagentsByThread", () => {
 });
 
 describe("subagentWaitsByThread", () => {
+  it("shows a native subagent's wait, which only its parent's hold names", () => {
+    const rootId = ThreadId.make("root");
+    const nativeId = ThreadId.make("native");
+    const threads = [
+      {
+        id: rootId,
+        lineage: { rootThreadId: rootId, parentThreadId: null, relationshipToParent: null },
+        keepWarmStalled: true,
+        keepWarmHold: {
+          kind: "pin" as const,
+          routerReason: "short_cap",
+          releaseAt: "2026-12-22T14:00:00.000Z",
+          resetAt: "2026-12-22T15:00:00.000Z",
+          subagentThreadId: nativeId,
+        },
+      },
+    ];
+    expect(stalledSubagentsByThread(threads).get(rootId)).toEqual([nativeId]);
+    expect(subagentWaitDetail(subagentWaitsByThread(threads).get(nativeId))).toBe(
+      "Held · short-session cap",
+    );
+    const ended = threads.map((thread) => ({ ...thread, keepWarmStalled: false }));
+    expect(stalledSubagentsByThread(ended).size).toBe(0);
+    expect(subagentWaitsByThread(ended).size).toBe(0);
+  });
+
   // Child rows used to show "Stalled or held" because they knew only the held subagent's id.
   it("names each held subagent by its own router kind, and parents by the kind below", () => {
     const rootId = ThreadId.make("root");

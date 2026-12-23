@@ -1283,6 +1283,7 @@ function threadStall(
     ...(hold.usageHoldOverride ? { usageHoldOverride: true as const } : {}),
     ...(hold.usedPercent === undefined ? {} : { usedPercent: hold.usedPercent }),
     ...(hold.limitPercent === undefined ? {} : { limitPercent: hold.limitPercent }),
+    ...(hold.subagentThreadId === undefined ? {} : { subagentThreadId: hold.subagentThreadId }),
     releaseAt: hold.releaseAt,
   };
   if (wait.kind === "held") {

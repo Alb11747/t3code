@@ -7,6 +7,7 @@ import {
   settingsSecretLiteral,
   type ClaudeKeepWarmHold,
   type OrchestrationV2RunAttempt,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestratorMcpRunStartOutcome,
   type ProviderTurnId,
@@ -47,6 +48,72 @@ export function routerHoldFollowsTurn(hold: ClaudeKeepWarmHold, startedAt: numbe
     hold.quotaWaitSince !== undefined &&
     Date.parse(hold.quotaWaitSince) >= startedAt
   );
+}
+
+/** An agent that sends requests in a session: a subagent, or a member of the workflow `taskId`. */
+export interface ClaudeSubagentRequester {
+  readonly agentId: string;
+  readonly taskId: string;
+  readonly running: boolean;
+  readonly startedAt: DateTime.Utc | null;
+}
+
+export interface ClaudeSubagentWait {
+  readonly hold: ClaudeKeepWarmHold;
+  /** The running subagents that can be the one that waits. */
+  readonly taskIds: ReadonlyArray<string>;
+  /** Whether the one in `taskIds` is known to be the one that waits. */
+  readonly named: boolean;
+}
+
+export function subagentRequesters(
+  taskId: string,
+  task: Pick<OrchestrationV2Subagent, "status" | "startedAt" | "workflow">,
+  inThisProcess: boolean,
+): ReadonlyArray<ClaudeSubagentRequester> {
+  const { startedAt } = task;
+  const running = task.status === "running" && inThisProcess;
+  return [
+    { agentId: taskId, taskId, running, startedAt },
+    ...(task.workflow?.agents ?? []).flatMap(({ agentId, state }) =>
+      agentId === undefined || agentId === taskId
+        ? []
+        : [
+            {
+              agentId,
+              taskId,
+              running: running && state !== "completed" && state !== "failed",
+              startedAt,
+            },
+          ],
+    ),
+  ];
+}
+
+/**
+ * The router keeps the row of a stopped request until that hold's own limit, so a row counts only
+ * if a running subagent can have sent it. A row whose subagent is known comes first.
+ */
+function findSubagentWait<Row extends { readonly since?: string; readonly agentId?: string }>(
+  rows: ReadonlyArray<Row>,
+  requesters: ReadonlyArray<ClaudeSubagentRequester>,
+) {
+  const fits = rows.flatMap((row) => {
+    const sender = requesters.find(({ agentId }) => agentId === row.agentId);
+    const taskIds = (sender ? [sender] : requesters.filter((one) => one.agentId === one.taskId))
+      .filter(
+        ({ running, startedAt }) =>
+          running &&
+          (startedAt === null ||
+            row.since === undefined ||
+            DateTime.toEpochMillis(startedAt) <= Date.parse(row.since) + ROUTER_CLOCK_SKEW_MS),
+      )
+      .map(({ taskId }) => taskId);
+    // Without an agent ID, only a lone subagent is certain to be the one that waits.
+    const named = sender !== undefined || (row.agentId === undefined && taskIds.length === 1);
+    return taskIds.length === 0 ? [] : [{ row, taskIds, named }];
+  });
+  return fits.find(({ named }) => named) ?? fits[0];
 }
 
 /** End of the current request's known quota wait, rather than the whole quota window. */
@@ -164,6 +231,13 @@ export interface ClaudeKeepWarmSession {
     turn: ClaudeKeepWarmTurn,
     hold: ClaudeKeepWarmHold,
   ) => Effect.Effect<void, Error>;
+  /** The native session while a subagent runs in it or shows a hold, also between turns. */
+  readonly subagents?: Effect.Effect<{
+    readonly session: string;
+    readonly requesters: ReadonlyArray<ClaudeSubagentRequester>;
+  } | null>;
+  /** Shows the wait of a subagent's request, or (with null) ends it. */
+  readonly showSubagentHold?: (wait: ClaudeSubagentWait | null) => Effect.Effect<void>;
 }
 
 export class ClaudeKeepWarm extends Context.Reference<{
@@ -249,6 +323,8 @@ export const make = Effect.gen(function* () {
   type HubTarget = { readonly sourceId: string; readonly url: string };
   // By session, not by hold object: Turning Run now off shows a copy of the hold it ends.
   const reportedHubs = new Map<string, ClaudeKeepWarmHub>();
+  // The source whose row each session's subagent hold came from.
+  const subagentHoldSources = new WeakMap<ClaudeKeepWarmSession, string>();
   const overridden = new Map<string, HubTarget & { readonly expiresAt: string | null }>();
   const nameKey = (config: { readonly url: string }, alias: string) => `${config.url}\n${alias}`;
   let cached: {
@@ -256,12 +332,14 @@ export const make = Effect.gen(function* () {
     readonly reporting: ReadonlyMap<string, string>;
     /** Sources whose holds were read; a failed source's holds are unknown, not absent. */
     readonly read: ReadonlyArray<string>;
+    readonly failed: ReadonlyArray<string>;
     readonly holds: ReadonlyArray<
       {
         readonly session: string;
         readonly hub: HubTarget;
         readonly rootRequest?: true;
         readonly since?: string;
+        readonly agentId?: string;
         readonly alias?: string;
       } & ClaudeKeepWarmHold
     >;
@@ -389,8 +467,9 @@ export const make = Effect.gen(function* () {
     if (cached !== null && now - cached.at < maxAgeMs) return cached;
     const reporting = new Map<string, string>();
     const read: Array<string> = [];
+    const configs = yield* sources;
     const holds = yield* Effect.forEach(
-      yield* sources,
+      configs,
       (config) =>
         readSourceHolds(config).pipe(
           Effect.map(({ reportsReleases, rows }) => {
@@ -404,8 +483,51 @@ export const make = Effect.gen(function* () {
         ),
       { concurrency: "unbounded" },
     ).pipe(Effect.map((perSource) => perSource.flat()));
-    cached = { at: yield* Clock.currentTimeMillis, holds, reporting, read };
+    const failed = configs.flatMap(({ sourceId }) => (read.includes(sourceId) ? [] : [sourceId]));
+    cached = { at: yield* Clock.currentTimeMillis, holds, reporting, read, failed };
     return cached;
+  });
+
+  // The router lists a subagent's request under its root session, so any row it did not verify as
+  // the root's own is a subagent's. It waits on after the root's turn, when no turn can show it.
+  const checkSubagentHolds = Effect.fnUntraced(function* () {
+    for (const session of sessions) {
+      const { subagents, showSubagentHold } = session;
+      const native = subagents === undefined ? null : yield* subagents;
+      if (native === null || showSubagentHold === undefined) continue;
+      const { holds, failed } = yield* readHolds(READ_TTL_MS);
+      // The router renews `since` as it re-places a request, so it alone would alternate between
+      // two waiting subagents and report each change.
+      const rows = holds
+        .filter(
+          (row) => row.session === native.session && !row.released && row.rootRequest !== true,
+        )
+        .toSorted(
+          (left, right) =>
+            (left.kind ?? "").localeCompare(right.kind ?? "") ||
+            (left.account ?? "").localeCompare(right.account ?? "") ||
+            (left.agentId ?? "").localeCompare(right.agentId ?? "") ||
+            (right.since ?? "").localeCompare(left.since ?? ""),
+        );
+      const wait = findSubagentWait(rows, native.requesters);
+      if (wait === undefined) {
+        // A failed read of the router that reported the hold does not prove that it ended.
+        const source = subagentHoldSources.get(session);
+        if (source === undefined || !failed.includes(source)) yield* showSubagentHold(null);
+        continue;
+      }
+      const { row, ...owners } = wait;
+      const {
+        session: _session,
+        hub,
+        since: _since,
+        agentId: _agent,
+        alias: _alias,
+        ...hold
+      } = row;
+      subagentHoldSources.set(session, hub.sourceId);
+      yield* showSubagentHold({ hold, ...owners });
+    }
   });
 
   const checkHolds = Effect.fnUntraced(function* (
@@ -424,6 +546,7 @@ export const make = Effect.gen(function* () {
       for (const session of reportedHubs.keys()) {
         if (!live.has(session)) reportedHubs.delete(session);
       }
+      yield* checkSubagentHolds();
     }
     if (active.length === 0) return;
     // A startup receipt can expire before the next background poll. Share fresh reads across starts.
@@ -493,7 +616,15 @@ export const make = Effect.gen(function* () {
           const { hub: _hub, session: _session, ...hold } = release;
           return session.show(turn, hold);
         }
-        const { session: _session, hub, rootRequest: _root, since: _since, alias, ...hold } = held;
+        const {
+          session: _session,
+          hub,
+          rootRequest: _root,
+          since: _since,
+          agentId: _agentId,
+          alias,
+          ...hold
+        } = held;
         const wait = release
           ? {
               ...hold,

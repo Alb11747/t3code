@@ -5,7 +5,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
-import { stalledSubagentsByThread } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import { subagentWaitsByThread } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
@@ -56,7 +56,7 @@ export function deriveNestedSubagentTree(
   }
   const direct = childrenByParent.get(rootId);
   if (direct === undefined) return EMPTY_TREE;
-  const waitingOnHeld = stalledSubagentsByThread(threads);
+  const waits = subagentWaitsByThread(threads);
   const visited = new Set<ThreadId>([rootId, ...direct.map((child) => child.id)]);
   let runningCount = 0;
   const walk = (parentId: ThreadId, depth: number): NestedSubagentRow[] => {
@@ -73,7 +73,7 @@ export function deriveNestedSubagentTree(
         (child.pendingBackgroundTasks?.length ?? 0) > 0 ||
         below.length > 0;
       if (!running) continue;
-      const stalled = startHeld || child.keepWarmStalled === true || waitingOnHeld.has(child.id);
+      const stalled = waits.has(child.id);
       if (!stalled) runningCount += 1;
       const startedAt = child.activityRunStartedAt ?? child.latestRunStartedAt;
       rows.push(
