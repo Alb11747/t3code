@@ -1,5 +1,4 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- the lookup worker process is an external runtime boundary.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeDns from "node:dns";
 import type * as NodeNet from "node:net";
 import * as NodeReadline from "node:readline";
@@ -9,6 +8,7 @@ import * as Context from "effect/Context";
 import type * as Undici from "undici";
 
 import { loadUndici, makeHttp1Dispatcher } from "../outboundHttp.ts";
+import * as SpawnWorker from "../process/SpawnWorker.ts";
 import type { PeerNameLookupReply, PeerNameLookupRequest } from "./peerNameLookupWorker.ts";
 
 /** A lookup that took longer than this marks its name as slow. */
@@ -48,7 +48,7 @@ const workerThreadsForPlatform = (platform: NodeJS.Platform): number =>
 export const WORKER_CONCURRENT = DEFAULT_WORKER_THREADS / 2;
 
 interface RunningWorker {
-  readonly process: NodeChildProcess.ChildProcess;
+  readonly process: ReturnType<typeof SpawnWorker.spawnPiped>;
   readonly asked: Map<
     number,
     {
@@ -107,11 +107,11 @@ export const makeWorkerResolver = (host: {
   };
 
   const start = (): RunningWorker => {
-    const started = NodeChildProcess.spawn(
+    // Off this thread: a slow process start would hold every client for as long as it takes.
+    const started = SpawnWorker.spawnPiped(
       host.executable,
       [...(host.isExecutable ? [] : [entry]), "__peer-name-lookup"],
       {
-        stdio: ["pipe", "pipe", "ignore"],
         windowsHide: true,
         env: {
           ...host.environment,
@@ -120,6 +120,9 @@ export const makeWorkerResolver = (host: {
         },
       },
     );
+    // The worker starts no processes, so ending it needs no tree kill, which only Windows has.
+    started.killsTree = false;
+    started.stderr.resume();
     const asked: RunningWorker["asked"] = new Map();
     const running: RunningWorker = { process: started, asked };
     const ended = () => {

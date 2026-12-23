@@ -1,8 +1,10 @@
-// oxlint-disable effecttsgo/node-builtin-import -- The test serves a plain HTTP proxy.
+// oxlint-disable effecttsgo/node-builtin-import -- The tests serve a plain HTTP proxy and count process starts.
+import NodeChildProcess from "node:child_process";
 import * as NodeHttp from "node:http";
+import * as NodeModule from "node:module";
 import type * as NodeNet from "node:net";
 
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 
 import * as PeerNameLookup from "./PeerNameLookup.ts";
 
@@ -137,7 +139,9 @@ it("caps the Windows lookup worker pool to avoid committing 2 GiB of thread stac
   expect(darwin.concurrent).toBe(128);
 });
 
-it("resolves names in a worker process, which is started again after it ends", async () => {
+it("resolves names in a worker process started off this thread, and again after it ends", async () => {
+  const spawnedHere = vi.spyOn(NodeChildProcess, "spawn");
+  NodeModule.syncBuiltinESMExports();
   const resolver = PeerNameLookup.makeWorkerResolver({
     executable: process.execPath,
     isExecutable: false,
@@ -152,9 +156,25 @@ it("resolves names in a worker process, which is started again after it ends", a
     resolver.close();
     const again = await resolver.lookup("localhost", { all: true, family: 4 });
     expect(again.map((found) => found.family)).toContain(4);
+    expect(spawnedHere).not.toHaveBeenCalled();
   } finally {
     resolver.close();
+    spawnedHere.mockRestore();
+    NodeModule.syncBuiltinESMExports();
   }
+});
+
+it("resolves names in this process once the worker process cannot start", async () => {
+  const resolver = PeerNameLookup.makeWorkerResolver({
+    executable: `${process.execPath}-missing`,
+    isExecutable: true,
+    environment: process.env,
+    platform: process.platform,
+  });
+  await expect(resolver.lookup("localhost", { all: true })).rejects.toMatchObject({
+    code: "EAI_AGAIN",
+  });
+  expect((await resolver.lookup("localhost", { all: true })).length).toBeGreaterThan(0);
 });
 
 it("stops the worker process when idle and starts a new one on the next lookup", async () => {
