@@ -67,9 +67,9 @@ field to restore the computed values.
   threads with a wake signal, including
   a watched pull request or issue, awaited subagents or background work, or a
   scheduled task targeting the thread, including enabled webhooks. It also covers
-  threads waiting on a machine link, a question you can answer in a new message, a
-  guest message, or approval to implement a proposed plan. This holds even when
-  the thread is settled.
+  threads marked **Needs you** and threads waiting on a machine link, a question
+  you can answer in a new message, a guest message, or approval to implement a
+  proposed plan. This holds even when the thread is settled.
 - **Compact open threads** (143,000 tokens on Opus and 144,000 on Fable) covers other
   unsettled threads.
 - **Compact settled threads** (509,000 tokens on Opus and 510,000 on Fable) is off by

@@ -31,7 +31,7 @@ export type ThreadListStatusInput = Pick<
   readonly source?:
     | Pick<
         EnvironmentThreadShell["source"],
-        "codexUsageHold" | "startHeld" | "pendingRuntimeRequest"
+        "codexUsageHold" | "startHeld" | "pendingRuntimeRequest" | "needsAttention"
       >
     | undefined;
 };
@@ -115,9 +115,19 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   return "ready";
 }
 
-/** Row status: a failure the user has already opened settles to ready, like Done. */
+/**
+ * Row status: a failure the user has already opened settles to ready, like Done. Fork: a mark
+ * shows on the row alone, so a marked thread that works still counts as working elsewhere.
+ */
 export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): ThreadListStatus {
   const status = resolveThreadListStatus(thread);
+  if (
+    thread.source?.needsAttention != null &&
+    resolveThreadRequest(thread) === null &&
+    resolveThreadConnectionStatus(thread) === null
+  ) {
+    return "action";
+  }
   // A runtime failure without a failed run has nothing to date it, so it stays.
   if (status !== "failed" || thread.latestRun?.status !== "failed") return status;
   return hasUnseenRunFailure(thread) ? status : "ready";
