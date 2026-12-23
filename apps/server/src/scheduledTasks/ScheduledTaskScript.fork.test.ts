@@ -173,10 +173,11 @@ describe("decideScriptResult", () => {
     );
     expect(decideScriptResult(ok(true, "null"), NOW, MODELS).decision?.stateJson).toBeNull();
     expect(decideScriptResult(ok(true, "{}"), NOW, MODELS).decision?.stateJson).toBeNull();
-    // A refused return still saves the state of a script that finished.
-    expect(decideScriptResult(ok({ model: "nope" }, '{"n":1}'), NOW, MODELS)).toMatchObject({
+    // A refused return sends nothing, so its state is dropped with it.
+    expect(decideScriptResult(ok({ model: "nope" }, '{"n":1}'), NOW, MODELS)).toEqual({
       outcome: "error",
-      stateJson: '{"n":1}',
+      decision: null,
+      error: expect.any(String),
     });
     expect(
       decideScriptResult(ok(true, JSON.stringify("x".repeat(20_000))), NOW, MODELS),

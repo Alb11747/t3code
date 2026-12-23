@@ -78,7 +78,7 @@ New threads use the task's validated model and options. Bound tasks default to t
 
 ### Preflight checks
 
-Scheduled, manual and webhook runs honor the same preflight check. It sees provider, quota, thread and trigger context, retains state across checks and may skip, adjust the prompt or next run, or override the model for one dispatch. For a bound thread the check can request compaction or override session freshness for one run. Fresh sessions skip scheduled compaction. New threads ignore both overrides. The current check and reason are separate from the last dispatched turn. Recurring checks continue recording state and next run time while earlier work is queued. [Skip and failure rules](rules.md#scheduled-outcome)
+Scheduled, manual and webhook runs honor the same preflight check. It sees provider, quota, thread and trigger context, retains state across checks and may skip, adjust the prompt or next run, or override the model for one dispatch. For a bound thread the check can request compaction or override session freshness for one run. Fresh sessions skip scheduled compaction. New threads ignore both overrides. The current check and reason are separate from the last dispatched turn. Recurring checks continue while earlier work is queued and are told so. A skip records its state and next run time at once, a run only once its message is sent. [Skip and failure rules](rules.md#scheduled-outcome)
 
 ### Model families
 

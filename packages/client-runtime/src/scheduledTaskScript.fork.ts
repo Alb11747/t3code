@@ -59,7 +59,7 @@ return true;
     description: msg(
       "A daily task that waits three days between runs while weekly usage left is low.",
     ),
-    source: `// ctx.state is saved after every check. Return false to skip this run.
+    source: `// ctx.state is saved when a run is skipped or its message is sent. Return false to skip.
 const weekly = ctx.usage.accounts
   .filter((account) => account.driver === "claudeAgent")
   .flatMap((account) => account.windows.filter((w) => w.kind === "weekly"));

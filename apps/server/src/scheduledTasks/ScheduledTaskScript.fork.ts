@@ -69,17 +69,25 @@ export interface ScriptEvaluation {
     readonly freshSession: boolean | null;
   } | null;
   readonly error: string | null;
-  /** The state to save when a script that finished returned something invalid. */
-  readonly stateJson?: string | null;
   readonly logs: string;
   readonly durationMs: number;
   /** The `ctx` as JSON, built only for Test script. */
   readonly contextJson: string | null;
 }
 
-/** The state a check saves, or undefined when the script did not finish with usable state. */
+/**
+ * The state a check saves at once: only a skip has one. A "run" waits for its message to be sent,
+ * and an error sends none; saved earlier, an unsent item would count as reported.
+ */
 export const scriptStateToSave = (evaluation: ScriptEvaluation): string | null | undefined =>
-  evaluation.decision === null ? evaluation.stateJson : evaluation.decision.stateJson;
+  evaluation.outcome === "skip" ? evaluation.decision?.stateJson : undefined;
+
+/** The next check after a "run" that sent nothing: the script's time, but no later than `regular`. */
+export const unsentNextRunAt = (scriptNextRunAt: string | null, regular: string | null) =>
+  scriptNextRunAt === null ||
+  (regular !== null && Date.parse(regular) < Date.parse(scriptNextRunAt))
+    ? regular
+    : scriptNextRunAt;
 
 export interface ScriptEvaluateInput {
   readonly source: string;
@@ -89,6 +97,8 @@ export interface ScriptEvaluateInput {
   readonly projectId: ProjectId | null;
   readonly threadId: ThreadId | null;
   readonly stateJson: string | null;
+  /** An earlier delivery of this recurring task is still open, so a run would send nothing new. */
+  readonly checkOnly?: boolean;
   readonly webhook: ScriptWebhookRequest | null;
   /** The task's model, or the editor's for a test; a bound thread's own model takes its place. */
   readonly modelSelection: ModelSelection | null;
@@ -170,7 +180,7 @@ const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodeCheck = Schema.encodeEffect(Schema.fromJsonString(ScheduledTaskScriptCheck));
 
-type Decided = Pick<ScriptEvaluation, "outcome" | "decision" | "error" | "stateJson">;
+type Decided = Pick<ScriptEvaluation, "outcome" | "decision" | "error">;
 
 const failed = (error: string): Decided => ({ outcome: "error", decision: null, error });
 
@@ -261,8 +271,6 @@ export function decideScriptResult(
     return failed(
       `ctx.state is ${stateJson.length} characters; the limit is ${MAX_SCHEDULED_TASK_SCRIPT_STATE_CHARS}.`,
     );
-  // The script finished, so its state is saved even when what it returned is refused.
-  const refuse = (error: string): Decided => ({ ...failed(error), stateJson });
   const decide = (input: {
     readonly run: boolean;
     readonly prompt?: string | null;
@@ -289,29 +297,29 @@ export function decideScriptResult(
   if (!payload.hasResult || result === true) return decide({ run: true });
   if (result === false) return decide({ run: false });
   if (typeof result !== "object" || result === null || Array.isArray(result))
-    return refuse("Return true, false, or an object such as { run: false, reason: '...' }.");
+    return failed("Return true, false, or an object such as { run: false, reason: '...' }.");
   const fields = result as Record<string, unknown>;
   if (fields.run !== undefined && typeof fields.run !== "boolean")
-    return refuse("`run` must be true or false.");
+    return failed("`run` must be true or false.");
   if (fields.prompt != null && (typeof fields.prompt !== "string" || fields.prompt.trim() === ""))
-    return refuse("`prompt` must be non-empty text.");
+    return failed("`prompt` must be non-empty text.");
   if (fields.reason != null && typeof fields.reason !== "string")
-    return refuse("`reason` must be text.");
+    return failed("`reason` must be text.");
   if (fields.compact != null && typeof fields.compact !== "boolean")
-    return refuse("`compact` must be true or false.");
+    return failed("`compact` must be true or false.");
   if (fields.freshSession != null && typeof fields.freshSession !== "boolean")
-    return refuse("`freshSession` must be true or false.");
+    return failed("`freshSession` must be true or false.");
   let nextRunAtMs: number | null = null;
   if (fields.nextRunAt != null) {
     const parsed = parseNextRunAt(fields.nextRunAt, nowMs);
-    if (typeof parsed === "string") return refuse(parsed);
+    if (typeof parsed === "string") return failed(parsed);
     nextRunAtMs = parsed;
   }
   let modelSelection: ModelSelection | null = null;
   // A skipped run uses no model, so a bad one cannot fail it.
   if (fields.model != null && fields.run !== false) {
     const resolved = resolveScriptModel(fields.model, models);
-    if (typeof resolved === "string") return refuse(resolved);
+    if (typeof resolved === "string") return failed(resolved);
     modelSelection = resolved;
   }
   const reason =
@@ -684,6 +692,7 @@ export const layer = Layer.effect(
       const context = {
         now: DateTime.formatIso(now),
         trigger: input.trigger,
+        checkOnly: input.checkOnly ?? false,
         task: input.task === null ? null : task,
         prompt: input.prompt,
         model: models.current,
@@ -825,6 +834,28 @@ export function makeScriptStore(sql: SqlClient.SqlClient) {
         WHERE task_id = ${input.taskId} AND source = ${input.source}
       `;
     }),
+    /**
+     * Saves the state of a "run" whose message was sent. A script edited during the dispatch still
+     * gets it, as edits keep the state; one that was reset meanwhile does not.
+     */
+    saveSentState: Effect.fn("ScheduledTaskScripts.saveSentState")(
+      function* (input: {
+        readonly taskId: string;
+        readonly stateVersion: number;
+        readonly stateJson: string | null;
+      }) {
+        yield* sql`
+          UPDATE fork_scheduled_task_scripts SET state_json = ${input.stateJson}
+          WHERE task_id = ${input.taskId} AND state_version = ${input.stateVersion}
+        `;
+      },
+      (effect, { taskId }) =>
+        effect.pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not save a task script's state.", { taskId, cause }),
+          ),
+        ),
+    ),
   };
 }
 export type ScriptStore = ReturnType<typeof makeScriptStore>;

@@ -92,6 +92,7 @@ const harness = Effect.gen(function* () {
   const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
   const beforeQueueRead = yield* Ref.make<Effect.Effect<void>>(Effect.void);
   const unreadSteer = yield* Ref.make(false);
+  const sendFails = yield* Ref.make(false);
   const routerHeldRun = yield* Ref.make<RunId | null>(null);
   const heldOccurrence = yield* Ref.make<{
     readonly run: OrchestrationV2Run;
@@ -143,9 +144,15 @@ const harness = Effect.gen(function* () {
           acceptedThreadForCommand: (commandId) =>
             Effect.sync(() => receipts.get(commandId) ?? null),
           hasUnreadSteer: () => Ref.get(unreadSteer),
+          steerQueuedRun: () => Effect.succeed(true),
           getThreadRecords: () =>
-            Ref.getAndSet(beforeQueueRead, Effect.void).pipe(
-              Effect.flatten,
+            // Reads before the script only fill its `ctx.checkOnly`.
+            Ref.get(seen).pipe(
+              Effect.flatMap((checks) =>
+                checks.length === 0
+                  ? Effect.void
+                  : Effect.flatten(Ref.getAndSet(beforeQueueRead, Effect.void)),
+              ),
               Effect.andThen(Ref.get(heldOccurrence)),
               Effect.map(
                 (held) =>
@@ -165,7 +172,9 @@ const harness = Effect.gen(function* () {
               interactionMode: input.interactionMode,
             } as never),
           sendToThread: (send) =>
-            Effect.sync(() => receipts.set(send.commandId, send.threadId)).pipe(
+            Ref.get(sendFails).pipe(
+              Effect.flatMap((fails) => (fails ? Effect.die("send failed") : Effect.void)),
+              Effect.andThen(Effect.sync(() => receipts.set(send.commandId, send.threadId))),
               Effect.andThen(Ref.update(models, (all) => [...all, send.modelSelection])),
               Effect.andThen(
                 Ref.update(sends, (all) => [
@@ -213,6 +222,7 @@ const harness = Effect.gen(function* () {
     during,
     runDueWork,
     unreadSteer,
+    sendFails,
     routerHeldRun,
     heldOccurrence,
     beforeQueueRead,
@@ -346,7 +356,10 @@ it.effect.each([
           WHERE task_id = ${task.id}`;
         yield* Ref.set(test.unreadSteer, unread);
         const failed = check === "error";
-        const later = NOW + (failed ? 2 : 3) * 3_600_000;
+        // A blocked "run" was not reported: its state is dropped and the task's own time stands.
+        const unsent = check === "run" && unread;
+        const later = NOW + 3 * 3_600_000;
+        const nextRunAt = failed || unsent ? NOW + 2 * 3_600_000 : later;
         yield* Ref.set(
           test.next,
           evaluation(
@@ -359,7 +372,7 @@ it.effect.each([
         const checked = yield* service.subscribeList().pipe(
           Stream.filter(
             ({ tasks }) =>
-              tasks[0]?.nextRunAt === DateTime.formatIso(DateTime.makeUnsafe(later)) &&
+              tasks[0]?.nextRunAt === DateTime.formatIso(DateTime.makeUnsafe(nextRunAt)) &&
               tasks[0].lastRunStatus !== "running",
           ),
           Stream.runHead,
@@ -373,7 +386,7 @@ it.effect.each([
           lastRunStatus: failed ? "failed" : "succeeded",
           lastRunError: failed ? "The task script failed: boom" : null,
           runCount: 1 + sends.length,
-          script: { state: failed ? null : '{"n":1}', lastCheck: { outcome: check } },
+          script: { state: failed || unsent ? null : '{"n":1}', lastCheck: { outcome: check } },
         });
         if (sends.length === 0) {
           expect(stored).toMatchObject({ lastRunAt: task.createdAt, lastRunInProgress: true });
@@ -442,10 +455,9 @@ it.effect.each(["unchanged", "edited during lookup"] as const)(
             scheduledTaskId: task.id,
           } as OrchestrationV2ConversationMessage,
         });
-        const nextRunAt = NOW + 3 * 3_600_000;
         yield* Ref.set(
           test.next,
-          evaluation({ stateJson: '{"checked":true}', nextRunAtMs: nextRunAt }),
+          evaluation({ stateJson: '{"checked":true}', nextRunAtMs: NOW + 3 * 3_600_000 }),
         );
         // Due runs are forked, so the test awaits the edit before it reads the stored task.
         const edited = yield* Deferred.make<void>();
@@ -486,11 +498,128 @@ it.effect.each(["unchanged", "edited during lookup"] as const)(
         }
         expect(stored).toMatchObject({
           lastRunError: expect.stringContaining("held in the thread queue"),
-          nextRunAt: DateTime.formatIso(DateTime.makeUnsafe(nextRunAt)),
-          script: { state: '{"checked":true}', lastCheck: { outcome: "run" } },
+          nextRunAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 2 * 3_600_000)),
+          script: { state: null, lastCheck: { outcome: "run" } },
         });
       }),
     ),
+);
+
+const dueRun = (
+  service: ScheduledTaskService.ScheduledTaskService["Service"],
+  test: Effect.Success<typeof harness>,
+) =>
+  Effect.gen(function* () {
+    yield* TestClock.adjust("1 hour");
+    const before = (yield* service.list()).tasks[0]?.nextRunAt;
+    const finished = yield* service.subscribeList().pipe(
+      Stream.filter(
+        ({ tasks }) => tasks[0]?.nextRunAt !== before && tasks[0]?.lastRunStatus !== "running",
+      ),
+      Stream.runHead,
+      Effect.forkChild,
+    );
+    yield* Effect.flatten(Ref.get(test.runDueWork));
+    return Option.getOrThrow(yield* Fiber.join(finished)).tasks[0];
+  });
+
+it.effect("an item found while the last delivery is open is reported once that ends", () =>
+  run((service, test) =>
+    Effect.gen(function* () {
+      const { task } = yield* service.upsert(
+        yield* decodeInput({ ...input, threadId: "thread-bound", sendMode: "auto" }),
+      );
+      yield* test.sql`UPDATE scheduled_tasks SET last_run_status = 'succeeded',
+        last_run_at = ${task.createdAt}, run_count = 1,
+        pending_outcome_thread_id = 'thread-bound', pending_outcome_message_id = 'pending'
+        WHERE task_id = ${task.id}`;
+      yield* Ref.set(test.unreadSteer, true);
+      const later = NOW + 10 * 3_600_000;
+      yield* Ref.set(
+        test.next,
+        evaluation({ prompt: "Item 5 failed.", stateJson: '{"seen":5}', nextRunAtMs: later }),
+      );
+      expect(yield* dueRun(service, test)).toMatchObject({
+        nextRunAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 2 * 3_600_000)),
+        script: { state: null },
+      });
+      expect(yield* Ref.get(test.sends)).toEqual([]);
+
+      yield* Ref.set(test.unreadSteer, false);
+      expect(yield* dueRun(service, test)).toMatchObject({
+        nextRunAt: DateTime.formatIso(DateTime.makeUnsafe(later)),
+        script: { state: '{"seen":5}' },
+      });
+      expect(yield* Ref.get(test.sends)).toEqual(["continue Item 5 failed."]);
+      expect(yield* Ref.get(test.seen)).toMatchObject([
+        { checkOnly: true, stateJson: null },
+        { checkOnly: false, stateJson: null },
+      ]);
+    }),
+  ),
+);
+
+it.effect.each([
+  { waiting: "Item 5 failed.", state: '{"seen":5}', hours: 10 },
+  { waiting: "Item 4 failed.", state: null, hours: 2 },
+])(
+  "steering the waiting copy ($waiting) saves the state only if it says the same",
+  ({ waiting, state, hours }) =>
+    run((service, test) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
+          yield* decodeInput({ ...input, threadId: "thread-bound", sendMode: "auto" }),
+        );
+        const messageId = MessageId.make("message:waiting");
+        yield* Ref.set(test.heldOccurrence, {
+          run: {
+            id: RunId.make("run:waiting"),
+            status: "queued",
+            userMessageId: messageId,
+          } as OrchestrationV2Run,
+          message: {
+            id: messageId,
+            scheduledTaskId: task.id,
+            text: waiting,
+            attachments: [],
+          } as unknown as OrchestrationV2ConversationMessage,
+        });
+        yield* Ref.set(
+          test.next,
+          evaluation({
+            prompt: "Item 5 failed.",
+            stateJson: '{"seen":5}',
+            nextRunAtMs: NOW + 10 * 3_600_000,
+          }),
+        );
+        expect(yield* dueRun(service, test)).toMatchObject({
+          nextRunAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + hours * 3_600_000)),
+          script: { state },
+        });
+        expect(yield* Ref.get(test.sends)).toEqual([]);
+      }),
+    ),
+);
+
+it.effect("a run whose message could not be sent keeps the script's old state", () =>
+  run((service, test) =>
+    Effect.gen(function* () {
+      const { task } = yield* service.upsert(
+        yield* decodeInput({ ...input, threadId: "thread-bound" }),
+      );
+      yield* Ref.set(test.sendFails, true);
+      yield* Ref.set(
+        test.next,
+        evaluation({ stateJson: '{"seen":5}', nextRunAtMs: NOW + 10 * 3_600_000 }),
+      );
+      yield* service.runNow({ id: task.id });
+      expect((yield* service.list()).tasks[0]).toMatchObject({
+        lastRunStatus: "failed",
+        nextRunAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 3_600_000)),
+        script: { state: null, lastCheck: { outcome: "run" } },
+      });
+    }),
+  ),
 );
 
 it.effect("a running script can replace the prompt and the next run time", () =>
@@ -648,9 +777,10 @@ it.effect("saves keep, reset or remove a script, and deleting the task removes i
 );
 
 it.effect("an edit while the script runs stops that run", () =>
-  run((service, { launches, during }) =>
+  run((service, { launches, during, next }) =>
     Effect.gen(function* () {
       const created = yield* service.upsert(yield* decodeInput(input));
+      yield* Ref.set(next, evaluation({ stateJson: '{"n":1}' }));
       yield* Ref.set(
         during,
         "UPDATE scheduled_tasks SET title = 'Edited', updated_at = '2026-11-13T12:00:01.000Z'",
@@ -658,15 +788,20 @@ it.effect("an edit while the script runs stops that run", () =>
       const error = yield* service.runNow({ id: created.task.id }).pipe(Effect.flip);
       expect(error.message).toBe("The task changed while its script ran.");
       expect(yield* Ref.get(launches)).toEqual([]);
-      expect((yield* service.list()).tasks[0]).toMatchObject({ title: "Edited", runCount: 0 });
+      expect((yield* service.list()).tasks[0]).toMatchObject({
+        title: "Edited",
+        runCount: 0,
+        script: { state: null },
+      });
     }),
   ),
 );
 
 it.effect.each([
-  { label: "saved", initial: '{"n":1}' },
-  { label: "empty", initial: null },
-])("a check that finishes after Reset state of $label state does not save", ({ initial }) =>
+  { outcome: "skip", label: "saved", initial: '{"n":1}' },
+  { outcome: "skip", label: "empty", initial: null },
+  { outcome: "run", label: "empty", initial: null },
+])("a late $outcome does not save after Reset state of $label state", ({ outcome, initial }) =>
   run((service, { next, during }) =>
     Effect.gen(function* () {
       const created = yield* service.upsert(yield* decodeInput(input));
@@ -679,11 +814,11 @@ it.effect.each([
         during,
         "UPDATE fork_scheduled_task_scripts SET state_json = NULL, state_version = state_version + 1",
       );
-      yield* Ref.set(next, evaluation({ run: false, stateJson: '{"n":2}' }));
+      yield* Ref.set(next, evaluation({ run: outcome === "run", stateJson: '{"n":2}' }));
       yield* service.runNow({ id: created.task.id });
       expect((yield* service.list()).tasks[0]?.script).toMatchObject({
         state: null,
-        lastCheck: { outcome: "skip" },
+        lastCheck: { outcome },
       });
     }),
   ),
