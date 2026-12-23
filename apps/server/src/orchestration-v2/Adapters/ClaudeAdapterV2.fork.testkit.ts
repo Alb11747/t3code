@@ -2559,6 +2559,42 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     ),
   );
 
+  const scheduledWakeupFrames = (scheduledFor: number) => [
+    claudeSdkFrame({
+      type: "assistant",
+      message: {
+        id: "msg-schedule-wakeup",
+        model: "claude-sonnet-4-6",
+        type: "message",
+        role: "assistant",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu_schedule_wakeup",
+            name: "ScheduleWakeup",
+            input: { delaySeconds: 60, prompt: "Check the build.", reason: "wake" },
+          },
+        ],
+      },
+      parent_tool_use_id: null,
+      uuid: "00000000-0000-4000-8000-000000000e01",
+      session_id: WAKE_NATIVE_SESSION,
+    }),
+    claudeSdkFrame({
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "toolu_schedule_wakeup", content: "Scheduled." },
+        ],
+      },
+      tool_use_result: { scheduledFor },
+      parent_tool_use_id: null,
+      uuid: "00000000-0000-4000-8000-000000000e02",
+      session_id: WAKE_NATIVE_SESSION,
+    }),
+  ];
+
   it.effect("owes the agent a due wakeup's turn until that turn ends", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions();
@@ -2577,42 +2613,8 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           text: "Wake up in a minute.",
         }),
       );
-      const toolUseId = "toolu_schedule_wakeup";
-      yield* harness.offerAndWait(
-        claudeSdkFrame({
-          type: "assistant",
-          message: {
-            id: "msg-schedule-wakeup",
-            model: "claude-sonnet-4-6",
-            type: "message",
-            role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id: toolUseId,
-                name: "ScheduleWakeup",
-                input: { delaySeconds: 60, prompt: "Check the build.", reason: "wake" },
-              },
-            ],
-          },
-          parent_tool_use_id: null,
-          uuid: "00000000-0000-4000-8000-000000000d01",
-          session_id: WAKE_NATIVE_SESSION,
-        }),
-      );
-      yield* harness.offerAndWait(
-        claudeSdkFrame({
-          type: "user",
-          message: {
-            role: "user",
-            content: [{ type: "tool_result", tool_use_id: toolUseId, content: "Scheduled." }],
-          },
-          tool_use_result: { scheduledFor: DateTime.toEpochMillis(now) + 60_000 },
-          parent_tool_use_id: null,
-          uuid: "00000000-0000-4000-8000-000000000d02",
-          session_id: WAKE_NATIVE_SESSION,
-        }),
-      );
+      for (const frame of scheduledWakeupFrames(DateTime.toEpochMillis(now) + 60_000))
+        yield* harness.offerAndWait(frame);
       yield* harness.offerAndWait(turnOneResult);
       yield* harness.awaitTerminal(1);
       assert.isTrue(yield* harness.hasPendingBackgroundWork);
@@ -2986,11 +2988,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         ordinal: number,
         marks: Pick<
           ProviderAdapter.ProviderAdapterRuntimePolicy,
-          | "routerDelegate"
-          | "routerWorker"
-          | "routerCoordinator"
-          | "routerDelegateUnderCoordinator"
-          | "routerWorkerUnderCoordinator"
+          "routerDelegate" | "routerWorker" | "routerCoordinator"
         >,
       ) =>
         makeClaudeTestTurnInput({
@@ -3009,9 +3007,20 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
             ...marks,
           },
         });
+      const wake = (ordinal: number) => {
+        const input = turn(ordinal, {});
+        return {
+          ...input,
+          message: {
+            ...input.message,
+            createdBy: "agent" as const,
+            creationSource: "provider" as const,
+          },
+        };
+      };
       const finish = (uuid: string) =>
         Effect.gen(function* () {
-          yield* Queue.offerAll(harness.sdkMessages, [
+          yield* Queue.offerAll(harness.processQueues.at(-1)!, [
             cacheWrite(`${uuid}-start`),
             makeResultFrame({ uuid, result: "Done." }),
           ]);
@@ -3022,7 +3031,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       const headers = () => harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS ?? "";
       // The router knows its main coordinator by T3 thread, in whatever Claude session it runs.
       const coordinatorHeaders = `X-Team: blue\nX-T3-Router-Coordinator: 1\nX-T3-Router-Thread: ${harness.threadId}`;
-      return { harness, turn, finish, pending, headers, coordinatorHeaders };
+      return { harness, turn, wake, finish, pending, headers, coordinatorHeaders };
     });
 
   it.effect.each([
@@ -3045,13 +3054,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
 
       // Marked while its task is still open: Coordinator alone changes. With no background work
       // the warm process reopens at once; the resumed session reads the cache fully.
-      yield* harness.runtime.startTurn(
-        turn(2, {
-          routerCoordinator: true,
-          routerDelegateUnderCoordinator: true,
-          routerWorkerUnderCoordinator: true,
-        }),
-      );
+      yield* harness.runtime.startTurn(turn(2, { routerCoordinator: true }));
       assert.lengthOf(harness.processQueues, router ? 2 : 1);
       if (router) assert.equal(headers(), coordinatorHeaders);
       else {
@@ -3142,7 +3145,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
   // for no Delegate mark, so it was refused, and the parent was told that the task failed.
   it.effect("a compaction keeps the process and its marks while background work runs", () =>
     Effect.gen(function* () {
-      const { harness, turn, finish, headers } = yield* routerMarksHarness(
+      const { harness, turn, wake, finish, headers } = yield* routerMarksHarness(
         "https://gateway.example/api",
       );
       const compaction = (ordinal: number) => {
@@ -3168,11 +3171,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       yield* finish("00000000-0000-4000-8000-000000000c03");
       assert.lengthOf(harness.processQueues, 1);
       yield* harness.offerAndWait(wakeTurnInit);
-      const wake = turn(5, delegated);
-      yield* harness.runtime.startTurn({
-        ...wake,
-        message: { ...wake.message, createdBy: "agent", creationSource: "provider" },
-      });
+      yield* harness.runtime.startTurn(wake(5));
       yield* finish("00000000-0000-4000-8000-000000000c04");
       assert.lengthOf(harness.processQueues, 1);
 
@@ -3184,9 +3183,62 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
   );
 
+  it.effect.each([
+    {
+      message: "a scheduled prompt in a delegate whose task is done",
+      started: { routerDelegate: true, routerWorker: true },
+      next: { routerWorker: true },
+    },
+    {
+      message: "a person's message after a scheduled run started the command",
+      started: { routerWorker: true },
+      next: {},
+    },
+    {
+      message: "a scheduled prompt after a person's turn started the command",
+      started: {},
+      next: { routerWorker: true },
+    },
+  ])("$message keeps the process and its marks while background work runs", ({ started, next }) =>
+    Effect.gen(function* () {
+      const { harness, turn, wake, finish, headers } = yield* routerMarksHarness(
+        "https://gateway.example/api",
+      );
+      yield* harness.runtime.startTurn(turn(1, started));
+      yield* harness.offerAndWait(wakeTaskStarted);
+      yield* harness.offerAndWait(turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+
+      yield* harness.runtime.startTurn(turn(2, next));
+      yield* finish("00000000-0000-4000-8000-000000000d01");
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+      // The command is over, but its result has not reached the agent yet.
+      yield* harness.offerAndWait(wakeNotification);
+      yield* harness.runtime.startTurn(turn(3, next));
+      yield* finish("00000000-0000-4000-8000-000000000d02");
+      yield* harness.offerAndWait(wakeTurnInit);
+      yield* harness.runtime.startTurn(wake(4));
+      yield* finish("00000000-0000-4000-8000-000000000d03");
+      assert.lengthOf(harness.processQueues, 1);
+
+      yield* harness.runtime.startTurn(turn(5, next));
+      assert.lengthOf(harness.processQueues, 2);
+      assert.notInclude(headers(), "X-T3-Router-Delegate: 1");
+      assert.equal(headers().includes("X-T3-Router-Worker: 1"), next.routerWorker === true);
+
+      // A pending ScheduleWakeup lives only in the process, so other marks must not cancel it.
+      const later = DateTime.toEpochMillis(yield* DateTime.now) + 60_000;
+      for (const frame of scheduledWakeupFrames(later)) yield* harness.offerAndWait(frame);
+      yield* finish("00000000-0000-4000-8000-000000000d04");
+      yield* harness.runtime.startTurn(turn(6, started));
+      assert.lengthOf(harness.processQueues, 2);
+    }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
+  );
+
   it.effect("keeps a Coordinator change pending only while background work runs", () =>
     Effect.gen(function* () {
-      const { harness, turn, finish, pending, headers, coordinatorHeaders } =
+      const { harness, turn, wake, finish, pending, headers, coordinatorHeaders } =
         yield* routerMarksHarness("https://gateway.example/api");
       yield* harness.runtime.startTurn(turn(1, { routerDelegate: true, routerWorker: true }));
       yield* harness.offerAndWait(wakeTaskStarted);
@@ -3197,36 +3249,20 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
 
       // A reopen would end the background command, so the process keeps its marks and the turn
       // is never refused for a marks-only change.
-      yield* harness.runtime.startTurn(
-        turn(2, {
-          routerCoordinator: true,
-          routerDelegateUnderCoordinator: true,
-          routerWorkerUnderCoordinator: true,
-        }),
-      );
+      yield* harness.runtime.startTurn(turn(2, { routerCoordinator: true }));
       assert.lengthOf(harness.processQueues, 1);
       assert.include(headers(), "X-T3-Router-Delegate: 1");
       assert.notInclude(headers(), "X-T3-Router-Thread");
       assert.isTrue(yield* pending(true));
       yield* finish("00000000-0000-4000-8000-000000000a22");
 
-      // The task settles while the command still runs: the Delegate drop is a real change, so the
-      // turn is refused rather than carrying Delegate on the kept process.
-      const settled = { routerCoordinator: true, routerWorkerUnderCoordinator: true };
-      const refused = yield* harness.runtime.startTurn(turn(3, settled)).pipe(Effect.result);
-      assert.equal(refused._tag, "Failure");
-      if (refused._tag === "Failure") {
-        assert.instanceOf(
-          refused.failure.cause,
-          ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError,
-        );
-      }
-      assert.lengthOf(harness.processQueues, 1);
-
-      // Once the work ends, the next turn reopens with the Coordinator mark alone.
+      // Once the agent has the result, the next turn reopens with the Coordinator mark alone.
       yield* harness.offerAndWait(wakeNotification);
-      assert.isFalse(yield* harness.hasPendingBackgroundWork);
-      yield* harness.runtime.startTurn(turn(4, settled));
+      yield* harness.offerAndWait(wakeTurnInit);
+      yield* harness.runtime.startTurn(wake(3));
+      yield* finish("00000000-0000-4000-8000-000000000a23");
+      assert.lengthOf(harness.processQueues, 1);
+      yield* harness.runtime.startTurn(turn(4, { routerCoordinator: true }));
       assert.lengthOf(harness.processQueues, 2);
       assert.equal(headers(), coordinatorHeaders);
       assert.isFalse(yield* pending(true));

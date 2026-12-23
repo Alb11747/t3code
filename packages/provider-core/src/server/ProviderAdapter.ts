@@ -104,12 +104,6 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   /** Fork: a coordinator thread, the quota router's top tier; never sent with the two above. */
   routerCoordinator: Schema.optional(Schema.Boolean),
   /**
-   * Fork: the Delegate and Worker marks a coordinator's run would carry without Coordinator, so a
-   * live process still sending one can tell a settled task from the Coordinator suppression.
-   */
-  routerDelegateUnderCoordinator: Schema.optional(Schema.Boolean),
-  routerWorkerUnderCoordinator: Schema.optional(Schema.Boolean),
-  /**
    * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
    * login Settings chose for its repository. Secret until the adapter hands them to a process.
    */

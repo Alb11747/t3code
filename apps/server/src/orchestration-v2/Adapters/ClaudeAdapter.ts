@@ -17802,31 +17802,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? undefined
               : yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
-          // Fork: a Coordinator change or a compaction (ahead of a message it has no task, so no
-          // Delegate) keeps the marks while a reopen would end background work or lose an owed wake; a
-          // warm reopen still reads the cache. Any other Worker or Delegate drop reopens at once, even
-          // behind a pending Coordinator change, so a settled delegate's turn never carries Delegate.
-          const policy = turnInput.runtimePolicy;
-          const dropsWorkMark =
-            existing !== null &&
-            ((existing.routerMarks.routerDelegate &&
-              !requestedRouterMarks.routerDelegate &&
-              policy.routerDelegateUnderCoordinator !== true) ||
-              (existing.routerMarks.routerWorker &&
-                !requestedRouterMarks.routerWorker &&
-                policy.routerWorkerUnderCoordinator !== true));
+          // Fork: a turn that differs only in its router marks keeps the process and its marks while a
+          // reopen would end background work, cancel a wakeup or lose an owed wake. The first turn
+          // after that sends its own marks; that warm reopen still reads the cache.
           let routerWorkMarks = requestedRouterMarks;
           if (
             !turnInput.resume &&
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !existing.stopping &&
-            (isCompactionCommandMessage({ role: "user", ...turnInput.message }) ||
-              (!dropsWorkMark &&
-                existing.routerMarks.routerCoordinator !==
-                  requestedRouterMarks.routerCoordinator)) &&
             existing.queryPolicyKey === queryPolicyKeyWith(existing.routerMarks) &&
-            ((yield* liveProcessRunsBackgroundWork(existing)) ||
+            (scheduledWakeupsByNativeThread.has(nativeThreadId) ||
+              (yield* liveProcessRunsBackgroundWork(existing)) ||
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
           ) {
             routerWorkMarks = existing.routerMarks;

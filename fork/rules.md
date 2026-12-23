@@ -132,7 +132,7 @@ Warm context survives account moves, teardown, resume, compaction, waits and res
 
 Explicit account waits, plan-only funding and run-scoped grants retain their scope across retries, recovery and switches. Provider or session changes grant no spending permission. Temporary deferral, capacity pressure and throttling remain distinct from exhaustion and permanent failure. Capacity changes never revive settled work.
 
-Agent-started work carries Worker, delegated work Delegate and coordinator work Coordinator in place of both. Coordinator work is exempt from worker limits. Marks alone do not prove router enforcement. Steers and replies preserve classification. Continuations inherit it.
+Agent-started work carries Worker, delegated work Delegate and coordinator work Coordinator in place of both. Coordinator work is exempt from worker limits. Marks alone do not prove router enforcement. Steers and replies preserve classification. Continuations inherit it. A turn never ends background work or cancels a pending wakeup just to change its marks. It keeps the marks of the running process until that work is over. Claude's recurring jobs do not count, because they would keep the old marks for good.
 
 When the quota router refuses or holds one Claude request and names its reset, other Claude work on that provider still starts and the router judges each request itself.
 

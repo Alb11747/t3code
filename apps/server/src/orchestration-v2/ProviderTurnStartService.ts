@@ -1213,24 +1213,17 @@ export const layer: Layer.Layer<
       // Fork: computed per turn, so retries and continuations keep the quota router's marks.
       // A coordinator thread sends neither Delegate nor Worker (see RouterWorkClass.fork.ts).
       const routerCoordinator = projection.thread.routerCoordinator === true;
-      const unmarkedThread = { ...projection.thread, routerCoordinator: false };
-      const routerDelegateUnderCoordinator = yield* isRouterDelegateRun(
-        projectionStore,
-        unmarkedThread,
-        run,
-      );
-      const routerWorkerUnderCoordinator = yield* isRouterWorkerRun(
+      const routerDelegate = yield* isRouterDelegateRun(projectionStore, projection.thread, run);
+      const routerWorker = yield* isRouterWorkerRun(
         (messageIds) =>
           projectionStore
             .getThreadRecords(projection.thread.id, ["messages"], { messageIds })
             .pipe(Effect.map((records) => records.messages)),
-        unmarkedThread,
+        projection.thread,
         projection.runs,
         run,
-        routerDelegateUnderCoordinator,
+        routerDelegate,
       );
-      const routerDelegate = routerDelegateUnderCoordinator && !routerCoordinator;
-      const routerWorker = routerWorkerUnderCoordinator && !routerCoordinator;
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -1838,11 +1831,7 @@ export const layer: Layer.Layer<
           : {}),
         ...(providerThread.driver === "claudeAgent" && routerWorker ? { routerWorker: true } : {}),
         ...(providerThread.driver === "claudeAgent" && routerCoordinator
-          ? {
-              routerCoordinator: true,
-              ...(routerDelegateUnderCoordinator ? { routerDelegateUnderCoordinator: true } : {}),
-              ...(routerWorkerUnderCoordinator ? { routerWorkerUnderCoordinator: true } : {}),
-            }
+          ? { routerCoordinator: true }
           : {}),
       };
       // The route a refusal before acceptance holds against, so a restored hold can match it.
