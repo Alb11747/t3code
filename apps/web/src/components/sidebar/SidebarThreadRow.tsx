@@ -122,6 +122,7 @@ import {
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
+  resolveThreadListStatus,
   shouldRecedeThreadListRow,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -926,9 +927,11 @@ export function ThreadTopStatusLabel(props: {
     readonly className: string;
   };
   status: ThreadListStatus;
-  thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
+  thread: SidebarThreadSummary;
 }) {
-  const { topStatus, status, thread } = props;
+  const { topStatus, thread } = props;
+  // Fork: a marked thread that works keeps its working time next to the badge.
+  const status = props.status === "action" ? resolveThreadListStatus(thread) : props.status;
   const durationStart =
     status === "preparing" || status === "working"
       ? resolveWorkingStartedAt(thread)
