@@ -22,7 +22,7 @@ import {
   type ThreadFindStart,
   stepThreadFindIndex,
 } from "./threadFind";
-import { nearsListEnd } from "./threadFind.fork";
+import { isBehindShownCount, nearsListEnd } from "./threadFind.fork";
 import {
   CLOSED_THREAD_FIND,
   closeThreadFindIn,
@@ -156,6 +156,8 @@ export function useThreadFind({
       const entry = remote.data?.navigation?.find(
         (entry) => nextIndex >= entry.startIndex && nextIndex < entry.startIndex + entry.count,
       );
+      // Past the list's end the step would wait for the full count; the new list is on its way.
+      if (counting && !entry) return previous;
       const nextNavigationId = previous.navigationId + 1;
       if (
         !pending &&
@@ -418,6 +420,7 @@ function useServerResults(
   if (
     previous.key !== key ||
     (result.data !== null &&
+      !isBehindShownCount(previous.data, result.data) &&
       (!result.isPending || (progressive && previous.data !== result.data)) &&
       (previous.data !== result.data || previous.navigationId !== navigationId))
   ) {

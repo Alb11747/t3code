@@ -112,8 +112,8 @@ it("keeps stepping during a long count, also when the thread changes", async () 
   const label = () => shownLabel(screen.getByRole("search").element());
   const next = screen.getByRole("button", { name: "Next match" });
   const listed = Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`m${i}`, 1]));
-  await receive(frame(listed, "m8", false));
-  await expect.poll(label).toBe("9/17+");
+  await receive({ ...frame(listed, "m8", false), totalMatches: 40 });
+  await expect.poll(label).toBe("9/40+");
   // Going to an old match loads history, which changes the thread's content.
   const content = [...registry.getNodes().values()].find(
     (node) => node.atom === environmentThreadDetails.threadAtom(thread),
@@ -121,21 +121,33 @@ it("keeps stepping during a long count, also when the thread changes", async () 
   await act(() => content?.setInitialValue({ projection: {} } as never));
   for (const step of [10, 11, 12, 13]) {
     await userEvent.click(next);
-    await expect.poll(label).toBe(`${step}/17+`);
+    await expect.poll(label).toBe(`${step}/40+`);
   }
   expect(request()).toBe(answered);
   // The fifth step nears the end of the list, so a new one is asked for around it.
   await userEvent.click(next);
-  await expect.poll(label).toBe("14/17+");
+  await expect.poll(label).toBe("14/40+");
   await expect.poll(() => request() !== undefined && request() !== answered).toBe(true);
   expect(useThreadFindStore.getState()).toMatchObject({
     start: { entryId: "m13", occurrence: 0 },
     offset: 0,
   });
   const selected = matches.at(-1);
-  await receive(frame({ m13: 1, m14: 1, m15: 1 }, "m13", false));
-  await expect.poll(label).toBe("1/3+");
-  expect(matches.at(-1)).toBe(selected);
+  // Its first frames know less than the list on screen, which stays and ends at m16.
+  await receive(frame({ m13: 1 }, "m13", false));
+  for (const step of [15, 16, 17]) {
+    await userEvent.click(next);
+    await expect.poll(label).toBe(`${step}/40+`);
+  }
+  await userEvent.click(next);
+  await userEvent.click(next);
+  expect(useThreadFindStore.getState().offset).toBe(0);
+  const last = matches.at(-1);
+  expect(last).not.toBe(selected);
+  const relisted = Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`m${i + 5}`, 1]));
+  await receive({ ...frame(relisted, "m13", false), totalMatches: 60 });
+  await expect.poll(label).toBe("12/60+");
+  expect(matches.at(-1)).toBe(last);
   closeThreadFind();
 });
 
