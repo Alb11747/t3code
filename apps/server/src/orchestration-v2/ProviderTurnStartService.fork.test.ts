@@ -966,6 +966,7 @@ effectIt.effect("holds a start the quota router limits and starts it when the li
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(CodexAdmissionProbe)({
+            configured: true,
             route: () => Effect.succeed(config),
             changes: Stream.never,
           }),
