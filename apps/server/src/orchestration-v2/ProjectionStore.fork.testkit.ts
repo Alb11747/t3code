@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
+import { modelSwitchSince } from "./modelSwitch.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { verifyKeepWarmShell } from "./ProjectionStore.keepWarm.fork.testkit.ts";
 import { layerReaderDatabase } from "../persistence/testkit/SqliteRouting.ts";
@@ -232,6 +233,89 @@ export function runProjectionStoreForkSuite<E>({
         (yield* read("pending")).runs.map(({ id }) => id),
         [inbox.id],
       );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // A command reads a long thread's prompts only back to the run a model switch is measured from.
+  it.effect("measures a model switch past a queued message steered into another run", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("model-switch-anchor");
+      const {
+        runs: [previous],
+      } = yield* store.getThreadProjection(threadId);
+      const created = yield* DateTime.now;
+      const at = (second: number) => DateTime.add(created, { seconds: second });
+      const selection = (model: string) => ({ ...modelSelection, model });
+      // Wakes hide their prompts. Run 3 was queued on "a" and steered into run 4.
+      for (const [ordinal, model, status, end] of [
+        [2, "b", "completed", 20],
+        [3, "a", "cancelled", 45],
+        [4, "b", "completed", 50],
+        [5, "b", "completed", 60],
+      ] as const) {
+        yield* store.apply({
+          id: EventId.make(`model-switch-anchor-run-${ordinal}`),
+          type: "run.updated",
+          threadId,
+          occurredAt: at(ordinal),
+          payload: {
+            ...previous!,
+            id: RunId.make(`run:model-switch-anchor:${ordinal}`),
+            ordinal,
+            userMessageId: MessageId.make(`message:model-switch-anchor:${ordinal}`),
+            modelSelection: selection(model),
+            status,
+            startedAt: status === "cancelled" ? null : at(end - 5),
+            completedAt: at(end),
+          },
+        });
+      }
+      for (const [message, run, inputIntent] of [
+        [2, 2, "turn_start"],
+        [3, 4, "promoted_queued_to_steer"],
+      ] as const) {
+        const id = TurnItemId.make(`item:model-switch-anchor:${message}`);
+        yield* store.apply({
+          id: EventId.make(id),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: at(message),
+          payload: {
+            id,
+            threadId,
+            runId: RunId.make(`run:model-switch-anchor:${run}`),
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: message * 100,
+            status: "completed",
+            title: null,
+            startedAt: at(message),
+            completedAt: at(message),
+            updatedAt: at(message),
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(`message:model-switch-anchor:${message}`),
+            inputIntent,
+            text: "Continue",
+            attachments: [],
+          },
+        });
+      }
+      const command = yield* store.getThreadRecords(threadId, ["runs", "turnItems"], {
+        recentCommandRuns: { keepRunIds: [] },
+      });
+      const full = yield* store.getThreadProjection(threadId);
+      for (const records of [command, full]) {
+        assert.deepEqual(modelSwitchSince(records, selection("b")), {});
+        assert.deepEqual(modelSwitchSince(records, selection("a")), {
+          modelSwitch: { from: selection("b"), to: selection("a") },
+        });
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 

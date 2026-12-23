@@ -6010,11 +6010,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
       };
       appendPrompts(yield* readPromotedPrompts(runs.filter((run) => read.has(run.id))));
-      const shownMessageIds = new Set<string>();
+      const shownMessageRuns = new Map<string, RunId | null>();
       const showPrompts = (items: ReadonlyArray<OrchestrationV2TurnItem>) => {
         for (const item of items) {
           if (item.type === "user_message" && isShownUserMessageItem(item)) {
-            shownMessageIds.add(item.messageId);
+            shownMessageRuns.set(item.messageId, item.runId);
           }
         }
       };
@@ -6038,7 +6038,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           showPrompts(more);
           appendPrompts(more);
         }
-        if (batch.some((run) => anchorsModelSwitch(run, shownMessageIds))) break;
+        if (batch.some((run) => anchorsModelSwitch(run, shownMessageRuns))) break;
       }
       return [...errors, ...prompts].toSorted(
         (left, right) =>

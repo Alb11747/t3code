@@ -23,10 +23,16 @@ type ModelSwitchRun = OrchestrationV2ThreadProjection["runs"][number];
 export const isModelSwitchCandidate = (run: ModelSwitchRun): boolean =>
   run.status !== "rolled_back" && run.status !== "queued";
 
-/** A run `modelSwitchSince` can measure from: its prompt is shown, or its handoff row shows it. */
-export const anchorsModelSwitch = (run: ModelSwitchRun, shownMessageIds: ReadonlySet<string>) =>
+/**
+ * A run `modelSwitchSince` can measure from: its prompt or its handoff row is shown in it. A queued
+ * message steered into another run moves there, so its own cancelled run shows nothing.
+ */
+export const anchorsModelSwitch = (
+  run: ModelSwitchRun,
+  shownMessageRuns: ReadonlyMap<string, ModelSwitchRun["id"] | null>,
+) =>
   isModelSwitchCandidate(run) &&
-  (shownMessageIds.has(run.userMessageId) || run.contextHandoffId !== null);
+  (shownMessageRuns.get(run.userMessageId) === run.id || run.contextHandoffId !== null);
 
 /**
  * The model or effort change a new run brings, measured from the latest run the timeline shows
@@ -39,9 +45,11 @@ export function modelSwitchSince(
   to: ModelSelection,
   baseline?: ModelSelection,
 ): Pick<Extract<OrchestrationV2TurnItem, { type: "user_message" }>, "modelSwitch"> {
-  const shown = new Set<string>();
+  const shown = new Map<string, ModelSwitchRun["id"] | null>();
   for (const item of projection.turnItems) {
-    if (item.type === "user_message" && isShownUserMessageItem(item)) shown.add(item.messageId);
+    if (item.type === "user_message" && isShownUserMessageItem(item)) {
+      shown.set(item.messageId, item.runId);
+    }
   }
   let previous: ModelSwitchRun | undefined;
   for (const run of projection.runs) {

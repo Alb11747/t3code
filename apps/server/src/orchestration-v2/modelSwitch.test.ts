@@ -1,6 +1,7 @@
 import {
   MessageId,
   ProviderInstanceId,
+  RunId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -16,6 +17,7 @@ const run = (
   status: OrchestrationV2ThreadProjection["runs"][number]["status"] = "completed",
 ) =>
   ({
+    id: RunId.make(message),
     ordinal,
     status,
     completedAt: null,
@@ -26,6 +28,7 @@ const run = (
 const shown = (...messages: ReadonlyArray<string>) =>
   messages.map((message) => ({
     type: "user_message",
+    runId: RunId.make(message),
     messageId: MessageId.make(message),
     inputIntent: "turn_start",
     status: "completed",
