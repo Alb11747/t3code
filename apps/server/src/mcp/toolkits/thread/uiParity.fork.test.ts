@@ -500,4 +500,76 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
       expect(accountCalls).toEqual([{ method: "set", account: "spare@example.com" }]);
     }),
   );
+
+  it.effect("marks a thread for the user without touching its auto-settle choice", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const markedId = ThreadId.make("thread:needs-attention");
+      const base = { threadId: markedId };
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:needs-attention"),
+        projectId: ProjectId.make("project:ui-parity"),
+        threadId: markedId,
+        title: "Needs attention",
+        modelSelection: { instanceId, model: "test" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const configure = (args: Record<string, unknown>) =>
+        call("t3_thread_configure", { ...base, ...args }).pipe(
+          Effect.tap((result) => Effect.sync(() => expect(succeeded(result)).toBe("ok"))),
+          Effect.andThen(TestClock.adjust("1 minute")),
+        );
+      const read = call("t3_thread_configure", base).pipe(
+        Effect.map((result) => resultOf(result).value),
+      );
+      const stored = threads
+        .getThreadProjection(markedId)
+        .pipe(Effect.map((projection) => projection.thread));
+      const settle = (id: string) =>
+        threads.dispatch({ type: "thread.settle", commandId: CommandId.make(id), ...base });
+
+      // A mark brings a settled thread back. The choice it was given before stays.
+      yield* configure({ autoSettle: "when_done" });
+      yield* settle("settle:before-mark");
+      yield* configure({ needsAttention: "Sign in to the bank" });
+      const marked = yield* stored;
+      expect(marked).toMatchObject({ settledOverride: null, settledAt: null });
+      expect(marked.needsAttention?.reason).toBe("Sign in to the bank");
+      expect((yield* threads.getThreadShell(markedId))?.needsAttention).toEqual(
+        marked.needsAttention,
+      );
+      expect(yield* read).toMatchObject({
+        autoSettle: "when_done",
+        needsAttention: marked.needsAttention,
+      });
+
+      // A new reason is the same mark, so clients don't notify again.
+      yield* configure({ needsAttention: "Approve the transfer" });
+      expect((yield* stored).needsAttention).toEqual({
+        reason: "Approve the transfer",
+        at: marked.needsAttention!.at,
+      });
+      yield* configure({ needsAttention: null });
+      expect((yield* threads.getThreadShell(markedId))?.needsAttention).toBeUndefined();
+      expect((yield* read).autoSettle).toBe("when_done");
+
+      // One call can change both. Later, a choice or a settle on its own ends the mark.
+      yield* configure({ autoSettle: "never", needsAttention: "Pick a plan" });
+      const both = yield* stored;
+      expect(both.needsAttention?.reason).toBe("Pick a plan");
+      expect(both.needsAttention?.at).not.toBe(marked.needsAttention!.at);
+      expect(both.autoSettleDisabledAt).not.toBeNull();
+      yield* configure({ autoSettle: "settings" });
+      expect((yield* stored).needsAttention).toBeNull();
+      yield* configure({ needsAttention: "Pick a plan" });
+      yield* settle("settle:after-mark");
+      expect(yield* stored).toMatchObject({ needsAttention: null, settledOverride: "settled" });
+    }),
+  );
 });

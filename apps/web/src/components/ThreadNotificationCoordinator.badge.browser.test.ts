@@ -149,6 +149,8 @@ const thread = {
   pendingRequestId: "request-1",
   session: null as { status: string } | null,
   latestTurn: { turnId: "turn", state: "running", completedAt: null as string | null },
+  requestedAt: "2026-09-13T07:00:00.000Z",
+  needsAttention: null as { reason: string; at: string } | null,
 };
 let focused = false;
 let visibility = "visible";
@@ -196,7 +198,8 @@ function toV2ThreadShell(input: typeof thread) {
     visibleItemCount: 0,
     createdAt: SHELL_NOW,
     updatedAt: SHELL_NOW,
-    latestRunRequestedAt: SHELL_NOW,
+    latestRunRequestedAt: DateTime.makeUnsafe(input.requestedAt),
+    needsAttention: input.needsAttention,
     latestRunStartedAt: SHELL_NOW,
     latestRunCompletedAt: latestTurn.completedAt
       ? DateTime.makeUnsafe(latestTurn.completedAt)
@@ -552,4 +555,35 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+});
+
+it("notifies once for a needs-attention mark in place of its own run's completion", async () => {
+  await using app = setup();
+  app.setEnvironmentIds(["one"]);
+  app.start();
+  const done = (turnId: string, completedAt: string) => ({
+    latestTurn: { turnId, state: "completed", completedAt },
+  });
+  const mark = { reason: "Sign in", at: "2026-09-13T07:01:00.000Z" };
+  const titles = () => TestNotification.sent.map((notification) => notification.title);
+  state.shells.set("one", shell({ needsAttention: mark }));
+  await vi.waitFor(() => expect(titles()).toEqual(["Input needed"]));
+
+  // A new reason, the end of that run and clearing the mark all stay quiet.
+  state.shells.set("one", shell({ needsAttention: { ...mark, reason: "Sign in again" } }));
+  const first = done("turn", "2026-09-13T07:02:00.000Z");
+  state.shells.set("one", shell({ needsAttention: mark, ...first }));
+  state.shells.set("one", shell(first));
+
+  // A later run reports its own end even while the mark stays; a new mark notifies again.
+  const later = { requestedAt: "2026-09-13T07:03:00.000Z" };
+  const second = { ...later, ...done("turn-2", "2026-09-13T07:04:00.000Z") };
+  state.shells.set("one", shell({ ...later, needsAttention: mark }));
+  state.shells.set("one", shell({ ...second, needsAttention: mark }));
+  await vi.waitFor(() => expect(titles()).toEqual(["Input needed", "Thread completed"]));
+  const again = { ...mark, at: "2026-09-13T07:05:00.000Z" };
+  state.shells.set("one", shell({ ...second, needsAttention: again }));
+  await vi.waitFor(() =>
+    expect(titles()).toEqual(["Input needed", "Thread completed", "Input needed"]),
+  );
 });

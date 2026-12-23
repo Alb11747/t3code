@@ -1,4 +1,5 @@
 import type { OrchestrationV2RunStatus, RunId } from "@t3tools/contracts";
+import { notifyingNeedsAttention } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
@@ -33,7 +34,8 @@ export function resolveBackgroundThreadRequest(
     SidebarThreadSummary,
     "hasPendingApprovals" | "hasPendingUserInput" | "pendingSubagentRequest"
   > & {
-    readonly source: Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest">;
+    readonly source: Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest"> &
+      Parameters<typeof notifyingNeedsAttention>[0];
   },
 ): Pick<BackgroundThreadSnapshot, "request" | "requestId"> {
   const ownRequestId = thread.source.pendingRuntimeRequest?.id ?? null;
@@ -41,6 +43,8 @@ export function resolveBackgroundThreadRequest(
   if (thread.pendingSubagentRequest === "approval") return { request: "approval", requestId: null };
   if (thread.hasPendingUserInput) return { request: "input", requestId: ownRequestId };
   if (thread.pendingSubagentRequest === "user_input") return { request: "input", requestId: null };
+  const mark = notifyingNeedsAttention(thread.source);
+  if (mark !== null) return { request: "input", requestId: mark.at };
   return { request: null, requestId: null };
 }
 

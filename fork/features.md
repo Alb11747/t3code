@@ -26,6 +26,8 @@ Thread notes supplement or explicitly replace opening reference reads without ch
 
 Per-thread auto-settle follows global settings, never settles automatically or settles on successful completion even when global rules are off. Agents may change this thread override. Manual reopening lasts through the next turn. A reset snooze follows the account last used and the chosen window. An unavailable explicit window fails without substitution. Without a specified window the latest blocking reset wins, otherwise the next reset. Manual snooze remains independent of automatic recovery.
 
+An agent can mark a thread as needing the user, with a reason. The mark reopens a settled or snoozed thread, blocks automatic settlement and shows **Needs you** on its row, also while it works. It never changes the auto-settle choice, so clearing it restores that choice. Settling the thread or choosing an auto-settle behavior also clears it. A new mark notifies once, like a question, in place of that turn's completion notice. A new reason sends nothing. Later turns report their own end. Each conversation is reminded of a mark once, in the notice of a turn that starts anyway, and again after compaction.
+
 ### Issue watches
 
 A GitHub issue watch survives turn completion and counts as awaited work. Another account's comment or issue closure wakes the owner. Closure, unwatch, Stop, explicit settlement, archive or deletion ends the watch. Eight consecutive read failures or ten consecutive wakes end it with a final notice. Forks and children never inherit watches.

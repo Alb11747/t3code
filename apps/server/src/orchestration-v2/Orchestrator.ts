@@ -137,6 +137,7 @@ import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { isShownUserMessageItem, modelSwitchSince } from "./modelSwitch.ts";
 import { sharesNativeConversation } from "./CompletionSuccession.fork.ts";
+import { needsAttentionUpdate } from "./ThreadNeedsAttention.fork.ts";
 import {
   COMPACTION_BACKLOG_FAILURE_CODE,
   readCompactionBacklogError,
@@ -8032,6 +8033,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.settledOverride === "settled" && thread.settledAt !== null && !wasPinned;
           return {
             ...thread,
+            needsAttention: null,
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
@@ -8092,12 +8094,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.auto-settle.set": {
           const always = command.enabled && command.always === true;
           const unchanged =
+            thread.needsAttention == null &&
             command.enabled === (thread.autoSettleDisabledAt == null) &&
             always === (thread.autoSettleAlwaysAt != null);
           return {
             ...thread,
             autoSettleDisabledAt: command.enabled ? null : (thread.autoSettleDisabledAt ?? now),
             autoSettleAlwaysAt: always ? (thread.autoSettleAlwaysAt ?? now) : null,
+            needsAttention: null,
             updatedAt: unchanged ? thread.updatedAt : now,
           };
         }
@@ -8220,6 +8224,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
+            ...needsAttentionUpdate(thread, command.needsAttention, now),
             ...(command.contextNote === undefined
               ? {}
               : {

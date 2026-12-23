@@ -101,6 +101,27 @@ describe("resolveThreadStatusPill", () => {
     expect(resolveThreadListRowStatus(launched)).toBe("working");
     expect(resolveThreadStatusPill({ thread: launched })?.label).toBe("Connecting");
   });
+
+  it("shows a mark on the row while the thread still counts as working", () => {
+    const base = makeThreadFixture();
+    const source = {
+      ...base.source,
+      activeRunId: RunId.make("marked"),
+      latestRunId: RunId.make("marked"),
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+      needsAttention: { reason: "Sign in", at: "2026-12-22T15:00:00.000Z" },
+    };
+    const marked = presentThreadShell(base.environmentId, source);
+    expect(resolveThreadListRowStatus(marked)).toBe("action");
+    expect(resolveThreadStatusPill({ thread: marked })?.label).toBe("Needs you");
+    expect(resolveThreadListStatus(marked)).toBe("working");
+    expect(isSidebarThreadWorking(marked)).toBe(true);
+    const asking = { ...marked, hasPendingApprovals: true };
+    expect(resolveThreadListRowStatus(asking)).toBe("approval");
+    const cleared = presentThreadShell(base.environmentId, { ...source, needsAttention: null });
+    expect(resolveThreadListRowStatus(cleared)).toBe("working");
+  });
 });
 
 it.each([

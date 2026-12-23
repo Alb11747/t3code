@@ -1,3 +1,4 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 
 /**
@@ -44,10 +45,16 @@ export function resolveThreadListV2ReportRollup(
 
 /** Threads the user must see stay at the top level as well as in their folder. */
 export function threadListV2ReportStaysTopLevel(
-  thread: { readonly pinnedAt?: string | null | undefined },
+  thread: Pick<EnvironmentThreadShell, "pinnedAt"> & {
+    readonly source?: Pick<EnvironmentThreadShell["source"], "needsAttention">;
+  },
   status: ThreadListStatus,
 ): boolean {
   return (
-    thread.pinnedAt != null || status === "approval" || status === "input" || status === "request"
+    thread.pinnedAt != null ||
+    thread.source?.needsAttention != null ||
+    status === "approval" ||
+    status === "input" ||
+    status === "request"
   );
 }

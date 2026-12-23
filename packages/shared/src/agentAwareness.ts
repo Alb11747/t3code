@@ -2,6 +2,7 @@ import {
   isListedThreadLineage,
   type EnvironmentId,
   isProviderNativeSubagentThread,
+  notifyingNeedsAttention,
   type OrchestrationV2ThreadShell,
   type Project,
   type ThreadId,
@@ -118,8 +119,10 @@ export interface ProjectThreadAwarenessV2Input {
     | "lineage"
     | "latestRunBackgroundWake"
     | "latestRunQuiet"
+    | "latestRunRequestedAt"
     | "latestRunStopRequested"
     | "modelSelection"
+    | "needsAttention"
     | "pendingBackgroundTasks"
     | "pendingRuntimeRequest"
     | "settledOverride"
@@ -169,6 +172,9 @@ export function projectThreadAwarenessV2(
       : phase === "failed"
         ? "The agent run failed."
         : undefined;
+  // Fork: later updates of a marked thread must not alert again.
+  const mark = thread.pendingRuntimeRequest === null ? notifyingNeedsAttention(thread) : null;
+  const markedAt = mark && DateTime.makeUnsafe(mark.at);
   return {
     environmentId,
     threadId: thread.id,
@@ -182,7 +188,7 @@ export function projectThreadAwarenessV2(
     // keyed by phase and time, so a second wait needs the child's time.
     updatedAt: DateTime.formatIso(
       subagentRequest === null
-        ? thread.updatedAt
+        ? (markedAt ?? thread.updatedAt)
         : DateTime.max(thread.updatedAt, subagentRequest.updatedAt),
     ),
     deepLink: buildAgentAwarenessDeepLink({ environmentId, threadId: thread.id }),
@@ -208,6 +214,7 @@ function resolveThreadAwarenessPhaseV2(
   if (subagentRequest !== null) {
     return subagentRequest.waitsForInput === true ? "waiting_for_input" : "waiting_for_approval";
   }
+  if (notifyingNeedsAttention(thread)) return "waiting_for_input";
   switch (thread.activityRunStatus ?? thread.status) {
     case "preparing":
     case "starting":

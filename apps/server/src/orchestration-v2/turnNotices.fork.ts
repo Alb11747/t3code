@@ -1,4 +1,4 @@
-import type { ProviderThreadId, ThreadId } from "@t3tools/contracts";
+import type { ProviderThreadId, ThreadId, ThreadNeedsAttention } from "@t3tools/contracts";
 import type {
   PreparedProviderTurnNotices,
   ProviderTurnNoticeInput,
@@ -18,6 +18,7 @@ import {
   formatCompactionReminder,
   prepareCompactionNotice,
 } from "./Adapters/compactionReminder.fork.ts";
+import { needsAttentionNotice } from "./ThreadNeedsAttention.fork.ts";
 
 const CONTEXT_NOTICE_MIN_GROWTH_FRACTION = 0.1;
 const USAGE_NOTICE_MIN_INTERVAL_MS = 15 * 60_000;
@@ -32,6 +33,8 @@ interface ShownUsage {
 interface ShownNotices {
   readonly context?: { readonly usedTokens: number | undefined };
   readonly usage?: ShownUsage;
+  /** `at` of the mark the conversation already heard of. */
+  readonly needsAttentionAt?: string;
 }
 
 function contextNotice(context: ProviderTurnNoticeInput, previous: ShownNotices["context"]) {
@@ -81,16 +84,21 @@ export function selectTurnNotices(
   snapshot: UsageNoticeSnapshot | undefined,
   now: number,
   previous: ShownNotices,
+  needsAttention?: ThreadNeedsAttention | null,
 ) {
+  const attention =
+    needsAttention && needsAttention.at !== previous.needsAttentionAt ? needsAttention : undefined;
   const compaction = contextNotice(context, previous.context);
   const usage = snapshot === undefined ? undefined : usageNotice(snapshot, previous.usage, now);
-  if (compaction === undefined && usage === undefined) return;
+  if (compaction === undefined && usage === undefined && attention === undefined) return;
   const shown: ShownNotices = {
     ...previous,
     ...(compaction === undefined ? {} : { context: { usedTokens: context.usedTokens } }),
     ...(usage === undefined || snapshot === undefined ? {} : { usage: { at: now, snapshot } }),
+    ...(attention === undefined ? {} : { needsAttentionAt: attention.at }),
   };
-  return { text: [compaction, usage].filter((notice) => notice !== undefined).join("\n"), shown };
+  const notices = [compaction, usage, attention && needsAttentionNotice(attention.reason)];
+  return { text: notices.filter((notice) => notice !== undefined).join("\n"), shown };
 }
 
 interface Conversation {
@@ -103,6 +111,7 @@ export class TurnNotices extends Context.Reference<{
   readonly prepare: (
     conversation: Conversation,
     context: ProviderTurnNoticeInput,
+    needsAttention?: ThreadNeedsAttention | null,
   ) => Effect.Effect<PreparedProviderTurnNotices | undefined>;
   readonly compacted: (
     threadId: ThreadId,
@@ -126,7 +135,7 @@ export const layer = Layer.effect(
     >();
 
     return {
-      prepare: Effect.fn("TurnNotices.prepare")(function* (conversation, context) {
+      prepare: Effect.fn("TurnNotices.prepare")(function* (conversation, context, needsAttention) {
         const now = yield* Clock.currentTimeMillis;
         const snapshot = readTurnUsageSnapshot(
           yield* providers.getProviders,
@@ -140,7 +149,7 @@ export const layer = Layer.effect(
             ? active
             : { conversation, shown: {} };
         const previous = state.shown;
-        const prepared = selectTurnNotices(context, snapshot, now, previous);
+        const prepared = selectTurnNotices(context, snapshot, now, previous, needsAttention);
         if (prepared === undefined) return;
         states.delete(conversation.threadId);
         states.set(conversation.threadId, state);

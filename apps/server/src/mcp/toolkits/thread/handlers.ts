@@ -398,6 +398,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       input.codexQuotaWait === undefined &&
       input.coordinator === undefined &&
       input.autoSettle === undefined &&
+      input.needsAttention === undefined &&
       input.reportTo === undefined &&
       input.reportToEnvironmentId === undefined &&
       input.reportOn === undefined &&
@@ -450,6 +451,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           coordinator: thread.routerCoordinator === true,
           ...((yield* routerCoordinatorPending(projection)) ? { coordinatorPending: true } : {}),
           autoSettle: autoSettleChoiceOf(thread),
+          ...(thread.needsAttention ? { needsAttention: thread.needsAttention } : {}),
           reportTo: thread.reportTo?.threadId ?? null,
           ...(thread.reportTo?.environmentId === undefined
             ? {}
@@ -672,6 +674,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             .pipe(Effect.mapError(dispatchFailure));
           sequence = result.sequence;
         }
+        // Fork: after autoSettle, which clears the mark.
+        if (input.needsAttention !== undefined) {
+          const result = yield* threads
+            .dispatch({
+              type: "thread.metadata.update",
+              threadId: thread.id,
+              commandId: yield* newCommandId(),
+              needsAttention: input.needsAttention,
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+          sequence = result.sequence;
+        }
         let accountWarning: string | undefined;
         if (input.account !== undefined) {
           const result = yield* (yield* ThreadAccountService.ThreadAccounts).set({
@@ -705,7 +719,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return {
           sequence: yield* required(
             sequence,
-            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `compactionLimits`, `coordinator`, `autoSettle`, `reportTo` or `account",
+            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `compactionLimits`, `coordinator`, `autoSettle`, `needsAttention`, `reportTo` or `account",
           ),
           ...(modelSelection === undefined ? {} : { modelSelection }),
           ...(accountWarning === undefined ? {} : { accountWarning }),
