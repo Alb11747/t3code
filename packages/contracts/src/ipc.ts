@@ -1261,6 +1261,8 @@ export interface DesktopBridge {
    */
   pasteAsText: (threadPopoutName?: string) => Promise<void>;
   onMenuAction: (listener: (action: string) => void) => () => void;
+  /** Fork: hears words the user picked "Add to dictionary" for in the native context menu. */
+  onAddToDictionary?: (listener: (word: string) => void) => () => void;
   onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => () => void;
   onQuitShortcut: (listener: (event: QuitShortcutHintEvent) => void) => () => void;
   getWindowFullscreenState: () => boolean;

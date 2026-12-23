@@ -156,6 +156,10 @@ Confirmed Codex capacity waits continue until progress or Stop. Other temporary 
 
 ## Workspace and installation
 
+### Personal dictionary
+
+One device-saved word list serves voice input and the desktop app's spellcheck. Right-click an underlined word and choose **Add to dictionary**, or edit the list in Settings > Voice. It holds up to 100 entries. Aliases are corrected to their term and never count as correctly spelled. On macOS and Windows the words also enter the system dictionary.
+
 ### Folder ownership
 
 Folder lookup distinguishes exact, descendant and ancestor use across projects, tracked roots, tasks and worktrees. Each thread appears once at its closest match. Archived use still counts and deleted use alone does not bind a path. Background auto-pull is limited to projects with a live, unarchived thread updated in the last 24 hours or watching a pull request.

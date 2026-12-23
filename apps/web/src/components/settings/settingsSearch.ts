@@ -791,7 +791,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/voice",
     searchTerms: [
       msg("Your dictionary"),
-      msg("speech voice transcription vocabulary names glossary alias"),
+      msg("speech voice transcription vocabulary names glossary alias spellcheck spelling"),
     ],
   },
   {

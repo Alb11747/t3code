@@ -33,6 +33,7 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
   MENU_ACTION_CHANNEL,
+  ADD_TO_DICTIONARY_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
   SYSTEM_RESUME_CHANNEL,
@@ -59,6 +60,7 @@ import { watchMacKeyHold } from "./MacKeyHold.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
+import { syncSpellCheckerDictionary } from "./SpellCheckerDictionary.fork.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 import { renderHtml } from "../DesktopHtml.ts";
@@ -826,6 +828,17 @@ export const make = Effect.gen(function* () {
           if (params.dictionarySuggestions.length === 0) {
             menuTemplate.push({ label: m(msg("No suggestions")), enabled: false });
           }
+          // Built-in browser pages have sessions of their own, which the saved dictionary skips.
+          // A longer word would not fit the list, and one invalid entry blocks saving every setting.
+          if (!isBrowserContents && params.misspelledWord.length <= 50) {
+            menuTemplate.push({
+              label: m(msg("Add to dictionary")),
+              click: () => {
+                if (window.isDestroyed()) return;
+                window.webContents.send(ADD_TO_DICTIONARY_CHANNEL, params.misspelledWord);
+              },
+            });
+          }
           menuTemplate.push({ type: "separator" });
         }
 
@@ -954,6 +967,23 @@ export const make = Effect.gen(function* () {
       );
       if (spellCheckerLanguages) session.setSpellCheckerLanguages(spellCheckerLanguages);
     }
+    // Unreadable settings must not empty the dictionary, so only a successful read syncs it.
+    void runPromise(
+      clientSettings.get.pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.void,
+            onSome: ({ speechCustomWords }) =>
+              Effect.promise(() =>
+                syncSpellCheckerDictionary(window.webContents.session, speechCustomWords),
+              ),
+          }),
+        ),
+        Effect.catchCause((cause) =>
+          logWindowWarning("failed to load the spellcheck dictionary", { cause }),
+        ),
+      ),
+    );
     window.webContents.on("will-navigate", (event, url) => {
       if (
         isSameOriginRendererNavigation({
