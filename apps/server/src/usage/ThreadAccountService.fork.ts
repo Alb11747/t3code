@@ -868,7 +868,8 @@ export const make = Effect.gen(function* () {
     const stopped = yield* orchestrator
       .dispatch({
         type: "run.interrupt",
-        commandId: CommandId.make(`${continueId}:stop`),
+        // Per attempt: a refused stop keeps its receipt, which would refuse every later one too.
+        commandId: CommandId.make(`${continueId}:stop:${compactionMessageId}`),
         threadId,
         runId,
         preserveDelegatedTasks: true,
