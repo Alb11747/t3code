@@ -113,29 +113,13 @@ export const layer = Layer.effect(
           )
             return;
           const active = "send" in notice ? notice.active : undefined;
-          if (active !== undefined) {
-            if ("requestId" in active) {
-              const { runtimeRequests } = yield* projections.getThreadRecords(
-                reporter.id,
-                ["runtimeRequests"],
-                {
-                  runtimeRequestStatuses: ["pending"],
-                },
-              );
-              if (!runtimeRequests.some((request) => request.id === active.requestId)) return;
-            } else {
-              const hold = yield* projections.getTurnItem({
-                threadId: reporter.id,
-                itemId: active.holdId,
-              });
-              if (
-                hold?.type !== "system_notice" ||
-                hold.status !== "running" ||
-                hold.keepWarm === undefined ||
-                hold.keepWarm.released === true
-              )
-                return;
-            }
+          if (active !== undefined && "requestId" in active) {
+            const { runtimeRequests } = yield* projections.getThreadRecords(
+              reporter.id,
+              ["runtimeRequests"],
+              { runtimeRequestStatuses: ["pending"] },
+            );
+            if (!runtimeRequests.some((request) => request.id === active.requestId)) return;
           }
 
           // A cancel that cannot be sent loses the owner no report.

@@ -24,7 +24,6 @@ import {
   type RunId,
   type ThreadId,
   type ThreadReportTo,
-  TurnItemId,
   compactedForMessageId,
   isIdleCompactionMessageId,
 } from "@t3tools/contracts";
@@ -117,8 +116,6 @@ function isReportableRun(run: OrchestrationV2Run) {
 }
 const ANSWERABLE_KINDS = new Set(["user_input"]);
 const USER_ONLY_KINDS = new Set(["auth_refresh"]);
-
-export type ReportToNoticeKind = "finished" | "failed" | "request" | "hold";
 
 /** One notice per event: a replay or restart derives the same ids and the dispatch dedupes. */
 function reportToNoticeIds(childThreadId: ThreadId, key: string) {
@@ -269,9 +266,7 @@ const make = Effect.gen(function* () {
     readonly inboxOnly?: true;
     /** Fork: a timed FYI of this kind, or an immediate notice when its delay is zero. */
     readonly flush?: FyiFlushKind;
-    readonly active?:
-      | { readonly requestId: OrchestrationV2RuntimeRequest["id"] }
-      | { readonly holdId: TurnItemId };
+    readonly active?: { readonly requestId: OrchestrationV2RuntimeRequest["id"] };
     readonly text: string;
     readonly outcome: OrchestrationV2Notification["outcome"];
     /** Fork: a Claude wait notice's kind and router reason, for the owner's lifecycle row. */

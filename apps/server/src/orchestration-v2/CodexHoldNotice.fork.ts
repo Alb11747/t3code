@@ -14,7 +14,6 @@ import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 export const CODEX_HOLD_KEY = "codex:";
 export const DELEGATED_HOLD_PREFIX = "message:delegated-task-held:";
 export const DELEGATED_CODEX_HOLD_PREFIX = DELEGATED_HOLD_PREFIX + CODEX_HOLD_KEY;
-export const DELEGATED_USAGE_HOLD_PREFIX = DELEGATED_HOLD_PREFIX + "usage:";
 export const CODEX_HOLD_STATUSES = ["starting", "running"] as const;
 
 export function activeCodexHold(run: OrchestrationV2Run | undefined) {

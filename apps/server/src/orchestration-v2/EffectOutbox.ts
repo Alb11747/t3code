@@ -60,6 +60,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
         active: Schema.optional(
           Schema.Union([
             Schema.Struct({ requestId: RuntimeRequestId }),
+            // No longer sent; only so that older stored rows still decode.
             Schema.Struct({ holdId: TurnItemId }),
           ]),
         ),

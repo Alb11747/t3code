@@ -301,7 +301,6 @@ import {
   CODEX_HOLD_KEY,
   DELEGATED_HOLD_PREFIX,
   DELEGATED_CODEX_HOLD_PREFIX,
-  DELEGATED_USAGE_HOLD_PREFIX,
 } from "./CodexHoldNotice.fork.ts";
 import {
   decideGuestMessageSend,
@@ -4214,27 +4213,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
         ),
       ));
-    }
-    if (messageId.startsWith(DELEGATED_USAGE_HOLD_PREFIX)) {
-      if (task.completionDelivery?.state === "disposed") return true;
-      const { turnItems } = yield* projectionStore
-        .getThreadRecords(childThreadId, ["turnItems"], {
-          turnItemTypes: ["system_notice"],
-          turnItemStatuses: ["running"],
-        })
-        .pipe(
-          Effect.mapError(
-            (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
-          ),
-        );
-      // Fork: notices queued under the retired per-detail ids; message:hold: ids replaced them.
-      return !turnItems.some(
-        (item) =>
-          item.type === "system_notice" &&
-          item.keepWarm !== undefined &&
-          !item.keepWarm.released &&
-          item.runId !== null,
-      );
     }
     // The child releases its queue before the parent's task leaves idle.
     if (messageId.startsWith("message:delegated-task-held:")) {
