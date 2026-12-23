@@ -61,6 +61,7 @@ import * as ThreadAccountService from "../../../usage/ThreadAccountService.fork.
 import { PeerForwarding } from "../../../peer/PeerForwarding.ts";
 import { PeerReportersTool, PeerReportToTool } from "../../../peer/reportToProtocol.fork.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
+import { queueOriginFields } from "./queueOrigin.fork.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
@@ -133,6 +134,7 @@ const queueEntry = Schema.Struct({
   text: Schema.String,
   truncated: Schema.Boolean,
   deliveryUncertain: Schema.optional(Schema.Literal(true)),
+  ...queueOriginFields,
 });
 const QUEUE_READ_ACTIONS = ["list", "read", "pending", "receipt"] as const;
 const QueueTool = Tool.make("t3_queue", {

@@ -19205,6 +19205,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.attachments === undefined ? {} : { attachments: command.attachments };
     const editedMessage = clearsSteer ? plainMessage : queuedMessage;
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = editedMessage;
+    // Fork: the source of text stored as the user's that they did not type. Promotion and
+    // requeue copy it to the new message.
+    const editedSource =
+      command.requestedBy === "agent" &&
+      (queuedMessage.creationSource === "web" || queuedMessage.creationSource === "mobile")
+        ? { creationSource: "server" as const }
+        : {};
     yield* emitEvent({
       type: "message.updated",
       threadId: command.threadId,
@@ -19214,6 +19221,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: withoutGuestAttribution({
         ...(command.modelSelection === undefined ? editedMessage : pinnedMessage),
+        ...editedSource,
         text: command.text,
         ...editedAttachments,
         ...(command.context ? { context: command.context } : {}),
@@ -19230,6 +19238,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: withoutGuestAttribution({
           ...queuedTurnItem,
+          ...editedSource,
           text: command.text,
           ...editedAttachments,
           ...(command.context ? { context: command.context } : {}),
@@ -24102,9 +24111,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.guestMessageId === undefined
             ? undefined
             : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
+        // Fork: a requeued steer sends its stored message again, which stays the guest's.
+        const resent =
+          guestSend === undefined && command.context?.guest !== undefined
+            ? (yield* projectionStore
+                .getMessagesById(command.threadId, [command.messageId])
+                .pipe(mapDispatchError(command))).get(command.messageId)
+            : undefined;
         const dispatched =
           guestSend === undefined
-            ? withoutGuestAttribution(command)
+            ? resent?.context?.guest !== undefined && resent.text === command.text
+              ? { ...command, context: resent.context }
+              : withoutGuestAttribution(command)
             : {
                 ...command,
                 text: guestSend.text,

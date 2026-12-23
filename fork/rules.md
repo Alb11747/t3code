@@ -20,7 +20,11 @@ Unread FYIs alone never keep a child working, a parent waiting or a settlement r
 
 ### prompt-senders
 
-When a prompt carries more than one message, each names its sender, including the user's own. A user message alone in its prompt stays exactly as sent. A label never credits the user with text they may not have written, so an agent's answer to a question or an automatic continue, which T3 Code stores as the user's, stays unlabelled. A message that opens with a command, a skill mention or text shaped like one (`/path`, `$20k`) also keeps no label, because providers read those from the start of the text.
+When a prompt carries more than one message, each names its sender, including the user's own. A user message alone in its prompt stays exactly as sent. A label never credits the user with text they may not have written, so an agent's answer to a question or an automatic continue, which T3 Code stores as the user's, and a queued message an agent edited stay unlabelled. A message that opens with a command, a skill mention or text shaped like one (`/path`, `$20k`) also keeps no label, because providers read those from the start of the text.
+
+### queue-origin
+
+Queue reads name who each message is from. `user` means text a person typed in the thread's environment that no agent has edited, and it cannot be regained by promotion, a declined steer or a later edit. Anything unclear, including a reply from an older linked server, never counts as the user's. The sender's thread is named as in thread reads, a linked environment's sender thread never.
 
 ### fyi-history
 

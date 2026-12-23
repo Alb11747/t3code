@@ -218,6 +218,31 @@ describe("Fork: a late steer after Stop", () => {
     );
   });
 
+  // Queue reads must not credit the user with an agent's words after a requeue.
+  it.effect("a declined steer an agent edited stays marked as not typed by the user", () => {
+    const t1 = Thread.ref("fork-steer-agent-edited");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "the user's words")),
+      Story.when(Thread.editQueued(t1, 0, { text: "an agent's words", requestedBy: "agent" })),
+      Story.when(Thread.promoteQueued(t1)),
+      Story.call(Provider.steerTurn, { threadId: t1 }),
+      Story.when(Thread.stop(t1)),
+      Story.turnInterrupts(t1),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      Story.projection(t1, (p) => {
+        const requeued = p.runs.find((run) => run.status === "queued");
+        const message = p.messages.find((entry) => entry.id === requeued?.userMessageId);
+        assert.equal(message?.text, "an agent's words");
+        assert.equal(message?.createdBy, "user");
+        assert.equal(message?.creationSource, "server");
+      }),
+      Story.when(Thread.resumeQueue(t1)),
+      Story.turnStarts(t1, "an agent's words"),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
   it.effect(
     "a decline after the user returns delivers once without holding later MCP sends",
     () => {

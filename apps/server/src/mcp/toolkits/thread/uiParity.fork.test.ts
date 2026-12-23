@@ -10,6 +10,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -23,6 +24,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
 import { CodexProviderCapabilities } from "../../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import { batchItemText } from "../../../orchestration-v2/AgentMessageBatch.fork.ts";
 import * as CommandReceiptStore from "../../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
@@ -461,6 +463,90 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         providerDelivery: "unknown",
         acknowledgement: "unknown",
       });
+    }),
+  );
+
+  it.effect("names who a queued message is from, and never the user once an agent edited it", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const threadId = ThreadId.make("thread:queue-origin");
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:queue-origin"),
+        projectId: ProjectId.make("project:ui-parity"),
+        threadId,
+        title: "Queue origin",
+        modelSelection: { instanceId, model: "test" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const person = { createdBy: "user", creationSource: "web" } as const;
+      const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+      const senderThreadId = ThreadId.make("thread:sender");
+      const scheduledTaskId = ScheduledTaskId.make("task:nightly");
+      const linkedSender = {
+        environmentId: EnvironmentId.make("environment:linked"),
+        threadId: ThreadId.make("thread:linked-sender"),
+        title: "Linked sender",
+      };
+      for (const [id, sender] of [
+        ["running", person],
+        ["person", person],
+        ["agent", { ...agent, senderThreadId }],
+        ["schedule", { createdBy: "user", creationSource: "server", scheduledTaskId }],
+        ["linked", { ...agent, linkedSender }],
+        // The server stores an agent's answer to a question as the user's.
+        ["answer", { createdBy: "user", creationSource: "server" }],
+      ] as const)
+        yield* threads.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`dispatch:origin-${id}`),
+          messageId: MessageId.make(`origin-${id}`),
+          threadId,
+          text: "Same words",
+          attachments: [],
+          dispatchMode: { type: id === "running" ? "start_immediately" : "queue_after_active" },
+          ...sender,
+        });
+      const { runs } = yield* threads.getThreadProjection(threadId);
+      const run = runs.find((run) => run.userMessageId === "origin-person")!;
+      const listed = resultOf(yield* call("t3_queue", { threadId, action: "list" }));
+      expect(listed.value.items.map((item: { origin: string }) => item.origin).toSorted()).toEqual([
+        "agent",
+        "forwarded",
+        "scheduled_task",
+        "unknown",
+        "user",
+      ]);
+      expect(listed.value.items).toContainEqual(expect.objectContaining({ senderThreadId }));
+      expect(listed.value.items).toContainEqual(expect.objectContaining({ scheduledTaskId }));
+      expect(JSON.stringify(listed.value)).not.toContain(linkedSender.threadId);
+
+      const read = () =>
+        call("t3_queue", { threadId, action: "read", queuedRunId: run.id }).pipe(
+          Effect.map((result) => resultOf(result).value),
+        );
+      const requestedAt = DateTime.formatIso(run.requestedAt);
+      expect(yield* read()).toMatchObject({ text: "Same words", origin: "user", requestedAt });
+      yield* call("t3_queue", {
+        threadId,
+        action: "edit",
+        queuedRunId: run.id,
+        text: "An agent's words",
+      });
+      expect(yield* read()).toMatchObject({
+        text: "An agent's words",
+        origin: "unknown",
+        requestedAt,
+      });
+      // In a shared prompt the edited text gets no header that names the user as its sender.
+      const { messages } = yield* threads.getThreadProjection(threadId);
+      const edited = messages.find((message) => message.id === run.userMessageId)!;
+      expect(batchItemText(edited)).toBe("An agent's words");
     }),
   );
 

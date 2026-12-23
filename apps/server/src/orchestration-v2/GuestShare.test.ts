@@ -150,6 +150,34 @@ it.effect("redeems a guest link once and sends each guest message once, with its
     // A second owner device clicking Send must not start another turn.
     assert.isTrue(Exit.isFailure(yield* Effect.exit(sendGuestMessage(orchestrator, "send-2"))));
     assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 1);
+
+    // A requeued steer sends its stored message again, which stays the guest's. A new
+    // message cannot claim the guest.
+    const dispatchWithGuest = (id: string, requeue: boolean) =>
+      Effect.gen(function* () {
+        const messageId = requeue ? sent!.id : MessageId.make(id);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(id),
+          threadId,
+          messageId,
+          ...(requeue ? { steerFollowUpOfRunId: sent!.runId! } : {}),
+          text: sent!.text,
+          context: sent!.context!,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const { messages } = yield* projections.getThreadProjection(threadId);
+        return messages.find((message) => message.id === messageId);
+      });
+    const requeued = yield* dispatchWithGuest("requeue", true);
+    assert.notEqual(requeued?.runId, sent?.runId);
+    assert.deepEqual(requeued?.context?.guest, sent?.context?.guest);
+    const claimed = yield* dispatchWithGuest("claim", false);
+    assert.equal(claimed?.text, sent?.text);
+    assert.isUndefined(claimed?.context?.guest);
   }).pipe(Effect.provide(layerTest)),
 );
 

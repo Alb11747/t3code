@@ -4446,6 +4446,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     text: Schema.String,
+    /** Fork: the text is no longer the person's own, so the message stops counting as typed by them. */
+    requestedBy: Schema.optional(Schema.Literal("agent")),
     // Replaces all attachments; absent preserves them for older clients editing text.
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
   }),

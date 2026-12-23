@@ -16,7 +16,7 @@ Tools accept thread links, encoded IDs, short IDs and task handles. Aliases reso
 
 ### Start receipts
 
-A launch, delegation or send that starts work reports the exact run's acceptance, hold and expected release, failure or unconfirmed start. Agent Send now targets one queued user message on an idle thread and respects funding, setup, archive and compaction guards.
+A launch, delegation or send that starts work reports the exact run's acceptance, hold and expected release, failure or unconfirmed start. Agent Send now targets one queued user message on an idle thread and respects funding, setup, archive and compaction guards. Queue reads name who each message is from, when it was requested and its sending thread or schedule. [Queue origin](rules.md#queue-origin)
 
 ### Thread history
 

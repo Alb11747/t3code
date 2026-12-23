@@ -977,8 +977,19 @@ describe("orchestrator MCP toolkit", () => {
               cursor: 1,
               limit: 1,
             });
+            const origin = {
+              origin: "user",
+              requestedAt: DateTime.formatIso(queuedUserRun.requestedAt),
+            };
             expect(queueSecondPage.structuredContent).toEqual({
-              items: [{ queuedRunId: queuedUserRun.id, text: "🙂".repeat(1000), truncated: true }],
+              items: [
+                {
+                  queuedRunId: queuedUserRun.id,
+                  text: "🙂".repeat(1000),
+                  truncated: true,
+                  ...origin,
+                },
+              ],
               nextCursor: null,
             });
             const queueRead = yield* invoke("t3_queue", {
@@ -989,6 +1000,7 @@ describe("orchestrator MCP toolkit", () => {
               queuedRunId: queuedUserRun.id,
               text: "🙂".repeat(16000),
               truncated: true,
+              ...origin,
             });
             const missingQueueRead = yield* invoke("t3_queue", {
               action: "read",

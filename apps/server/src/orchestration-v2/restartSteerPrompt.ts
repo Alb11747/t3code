@@ -63,7 +63,10 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             records: part.context?.records ?? [],
           }),
         );
-        return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"
+        // Fork: source `server` marks text the user did not type (rules.md#prompt-senders).
+        return part.createdBy === "user" &&
+          part.creationSource !== "server" &&
+          promptMessages[index - 1]?.createdBy === "agent"
           ? `User message:\n${text}`
           : text;
       })

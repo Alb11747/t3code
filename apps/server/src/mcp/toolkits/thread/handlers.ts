@@ -63,6 +63,7 @@ import * as ThreadAccountService from "../../../usage/ThreadAccountService.fork.
 import { PeerForwarding } from "../../../peer/PeerForwarding.ts";
 import { PeerReportToTool } from "../../../peer/reportToProtocol.fork.ts";
 import { peerReporters, peerReportTo } from "./peerReportTo.fork.ts";
+import { queueOrigin } from "./queueOrigin.fork.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import {
@@ -92,6 +93,7 @@ export function queueEntry(
     queuedRunId: run.id,
     ...cutQueuedText(message.text, limit),
     ...(run.deliveryUncertain === true ? { deliveryUncertain: true as const } : {}),
+    ...queueOrigin(run, message),
   };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
@@ -897,6 +899,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               threadId: projection.thread.id,
               runId,
               text,
+              requestedBy: "agent",
             }).pipe(
               Effect.mapError((error) =>
                 error._tag === "EnvironmentAuthorizationError"
