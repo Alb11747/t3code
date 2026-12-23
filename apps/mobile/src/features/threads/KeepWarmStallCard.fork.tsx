@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
+  accountChangeWaitCopy,
   activeKeepWarmHold,
   heldRunIsCompaction,
   keepWarmHoldActions,
@@ -108,6 +109,10 @@ export function KeepWarmStallCard({
       setError(
         gt`The thread’s choice was updated. The previous account pin may still be active on the router.`,
       );
+    } else if (AsyncResult.isSuccess(result)) {
+      // An alert, since the card goes away once the hold ends.
+      const waits = accountChangeWaitCopy(result.value, messages);
+      if (waits !== null) Alert.alert(waits.title, waits.description);
     }
   }
   const act = async (
@@ -131,7 +136,13 @@ export function KeepWarmStallCard({
       () =>
         runAction({
           environmentId,
-          input: { threadId: thread.id, action, ...timing, reportPinWarning: true },
+          input: {
+            threadId: thread.id,
+            action,
+            ...timing,
+            reportPinWarning: true,
+            reportBackgroundWork: true,
+          },
         }),
       gt`Could not change the stalled thread.`,
     );

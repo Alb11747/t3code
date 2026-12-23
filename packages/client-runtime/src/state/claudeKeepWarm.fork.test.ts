@@ -12,9 +12,11 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  accountChangeWaitCopy,
   heldRunIsCompaction,
   keepWarmHoldActions,
   keepWarmHoldCopy,
+  queuedRunStatusLine,
   startWaitLabel,
   threadWait,
   stalledRollupLabel,
@@ -544,6 +546,34 @@ it("says how long Run now stays on, and that it is on while the turn still waits
   expect(keepWarmHoldCopy({ ...hold, activeRelease: true }, () => "3:00 PM").description).toMatch(
     /^Run now is on, but the router still cannot send this turn\./,
   );
+});
+
+describe("background work an account change waits for", () => {
+  // Mobile said nothing after the change, and showed no status on the queued message.
+  it("names the work after the change and on the queued message", () => {
+    expect(accountChangeWaitCopy({ waitsForBackgroundWork: ["Build", "Watch CI"] })).toEqual({
+      title: "The account changes when background work ends",
+      description:
+        "The new account needs a new Claude process. New messages wait, because starting it now would stop: Build, Watch CI",
+    });
+    expect(accountChangeWaitCopy("pin-may-linger")).toBeNull();
+    expect(accountChangeWaitCopy(undefined)).toBeNull();
+
+    const waiting = { delivery: "queued" as const, deliveryLabel: "Waiting for background work" };
+    const waitsForBackgroundWork = {
+      work: ["Build", "Watch CI"],
+      afterRunId: RunId.make("run"),
+    };
+    expect(queuedRunStatusLine({ ...waiting, run: { waitsForBackgroundWork } })).toBe(
+      "Waiting for background work · Build, Watch CI",
+    );
+    expect(
+      queuedRunStatusLine({ delivery: "queued", deliveryLabel: "Queued", run: {} }),
+    ).toBeNull();
+    expect(queuedRunStatusLine({ delivery: "pending", deliveryLabel: "Pending", run: {} })).toBe(
+      "Pending",
+    );
+  });
 });
 
 describe("reportingThreadNoticePresentation", () => {

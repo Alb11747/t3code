@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/queued-run-edit";
 import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { queuedRunStatusLine } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -360,6 +361,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       ) : null}
       {queuedRuns.map((entry, index) => {
         const { run, text, attachments, context, message } = entry;
+        const statusLine = queuedRunStatusLine(entry, m);
         const rowEditBlockedReason = editBlockedReason ?? m(entry.editBlockedReason);
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
@@ -465,11 +467,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         )}
                         {title}
                       </Text>
-                      {entry.delivery !== "queued" || run.deliveryUncertain === true ? (
-                        <Text className="text-2xs text-foreground-muted">
-                          {m(entry.deliveryLabel)}
+                      {statusLine === null ? null : (
+                        <Text className="text-2xs text-foreground-muted" numberOfLines={2}>
+                          {statusLine}
                         </Text>
-                      ) : null}
+                      )}
                     </View>
                     {controls.isEditing ? (
                       <Text className="shrink-0 text-2xs tracking-wide text-primary">

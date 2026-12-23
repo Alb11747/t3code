@@ -11,15 +11,18 @@ import {
   hasHoldAccountChoice,
   type ClaudeKeepWarmHold,
   type DelegateStartHold,
+  type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type RunId,
   type ThreadAccountState,
+  ThreadAccountWaits,
   type ThreadId,
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
   type UsageLimitSourceAccount,
   waitsForPinnedAccount,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -396,6 +399,46 @@ export function waitLabel(
   return wait.reason === null
     ? kind
     : resolve(msg`${{ kind }} · ${{ reason: routerReasonLabel(wait.reason, resolve) }}`);
+}
+
+const isThreadAccountWaits = Schema.is(ThreadAccountWaits);
+
+/**
+ * What to tell the user after an account change or hold action, or null. `result` is the command's
+ * value: only a change that waits for background work names that work.
+ */
+export function accountChangeWaitCopy(
+  result: unknown,
+  resolve: M = mSource,
+): { readonly title: string; readonly description: string } | null {
+  if (!isThreadAccountWaits(result)) return null;
+  return {
+    title: resolve(msg("The account changes when background work ends")),
+    description: resolve(
+      msg`The new account needs a new Claude process. New messages wait, because starting it now would stop: ${{ work: result.waitsForBackgroundWork.join(", ") }}`,
+    ),
+  };
+}
+
+/**
+ * The line under a queued message that is not simply queued, or null. A message that waits for
+ * background work names it, since a phone has no hover to ask.
+ */
+export function queuedRunStatusLine(
+  entry: {
+    readonly delivery: "queued" | "pending" | "delivering";
+    readonly deliveryLabel: string;
+    readonly run: Pick<OrchestrationV2Run, "deliveryUncertain" | "waitsForBackgroundWork">;
+  },
+  resolve: M = mSource,
+): string | null {
+  const { run } = entry;
+  const deliveryLabel = resolve(entry.deliveryLabel);
+  if (run.deliveryUncertain === true) return deliveryLabel;
+  if (run.waitsForBackgroundWork !== undefined) {
+    return `${deliveryLabel} · ${run.waitsForBackgroundWork.work.join(", ")}`;
+  }
+  return entry.delivery === "queued" ? null : deliveryLabel;
 }
 
 /**

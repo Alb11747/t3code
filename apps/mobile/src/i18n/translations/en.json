@@ -7348,5 +7348,7 @@
   "dbb4652cccae189f": ["Up to ", ["percent"], "% used across Claude accounts."],
   "74d4b5d4ef909b3a": ["Up to ", ["percent"], "% used."],
   "4feb0fc04e38d4f0": "Coordinators go first.",
-  "78c802099cc9a61e": "Waiting for background work"
+  "78c802099cc9a61e": "Waiting for background work",
+  "54526f0b2da8a982": "The account changes when background work ends",
+  "174b2c35626ac59f": ["The new account needs a new Claude process. New messages wait, because starting it now would stop: ", ["work"]]
 }

@@ -1,5 +1,6 @@
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
+import { accountChangeWaitCopy } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { previewAccount } from "@t3tools/client-runtime/thread-account-guard";
 import { formatUpcomingTime } from "@t3tools/client-runtime/state/upcomingTime";
@@ -143,6 +144,9 @@ export function ThreadAccountSection(props: {
       setError(
         gt`The thread’s choice was updated. The previous account pin may still be active on the router.`,
       );
+    } else if (AsyncResult.isSuccess(result)) {
+      const waits = accountChangeWaitCopy(result.value, messages);
+      if (waits !== null) Dialog.alert(waits.title, waits.description);
     }
     query.refresh();
     nextPreview.refresh();
@@ -184,6 +188,7 @@ export function ThreadAccountSection(props: {
             account,
             stall,
             reportPinWarning: true,
+            reportBackgroundWork: true,
             ...(dropThinking ? { dropThinking } : {}),
           },
         }),

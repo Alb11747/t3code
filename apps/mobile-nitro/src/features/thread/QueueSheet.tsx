@@ -4,6 +4,7 @@ import {
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+import { queuedRunStatusLine } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -246,7 +247,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {m(msg("No messages waiting in this queue."))}
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
+      {queuedRuns.map((entry, index) => {
+        const { run, text, attachments, context, message, startsOwnTurn } = entry;
+        const statusLine = queuedRunStatusLine(entry, m);
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
         const canSteer =
@@ -306,6 +309,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   >
                     {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
                   </Text>
+                  {statusLine === null ? null : (
+                    <Text fontSize={11} color={theme.muted} numberOfLines={2} iosRenderer="label">
+                      {statusLine}
+                    </Text>
+                  )}
                 </View>
                 {isEditing ? (
                   <Text fontSize={11} color={theme.primary}>
