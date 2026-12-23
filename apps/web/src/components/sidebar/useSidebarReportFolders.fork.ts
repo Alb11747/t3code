@@ -42,7 +42,7 @@ const keyOf = (thread: EnvironmentThreadShell) =>
 
 // Pinned threads keep their place in Pinned; ones that need the user stay where they will see them.
 const staysTopLevel = (thread: EnvironmentThreadShell) => {
-  if (thread.pinnedAt != null) return true;
+  if (thread.pinnedAt != null || thread.source.needsAttention != null) return true;
   const status = resolveThreadListStatus(thread);
   return status === "approval" || status === "input" || status === "request";
 };

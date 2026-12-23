@@ -514,6 +514,8 @@ export type WhenDoneWorkerFixtures = {
   startHarness: typeof startHarness;
 };
 
+const NEEDS_ATTENTION_AT = "2026-08-20T00:00:00.000Z";
+
 export function runWhenDonePolicy({ shell, at, DAY_MS, NOW_MS }: WhenDonePolicyFixtures) {
   it("settles a When done thread as soon as its latest run completes", () => {
     const input = {
@@ -544,6 +546,7 @@ export function runWhenDonePolicy({ shell, at, DAY_MS, NOW_MS }: WhenDonePolicyF
       { ...input.thread, status: "interrupted" as const },
       { ...input.thread, status: "idle" as const, latestRunId: null },
       { ...input.thread, pinnedAt: at(-DAY_MS) },
+      { ...input.thread, needsAttention: { reason: "Sign in", at: NEEDS_ATTENTION_AT } },
     ]) {
       expect(ThreadSettlementService.resolveAutoSettlementAt({ ...input, thread })).toBeNull();
     }
