@@ -102,6 +102,10 @@ export function useThreadFind({
     remote.navigationId,
     theme,
   );
+  // The full count lists only the messages near the server's match; this one's number is asked for.
+  const unlisted =
+    localSelection !== null &&
+    !remote.data?.navigation?.some(({ entryId }) => entryId === localSelection.match.entryId);
   const count = remote.data?.totalMatches ?? 0;
   const activeIndex = localSelection?.activeIndex ?? remote.data?.activeIndex ?? 0;
   const selectedMatch = localSelection?.match ?? remote.data?.match;
@@ -109,6 +113,8 @@ export function useThreadFind({
   const runId = selectedMatch?.runId;
   const occurrence = selectedMatch?.occurrence;
   const counting = remote.data?.complete === false;
+  // A lone early match, all an older server sends, has no neighbours to step to yet.
+  const steppable = !counting || (count > 1 && remote.data?.navigation !== undefined);
   const navigationId = localSelection?.navigationId ?? remote.navigationId;
   const findExpanded = isOpen && state.query.trim().length > 0;
   const findQuery = isOpen && remote.data?.match ? state.query : "";
@@ -131,7 +137,7 @@ export function useThreadFind({
   }
   const match = timeline.activeFindMatch;
   const step = (delta: number) => {
-    if (count === 0 || counting) return;
+    if (count === 0 || !steppable) return;
     setState((previous) => {
       const local = rebaseLocalSelection(
         previous.localSelection,
@@ -152,7 +158,7 @@ export function useThreadFind({
       const nextNavigationId = previous.navigationId + 1;
       if (
         !pending &&
-        !remote.isPending &&
+        (!remote.isPending || counting) &&
         entry &&
         remote.data &&
         (!local ||
@@ -226,10 +232,11 @@ export function useThreadFind({
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reruns a live refresh that was coalesced behind a server search once that search settles
   useEffect(() => {
-    if (!refreshAfterSearchRef.current || remote.isPending) return;
+    if (remote.isPending) return;
+    if (!refreshAfterSearchRef.current && !unlisted) return;
     refreshAfterSearchRef.current = false;
     if (!remote.error) refreshLiveResults();
-  }, [remote.isPending, remote.error]);
+  }, [remote.isPending, remote.error, unlisted]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a debounce timer to refresh find results when streamed thread content or server skill catalogs change
   useEffect(() => {
     if (!trackLiveContent) {
@@ -270,11 +277,13 @@ export function useThreadFind({
       query: state.query,
       matchCount: count,
       counting,
+      steppable,
       activeIndex,
       status,
       navigationId: state.navigationId,
       settled:
-        status === "error" || (status === null && !counting && navigationId === state.navigationId),
+        status === "error" ||
+        (status === null && !counting && !unlisted && navigationId === state.navigationId),
       focusRequestId: state.focusRequestId,
       onRetry: remote.refresh,
       onQueryChange: (query: string) => {

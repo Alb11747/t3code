@@ -22,6 +22,10 @@ A launch, delegation or send that starts work reports the exact run's acceptance
 
 Thread notes supplement or explicitly replace opening reference reads without changing history or provider input. Author and text search spans selected threads, projects or all accessible history, including archived and delegated work. Time-bounded results are resumable even after an empty page with more matches. Final answers remain visible outside progress folds.
 
+### Find in thread
+
+While Find is still counting in a long thread, web and desktop show the matches found so far as `X/Y+`, and Previous and Next already work among them. With only one match known, the bar shows `1/…`. The selected match stays in place when newer counts arrive, although its number can change as earlier matches are found. The bar says that it is searching until there is a match, and shows `0/0` only when the whole thread has been searched. The server counts from the reading position outward and does not render messages that cannot match, so the exact count for an uncommon word arrives several times sooner than if it rendered the whole thread. The mobile apps have no Find in thread.
+
 ### Settlement and reset snoozes
 
 Per-thread auto-settle follows global settings, never settles automatically or settles on successful completion even when global rules are off. Agents may change this thread override. Manual reopening lasts through the next turn. A reset snooze follows the account last used and the chosen window. An unavailable explicit window fails without substitution. Without a specified window the latest blocking reset wins, otherwise the next reset. Manual snooze remains independent of automatic recovery.
