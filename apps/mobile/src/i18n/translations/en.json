@@ -7351,5 +7351,7 @@
   "78c802099cc9a61e": "Waiting for background work",
   "54526f0b2da8a982": "The account changes when background work ends",
   "174b2c35626ac59f": ["The new account needs a new Claude process. New messages wait, because starting it now would stop: ", ["work"]],
-  "a1d3d37446fced0b": ["Continue on ", ["name"]]
+  "a1d3d37446fced0b": ["Continue on ", ["name"]],
+  "b47822980d6e1709": "Turn off the Codex credit block",
+  "5fdde25b80225af0": "Let every Codex request use paid credits. No credit reserve is kept, so runs can spend all remaining paid credits. Your default and each thread's choice are kept and apply again when you turn this off. Turns already running keep their credit access."
 }

@@ -173,6 +173,7 @@ export function AutoSettleSettingsRows(props: {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
       codexPlanUsageOnly?: boolean;
+      codexCreditBlockDisabled?: boolean;
       codexPaused?: boolean;
       agentsCanRedeemResetCredits?: boolean;
       agentsCanAllowCodexCredits?: boolean;
@@ -210,6 +211,24 @@ export function AutoSettleSettingsRows(props: {
             disabled={disabledFor("codexPlanUsageOnly")}
             onValueChange={(value) => writeToAll({ codexPlanUsageOnly: value })}
           />
+          {/* Older servers omit this and would ignore the switch. */}
+          {displayTargets.some(
+            (target) => target.settings.codexCreditBlockDisabled === undefined,
+          ) ? null : (
+            <SettingsSwitchRow
+              icon="clock"
+              label={gt`Turn off the Codex credit block`}
+              subtitle={gt`Let every Codex request use paid credits. No credit reserve is kept, so runs can spend all remaining paid credits. Your default and each thread's choice are kept and apply again when you turn this off. Turns already running keep their credit access.`}
+              value={uniformMobileSetting(displayTargets, "codexCreditBlockDisabled") ?? null}
+              disabled={
+                disabledFor("codexCreditBlockDisabled") ||
+                displayTargets.some(
+                  (target) => !providerAdmins.has(target.environment.environmentId),
+                )
+              }
+              onValueChange={(value) => writeToAll({ codexCreditBlockDisabled: value })}
+            />
+          )}
           <SettingsSwitchRow
             icon="clock"
             label={gt`Pause Codex`}

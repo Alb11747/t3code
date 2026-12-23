@@ -8,6 +8,7 @@ import {
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   type AgentFeedbackMode,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   isManagedSettingPath,
   codexMcpToolApprovalKey,
@@ -748,6 +749,35 @@ export function ServerSettingsScreen() {
             </GroupedSection>
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
+                {/* Older servers omit this and would ignore the switch. */}
+                {autoSettleTargets.some(
+                  (target) => target.settings.codexCreditBlockDisabled === undefined,
+                ) ? null : (
+                  <ToggleRow
+                    title={m(msg("Turn off the Codex credit block"))}
+                    description={
+                      managed("codexCreditBlockDisabled") ??
+                      m(
+                        msg(
+                          "Let every Codex request use paid credits. No credit reserve is kept, so runs can spend all remaining paid credits. Your default and each thread's choice are kept and apply again when you turn this off. Turns already running keep their credit access.",
+                        ),
+                      )
+                    }
+                    value={
+                      uniformMobileSetting(autoSettleTargets, "codexCreditBlockDisabled") ?? null
+                    }
+                    disabled={
+                      disabledFor("codexCreditBlockDisabled") ||
+                      !autoSettleTargets.every((target) =>
+                        readEnvironmentScope(
+                          target.environment.environmentId,
+                          AuthProvidersManageScope,
+                        ),
+                      )
+                    }
+                    onChange={(value) => write({ codexCreditBlockDisabled: value })}
+                  />
+                )}
                 {toggle(
                   "autoResumeLimitedThreads",
                   m(msg("Resume after usage limits")),

@@ -21,7 +21,7 @@ const firstProject = "first-project" as ProjectId;
 const secondProject = "second-project" as ProjectId;
 
 describe("mobile usage-limit settings across environments", () => {
-  it.each(["autoResumeLimitedThreads"] as const)(
+  it.each(["autoResumeLimitedThreads", "codexCreditBlockDisabled"] as const)(
     "shows %s as mixed and can enable it everywhere without changing other settings",
     (key) => {
       const targets = resolveMobileSettingsTargets(

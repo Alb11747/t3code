@@ -1452,7 +1452,11 @@ export function ExistingThreadSettingsRouteScreen({
                 [
                   [
                     "inherit",
-                    codexDefaultFundingLabel(serverConfig?.settings.codexPlanUsageOnly ?? true, m),
+                    codexDefaultFundingLabel(
+                      serverConfig?.settings.codexCreditBlockDisabled !== true &&
+                        (serverConfig?.settings.codexPlanUsageOnly ?? true),
+                      m,
+                    ),
                   ],
                   ["plan-only", gt`Subscription quota only`],
                   ["allow-credits", gt`Allow paid credits for this thread`],
