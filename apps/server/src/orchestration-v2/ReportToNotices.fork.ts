@@ -1001,7 +1001,7 @@ const make = Effect.gen(function* () {
     });
     const active = runs.flatMap((run) => {
       const hold = activeCodexHold(run);
-      return hold === undefined ? [] : [{ hold, key: `hold:${codexHoldKey(run.id, hold)}` }];
+      return hold === undefined ? [] : [{ run, hold, key: `hold:${codexHoldKey(run.id, hold)}` }];
     });
     const activeIds = active.map(({ key }) => reportToNoticeIds(threadId, key).messageId);
     const keyPrefix = `hold:${runId === undefined ? CODEX_HOLD_KEY : codexHoldKey(runId)}`;
@@ -1045,7 +1045,17 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    for (const { hold, key } of active) {
+    for (const { run, hold, key } of active) {
+      if (reportTo.environmentId === undefined) {
+        // An open task's own hold notice already tells this owner.
+        const delegated = yield* delegatedOwner(projections, thread, run);
+        if (
+          delegated?.ownerId === reportTo.threadId &&
+          delegated.task.result === null &&
+          delegated.task.completionDelivery?.state !== "disposed"
+        )
+          continue;
+      }
       yield* send({
         thread,
         owner: reportTo,

@@ -617,6 +617,14 @@ export const verifyCodexHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
       parentBusy: true,
     });
     yield* orchestrator.recoverDelegatedTasks;
+    // The parent is also the thread its child reports to.
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:delegated-codex-hold:report-to"),
+      threadId: childThreadId,
+      reportTo: { threadId: parentThreadId },
+    });
+    const notices = yield* buildNotices;
     const messageId = MessageId.make("message:delegated-codex-hold:child");
     yield* orchestrator.dispatch({
       type: "message.dispatch",
@@ -655,10 +663,15 @@ export const verifyCodexHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
     yield* sink.write({ events: [hold] });
     yield* reactor.recover();
     yield* reactor.handle(hold);
+    yield* notices.handle(hold);
     const parent = yield* orchestrator.getThreadProjection(parentThreadId);
     const wakes = heldWakes(parent, taskId);
     assert.lengthOf(wakes, 1);
-    assert.include(wakes[0]!.text, hold.payload.codexUsageHold.resetAt);
+    const { resetAt } = hold.payload.codexUsageHold;
+    assert.deepEqual(
+      parent.messages.filter(({ text }) => text.includes(resetAt)).map(({ id }) => id),
+      [wakes[0]!.id],
+    );
 
     const released = {
       ...hold,
@@ -667,8 +680,49 @@ export const verifyCodexHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
     };
     yield* sink.write({ events: [released] });
     yield* reactor.handle(released);
+    yield* notices.handle(released);
     const after = yield* orchestrator.getThreadProjection(parentThreadId);
     assert.equal(after.runs.find((row) => row.userMessageId === wakes[0]!.id)?.status, "cancelled");
+
+    // A stopped parent's task sends no notice of its own, so the reporting relationship does.
+    const task = after.subagents.find((row) => row.id === taskId)!;
+    const again = {
+      ...hold,
+      id: EventId.make("event:delegated-codex-hold:again"),
+      payload: {
+        ...hold.payload,
+        codexUsageHold: {
+          ...hold.payload.codexUsageHold,
+          token: EventId.make("event:delegated-codex-hold:again"),
+          resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 90 })),
+        },
+      },
+    };
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("event:delegated-codex-hold:disposed"),
+          type: "subagent.updated",
+          threadId: parentThreadId,
+          nodeId: taskId,
+          occurredAt: now,
+          payload: {
+            ...task,
+            completionDelivery: { state: "disposed", observedByRunId: null },
+          },
+        },
+        again,
+      ],
+    });
+    yield* reactor.handle(again);
+    yield* notices.handle(again);
+    const reported = yield* orchestrator.getThreadProjection(parentThreadId);
+    assert.deepEqual(
+      reported.messages
+        .filter(({ text }) => text.includes(again.payload.codexUsageHold.resetAt))
+        .map(({ notification }) => notification?.source.kind),
+      ["reporting_thread"],
+    );
   }).pipe(
     Effect.provide(DelegatedTaskHoldReactor.layer.pipe(Layer.provide(ProjectionStore.layer))),
   );
