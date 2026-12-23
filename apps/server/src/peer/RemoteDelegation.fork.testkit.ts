@@ -463,7 +463,7 @@ export function runRemoteDelegationForkSuite({
         const { a } = yield* setupDelegation({
           box: {
             accounts: {
-              launchChoice: ({ instanceId, stall }) =>
+              launchChoice: ({ instanceId, stall = true }) =>
                 Effect.succeed({
                   sourceId: UsageLimitSourceId.make("hub"),
                   account: RouterAccountAlias.make("account-1111111111111111"),

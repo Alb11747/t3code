@@ -20,6 +20,7 @@ import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { ThreadAccountRouting } from "../provider/ThreadAccountRouting.fork.ts";
 import { forkParked } from "../serverActivation.ts";
 import { routerProviderOf } from "./cliproxyApi.ts";
 import { hubSourceOf } from "./ThreadAccountService.fork.ts";
@@ -76,6 +77,7 @@ const make = Effect.gen(function* () {
   const sink = yield* EventSinkV2;
   const sources = yield* UsageLimitSources.UsageLimitSources;
   const providers = yield* ProviderRegistry.ProviderRegistry;
+  const accountRouting = yield* ThreadAccountRouting;
 
   const recordSwitches = Effect.fn("RouterAccountSwitchNotices.recordSwitches")(
     function* (run: SwitchRun) {
@@ -84,6 +86,7 @@ const make = Effect.gen(function* () {
       const records = yield* engine.getThreadRecords(threadId, ["providerThreads"]);
       const thread = records.thread;
       if (thread.deletedAt !== null) return 0;
+      const settled = yield* accountRouting.settleMove(thread);
       // The conversation the run used, not the one the next message would go to.
       const providerThread = records.providerThreads.find(
         (candidate) => candidate.id === run.providerThreadId,
@@ -98,7 +101,7 @@ const make = Effect.gen(function* () {
       if (!source) return 0;
       // A chosen account is pinned only on the hub that its provider currently uses.
       const choice = threadAccountChoiceFor(
-        thread.accountChoice,
+        settled ? null : thread.accountChoice,
         providerThread.providerInstanceId,
       );
       if (choice?.sourceId === source.id) return 0;

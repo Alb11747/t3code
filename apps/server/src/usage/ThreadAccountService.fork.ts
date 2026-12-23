@@ -42,6 +42,7 @@ import {
   type UsageLimitSourceSnapshot,
   providerBehindHub,
   threadAccountChoiceFor,
+  threadAccountMoveSent,
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
 import {
@@ -87,6 +88,8 @@ const isThreadAccountError = Schema.is(ThreadAccountError);
 const isRouterAccountAlias = Schema.is(RouterAccountAlias);
 const NOT_ROUTED =
   "This thread's provider does not route through one CLI Proxy quota router with several accounts.";
+const COORDINATOR_WAIT =
+  "A coordinator never waits for an account. Omit waitWhenOut to start it there and leave it free to move.";
 const unsupportedWait = (instanceId: ProviderInstanceId) =>
   fail(
     `waitWhenOut works only for Claude threads; ${instanceId} would look hung while it waits. Omit waitWhenOut.`,
@@ -341,12 +344,14 @@ export class ThreadAccounts extends Context.Reference<{
   ) => Effect.Effect<{ readonly account: string; readonly waitWhenOut: boolean } | null>;
   /**
    * The choice a new thread on `instanceId` stores at launch, its turn start pinning it; `account`
-   * is an email or alias on that instance's hub.
+   * is an email or alias on that instance's hub. Without `stall`, a Claude thread waits for the
+   * account unless it is a coordinator.
    */
   readonly launchChoice: (input: {
     readonly instanceId: ProviderInstanceId;
     readonly account: string;
-    readonly stall: boolean;
+    readonly stall?: boolean | undefined;
+    readonly coordinator?: boolean | undefined;
   }) => Effect.Effect<ThreadAccountChoice, ThreadAccountError>;
   readonly routing: (
     input: ThreadAccountRoutingInput,
@@ -456,6 +461,34 @@ export const make = Effect.gen(function* () {
       Effect.map((records) => records.thread),
       Effect.mapError(() => fail("That thread was not found.")),
     );
+
+  // A repeated command id would replay the old receipt instead of writing.
+  let savedMoves = 0;
+  yield* accountRouting.saveChoicesWith((threadId, replaces, accountChoice) =>
+    Effect.gen(function* () {
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const result = yield* orchestrator.dispatch({
+        type: "thread.account-choice.set",
+        commandId: CommandId.make(`thread-account-move:${threadId}:${now}:${savedMoves++}`),
+        threadId,
+        accountChoice,
+        replaces,
+      });
+      return result.storedEvents.length > 0;
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not store what became of a thread's one-time account move.", {
+          threadId,
+          cause,
+        }).pipe(Effect.as(false)),
+      ),
+    ),
+  );
+  // The thread, with a choice whose one-time move is over already back on Automatic.
+  const settledThread = Effect.fn("ThreadAccounts.settledThread")(function* (threadId: ThreadId) {
+    const thread = yield* threadOf(threadId);
+    return (yield* accountRouting.settleMove(thread)) ? yield* threadOf(threadId) : thread;
+  });
 
   // An account alias names its hub, unless two hubs share a management key.
   const locate = Effect.fn("ThreadAccounts.locate")(function* (
@@ -604,6 +637,7 @@ export const make = Effect.gen(function* () {
   const state = Effect.fn("ThreadAccounts.state")(function* (
     input: ThreadAccountStateInput,
   ): Effect.fn.Return<ThreadAccountState> {
+    if (input.threadId !== undefined) yield* settledThread(input.threadId).pipe(Effect.ignore);
     const target = yield* resolveTarget(input.modelSelection.instanceId);
     if (target === null) {
       const thread =
@@ -650,7 +684,7 @@ export const make = Effect.gen(function* () {
     input: Parameters<(typeof ThreadAccounts)["Service"]["serving"]>[0],
     listed = false,
   ): Effect.fn.Return<ServingAccount | null, ThreadAccountError> {
-    const { modelSelection } = yield* threadOf(input.threadId);
+    const { modelSelection } = yield* settledThread(input.threadId);
     const provider = (yield* providers.getProviders).find(
       (candidate) => candidate.instanceId === modelSelection.instanceId,
     );
@@ -993,6 +1027,15 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
 
+  // Read fresh: right after a router update, the last refresh does not know its new moves yet.
+  const movesOnce = Effect.fn("ThreadAccounts.movesOnce")(function* (target: Target) {
+    if (target.routerProvider !== "claude") return false;
+    yield* api
+      .control(target.source.id, target.hub)
+      .pipe(Effect.timeout(PREVIEW_TIMEOUT), Effect.ignore);
+    return yield* api.movesOnce(target.source.id);
+  });
+
   // Whether a move compacts first: a large conversation whose cache is still warm on its account.
   // A cold cache costs a full write either way, so a cold conversation moves at once.
   const compactsBeforeMove = Effect.fn("ThreadAccounts.compactsBeforeMove")(function* (
@@ -1175,7 +1218,7 @@ export const make = Effect.gen(function* () {
     // the next turn re-pin, which labels the router's hold cold (Dec 9).
     const forgetPin = accountRouting.forgetPin(input.threadId);
     const waiting = yield* accountRouting.pendingMove(input.threadId);
-    const thread = yield* threadOf(input.threadId);
+    const thread = yield* settledThread(input.threadId);
     const target = yield* resolveTarget(thread.modelSelection.instanceId);
     const providerThread = yield* providerThreadOf(input.threadId, thread.modelSelection);
     const session = providerThread?.nativeThreadRef?.nativeId ?? undefined;
@@ -1185,6 +1228,14 @@ export const make = Effect.gen(function* () {
     const previousSourceId = storedSourceId === target?.source.id ? undefined : storedSourceId;
     const now = yield* DateTime.now;
     const commandId = accountMoveCommandId(input.threadId, DateTime.toEpochMillis(now));
+    // Marks a one-time move as sent for the session, or as owed by the next turn.
+    const movePin = (sent: string | undefined) => ({
+      movePin: {
+        threadId: input.threadId,
+        sentAt: DateTime.formatIso(now),
+        ...(sent === undefined ? {} : { session: sent }),
+      },
+    });
     if (input.requireCompaction === true && (input.account === null || !options?.compactFirst)) {
       return yield* fail("Compacting before a move needs an account to move to.");
     }
@@ -1256,6 +1307,10 @@ export const make = Effect.gen(function* () {
       const rename = yield* sources.routerAlias(saved.sourceId);
       if (rename(input.account) === rename(saved.account)) {
         yield* forgetPin;
+        const once =
+          input.stallResumesAt === undefined &&
+          target?.source.id === saved.sourceId &&
+          (yield* movesOnce(target));
         const warning = session
           ? yield* Effect.gen(function* () {
               if (target?.source.id !== saved.sourceId) {
@@ -1268,6 +1323,7 @@ export const make = Effect.gen(function* () {
                 account: rename(saved.account),
                 stall: false,
                 expiresAt: controlExpiry(now),
+                ...(once ? { move: true } : {}),
                 threadId: input.threadId,
               });
               return "applied" as const;
@@ -1282,6 +1338,8 @@ export const make = Effect.gen(function* () {
             ...choice,
             stall: false,
             ...(input.stallResumesAt === undefined ? {} : { stallResumesAt: input.stallResumesAt }),
+            // Also after a failed call: it can have arrived, and the held request can use it.
+            ...(once ? movePin(session) : {}),
           },
         });
         yield* keepWarm.forget;
@@ -1319,6 +1377,7 @@ export const make = Effect.gen(function* () {
         (input.stall === undefined && sameAccount && current.stall === false
           ? current.stallResumesAt
           : undefined));
+    const once = !stall && stallResumesAt === undefined && (yield* movesOnce(target));
     if (
       current?.sourceId === target.source.id &&
       current.instanceId === target.instanceId &&
@@ -1333,7 +1392,8 @@ export const make = Effect.gen(function* () {
         pins?.length === 1 &&
         pin &&
         rename(pin.account) === account &&
-        (pin.stall ?? false) === stall
+        (pin.stall ?? false) === stall &&
+        (!once || (pin.move === true && current.movePin !== undefined))
       )
         return "applied";
     }
@@ -1487,7 +1547,7 @@ export const make = Effect.gen(function* () {
         account: rename(account),
         stall,
         expiresAt: controlExpiry(now),
-        move: moved,
+        move: moved || once,
         threadId: input.threadId,
       });
     }
@@ -1501,6 +1561,7 @@ export const make = Effect.gen(function* () {
         stall,
         ...(stallResumesAt === undefined || !canWait ? {} : { stallResumesAt }),
         instanceId: target.instanceId,
+        ...(once ? movePin(session) : {}),
       },
       ...(moved && session !== undefined && providerThread !== undefined
         ? {
@@ -1557,8 +1618,10 @@ export const make = Effect.gen(function* () {
   const launchChoice = Effect.fn("ThreadAccounts.launchChoice")(function* (input: {
     readonly instanceId: ProviderInstanceId;
     readonly account: string;
-    readonly stall: boolean;
+    readonly stall?: boolean | undefined;
+    readonly coordinator?: boolean | undefined;
   }) {
+    if (input.coordinator === true && input.stall === true) return yield* fail(COORDINATOR_WAIT);
     const target = yield* resolveTarget(input.instanceId);
     if (target === null) {
       return yield* fail(
@@ -1566,9 +1629,8 @@ export const make = Effect.gen(function* () {
       );
     }
     // Only Claude turns show the router's holds, so a waiting Codex thread would look hung.
-    if (input.stall && target.routerProvider !== "claude") {
-      return yield* unsupportedWait(input.instanceId);
-    }
+    const canWait = target.routerProvider === "claude";
+    if (input.stall === true && !canWait) return yield* unsupportedWait(input.instanceId);
     const rename = yield* sources.routerAlias(target.source.id);
     const account = (yield* named(
       target.accounts,
@@ -1579,7 +1641,7 @@ export const make = Effect.gen(function* () {
     return {
       sourceId: target.source.id,
       account,
-      stall: input.stall,
+      stall: input.stall ?? (canWait && input.coordinator !== true),
       instanceId: target.instanceId,
     } satisfies ThreadAccountChoice;
   });
@@ -1667,7 +1729,7 @@ export const make = Effect.gen(function* () {
     }
     for (const [session, thread] of owned) {
       const choice = threadAccountChoiceFor(thread.accountChoice, thread.modelSelection.instanceId);
-      if (listed.has(session) || !choice) continue;
+      if (listed.has(session) || !choice || threadAccountMoveSent(choice)) continue;
       pins.push({
         account: alias(choice.account) ?? choice.account,
         stall: threadAccountChoiceStalls(choice, now),
@@ -1855,7 +1917,7 @@ export const make = Effect.gen(function* () {
       ...(observedQuotaResets.length === 0 ? {} : { observedQuotaResets }),
     };
     if (input.threadId === undefined) return summaries;
-    const thread = yield* threadOf(input.threadId);
+    const thread = yield* settledThread(input.threadId);
     const ask = { threadId: thread.id, modelSelection: thread.modelSelection };
     const picked = yield* state(ask);
     // Reuses the state's router read; adds the warm account and the pick's basis.
@@ -2039,6 +2101,7 @@ export const make = Effect.gen(function* () {
         ),
         threadId: thread.id,
         accountChoice: { ...stored, account },
+        replaces: stored,
       });
     }
   });

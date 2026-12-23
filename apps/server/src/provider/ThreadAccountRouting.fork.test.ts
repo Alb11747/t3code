@@ -2,6 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
   type OrchestrationV2TurnItem,
+  sameThreadAccountChoice,
+  type ThreadAccountChoice,
   ProviderInstanceId,
   ProviderThreadId,
   type ServerProvider,
@@ -162,6 +164,7 @@ function prepareTurn(input: {
             Effect.succeed(
               input.missingHubConfig ? null : { url: HUB_ORIGIN, managementKey: "key" },
             ),
+          movesOnce: () => Effect.succeed(false),
           routerAlias: () => Effect.succeed((alias) => alias),
           pin: (_hub, pin) =>
             Effect.sync(() => void pins.push(pin)).pipe(
@@ -413,6 +416,250 @@ describe("ThreadAccountRouting.prepareTurn", () => {
           : { _tag: "Success", success: drops },
       );
       expect(result.pinFailed).toBe(pinFailed === true);
+    }),
+  );
+
+  /**
+   * A router with one-time moves and the thread's stored choice, both of which outlive T3's
+   * process. `restart` drops only what T3 keeps in memory.
+   */
+  const oneTimeMoves = (input: {
+    readonly choice: object;
+    readonly movesOnce?: boolean;
+    readonly pins?: ReadonlyArray<object>;
+    readonly pin?: Effect.Effect<undefined, UsageLimitSourceError>;
+    /** The router keeps the pin even when `pin` fails. */
+    readonly lands?: boolean;
+  }) => {
+    const threadId = ThreadId.make("thread-1");
+    const choice = { sourceId: "hub", account: CHOICE.account, stall: false, ...input.choice };
+    const world = {
+      stored: choice as ThreadAccountChoice | null,
+      listed: (input.pins ?? []) as ReadonlyArray<object> | undefined,
+      sent: [] as Pin[],
+      unpinned: [] as Array<string>,
+      readMeanwhile: Effect.void as Effect.Effect<unknown>,
+      pin: input.pin ?? (Effect.undefined as Effect.Effect<undefined, UsageLimitSourceError>),
+    };
+    const start = Effect.gen(function* () {
+      const routing = yield* ThreadAccountRouting.make;
+      yield* routing.saveChoicesWith((_threadId, replaces, next) =>
+        Effect.sync(() => {
+          if (!sameThreadAccountChoice(world.stored, replaces)) return false;
+          world.stored = next;
+          return true;
+        }),
+      );
+      world.readMeanwhile = Effect.suspend(() =>
+        routing.settleMove({ id: threadId, accountChoice: world.stored }),
+      );
+      return routing;
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([
+              {
+                instanceId: "claude",
+                driver: "claudeAgent",
+                auth: { type: "customEndpoint", endpoint: HUB_ORIGIN },
+              } as unknown as ServerProvider,
+            ]),
+          }),
+          Layer.mock(UsageLimitSources.UsageLimitSources)({
+            firstRefreshDone: Effect.void,
+            current: Effect.succeed([
+              { id: "hub", kind: "cliproxy", origin: HUB_ORIGIN, accounts: [] } as never,
+            ]),
+            hub: () => Effect.succeed({ url: HUB_ORIGIN, managementKey: "key" }),
+            routerAlias: () => Effect.succeed((alias) => alias),
+            movesOnce: () => Effect.succeed(input.movesOnce !== false),
+            control: () =>
+              Effect.suspend(() =>
+                world.listed === undefined
+                  ? Effect.fail(new UsageLimitSourceError({ detail: "503" }))
+                  : Effect.succeed({ pins: world.listed } as never),
+              ),
+            pin: (_hub, pin) =>
+              Effect.gen(function* () {
+                world.sent.push(pin);
+                // A menu read while the call runs must not take the move for used up.
+                yield* world.readMeanwhile;
+                const keep = Effect.sync(() => {
+                  world.listed = [
+                    { session: pin.sessions[0], account: pin.account, move: pin.move },
+                  ];
+                });
+                if (input.lands) yield* keep;
+                yield* world.pin;
+                yield* keep;
+                return undefined;
+              }),
+            unpin: (_hub, sessions) =>
+              Effect.sync(() => {
+                world.unpinned.push(...sessions);
+                world.listed = [];
+              }),
+          }),
+        ),
+      ),
+    );
+    const turn = Effect.fnUntraced(function* (
+      routing: Effect.Success<typeof start>,
+      run: number,
+      session = "native",
+    ) {
+      const fiber = yield* routing
+        .prepareTurn({
+          appThread: { id: threadId, accountChoice: world.stored } as never,
+          providerThread: {
+            id: PROVIDER_THREAD,
+            driver: "claudeAgent",
+            providerInstanceId: "claude",
+            nativeThreadRef: { nativeId: session },
+            lastRunOrdinal: run,
+          } as never,
+          loadCompactions: Effect.succeed([]),
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("3 seconds");
+      yield* Fiber.join(fiber);
+    });
+    return { world, start, turn, threadId };
+  };
+
+  it.effect("sends a one-time move once, across a restart, then returns to Automatic", () =>
+    Effect.gen(function* () {
+      const { world, start, turn, threadId } = oneTimeMoves({ choice: {} });
+      yield* turn(yield* start, 1);
+      expect(world.sent).toMatchObject([{ sessions: ["native"], stall: false, move: true }]);
+      expect(world.sent[0]).not.toHaveProperty("renew");
+
+      const restarted = yield* start;
+      // Only a title or a compaction ran: the router still lists the move.
+      yield* turn(restarted, 2);
+      expect(world.stored?.movePin?.session).toBe("native");
+      // A router that does not answer proves nothing.
+      world.listed = undefined;
+      expect(yield* restarted.settleMove({ id: threadId, accountChoice: world.stored })).toBe(
+        false,
+      );
+      world.listed = [];
+      yield* turn(restarted, 3);
+      expect(world.stored).toBeNull();
+      yield* turn(restarted, 4);
+      expect(world.sent).toHaveLength(1);
+    }),
+  );
+
+  const sentMark = {
+    threadId: "thread-1",
+    session: "native",
+    sentAt: "2026-12-28T12:00:00.000Z",
+  };
+  it.effect.each([
+    {
+      name: "sends an owed move on a later turn",
+      choice: { movePin: { threadId: "thread-1", sentAt: "2026-12-28T12:00:00.000Z" } },
+      run: 5,
+      sent: 1,
+      stored: "marked" as const,
+    },
+    {
+      name: "repeats a refused move only before the turn starts",
+      choice: {},
+      pin: Effect.fail(new UsageLimitSourceError({ detail: "503" })),
+      sent: 3,
+      stored: "marked" as const,
+    },
+    {
+      name: "does not send it again when the reply is lost",
+      choice: {},
+      pin: Effect.never,
+      sent: 1,
+      stored: "marked" as const,
+    },
+    {
+      name: "leaves an old thread where it is and drops its plain pin",
+      choice: {},
+      run: 5,
+      pins: [{ session: "claude:native", account: CHOICE.account }],
+      sent: 0,
+      unpinned: ["native"],
+      stored: "cleared" as const,
+    },
+    {
+      name: "moves on a later turn when no earlier turn reached the router",
+      choice: {},
+      run: 5,
+      sent: 1,
+      stored: "marked" as const,
+    },
+    {
+      name: "keeps the mark when the router took the move but its answer was lost",
+      choice: {},
+      pin: Effect.fail(new UsageLimitSourceError({ detail: "reset" })),
+      lands: true,
+      sent: 3,
+      stored: "marked" as const,
+    },
+    {
+      name: "removes a wait that ended while the router was away",
+      choice: { movePin: sentMark },
+      pins: [{ session: "native", account: CHOICE.account, stall: true }],
+      sent: 0,
+      unpinned: ["native"],
+      stored: "cleared" as const,
+    },
+    {
+      name: "a copied choice moves neither thread",
+      choice: { movePin: { ...sentMark, threadId: "thread-source" } },
+      pins: [{ session: "native", account: CHOICE.account, move: true }],
+      sent: 0,
+      stored: "cleared" as const,
+    },
+    {
+      name: "a new conversation drops the old one's unused move",
+      choice: { movePin: { ...sentMark, session: "before-clear" } },
+      pins: [{ session: "before-clear", account: CHOICE.account, move: true }],
+      sent: 0,
+      unpinned: ["before-clear"],
+      stored: "cleared" as const,
+    },
+    {
+      name: "keeps the renewed plain pin on a router without one-time moves",
+      choice: {},
+      movesOnce: false,
+      run: 5,
+      sent: 1,
+      stored: "unmarked" as const,
+    },
+  ])("$name", (entry) =>
+    Effect.gen(function* () {
+      const { world, start, turn } = oneTimeMoves(entry);
+      yield* turn(yield* start, entry.run ?? 1);
+      expect(world.sent).toHaveLength(entry.sent);
+      if (entry.movesOnce === false)
+        expect(world.sent[0]).toMatchObject({ renew: true, move: false });
+      expect(world.unpinned).toEqual(entry.unpinned ?? []);
+      expect(
+        world.stored === null
+          ? "cleared"
+          : world.stored.movePin === undefined
+            ? "unmarked"
+            : world.stored.movePin.session === undefined
+              ? "owed"
+              : "marked",
+      ).toBe(entry.stored);
+      if (entry.stored !== "marked") return;
+      // The turn's request used the move, confirmed or not: no later turn sends it again.
+      world.listed = [];
+      world.pin = Effect.undefined;
+      const restarted = yield* start;
+      yield* turn(restarted, 6);
+      yield* turn(restarted, 7);
+      expect(world.sent).toHaveLength(entry.sent);
+      expect(world.stored).toBeNull();
     }),
   );
 

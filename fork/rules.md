@@ -172,7 +172,11 @@ T3 owns each thread's account and wait preference. Changes increase its version.
 
 A moved Claude conversation needs a new process. While the old one runs background work or has a result Claude has not read, new messages stay queued in their normal order instead of failing or ending that work. The sender and whoever changed the account learn what they wait for. A turn that failed before a message was sent or the queue resumed does not hold it any longer. Only that work's own wake runs first, in the old process. The queue goes on when the work ends, or at once after a change that lets the old process take the message. A session's scheduled jobs hold nothing.
 
-An unenforceable explicit wait fails before dispatch.
+Agents that name an account for a new Claude thread get one that waits for it, also on a linked machine, unless they opt out. A thread started as a coordinator never waits for its account, and asking for both is refused. Codex never waits.
+
+An account choice without waiting is a one-time move where the router supports it. The thread goes there with its next request and is then on Automatic. T3 stops naming that account as its choice at the next account read, or when the run ends at the latest. The move is sent once per choice, also across a restart, and never renewed. A failed write is repeated only until the turn's request goes out. T3 clears the choice only when the router no longer lists that same pin, and never clears a newer choice. A conversation still pinned from before the router supported moves is not moved. Without router support the choice stays a preference that every turn renews.
+
+An unenforceable wait fails before dispatch.
 
 ### work-hook
 

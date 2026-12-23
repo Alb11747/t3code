@@ -1,7 +1,9 @@
 import {
   CommandId,
   MessageId,
+  type ThreadAccountChoice,
   threadAccountChoiceFor,
+  threadAccountMoveSent,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2RunAttempt,
@@ -20,11 +22,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import type { EventSinkV2Shape } from "../orchestration-v2/EventSink.ts";
-import { routerProviderOf } from "../usage/cliproxyApi.ts";
+import { bare, routerProviderOf } from "../usage/cliproxyApi.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
@@ -212,6 +215,16 @@ export interface OwedUnpin {
   readonly sessions: ReadonlyArray<string>;
 }
 
+/**
+ * Stores `next` as the thread's choice if it still stores `replaces`; whether it did. False also
+ * when the write failed, so a caller never acts on a mark that is not there.
+ */
+export type SaveAccountChoice = (
+  threadId: ThreadId,
+  replaces: ThreadAccountChoice,
+  next: ThreadAccountChoice | null,
+) => Effect.Effect<boolean>;
+
 /** Fork: renews a thread's quota-router account choice when a turn starts. */
 export class ThreadAccountRouting extends Context.Reference<{
   /** Pins the thread's chosen account; returns whether the turn must drop moved thinking. */
@@ -242,6 +255,15 @@ export class ThreadAccountRouting extends Context.Reference<{
   readonly oweUnpin: (threadId: ThreadId, owed: ReadonlyArray<OwedUnpin>) => Effect.Effect<void>;
   /** Makes the next turn send the thread's pin again; call when the pin changes elsewhere. */
   readonly forgetPin: (threadId: ThreadId) => Effect.Effect<void>;
+  /**
+   * Clears a choice whose one-time move was sent, once the router no longer lists that pin: the
+   * thread is on Automatic then. Whether it cleared it. Reads the router only for such a choice.
+   */
+  readonly settleMove: (
+    thread: Pick<OrchestrationV2AppThread, "id" | "accountChoice">,
+  ) => Effect.Effect<boolean>;
+  /** ThreadAccounts sets this: it can dispatch, and is built on top of this service. */
+  readonly saveChoicesWith: (save: SaveAccountChoice) => Effect.Effect<void>;
 }>("t3/provider/ThreadAccountRouting", {
   defaultValue: () => ({
     prepareTurn: () => Effect.succeed(false),
@@ -252,6 +274,8 @@ export class ThreadAccountRouting extends Context.Reference<{
     pendingMove: () => Effect.undefined,
     oweUnpin: () => Effect.void,
     forgetPin: () => Effect.void,
+    settleMove: () => Effect.succeed(false),
+    saveChoicesWith: () => Effect.void,
   }),
 }) {}
 
@@ -347,6 +371,117 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  let saveChoice: SaveAccountChoice = () => Effect.succeed(false);
+  // Marked before the router has the pin, so a read meanwhile must not take it for used up.
+  const sendingMoves = new Set<ThreadId>();
+
+  // The session's pins on the choice's account; undefined when the router does not answer.
+  const pinsOf = Effect.fn("ThreadAccountRouting.pinsOf")(
+    function* (choice: ThreadAccountChoice, session: string) {
+      const hub = yield* sources.hub(choice.sourceId);
+      if (hub === null) return undefined;
+      const { pins } = yield* sources.control(choice.sourceId, hub);
+      const rename = yield* sources.routerAlias(choice.sourceId);
+      return (pins ?? []).filter(
+        (pin) =>
+          bare(pin.session) === bare(session) && rename(pin.account) === rename(choice.account),
+      );
+    },
+    Effect.timeout(TURN_PIN_TIMEOUT),
+    Effect.orElseSucceed(() => undefined),
+  );
+  const removePin = Effect.fn("ThreadAccountRouting.removePin")(
+    function* (threadId: ThreadId, choice: ThreadAccountChoice, session: string) {
+      const hub = yield* sources.hub(choice.sourceId);
+      if (hub !== null) yield* sources.unpin(hub, [session], threadId);
+    },
+    Effect.timeout(TURN_PIN_TIMEOUT),
+    Effect.ignoreCause({ log: true }),
+  );
+
+  const settle = Effect.fn("ThreadAccountRouting.settleMove")(function* (
+    thread: Pick<OrchestrationV2AppThread, "id" | "accountChoice">,
+    // Known at a turn's start: a new conversation never uses up the old one's move.
+    turnSession?: string | null,
+  ) {
+    const choice = thread.accountChoice;
+    const sent = choice?.movePin;
+    if (!choice || sent?.session === undefined || sendingMoves.has(thread.id)) return false;
+    // A fork or side chat copies its source's choice, whose one move belongs to the source.
+    if (sent.threadId === thread.id) {
+      const pins = yield* pinsOf(choice, sent.session);
+      if (pins === undefined) return false;
+      if (pins.some((pin) => pin.move === true && pin.stall !== true)) {
+        if (turnSession == null || turnSession === sent.session) return false;
+        yield* removePin(thread.id, choice, sent.session);
+      } else if (pins.length > 0) {
+        // The wait this move ended while the router was away, or a newer choice's that is not stored
+        // yet. Only a turn's start removes it, and only once the old choice was still there.
+        if (turnSession == null || !(yield* saveChoice(thread.id, choice, null))) return false;
+        yield* removePin(thread.id, choice, sent.session);
+        return true;
+      }
+    }
+    return yield* saveChoice(thread.id, choice, null);
+  });
+
+  /**
+   * Sends a choice's one-time move for the turn about to start. The mark is stored before the
+   * router call, so neither a restart nor a lost reply sends the move twice, and never with
+   * `renew`, which would bring back a pin the router already ended.
+   */
+  const moveOnce = Effect.fn("ThreadAccountRouting.moveOnce")(function* (
+    threadId: ThreadId,
+    choice: ThreadAccountChoice,
+    providerThread: OrchestrationV2ProviderThread,
+  ) {
+    const session = providerThread.nativeThreadRef?.nativeId;
+    const hub = yield* sources.hub(choice.sourceId);
+    if (!session || hub === null) return;
+    if (choice.movePin?.threadId !== threadId) {
+      const pins = yield* pinsOf(choice, session);
+      if (pins === undefined) return;
+      if (pins.some((pin) => pin.stall !== true)) {
+        // Pinned before the router had one-time moves, so the conversation has used the choice. A
+        // move now could take it off its warm cache by surprise.
+        yield* removePin(threadId, choice, session);
+        yield* saveChoice(threadId, choice, null);
+        return;
+      }
+    }
+    const now = yield* DateTime.now;
+    const sent = {
+      ...choice,
+      movePin: { threadId, session, sentAt: DateTime.formatIso(now) },
+    };
+    const account = (yield* sources.routerAlias(choice.sourceId))(choice.account);
+    sendingMoves.add(threadId);
+    yield* Effect.gen(function* () {
+      if (!(yield* saveChoice(threadId, choice, sent))) return;
+      yield* sources
+        .pin(hub, {
+          sessions: [session],
+          account,
+          stall: false,
+          expiresAt: controlExpiry(now),
+          move: true,
+          threadId,
+        })
+        .pipe(
+          // Only the turn's own request can use the move, so sending it again is safe until this
+          // turn starts and never after: a call that failed can still have reached the router.
+          Effect.retry({ times: 2, schedule: Schedule.spaced("250 millis") }),
+          Effect.timeout(TURN_PIN_TIMEOUT),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not confirm the thread's move to its chosen account.", {
+              threadId,
+              cause,
+            }),
+          ),
+        );
+    }).pipe(Effect.ensuring(Effect.sync(() => void sendingMoves.delete(threadId))));
+  });
+
   const prepareTurn = Effect.fn("ThreadAccountRouting.prepareTurn")(function* <E>(
     input: PrepareTurnInput<E>,
   ) {
@@ -398,10 +533,17 @@ export const make = Effect.gen(function* () {
     const stall =
       routerProvider === "claude" &&
       threadAccountChoiceStalls(choice, yield* Clock.currentTimeMillis);
+    if (threadAccountMoveSent(choice)) {
+      failedWaitingPins.delete(input.appThread.id);
+      confirmedPins.delete(input.appThread.id);
+      if (!input.stallOnly) yield* settle(input.appThread, session);
+      return drops;
+    }
+    const movable = routerProvider === "claude" && !stall && choice.stallResumesAt === undefined;
     let snapshots = yield* sources.current;
-    if (stall && snapshots.length === 0) {
+    if ((stall || (movable && !input.stallOnly)) && snapshots.length === 0) {
       const ready = yield* sources.firstRefreshDone.pipe(Effect.timeoutOption(TURN_PIN_TIMEOUT));
-      if (Option.isNone(ready)) {
+      if (stall && Option.isNone(ready)) {
         failedWaitingPins.add(input.appThread.id);
         return yield* new RouterStallPinError({ threadId: input.appThread.id });
       }
@@ -415,6 +557,11 @@ export const make = Effect.gen(function* () {
     }
     if (!stall) failedWaitingPins.delete(input.appThread.id);
     if (input.stallOnly && !stall) return drops;
+    if (movable && (yield* sources.movesOnce(choice.sourceId))) {
+      confirmedPins.delete(input.appThread.id);
+      yield* moveOnce(input.appThread.id, choice, input.providerThread);
+      return drops;
+    }
     const pin = yield* Effect.gen(function* () {
       if (!session) return false;
       const hub = yield* sources.hub(choice.sourceId);
@@ -502,6 +649,8 @@ export const make = Effect.gen(function* () {
     pendingMove,
     oweUnpin,
     forgetPin: (threadId: ThreadId) => Effect.sync(() => void confirmedPins.delete(threadId)),
+    settleMove: (thread) => settle(thread),
+    saveChoicesWith: (save) => Effect.sync(() => void (saveChoice = save)),
   } satisfies (typeof ThreadAccountRouting)["Service"];
 });
 

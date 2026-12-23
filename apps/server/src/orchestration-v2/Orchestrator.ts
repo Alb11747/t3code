@@ -130,6 +130,7 @@ import {
   TrimmedNonEmptyString,
   WORKSPACE_MISSING_ERROR_CODE,
   managedRuntimeModeCeilingMessage,
+  sameThreadAccountChoice,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
@@ -24085,6 +24086,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
             ),
           );
+        if (
+          command.replaces !== undefined &&
+          !sameThreadAccountChoice(command.replaces, thread.accountChoice)
+        )
+          break;
         const move = command.accountMove;
         const previousMoves = thread.accountMovedAtByProviderThread;
         const { [move?.nativeThreadId ?? ""]: _replaced, ...otherMoves } =
@@ -25025,6 +25031,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
+          // Another account choice replaced the expected one, and it stays.
+          (command.type === "thread.account-choice.set" && command.replaces !== undefined) ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({

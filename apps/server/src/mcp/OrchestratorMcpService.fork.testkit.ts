@@ -935,7 +935,7 @@ export function runProviderResolutionCases({
         ServerSettings.layerTest(),
         Layer.succeed(ThreadAccountService.ThreadAccounts, {
           ...ThreadAccountService.ThreadAccounts.defaultValue(),
-          launchChoice: ({ instanceId, account, stall }) =>
+          launchChoice: ({ instanceId, account, stall = true }) =>
             account === "spare@example.com"
               ? Effect.succeed({
                   sourceId: UsageLimitSourceId.make("hub"),

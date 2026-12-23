@@ -138,7 +138,8 @@ export const OrchestratorMcpLaunchAccountFields = {
   ),
   waitWhenOut: Schema.optional(
     Schema.Boolean.annotate({
-      description: "With `account`: wait while it is out instead of falling back.",
+      description:
+        "With `account`: wait while it is out, up to its weekly reset. Default true on Claude, except coordinators. false: only start there.",
     }),
   ),
 };

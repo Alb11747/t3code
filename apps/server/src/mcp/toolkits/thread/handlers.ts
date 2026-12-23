@@ -20,6 +20,7 @@ import {
   autoSettleFromChoice,
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
+  threadAccountMoveSent,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
@@ -420,10 +421,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const accounts = yield* threadAccounts
           .state({ threadId: thread.id, modelSelection: thread.modelSelection })
           .pipe(Effect.orElseSucceed(() => null));
-        const chosen = threadAccountChoiceFor(
-          thread.accountChoice,
-          thread.modelSelection.instanceId,
-        );
+        // Fork: `state` clears a choice whose one-time move is over.
+        const { accountChoice } = threadAccountMoveSent(thread.accountChoice)
+          ? (yield* readThread(input.threadId, [])).projection.thread
+          : thread;
+        const chosen = threadAccountChoiceFor(accountChoice, thread.modelSelection.instanceId);
         const chosenAccount = chosen ? (yield* threadAccounts.describeChoice(chosen)).name : null;
         const pendingAccount =
           accounts === null ? null : yield* threadAccounts.pendingMove(thread.id);

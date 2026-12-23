@@ -44,6 +44,7 @@ import {
   type CliproxyHub,
   makeCliproxyApi,
   type RouterListing,
+  routerMovesOnce,
 } from "./cliproxyApi.ts";
 import { keepsLapse } from "./lapsedAccount.fork.ts";
 import {
@@ -118,6 +119,8 @@ export class UsageLimitSources extends Context.Service<
       sourceId: UsageLimitSourceId,
       hub: CliproxyHub,
     ) => ReturnType<CliproxyApi["control"]>;
+    /** Fork: whether the source's router ends a move after one request; reads it if unknown. */
+    readonly movesOnce: (sourceId: UsageLimitSourceId) => Effect.Effect<boolean>;
     /**
      * Fork: maps an alias T3 stored, was given or read from the router to the one the source's
      * router uses now: legacy to current, or current to legacy after a rollback. Others pass.
@@ -302,6 +305,7 @@ export const make = Effect.gen(function* () {
     UsageLimitSourceId,
     UsageLimitSourceSnapshot["codexCreditPolicy"]
   >();
+  const oneTimeMovers = new Map<UsageLimitSourceId, boolean>();
   const listingOf = (sourceId: UsageLimitSourceId, hub: CliproxyHub) =>
     api.control(hub).pipe(
       Effect.timeout(LISTING_TIMEOUT),
@@ -310,6 +314,7 @@ export const make = Effect.gen(function* () {
         if (Option.isSome(control)) {
           observe(sourceId, control.value.accounts);
           codexCreditPolicies.set(sourceId, control.value.codex_credits);
+          oneTimeMovers.set(sourceId, routerMovesOnce(control.value));
         }
         return routerNames.get(sourceId)?.listing;
       }),
@@ -728,6 +733,7 @@ export const make = Effect.gen(function* () {
     config: CliproxyHub,
   ) {
     const value = yield* api.control(config);
+    oneTimeMovers.set(sourceId, routerMovesOnce(value));
     if (observe(sourceId, value.accounts)) yield* Effect.forkIn(refresh, scope);
     return value;
   });
@@ -862,6 +868,14 @@ export const make = Effect.gen(function* () {
     nextPick: api.nextPick,
     policyGeneration: api.policyGeneration,
     control,
+    movesOnce: Effect.fn("UsageLimitSources.movesOnce")(function* (sourceId) {
+      if (!oneTimeMovers.has(sourceId)) {
+        const config = yield* hub(sourceId);
+        if (config !== null)
+          yield* control(sourceId, config).pipe(Effect.timeout(LISTING_TIMEOUT), Effect.ignore);
+      }
+      return oneTimeMovers.get(sourceId) === true;
+    }),
     routerAlias,
     removedEndAlias,
     pin: api.pin,

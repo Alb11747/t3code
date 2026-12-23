@@ -156,6 +156,7 @@ function testLayer(input: {
   readonly live?: { lastRunOrdinal: number };
   // An HTTP quota source beside the hub, as the private Antigravity source serves.
   readonly quotaSource?: UsageLimitSourceSnapshot;
+  readonly movesOnce?: boolean;
 }) {
   const runsCodex = input.codex || input.separateCodexHub;
   const current = input.separateCodexHub
@@ -210,6 +211,7 @@ function testLayer(input: {
     Layer.mock(UsageLimitSources.UsageLimitSources)({
       current: Effect.succeed(sources),
       streamChanges: Stream.make(sources),
+      movesOnce: () => Effect.succeed(input.movesOnce === true),
       routerAlias: () => Effect.succeed((alias) => input.renamed?.[alias] ?? alias),
       removedEndAlias: (_sourceId, _hub, alias) => Effect.succeed(input.renamed?.[alias] ?? alias),
       hub: (id) =>
@@ -378,6 +380,7 @@ function setAccount(input: {
   readonly previousHubUnavailable?: boolean;
   // An HTTP quota source beside the hub, as the private Antigravity source serves.
   readonly quotaSource?: UsageLimitSourceSnapshot;
+  readonly movesOnce?: boolean;
 }) {
   const pins: Array<Parameters<UsageLimitSources.UsageLimitSources["Service"]["pin"]>[1]> = [];
   const commands: OrchestrationV2ServerCommand[] = [];
@@ -572,6 +575,33 @@ describe("ThreadAccountService.set", () => {
         renamed: RENAMED,
       });
       expect(pins).toMatchObject([{ account, stall }]);
+    }),
+  );
+
+  it.effect.each([
+    { name: "a new pick", stored: undefined },
+    { name: "a stopped wait", stored: { sourceId: "hub", account: OTHER, stall: true } },
+    // The router ignores the plain pin an older version left, so the same pick must move again.
+    { name: "a pick of the plainly pinned account", stored: { sourceId: "hub", account: OTHER } },
+    {
+      name: "a pick moved there before the router had one-time moves",
+      stored: { sourceId: "hub", account: OTHER },
+      move: true,
+    },
+  ])("sends $name as a one-time move and marks it as sent", ({ stored, move }) =>
+    Effect.gen(function* () {
+      const { pins, commands } = yield* setAccount({
+        owner: null,
+        stall: false,
+        movesOnce: true,
+        accountChoice: stored && { stall: false, instanceId: "claude", ...stored },
+        control: { pins: [{ session: "native-session", account: OTHER, move }] } as never,
+      });
+      expect(pins).toMatchObject([{ account: OTHER, stall: false, move: true }]);
+      expect(pins[0]).not.toHaveProperty("renew");
+      expect(commands).toMatchObject([
+        { accountChoice: { stall: false, movePin: { threadId, session: "native-session" } } },
+      ]);
     }),
   );
 
@@ -1446,6 +1476,42 @@ describe("ThreadAccountService.launchChoice", () => {
       choice: { sourceId: "hub", account: OTHER, stall: true, instanceId: "claude" },
     },
     {
+      name: "waits by default on Claude",
+      instanceId: "claude",
+      omitStall: true,
+      account: OTHER,
+      choice: { sourceId: "hub", account: OTHER, stall: true, instanceId: "claude" },
+    },
+    {
+      name: "never waits by default for a coordinator",
+      instanceId: "claude",
+      omitStall: true,
+      coordinator: true,
+      account: OTHER,
+      choice: { sourceId: "hub", account: OTHER, stall: false, instanceId: "claude" },
+    },
+    {
+      name: "refuses a coordinator that asks to wait",
+      instanceId: "claude",
+      coordinator: true,
+      account: OTHER,
+      error:
+        "A coordinator never waits for an account. Omit waitWhenOut to start it there and leave it free to move.",
+    },
+    {
+      name: "starts a Codex thread that names no wait",
+      instanceId: "codex",
+      codex: true,
+      omitStall: true,
+      account: "codex@example.com",
+      choice: {
+        sourceId: "hub",
+        account: "account-4444444444444444",
+        stall: false,
+        instanceId: "codex",
+      },
+    },
+    {
       name: "refuses an account the instance's hub does not list",
       instanceId: "claude",
       account: "someone@other-hub.test",
@@ -1480,11 +1546,16 @@ describe("ThreadAccountService.launchChoice", () => {
         instanceId: "codex",
       },
     },
-  ])("$name", ({ instanceId, account, choice, error, codex, stall }) =>
+  ])("$name", ({ instanceId, account, choice, error, codex, stall, omitStall, coordinator }) =>
     Effect.gen(function* () {
       const service = yield* ThreadAccountService.make;
       const result = yield* service
-        .launchChoice({ instanceId: instanceId as never, account, stall: stall ?? true })
+        .launchChoice({
+          instanceId: instanceId as never,
+          account,
+          coordinator,
+          ...(omitStall ? {} : { stall: stall ?? true }),
+        })
         .pipe(Effect.result);
       if (error === undefined) expect(result).toEqual(Result.succeed(choice));
       else expect(Result.isFailure(result) && result.failure.detail).toBe(error);
@@ -1688,6 +1759,7 @@ describe("ThreadAccountService stored aliases", () => {
           commandId: expect.stringMatching(/^thread-account-alias:thread-2:/),
           threadId: "thread-2",
           accountChoice: { sourceId: "hub", account: OWNER, stall: false, instanceId: "claude" },
+          replaces: { ...legacyChoice, stall: false },
         },
       ]);
       expect(settingsPatches).toEqual([]);

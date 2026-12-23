@@ -7,6 +7,7 @@ import {
   hasHoldAccountAlternative,
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
+  threadAccountMoveSent,
   waitsForPinnedAccount,
   type ClaudeKeepWarmAccountReleaseInput,
   type ClaudeKeepWarmAccountReleaseResult,
@@ -330,7 +331,10 @@ export const make = Effect.gen(function* () {
         // Stopping the wait keeps the thread's own choice: a router pin T3 did not set, or one left
         // from an earlier choice, must not replace it (2026-12-03). A stop already in force keeps
         // its scheduled resume, and a choice that never waited stays that way.
-        const chosen = threadAccountChoiceFor(thread.accountChoice, modelSelection.instanceId);
+        // A one-time move already sent is over; choosing its account again would send another.
+        const chosen = threadAccountMoveSent(thread.accountChoice)
+          ? null
+          : threadAccountChoiceFor(thread.accountChoice, modelSelection.instanceId);
         const resumesAt =
           chosen === null || threadAccountChoiceStalls(chosen, now)
             ? stallResumesAt

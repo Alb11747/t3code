@@ -130,6 +130,8 @@ export function runThreadLaunchServiceForkSuite<E>({
         dispatch(command).pipe(
           Effect.tap((result) =>
             Effect.sync(() => {
+              // A second write could take back what the first turn stored about the move.
+              assert.notEqual(command.type, "thread.account-choice.set");
               if (command.type !== "thread.create") return;
               const created = result.storedEvents.find(
                 (stored) => stored.event.type === "thread.created",

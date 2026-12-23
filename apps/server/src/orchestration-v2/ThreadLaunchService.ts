@@ -1932,7 +1932,8 @@ const make = Effect.gen(function* () {
       if (committedThread?.projectId !== input.projectId) {
         return yield* verificationError("Project identity changed.");
       }
-      if (accountChoice !== null) {
+      // A new thread's create carried the choice, and its first turn may have marked it since.
+      if (accountChoice !== null && input.reuseExistingThread === true) {
         // A draft can hold an alias the hub's router has renamed since it was picked.
         yield* threads
           .dispatch({

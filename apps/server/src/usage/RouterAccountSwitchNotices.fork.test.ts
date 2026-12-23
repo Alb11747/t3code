@@ -16,6 +16,7 @@ import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { ThreadAccountRouting } from "../provider/ThreadAccountRouting.fork.ts";
 import * as RouterAccountSwitchNotices from "./RouterAccountSwitchNotices.fork.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
@@ -159,6 +160,24 @@ const withService = <A, E>(
   });
 
 describe("RouterAccountSwitchNotices", () => {
+  it.effect("asks at a run's end whether the thread's one-time account move is over", () => {
+    const settled: Array<unknown> = [];
+    const accountChoice = { sourceId: "hub", account: SPARE, stall: false, instanceId: "claude" };
+    return withService({ switches: Effect.succeed([]), accountChoice }, ({ service }) =>
+      service.recordSwitches(run),
+    ).pipe(
+      Effect.provideService(ThreadAccountRouting, {
+        ...ThreadAccountRouting.defaultValue(),
+        settleMove: ({ accountChoice }) =>
+          Effect.sync(() => {
+            settled.push(accountChoice);
+            return true;
+          }),
+      }),
+      Effect.tap(() => Effect.sync(() => expect(settled).toEqual([accountChoice]))),
+    );
+  });
+
   it.effect("records each usage switch of the run's conversation once, named as the chip", () =>
     withService(
       {

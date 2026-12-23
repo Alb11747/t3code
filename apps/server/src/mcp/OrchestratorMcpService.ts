@@ -85,6 +85,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
+  threadAccountMoveSent,
   isUnfinishedIdleCompactionRun,
 } from "@t3tools/contracts";
 import { effortHint, sendOptionProblem } from "./dispatchOptions.fork.ts";
@@ -2804,7 +2805,7 @@ const make = Effect.gen(function* () {
     if (target?.account === null) return null;
     if (!target?.account) return undefined;
     return yield* threadAccounts
-      .launchChoice({ instanceId, account: target.account, stall: target.waitWhenOut === true })
+      .launchChoice({ instanceId, account: target.account, stall: target.waitWhenOut })
       .pipe(
         Effect.mapError((error) =>
           failure("invalid_request", `${error.detail} Nothing was created.`),
@@ -3786,7 +3787,12 @@ const make = Effect.gen(function* () {
     const accountChoice = isRetryOfAcceptedDelegation
       ? undefined
       : forkSource !== undefined
-        ? yield* forkAccountChoice(parent.thread, forkSource, input.target?.account)
+        ? yield* forkAccountChoice(
+            parent.thread,
+            forkSource,
+            input.target?.account,
+            input.target?.waitWhenOut,
+          )
         : yield* launchAccountChoice(target.modelSelection.instanceId, input.target);
     const needsWorktree = input.isolation === "worktree" && !isRetryOfAcceptedDelegation;
     const useRepositoryDefaults =
@@ -4020,6 +4026,7 @@ const make = Effect.gen(function* () {
     thread: OrchestrationV2ThreadProjection["thread"],
     source: { readonly modelSelection: ModelSelection; readonly nativeSession?: string },
     requestedAccount: string | null | undefined,
+    waitWhenOut: boolean | undefined,
   ) {
     const instanceId = source.modelSelection.instanceId;
     const unavailable = (error: { readonly detail: string }) =>
@@ -4031,10 +4038,14 @@ const make = Effect.gen(function* () {
             .forkSourceOwner(source.modelSelection, source.nativeSession)
             .pipe(Effect.mapError(unavailable));
     const parentPin = threadAccountChoiceFor(thread.accountChoice, instanceId);
-    const account = owner ?? parentPin?.account;
+    // A parent's one-time move stays the parent's, unless the call names that account itself.
+    const inherits = requestedAccount != null || !threadAccountMoveSent(parentPin);
+    const account = owner ?? (inherits ? parentPin?.account : undefined);
     const stall =
       owner === null
-        ? parentPin?.stall === true
+        ? requestedAccount != null
+          ? waitWhenOut
+          : parentPin?.stall === true
         : (yield* providerAdapters
             .get(instanceId)
             .pipe(

@@ -30,8 +30,43 @@ export const ThreadAccountChoice = Schema.Struct({
   stallResumesAt: Schema.optional(IsoDateTime),
   /** The provider instance the choice was made for; absent on choices stored before it was kept. */
   instanceId: Schema.optional(ProviderInstanceId),
+  /**
+   * Fork: the choice is a one-time move on a router that has them. With `session`, T3 sent the
+   * move for it and never sends another; without, the next turn still owes it. A thread that
+   * copied the choice does not match `threadId`.
+   */
+  movePin: Schema.optional(
+    Schema.Struct({
+      threadId: ThreadId,
+      session: Schema.optional(Schema.String),
+      sentAt: IsoDateTime,
+    }),
+  ),
 });
 export type ThreadAccountChoice = typeof ThreadAccountChoice.Type;
+
+/** Fork: whether the choice's one-time move was sent, so the choice says nothing about later turns. */
+export const threadAccountMoveSent = (choice: ThreadAccountChoice | null | undefined): boolean =>
+  choice?.movePin?.session !== undefined;
+
+const choiceKey = (choice: ThreadAccountChoice | null | undefined) =>
+  choice
+    ? JSON.stringify([
+        choice.sourceId,
+        choice.account,
+        choice.stall,
+        choice.stallResumesAt,
+        choice.instanceId,
+        choice.movePin?.threadId,
+        choice.movePin?.session,
+        choice.movePin?.sentAt,
+      ])
+    : null;
+/** Fork: whether both are the same stored choice; a repeated pick of one account is a new one. */
+export const sameThreadAccountChoice = (
+  left: ThreadAccountChoice | null | undefined,
+  right: ThreadAccountChoice | null | undefined,
+): boolean => choiceKey(left) === choiceKey(right);
 
 /** Fork: when a stopped wait ends (epoch milliseconds), or null when the choice has none. */
 export const threadAccountChoiceResumesAt = (

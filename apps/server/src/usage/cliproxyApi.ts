@@ -192,6 +192,7 @@ const Control = Schema.Struct({
     ),
   ),
   pin_renewal: Schema.optional(Schema.Boolean),
+  move_once: Schema.optional(Schema.Boolean),
   pins: Schema.optional(
     Schema.NullOr(
       Schema.Array(
@@ -843,6 +844,12 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
     },
   ],
 ]);
+
+/**
+ * Whether a `move` pin without `stall` ends with the session's next main request, whether or not
+ * the account can take it. Such a router no longer sends a free Claude thread to a plain pin.
+ */
+export const routerMovesOnce = (control: ControlState) => control.move_once === true;
 
 /** The router's provider name for a driver whose sessions it can pin. */
 const ROUTER_PROVIDERS = { claudeAgent: "claude", codex: "codex" } as const;

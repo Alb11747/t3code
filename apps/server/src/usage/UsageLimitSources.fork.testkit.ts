@@ -22,6 +22,7 @@ export const noHubForkMethods: ForkMethods = {
   nextPickReset: () => Effect.succeed(null),
   hub: () => Effect.succeed(null),
   control: () => Effect.die("no quota hub in this test"),
+  movesOnce: () => Effect.succeed(false),
   routerAlias: () => Effect.succeed((alias: string) => alias),
   removedEndAlias: (_sourceId, _hub, alias) => Effect.succeed(alias),
   nextPick: () => Effect.die("no quota hub in this test"),

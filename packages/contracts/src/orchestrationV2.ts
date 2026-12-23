@@ -4630,6 +4630,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     accountChoice: Schema.NullOr(ThreadAccountChoice),
+    /** Changes nothing unless the thread still stores this choice. */
+    replaces: Schema.optional(ThreadAccountChoice),
     accountMovedAt: Schema.optional(IsoDateTime),
     accountMove: Schema.optional(
       Schema.Struct({

@@ -704,11 +704,28 @@ export function runOrchestratorControlReadsForkSuite<E, S>({
           movedAt: secondAt,
         },
       });
+      // Clearing a used move must not take away an account picked since.
+      yield* orchestrator.dispatch({
+        type: "thread.account-choice.set",
+        commandId: CommandId.make("clear-replaced-account"),
+        threadId,
+        accountChoice: null,
+        replaces: {
+          ...choice,
+          instanceId,
+          movePin: { threadId, session: "second", sentAt: secondAt },
+        },
+      });
+      assert.deepEqual((yield* projections.getThread(threadId)).accountChoice, {
+        ...choice,
+        instanceId,
+      });
       yield* orchestrator.dispatch({
         type: "thread.account-choice.set",
         commandId: CommandId.make("clear-moved-account"),
         threadId,
         accountChoice: null,
+        replaces: { ...choice, instanceId },
       });
       const thread = yield* projections.getThread(threadId);
       assert.isNull(thread.accountChoice);

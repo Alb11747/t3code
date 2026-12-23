@@ -46,7 +46,7 @@ const FOLLOW_LIMIT = Duration.hours(24);
 const isRouterAccountAlias = Schema.is(RouterAccountAlias);
 
 const MOVE_HINT =
-  "Move it with t3_thread_configure `account`, or start it with `waitWhenOut: true` to wait for that account.";
+  "Move it with t3_thread_configure `account`, with `waitWhenOut: true` on Claude to keep it waiting for that account.";
 
 /** Adds the account, and says a wrong, awaited or unknown one in the reason, which agents read. */
 function describeStartAccount(outcome: Started, found: ServingAccount): Outcome {

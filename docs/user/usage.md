@@ -71,7 +71,9 @@ When a Claude or Codex provider sends its requests through a hub running the quo
 the hub has two or more accounts for it, the composer shows an account chip next to the model
 picker (on mobile, in the thread's settings sheet). **Automatic** lets the router pick; choosing
 an account keeps the thread on it. On Claude, **Wait when it runs out** waits for that account to
-reset instead of falling back to another one. A new thread can pick its account before its first
+reset instead of falling back to another one. With a quota router that supports one-time moves,
+choosing a Claude account without waiting sends the thread there for its next request only. The
+picker then returns to **Automatic**. A new thread can pick its account before its first
 message. The choice belongs to the provider it was made for: after switching the thread to
 another provider, it routes automatically until you pick again.
 

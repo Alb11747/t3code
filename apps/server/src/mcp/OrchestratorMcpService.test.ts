@@ -3934,6 +3934,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   it.effect.each([
     { name: "the thinking owner", stored: true, owned: true },
     { name: "the parent pin", stored: true, owned: false },
+    { name: "the parent pin it names, waiting", stored: true, owned: false, named: true },
+    {
+      name: "automatic routing, not the parent's own move",
+      stored: true,
+      owned: false,
+      moved: true,
+    },
     { name: "automatic routing", stored: false, owned: false },
   ])("starts a history fork on $name for authorized outside callers", (entry) =>
     Effect.gen(function* () {
@@ -3962,6 +3969,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     account: stored,
                     stall: false,
                     instanceId: codexInstanceId,
+                    ...(entry.moved
+                      ? {
+                          movePin: {
+                            threadId: parentThreadId,
+                            session: "completed-source-session",
+                            sentAt: "2026-12-28T12:00:00.000Z",
+                          },
+                        }
+                      : {}),
                   },
                 }
               : {}),
@@ -4027,7 +4043,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 assert.equal(nativeSession, forkSource.nativeSession);
                 return Effect.succeed(entry.owned ? owner : null);
               },
-              launchChoice: ({ instanceId, account, stall }) =>
+              launchChoice: ({ instanceId, account, stall = true }) =>
                 Effect.succeed({
                   sourceId: UsageLimitSourceId.make("hub"),
                   account: RouterAccountAlias.make(account),
@@ -4064,7 +4080,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         task: "Fix it.",
         context: "fork",
         clientRequestId: "fixer-1",
-        ...(entry.owned ? { target: { account: owner } } : {}),
+        ...(entry.owned || entry.named
+          ? { target: { account: entry.owned ? owner : stored } }
+          : {}),
       };
 
       yield* Effect.gen(function* () {
@@ -4094,18 +4112,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           modelSelection: { instanceId: codexInstanceId, model: "claude-opus-4-6", options: [] },
           runtimeMode: "full-access",
           completionWake: "always",
-          ...(entry.owned || entry.stored
+          ...(entry.owned || (entry.stored && !entry.moved)
             ? {
                 accountChoice: {
                   sourceId,
                   account: entry.owned ? owner : stored,
-                  stall: entry.owned,
+                  stall: entry.owned || entry.named === true,
                   instanceId: codexInstanceId,
                 },
               }
             : {}),
         });
-        if (!entry.owned && !entry.stored) assert.notProperty(command, "accountChoice");
+        if (entry.moved || (!entry.owned && !entry.stored))
+          assert.notProperty(command, "accountChoice");
         // A retry from a fresh sign-in, as the CLI and hooks make, names the same task.
         const resigned = { ...client("full-access"), requestNamespace: "client:fresh-session" };
         assert.equal(yield* call(resigned, fork), "started");

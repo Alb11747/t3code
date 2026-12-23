@@ -154,14 +154,14 @@ export function runHandlersForkSuite({ clientLaunchHarness }: HandlersFixtures) 
       const { projectId, dependencies } = clientLaunchHarness({
         runtimeModeCeiling: "auto",
         launched,
-        launchChoice: ({ instanceId, account, stall }) =>
+        launchChoice: ({ instanceId, account, stall, coordinator }) =>
           Effect.suspend(() =>
             hub.renamed || account !== "spare@example.com"
               ? Effect.fail(new ThreadAccountError({ detail: `No account "${account}".` }))
               : Effect.succeed({
                   sourceId: UsageLimitSourceId.make("hub"),
                   account: RouterAccountAlias.make("account-2222222222222222"),
-                  stall,
+                  stall: stall ?? coordinator !== true,
                   instanceId,
                 }),
           ),
@@ -201,6 +201,10 @@ export function runHandlersForkSuite({ clientLaunchHarness }: HandlersFixtures) 
         stall: true,
         instanceId: "claudeAgent",
       });
+      // Left out, the account service decides whether the thread waits.
+      yield* launch({ account: "spare@example.com" });
+      yield* launch({ account: "spare@example.com", coordinator: true });
+      expect(launched.splice(1).map((input) => input.accountChoice?.stall)).toEqual([true, false]);
       hub.renamed = true;
       yield* launch(asked);
       expect(launched).toHaveLength(2);

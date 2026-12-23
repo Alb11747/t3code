@@ -652,7 +652,8 @@ const launchesThread = McpToolAccess.startsThreads(
                 accounts.launchChoice({
                   instanceId: modelSelection.instanceId,
                   account: requestedAccount,
-                  stall: input.waitWhenOut === true,
+                  stall: input.waitWhenOut,
+                  coordinator: input.coordinator,
                 }),
               ),
               Effect.mapError(
