@@ -10,6 +10,7 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import { notifyingNeedsAttention } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
@@ -36,6 +37,7 @@ import {
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
   resolveThreadListStatus,
+  resolveThreadRequest,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
@@ -336,6 +338,9 @@ export function startThreadNotifications(
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
       let status = resolveThreadListStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
+      const ready = status === "ready";
+      // Fork: a mark notifies like a question, once per mark. A request or a failure goes first.
+      if (notifyingNeedsAttention(rawThread)) status = resolveThreadRequest(thread) ?? "action";
       const needsAttention =
         status === "input" ||
         status === "action" ||
@@ -358,7 +363,7 @@ export function startThreadNotifications(
         status,
         attention,
         requestId,
-        ...observeThreadCompletion(rawThread, thread.latestRun, status === "ready"),
+        ...observeThreadCompletion(rawThread, thread.latestRun, ready),
         backgroundWake: rawThread.latestRunBackgroundWake === true,
       };
       next.set(thread.id, state);
@@ -375,6 +380,7 @@ export function startThreadNotifications(
         quiet:
           state.raw.latestRunStopRequested === true ||
           state.raw.latestRunQuiet === true ||
+          notifyingNeedsAttention(state.raw) !== null ||
           !inProjectScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });

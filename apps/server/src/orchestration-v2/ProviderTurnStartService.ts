@@ -4783,6 +4783,7 @@ export const layer: Layer.Layer<
                     nativeThreadId: runningProviderThread.nativeThreadRef?.nativeId ?? undefined,
                   },
                   context,
+                  projection.thread.needsAttention,
                 ),
             }),
         ...(warmOnlyCompaction ? { idleCompaction: true } : {}),

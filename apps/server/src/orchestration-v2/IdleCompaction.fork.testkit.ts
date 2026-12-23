@@ -77,6 +77,7 @@ export function runIdleCompactionForkSuite({
       },
     ],
   };
+  const needsAttention = { reason: "Pick a plan", at: DateTime.formatIso(at()) };
   describe("idleCompactionWindow", () => {
     it("resolves the scope from the mode and the thread's own setting", () => {
       expect(idleCompactionScope("beforeCacheExpires", null)).toBe("tiers");
@@ -278,6 +279,20 @@ export function runIdleCompactionForkSuite({
       { mode: "beforeCacheExpires", open: false, reads: 1, dispatches: 0 },
       { mode: "beforeCacheExpires", open: false, projectedWait: true, reads: 1, waitReads: 1 },
       { mode: "beforeCacheExpires", usedTokens: 126_067, reads: 1, dispatches: 0, waitReads: 1 },
+      {
+        mode: "beforeCacheExpires",
+        needsAttention: true,
+        usedTokens: 126_067,
+        reads: 1,
+        waitReads: 0,
+      },
+      {
+        mode: "beforeCacheExpires",
+        needsAttention: true,
+        usedTokens: 50_000,
+        reads: 1,
+        dispatches: 0,
+      },
       { mode: "beforeCacheExpires", usedTokens: 50_000, reads: 1, dispatches: 0, waitReads: 0 },
       {
         mode: "beforeCacheExpires",
@@ -347,7 +362,7 @@ export function runIdleCompactionForkSuite({
       { mode: "beforeCacheExpires", threadOverride: false, compactOnce: "set", reads: 0 },
       { mode: "off", compactOnce: "set", reads: 0 },
     ] as const)(
-      "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured/$threadOverride/$compactOnce/$usedTokens/$settled/$waiting/$open/$settledTier/$openMinTokens/$model",
+      "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured/$threadOverride/$compactOnce/$usedTokens/$settled/$waiting/$open/$settledTier/$openMinTokens/$model/$needsAttention",
       (scenario) => {
         const test = {
           override: "default",
@@ -383,6 +398,7 @@ export function runIdleCompactionForkSuite({
                 },
                 compactBeforeCacheExpires: test.threadOverride,
                 ...("legacyCodexIdleOverride" in test ? { compactAfterIdle: true as const } : {}),
+                ...("needsAttention" in test ? { needsAttention } : {}),
                 ...(test.settled ? { settledOverride: "settled" as const, settledAt: at() } : {}),
                 // The run started a minute ago; a stale mark predates it.
                 ...("compactOnce" in test
@@ -760,6 +776,67 @@ export function runIdleCompactionForkSuite({
       ),
     );
 
+    it.effect.each(["kept", "cleared before the window"] as const)(
+      "waits for the user while a mark set after the run completed is %s",
+      (mark) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const thread = { ...records().thread, needsAttention };
+            const dispatched = yield* serviceDispatches(
+              Stream.make({
+                id: EventId.make("marked"),
+                type: "thread.metadata-updated",
+                threadId,
+                occurredAt: at(),
+                payload: { ...thread },
+              }),
+              noScheduledTasks,
+              () =>
+                Effect.map(DateTime.now, (now) => {
+                  // Time moves only once the first check has armed the timer.
+                  if (mark !== "kept" && DateTime.toEpochMillis(now) > NOW_MS)
+                    Object.assign(thread, { needsAttention: null });
+                }),
+              thread,
+            );
+            expect(dispatched).toEqual(
+              mark === "kept" ? ["server:idle-compact:idle-thread:run-1"] : [],
+            );
+          }),
+        ),
+    );
+
+    // Choosing an auto-settle behavior clears the mark, which can move the thread to the open tier.
+    it.effect("rechecks a thread whose mark an auto-settle choice cleared", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const thread = { ...records().thread, needsAttention: null };
+          const dispatched = yield* serviceDispatches(
+            Stream.make({
+              id: EventId.make("auto-settle-set"),
+              type: "thread.auto-settle-set",
+              threadId,
+              occurredAt: at(),
+              payload: thread,
+            }),
+            noScheduledTasks,
+            () => Effect.void,
+            thread,
+            [],
+            {
+              getSettings: Effect.succeed({
+                ...DEFAULT_SERVER_SETTINGS,
+                idleCompaction: "beforeCacheExpires" as const,
+                idleCompactionWaiting: { enabled: false, minTokens: 60_000 },
+                idleCompactionOpen: { enabled: true, minTokens: 150_000 },
+              }),
+            },
+          );
+          expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-1"]);
+        }),
+      ),
+    );
+
     it.effect("replaces an in-flight check when another wake arrives", () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -1014,6 +1091,7 @@ export function runIdleCompactionForkSuite({
         waiting: true,
       },
       { name: "a thread with a guest message", input: { thread: { guestShare } }, waiting: true },
+      { name: "a marked thread", input: { thread: { needsAttention } }, waiting: true },
       { name: "a thread with a bound schedule", input: { tasks: [intervalTask] }, waiting: true },
       {
         name: "a thread with a bound webhook",

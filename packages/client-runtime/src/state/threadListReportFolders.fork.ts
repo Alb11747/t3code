@@ -64,11 +64,15 @@ export function resolveThreadListV2ReportRollup(
 
 /** Threads the user must see stay at the top level as well as in their folder. */
 function threadListV2ReportStaysTopLevel(
-  thread: { readonly pinnedAt?: string | null | undefined },
+  thread: Pick<EnvironmentThreadShell, "pinnedAt" | "source">,
   status: ThreadListStatus,
 ): boolean {
   return (
-    thread.pinnedAt != null || status === "approval" || status === "input" || status === "request"
+    thread.pinnedAt != null ||
+    thread.source.needsAttention != null ||
+    status === "approval" ||
+    status === "input" ||
+    status === "request"
   );
 }
 
