@@ -78,6 +78,19 @@ describe("turn notices", () => {
     );
   });
 
+  it("names a needs-attention mark once per conversation and again after a new mark", () => {
+    const previous = selectTurnNotices(CONTEXT, undefined, NOW, {})!.shown;
+    const mark = { reason: "Sign in to the bank", at: "2026-12-05T08:00:00.000Z" };
+    const first = selectTurnNotices(CONTEXT, undefined, NOW, previous, mark);
+    expect(first?.text).toContain('"Sign in to the bank"');
+    expect(first?.text).toContain("needsAttention: null");
+    const reworded = { ...mark, reason: "Sign in" };
+    expect(selectTurnNotices(CONTEXT, undefined, NOW, first!.shown, reworded)).toBeUndefined();
+    expect(selectTurnNotices(CONTEXT, undefined, NOW, first!.shown, null)).toBeUndefined();
+    const again = { ...mark, at: "2026-12-05T08:30:00.000Z" };
+    expect(selectTurnNotices(CONTEXT, undefined, NOW, first!.shown, again)?.text).toBe(first?.text);
+  });
+
   it.effect("records only submitted notices and reintroduces them after completed compaction", () =>
     Effect.gen(function* () {
       const notices = yield* TurnNotices;

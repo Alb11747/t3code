@@ -12393,7 +12393,6 @@
   "546feec6033fd5cc": ["Use the newest ", ["family"], " model"],
   "9910dfeee0164231": "skipped by script",
   "b590d3cbebac61f4": "Runs use this thread's current model, so this one applies only if the task starts a new thread. A check script can choose a model per run.",
-  "a98027dfe17401f0": "Waiting threads have a watched PR or issue, awaited work, a scheduled task or webhook, or a pending question, machine link, guest message, or proposed plan.",
   "a94b99190ebe8d40": "Reset waiting thread compaction to default",
   "83d32221c4e73eba": "Minimum tokens for waiting threads",
   "c7a81d15306658e4": "Unsettled threads with nothing set to wake them.",
@@ -12767,5 +12766,6 @@
   "73534558470eb90f": "Subscribe to reports",
   "4b40e480a2e8f2d4": "Subscribers",
   "321634503a7cc415": "Blocked",
-  "16e6c9bc4afc197b": "Unsubscribe"
+  "16e6c9bc4afc197b": "Unsubscribe",
+  "389335b858ece1a0": "Waiting threads have a watched PR or issue, awaited work, a scheduled task or webhook, a Needs you mark, or a pending question, machine link, guest message, or proposed plan."
 }
