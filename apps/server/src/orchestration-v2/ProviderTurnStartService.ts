@@ -2592,7 +2592,7 @@ export const layer: Layer.Layer<
         // Let read failures stop the turn. Sending a bare confirmation could approve an older offer.
         const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
           turnItemRunIds: [previous.id],
-          turnItemTypes: ["user_message", "assistant_message"],
+          turnItemTypes: ["user_message", "assistant_message", "user_input_request"],
         });
         const original =
           firstSend === followUp
@@ -2608,7 +2608,30 @@ export const layer: Layer.Layer<
               item.type === "assistant_message" &&
               item.providerThreadId === previous.providerThreadId,
           );
+          // Fork: beside another run's report, the answer to a question could pass for its approval.
+          const repliesToReport =
+            !providerMessage.id.startsWith("async-answer:") ||
+            turnItems.some(
+              (item) =>
+                item.type === "user_input_request" &&
+                providerMessage.id === `async-answer:${item.requestId}`,
+            );
+          // Fork: a person can chat in a session a schedule started. When that chat moves, its
+          // handoff has the response already, and calling it a scheduled run would be wrong.
+          // A merge back numbers the fork's runs, so the run number alone proves nothing.
+          const previousThreadId = previous.providerThreadId;
+          const isHandedOver =
+            previousIsScheduled &&
+            previousThreadId !== null &&
+            handoffs.some(
+              (handoff) =>
+                handoff.fromProviderThreadIds.includes(previousThreadId) &&
+                handoff.coveredRunOrdinals.from <= previous.ordinal &&
+                handoff.coveredRunOrdinals.to >= previous.ordinal,
+            );
           if (
+            repliesToReport &&
+            !isHandedOver &&
             answer?.type === "assistant_message" &&
             answer.status === "completed" &&
             !answer.streaming &&

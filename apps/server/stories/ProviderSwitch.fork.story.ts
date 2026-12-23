@@ -1,12 +1,15 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import {
+  CommandId,
   type OrchestrationV2ThreadProjection,
   ProviderInstanceId,
   ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts";
 
+import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
+import { type CommandBuilder, projectionOf } from "../testkit/story/ThreadCommands.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -42,6 +45,48 @@ const movedThenScheduled = (t: ThreadId) =>
     Story.emit(Provider.assistantMessage(t, "DAILY_OK")),
     Story.emit(Provider.turnCompleted(t)),
   ] as const;
+
+/** A question card with text; the harness's own has none, and an answer needs one. */
+const asks = (t: ThreadId): ProviderEventBuilder => {
+  const request = Provider.userInputRequest(t, { id: "ask", responseMode: "message" });
+  const questions = [{ id: "q", header: "Clean up", question: "Delete these?", options: [] }];
+  return {
+    ...request,
+    build: (turn, ctx) =>
+      Effect.map(request.build(turn, ctx), (built) => ({
+        ...built,
+        events: built.events.map((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"
+            ? { ...event, turnItem: { ...event.turnItem, questions } }
+            : event,
+        ),
+      })),
+  };
+};
+
+/** What the server dispatches when a provider reports that a steer was never read. */
+const returnsUnreadAnswer = (t: ThreadId): CommandBuilder => ({
+  _tag: "CommandBuilder",
+  label: "the unread answer returns",
+  threadId: t,
+  build: Effect.fnUntraced(function* (ctx, threadId) {
+    const { messages } = yield* projectionOf(ctx.orchestrator, threadId);
+    const answer = messages.find((message) => message.id === "async-answer:ask");
+    assert.isNotNull(answer?.runId ?? null);
+    return {
+      type: "message.dispatch",
+      commandId: CommandId.make("command:unread-answer"),
+      threadId,
+      messageId: answer!.id,
+      steerFollowUpOfRunId: answer!.runId!,
+      text: answer!.text,
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: answer!.createdBy,
+      creationSource: answer!.creationSource,
+    };
+  }),
+});
 
 describe("Spec: Ordinary messages after a fresh-session schedule run on another provider", () => {
   it.effect("hands the main conversation over once and keeps continuing it", () => {
@@ -354,6 +399,171 @@ describe("Spec: A thread whose only sessions came from fresh-session schedule ru
         assert.equal(runs[3]?.providerThreadId === runs[0]?.providerThreadId, returns);
         assert.notEqual(runs[3]?.providerThreadId, runs[2]?.providerThreadId);
         assert.lengthOf(handoffsTo(p, 3), 1);
+      }),
+    );
+  });
+
+  it.effect.each([{ asker: "the chat" }, { asker: "the last run" }])(
+    "brings a scheduled report with an answer only when that run asked: $asker",
+    ({ asker }) => {
+      const t = Thread.ref("answer-after-report");
+      const chatAsked = asker === "the chat";
+      return story(
+        Story.runningTurn(t, "plan the release"),
+        ...(chatAsked ? [Story.emit(asks(t))] : []),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "daily check", daily)),
+        Story.turnStarts(t, /daily check/),
+        ...(chatAsked ? [] : [Story.emit(asks(t))]),
+        Story.emit(Provider.assistantMessage(t, "DAILY_REPORT")),
+        Story.emit(Provider.turnCompleted(t)),
+        // The asking session is on Codex, so on Claude its answer goes to the conversation.
+        ...(chatAsked ? [] : [Story.when(Thread.switchProvider(t, claudeModel))]),
+        Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+        ...(chatAsked
+          ? [Story.turnStarts(t, "Delete these?\nYes")]
+          : [
+              Story.call(codex.unloadThread, { threadId: t }),
+              Story.succeed(codex.unloadThread),
+              Story.call(codex.unloadThread, { threadId: t }),
+              Story.succeed(codex.unloadThread),
+              Story.turnStarts(
+                t,
+                /separate scheduled run[\s\S]*DAILY_REPORT[\s\S]*Delete these\?\nYes$/,
+                { provider: claude },
+              ),
+            ]),
+      );
+    },
+  );
+
+  it.effect.each([
+    { asker: "a schedule", running: "the chat's compaction" },
+    { asker: "the chat", running: "a schedule" },
+  ])("an answer to $asker waits while $running runs", ({ asker }) => {
+    const t = Thread.ref("answer-waits");
+    const chatAsked = asker === "the chat";
+    return story(
+      Story.runningTurn(t, "plan the release"),
+      ...(chatAsked ? [Story.emit(asks(t))] : []),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "daily check", daily)),
+      Story.turnStarts(t, /daily check/),
+      ...(chatAsked
+        ? [
+            Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+            Story.emit(Provider.turnCompleted(t)),
+          ]
+        : [
+            Story.emit(asks(t)),
+            Story.emit(Provider.turnCompleted(t)),
+            Story.when(Thread.send(t, "/compact")),
+            Story.call(Provider.compactThread, { threadId: t }),
+            Story.succeed(Provider.compactThread),
+            Story.emit(Provider.turnRunning(t)),
+            Story.when(Thread.queue(t, "keep planning")),
+            Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+            Story.emit(Provider.turnCompleted(t)),
+            // Once the compaction ends, a waiting steer would join this turn.
+            Story.turnStarts(t, /keep planning$/),
+            Story.emit(Provider.turnCompleted(t)),
+          ]),
+      Story.turnStarts(t, /Delete these\?\nYes$/),
+      Story.projection(t, (p) => {
+        const runs = ordered(p);
+        assert.equal(runs.at(-1)?.providerThreadId, runs[chatAsked ? 0 : 1]?.providerThreadId);
+      }),
+    );
+  });
+
+  it.effect.each(["message", "report"])(
+    "does not call the chat a scheduled run when it moves to another provider after a %s",
+    (last) => {
+      const t = Thread.ref("only-scheduled-chat-moves");
+      return story(
+        ...chattedAfterSchedule(t),
+        Story.emit(Provider.turnCompleted(t)),
+        ...(last === "message"
+          ? []
+          : [
+              Story.when(
+                Thread.send(t, "worker is done", { createdBy: "agent", creationSource: "mcp" }),
+              ),
+              Story.turnStarts(t, /worker is done/),
+              Story.emit(Provider.assistantMessage(t, "WORKER_NOTED")),
+              Story.emit(Provider.turnCompleted(t)),
+            ]),
+        Story.when(Thread.switchProvider(t, claudeModel)),
+        Story.when(Thread.send(t, "move on")),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /^(?![\s\S]*separate scheduled run)[\s\S]*COLOR_NOTED[\s\S]*move on$/, {
+          provider: claude,
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "still quotes the reply to an answer when a fork is merged back before the next message",
+    () => {
+      const t = Thread.ref("reply-before-merge-back");
+      const side = Thread.ref("merged-back");
+      return story(
+        Story.runningTurn(t, "plan the release"),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "daily check", daily)),
+        Story.turnStarts(t, /daily check/),
+        Story.emit(asks(t)),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+        Story.turnStarts(t, /Yes$/),
+        Story.emit(Provider.assistantMessage(t, "DELETE_B_TOO?")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.fork(t, side)),
+        // As many runs as the thread has, so the fork's run numbers include the reply's.
+        ...[1, 2, 3].flatMap((run) => [
+          Story.when(Thread.send(side, `side work ${run}`)),
+          ...(run === 1
+            ? [Story.call(codex.forkThread, { threadId: side }), Story.succeed(codex.forkThread)]
+            : []),
+          Story.turnStarts(side, /side work/),
+          Story.emit(Provider.assistantMessage(side, `SIDE_${run}`)),
+          Story.emit(Provider.turnCompleted(side)),
+        ]),
+        Story.when(Thread.mergeBack(side, t)),
+        Story.when(Thread.send(t, "yes")),
+        Story.turnStarts(t, /separate scheduled run[\s\S]*DELETE_B_TOO\?[\s\S]*yes$/),
+      );
+    },
+  );
+
+  it.effect("a stopped answer waits for its session when the queue resumes in another run", () => {
+    const t = Thread.ref("stopped-answer-waits");
+    return story(
+      Story.runningTurn(t, "plan the release"),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "daily check", daily)),
+      Story.turnStarts(t, /daily check/),
+      Story.emit(asks(t)),
+      Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+      Story.when(Thread.stop(t)),
+      Story.call(Provider.interruptTurn, { threadId: t }),
+      Story.succeed(Provider.interruptTurn),
+      Story.call(Provider.steerTurn, { threadId: t }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnInterrupted(t)),
+      Story.when(returnsUnreadAnswer(t)),
+      Story.when(Thread.send(t, "second check", daily)),
+      Story.turnStarts(t, /second check/),
+      Story.when(Thread.resumeQueue(t)),
+      Story.emit(Provider.turnRunning(t, 100)),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(t, /Delete these\?\nYes$/),
+      Story.projection(t, (p) => {
+        const asking = ordered(p)[1]?.providerThreadId;
+        const answer = p.messages.find((message) => message.id === "async-answer:ask");
+        assert.equal(p.runs.find((run) => run.id === answer?.runId)?.providerThreadId, asking);
       }),
     );
   });

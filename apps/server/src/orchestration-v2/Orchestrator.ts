@@ -3351,7 +3351,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   /** What `conversationWasCleared` and, with every session, `completionThread` need to know. */
   const readConversationBinding =
     /* The delivery operation that calls this owns the span. */
-    Effect.fnUntraced(function* (threadId: ThreadId, run: OrchestrationV2Run) {
+    Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      run: Pick<OrchestrationV2Run, "providerThreadId">,
+    ) {
       const projection = yield* projectionStore.getThreadRecords(
         threadId,
         ["providerThreads", "runs"],
@@ -3366,6 +3369,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return { ...projection, turnItems };
     });
+
+  /** Whether an answer has to wait: it belongs to another session than `target`'s, and a schedule started either. */
+  const answersAnotherSession = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    askingId: ProviderThreadId | null | undefined,
+    target: Pick<OrchestrationV2Run, "providerThreadId">,
+  ) {
+    if (askingId == null || askingId === target.providerThreadId) return false;
+    for (const providerThreadId of [askingId, target.providerThreadId]) {
+      if (providerThreadId === null) continue;
+      const binding = yield* readConversationBinding(threadId, { providerThreadId });
+      if (askingScheduledSession(binding, providerThreadId) !== undefined) return true;
+    }
+    return false;
+  });
 
   const recordHeldDelegatedCompletion = Effect.fnUntraced(function* (
     thread: OrchestrationV2AppThread,
@@ -17809,7 +17827,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
           if (
             Option.isSome(activeSession) &&
-            activeSession.value.providerSession.capabilities.turns.supportsActiveSteering
+            activeSession.value.providerSession.capabilities.turns.supportsActiveSteering &&
+            // Fork: a queued steer can still join the turn at a tool boundary or after a compaction.
+            !(yield* answersAnotherSession(
+              command.threadId,
+              approvalTurnItem?.providerThreadId,
+              activeRun,
+            ).pipe(mapDispatchError(command)))
           ) {
             dispatchMode = { type: "steer_active", targetRunId: activeRun.id };
           }
@@ -18742,6 +18766,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(queuedMessage.delegatedCompletion === undefined
         ? {}
         : { delegatedCompletion: queuedMessage.delegatedCompletion }),
+      askingProviderThreadId: queuedMessage.askingProviderThreadId,
       ...(queuedMessage.notification === undefined
         ? {}
         : { notification: queuedMessage.notification }),
@@ -26043,6 +26068,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 const target = projection.runs.find((run) => run.id === mode.targetRunId);
                 if (target === undefined || !canJoinTurnOf(queued, target)) return false;
                 const message = projection.messages.find((row) => row.id === queued.userMessageId);
+                // A stopped steer keeps its intent, but an answer joins only the session that asked.
+                if (
+                  message?.askingProviderThreadId !== undefined &&
+                  message.askingProviderThreadId !== target.providerThreadId
+                )
+                  return false;
                 if (queued.steerAfterCompactionMessageId !== undefined) {
                   const capabilities = providerTurnCapabilities(projection, target);
                   if (
