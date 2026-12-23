@@ -89,6 +89,35 @@ function duringRace<S extends object, K extends keyof S>(service: S, key: K, run
   };
 }
 
+const wakeMessage = (
+  threadId: ThreadId,
+  runId: RunId,
+  parentRunId: RunId,
+  taskIds: ReadonlyArray<NodeId>,
+  now: DateTime.Utc,
+) => ({
+  id: EventId.make(`event:${runId}:wake`),
+  type: "message.updated" as const,
+  threadId,
+  runId,
+  occurredAt: now,
+  payload: {
+    id: MessageId.make(`message:${runId}`),
+    threadId,
+    runId,
+    nodeId: null,
+    role: "user" as const,
+    text: "Delegated task finished.",
+    attachments: [],
+    streaming: false,
+    createdBy: "agent" as const,
+    creationSource: "server" as const,
+    delegatedCompletion: { parentRunId, generation: 1, taskIds },
+    createdAt: now,
+    updatedAt: now,
+  },
+});
+
 it.layer(layerTest)("delegated completion delivery repairs", (it) => {
   it.effect.each([
     {
@@ -102,8 +131,8 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
       name: "combined results",
       first: "a".repeat(10_000),
       second: "b".repeat(10_000),
-      inlineFirst: true,
-      inlineSecond: false,
+      inlineFirst: false,
+      inlineSecond: true,
     },
   ])("uses task_status for $name beyond the inline budget", (testCase) =>
     Effect.gen(function* () {
@@ -2550,6 +2579,218 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
   },
 );
 it.layer(layerRestartTest)("delegated tasks across a server restart", (it) => {
+  // regression: in December 2026 a parent got 28 held results of one child as separate notices.
+  it.effect("follow-ups held until the child settles are reported together", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const parentThreadId = ThreadId.make("thread:held-burst");
+      const projectId = ProjectId.make("project:held-burst");
+      const rootNodeId = NodeId.make("node:held-burst");
+      const senders = ["first", "second", "third", "own-task"].map((name) =>
+        RunId.make(`run:held-burst-${name}`),
+      );
+      yield* seedParentWithTerminalTask({
+        threadId: parentThreadId,
+        projectId,
+        runId: senders[0]!,
+        rootNodeId,
+        taskId: NodeId.make("node:held-burst-seed"),
+        deliveryState: "acknowledged",
+        now,
+      });
+      const child = yield* seedRestartCancelledChild({
+        parentThreadId,
+        projectId,
+        parentRunId: senders[0]!,
+        rootNodeId,
+        name: "held-burst-child",
+        notifyParent: "settled",
+        completionWake: "always",
+        continuationPending: false,
+        runStatus: "running",
+        now,
+      });
+      const parentRuns = Effect.map(
+        orchestrator.getThreadProjection(parentThreadId),
+        ({ runs }) => runs,
+      );
+      for (const [index, sender] of senders.entries()) {
+        const first = (yield* parentRuns)[0]!;
+        const running = runEvent({
+          threadId: parentThreadId,
+          runId: sender,
+          ordinal: index + 1,
+          status: "running",
+          now,
+        });
+        const { delegatedCompletion: _open, ...fresh } = first;
+        if (index > 0)
+          yield* eventSink.write({
+            commandId: reconcileCommandId(`held-burst-sender-${index}`),
+            events: [
+              ...(yield* parentRuns).map((run) => ({
+                ...running,
+                id: EventId.make(`event:held-burst-ended-${index}-${run.id}`),
+                runId: run.id,
+                payload: { ...run, status: "completed" as const, completedAt: now },
+              })),
+              {
+                ...running,
+                payload: {
+                  ...fresh,
+                  id: sender,
+                  ordinal: index + 1,
+                  status: "running" as const,
+                  completedAt: null,
+                  providerThreadId: first.providerThreadId,
+                  // A parent that is a delegate itself answers each of its own tasks separately.
+                  ...(index === 3
+                    ? { delegatedTaskId: NodeId.make("node:held-burst-own-task") }
+                    : {}),
+                },
+              },
+            ],
+          });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make(`command:held-burst-${index}`),
+          threadId: child.childThreadId,
+          // Its own messages are follow-ups even while the original task waits for its result.
+          senderThreadId: child.childThreadId,
+          messageId: MessageId.make(`message:held-burst-${index}`),
+          text: `Follow-up ${index}`,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      const childRuns = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs;
+      const original = childRuns.find((run) => run.delegatedTaskId === undefined)!;
+      const followUps = childRuns.filter((run) => run.delegatedTaskId !== undefined);
+      assert.equal(followUps.length, 4);
+      const grandchildId = NodeId.make("node:held-burst-grandchild");
+      const wake = {
+        ...original,
+        id: RunId.make("run:held-burst-wake"),
+        userMessageId: MessageId.make("message:run:held-burst-wake"),
+        ordinal: 6,
+      };
+      const grandchild = (status: "running" | "completed") => ({
+        id: EventId.make(`event:held-burst-grandchild-${status}`),
+        type: "subagent.updated" as const,
+        threadId: child.childThreadId,
+        runId: original.id,
+        nodeId: grandchildId,
+        driver,
+        providerInstanceId: modelSelection.instanceId,
+        occurredAt: now,
+        payload: {
+          id: grandchildId,
+          threadId: child.childThreadId,
+          runId: original.id,
+          parentNodeId: NodeId.make("node:held-burst-child-root"),
+          origin: "app_owned" as const,
+          createdBy: "agent" as const,
+          driver,
+          providerInstanceId: modelSelection.instanceId,
+          providerThreadId: null,
+          childThreadId: ThreadId.make("thread:held-burst-grandchild"),
+          nativeTaskRef: null,
+          prompt: "Work in the background.",
+          title: null,
+          model: null,
+          completionWake: "always" as const,
+          status,
+          result: status === "completed" ? "Done." : null,
+          ...(status === "completed"
+            ? { completionDelivery: { state: "acknowledged" as const, observedByRunId: wake.id } }
+            : {}),
+          startedAt: now,
+          completedAt: status === "completed" ? now : null,
+          updatedAt: now,
+        },
+      });
+      const ended = (run: OrchestrationV2Run, minutes: number, joinedRunId?: RunId) => ({
+        id: EventId.make(`event:held-burst-ended-${run.id}`),
+        type: "run.updated" as const,
+        threadId: child.childThreadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: {
+          ...run,
+          status: joinedRunId === undefined ? ("completed" as const) : ("cancelled" as const),
+          startedAt: now,
+          completedAt: DateTime.add(now, { minutes }),
+          ...(joinedRunId === undefined ? {} : { joinedRunId }),
+        },
+      });
+      // The first follow-up joined the original turn, which left a subagent at work. The others had
+      // their own turns meanwhile, and Send now ran the third before the second.
+      const minutes = [0, 2, 1, 3];
+      yield* eventSink.write({
+        commandId: reconcileCommandId("held-burst-turns-ended"),
+        events: [
+          grandchild("running"),
+          ended(original, 0),
+          ...followUps.flatMap((run, index) => [
+            {
+              id: EventId.make(`event:held-burst-answer-${index}`),
+              type: "message.updated" as const,
+              threadId: child.childThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                id: MessageId.make(`message:held-burst-answer-${index}`),
+                threadId: child.childThreadId,
+                runId: run.id,
+                nodeId: null,
+                role: "assistant" as const,
+                text: `Answer ${index}`,
+                attachments: [],
+                streaming: false,
+                createdBy: "agent" as const,
+                creationSource: "server" as const,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            ended(run, minutes[index]!, index === 0 ? original.id : undefined),
+          ]),
+        ],
+      });
+      const deliveries = Effect.map(parentRuns, (runs) =>
+        runs.flatMap((run) => run.delegatedCompletion?.delivery ?? []),
+      );
+      yield* orchestrator.recoverDelegatedTasks;
+      assert.deepEqual(yield* deliveries, [], "reported while the subagent still ran");
+      yield* eventSink.write({
+        commandId: reconcileCommandId("held-burst-settled"),
+        events: [
+          grandchild("completed"),
+          wakeMessage(child.childThreadId, wake.id, original.id, [grandchildId], now),
+          ended(wake, 4),
+        ],
+      });
+      yield* orchestrator.recoverDelegatedTasks;
+      const booked = yield* deliveries;
+      const [firstTask, secondTask, thirdTask, ownTask] = followUps.map(
+        (run) => run.delegatedTaskId!,
+      );
+      // The wake answered last, for the original task and the follow-up that joined its turn. The
+      // notice writes that answer once, so the order of these two means nothing.
+      assert.deepEqual(
+        booked.map(({ taskIds }) => taskIds),
+        [[thirdTask!, secondTask!, firstTask!, child.taskId], [ownTask!]],
+      );
+      // Another restart offers the same two notices again.
+      yield* orchestrator.recoverDelegatedTasks;
+      assert.deepEqual(yield* deliveries, booked);
+    }),
+  );
+
   it.effect("a turn that ended before the restart reports once per conversation and task", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3842,34 +4083,6 @@ it.layer(layerTest)("follow-up ownership after compact-and-send", (it) => {
       streaming: false,
       createdBy: "agent" as const,
       creationSource: "server" as const,
-      createdAt: now,
-      updatedAt: now,
-    },
-  });
-  const wakeMessage = (
-    threadId: ThreadId,
-    runId: RunId,
-    parentRunId: RunId,
-    taskIds: ReadonlyArray<NodeId>,
-    now: DateTime.Utc,
-  ) => ({
-    id: EventId.make(`event:${runId}:wake`),
-    type: "message.updated" as const,
-    threadId,
-    runId,
-    occurredAt: now,
-    payload: {
-      id: MessageId.make(`message:${runId}`),
-      threadId,
-      runId,
-      nodeId: null,
-      role: "user" as const,
-      text: "Delegated task finished.",
-      attachments: [],
-      streaming: false,
-      createdBy: "agent" as const,
-      creationSource: "server" as const,
-      delegatedCompletion: { parentRunId, generation: 1, taskIds },
       createdAt: now,
       updatedAt: now,
     },

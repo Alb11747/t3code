@@ -97,13 +97,16 @@ const QUOTED_REPLY = serializeAssistantCitation({
   comment: "Pick option A",
 });
 
-const claudeSteerSettings = (steerDelivery: "toolBoundary" | "upstream") =>
-  ServerSettings.layerTest({
+const claudeSteerSettings = (
+  steerDelivery: "toolBoundary" | "upstream",
+  otherInstanceId = instanceId,
+) => {
+  const claude = { driver: ProviderDriverKind.make("claudeAgent"), config: { steerDelivery } };
+  return ServerSettings.layerTest({
     responseStreamingMode: "turn",
-    providerInstances: {
-      [instanceId]: { driver: ProviderDriverKind.make("claudeAgent"), config: { steerDelivery } },
-    },
+    providerInstances: { [instanceId]: claude, [otherInstanceId]: claude },
   }).pipe(Layer.orDie);
+};
 
 it.effect.each(["out of order", "first"] as const)(
   "preserves held report batching when starting the queue %s",
@@ -7448,13 +7451,21 @@ const delegatedChildFixture = Effect.fn("delegatedChildFixture")(function* (
   options?: {
     readonly steerDelivery?: "toolBoundary" | "upstream";
     readonly rejectPrompt?: (turn: ProviderAdapter.ProviderAdapterTurnInput) => boolean;
+    /** Threads on one instance share its event queue, so a parent that runs too needs its own. */
+    readonly parentInstanceId?: ProviderInstanceId;
   },
 ) {
   const providerDriver = ProviderDriverKind.make("claudeAgent");
   const harness = yield* nextTurnSelectionHarness(`delegated-child-${name}`, {
     providerDriver,
-    settingsLayer: claudeSteerSettings(options?.steerDelivery ?? "toolBoundary"),
+    settingsLayer: claudeSteerSettings(
+      options?.steerDelivery ?? "toolBoundary",
+      options?.parentInstanceId,
+    ),
     ...(options?.rejectPrompt === undefined ? {} : { rejectPrompt: options.rejectPrompt }),
+    ...(options?.parentInstanceId === undefined
+      ? {}
+      : { switchTargets: [{ instanceId: options.parentInstanceId, driver: providerDriver }] }),
   });
   const parentThreadId = ThreadId.make("thread:delegating-parent");
   const start = Effect.gen(function* () {
@@ -8279,6 +8290,174 @@ it.effect.each(["ended", "stopped"] as const)(
             .filter((task) => tasks.some((run) => run.delegatedTaskId === task.id))
             .map((task) => task.completionDelivery?.state),
           tasks.map(() => "delivered" as const),
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
+it.effect.each(["interrupted", "recovered twice"] as const)(
+  "held results reach a parent once, in one notice (%s before it goes out)",
+  (before) =>
+    Effect.gen(function* () {
+      const parentInstanceId = ProviderInstanceId.make("claude-parent");
+      const { harness, start, send, results } = yield* delegatedChildFixture(`held-${before}`, {
+        parentInstanceId,
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const threadId = yield* start;
+        const parentThreadId = ThreadId.make("thread:delegating-parent");
+        const parent = orchestrator.getThreadProjection(parentThreadId);
+        const wakes = Effect.map(parent, ({ messages }) =>
+          messages.filter((message) => message.delegatedCompletion !== undefined),
+        );
+        const delegating = (yield* parent).runs[0]!;
+        const updateDelegating = (id: string, update: Partial<OrchestrationV2Run>) =>
+          sink.write({
+            events: [
+              {
+                id: EventId.make(id),
+                type: "run.updated",
+                threadId: parentThreadId,
+                runId: delegating.id,
+                occurredAt: delegating.requestedAt,
+                payload: { ...delegating, status: "completed", ...update },
+              },
+            ],
+          });
+        // The tasks of the fixture count as read, so only the follow-ups below are held.
+        yield* sink.write({
+          events: (yield* parent).subagents.map((task) => ({
+            id: EventId.make(`${task.id}:held`),
+            type: "subagent.updated" as const,
+            threadId: parentThreadId,
+            runId: delegating.id,
+            nodeId: task.id,
+            occurredAt: task.updatedAt,
+            payload: {
+              ...task,
+              notifyParent: "settled" as const,
+              completionDelivery: {
+                state: "acknowledged" as const,
+                observedByRunId: delegating.id,
+              },
+            },
+          })),
+        });
+        yield* updateDelegating("delegating-parent:ended", {});
+        yield* finishBatchFixtureTurn(harness, threadId, 0);
+        yield* results([]);
+        yield* worker.drain();
+
+        const answers = ["The logs are fine.", "The tests are fine."];
+        const followUps: Array<OrchestrationV2Run> = [];
+        const parentTurns: Array<number> = [];
+        for (const [index, answer] of answers.entries()) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`parent:${index}`),
+            threadId: parentThreadId,
+            messageId: MessageId.make(`message:parent:${index}`),
+            text: `Parent turn ${index}`,
+            attachments: [],
+            modelSelection: { ...runSelection, instanceId: parentInstanceId },
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          parentTurns.push(harness.started.length - 1);
+          const turn = harness.started.at(-1)!;
+          yield* awaitRunningTurn(parentThreadId, turn.attemptId);
+          // The first turn that delegated ran in the same conversation.
+          if (index === 0)
+            yield* updateDelegating("delegating-parent:conversation", {
+              providerThreadId: turn.providerThread.id,
+            });
+          const followUp = yield* send(threadId, `Follow-up ${index}`);
+          followUps.push(followUp);
+          yield* worker.drain();
+          const childTurn = harness.started.at(-1)!;
+          assert.equal(childTurn.runId, followUp.id);
+          yield* awaitRunningTurn(threadId, childTurn.attemptId);
+          // The first follow-up's build runs on until both have answered.
+          if (index === 0) yield* setAwaitedWork(harness, threadId, followUp.id);
+          yield* finishBatchFixtureTurn(
+            harness,
+            threadId,
+            harness.started.length - 1,
+            true,
+            "completed",
+            answer,
+          );
+          if (index === 0)
+            yield* finishBatchFixtureTurn(harness, parentThreadId, parentTurns[index]!);
+        }
+        assert.isEmpty(yield* wakes);
+
+        if (before === "recovered twice")
+          yield* finishBatchFixtureTurn(harness, parentThreadId, parentTurns[1]!);
+        const woken = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "message.updated" && event.payload.delegatedCompletion !== undefined,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        // The idle session reads no more events, so the end of the work is written directly.
+        yield* sink.write({
+          events: (yield* orchestrator.getThreadProjection(threadId)).providerThreads.map(
+            (providerThread) => ({
+              id: EventId.make("build:ended"),
+              type: "provider-thread.updated" as const,
+              threadId,
+              driver: providerThread.driver,
+              providerInstanceId: providerThread.providerInstanceId,
+              occurredAt: providerThread.updatedAt,
+              payload: { ...providerThread, pendingBackgroundTasks: [] },
+            }),
+          ),
+        });
+        // Startup runs this too. A second pass must not send the notice again.
+        yield* orchestrator.recoverDelegatedTasks;
+        yield* orchestrator.recoverDelegatedTasks;
+        yield* Fiber.join(woken);
+        if (before === "interrupted")
+          yield* orchestrator.dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make("stop-newest"),
+            threadId: parentThreadId,
+            runId: harness.started[parentTurns[1]!]!.runId,
+          });
+        yield* worker.drain();
+        yield* orchestrator.resumeQueuedRuns;
+        yield* worker.drain();
+        const [wake, ...others] = yield* wakes;
+        assert.isEmpty(others);
+        assert.deepEqual(
+          wake!.delegatedCompletion!.taskIds,
+          followUps.map((run) => run.delegatedTaskId!),
+        );
+        for (const answer of answers) assert.lengthOf(wake!.text.split(answer), 2);
+
+        yield* orchestrator.recoverDelegatedTasks;
+        yield* worker.drain();
+        assert.lengthOf(yield* wakes, 1);
+        // Every notice a run books raises its counter, sent or not.
+        const notices = (yield* parent).runs.map(
+          (run) => (run.delegatedCompletion?.nextGeneration ?? 1) - 1,
+        );
+        assert.equal(
+          notices.reduce((sum, count) => sum + count),
+          1,
+        );
+        assert.deepEqual(
+          (yield* results(followUps)).tasks,
+          answers.map((answer) => ["completed", answer]),
         );
       }).pipe(Effect.provide(harness.layer));
     }),

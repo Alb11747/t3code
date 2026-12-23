@@ -8,6 +8,7 @@ import {
   type RunId,
 } from "@t3tools/contracts";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import * as DateTime from "effect/DateTime";
 
 type OwnedRun = Pick<
   OrchestrationV2Run,
@@ -96,9 +97,21 @@ export function joinedTurnRuns(
   return runs.filter((run) => ownerOf(run) === taskId && !runRanAfter(carrier, run));
 }
 
+/** Send now can run a later follow-up first, so the order they were sent in is not enough. */
+export function inFinishOrder(
+  tasks: ReadonlyArray<OrchestrationV2Subagent>,
+  resultRunOf: (task: OrchestrationV2Subagent) => OrchestrationV2Run | undefined,
+): ReadonlyArray<OrchestrationV2Subagent> {
+  const finishedAt = (task: OrchestrationV2Subagent) => {
+    const completedAt = resultRunOf(task)?.completedAt;
+    return completedAt == null ? 0 : DateTime.toEpochMillis(completedAt);
+  };
+  return tasks.toSorted((a, b) => finishedAt(a) - finishedAt(b));
+}
+
 /**
- * The parent run that reports tasks which one child turn settles, so its result is sent once. An
- * ended run, since interrupting a running one drops its results, and the oldest survives a rollback.
+ * The parent run that reports tasks which one child turn or a settling child ends, in one notice.
+ * An ended run, since interrupting a running one drops its results; the oldest survives a rollback.
  * Not shared across a clear, which hides earlier results, or between the tasks that a delegated
  * parent works for, since each waits for its own answer.
  */
@@ -107,6 +120,7 @@ export function sharedReportRuns(
   childRuns: ReadonlyArray<OrchestrationV2Run>,
   parentRuns: ReadonlyArray<OrchestrationV2Run>,
   ownerOf: (childRun: OrchestrationV2Run) => NodeId,
+  childSettled: boolean,
 ): ReadonlyMap<NodeId, RunId> {
   const groups = Map.groupBy(
     tasks.flatMap((task) => {
@@ -122,7 +136,8 @@ export function sharedReportRuns(
     ({ taskId, sender }) => {
       const joined = joinedFollowUpRun(childRuns, taskId);
       const carrier = childRuns.find((run) => run.id === joined?.joinedRunId);
-      return `${carrier === undefined ? taskId : ownerOf(carrier)} ${sender.providerThreadId} ${sender.delegatedTaskId}`;
+      const turn = carrier === undefined ? taskId : ownerOf(carrier);
+      return `${childSettled ? "settled" : turn} ${sender.providerThreadId} ${sender.delegatedTaskId}`;
     },
   );
   const reportRuns = new Map<NodeId, RunId>();

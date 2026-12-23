@@ -272,6 +272,7 @@ import {
 } from "./RestartBackgroundNote.ts";
 import {
   followUpOwnedRuns,
+  inFinishOrder,
   joinedFollowUpRun,
   promotionReceipt,
   sharedReportRuns,
@@ -1440,7 +1441,9 @@ function delegatedCompletionWakeDetail(
       ? taskId
       : JSON.stringify([task.childThreadId, task.status, task.result]);
   });
+  // Fork: the newest result gets the inline space first, since it is the one that still counts.
   const details = [...shared.values()]
+    .toReversed()
     .map(([taskId, ...others]) => {
       const task = tasks.find((candidate) => candidate.id === taskId);
       // A follow-up gets a fresh task id; the child thread links it to the task delegate_task returned.
@@ -1464,6 +1467,7 @@ function delegatedCompletionWakeDetail(
       }
       return `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })
+    .toReversed()
     .join("\n\n");
   return parentCleared
     ? `${details}\n\nThis work started before the conversation was cleared.`
@@ -23040,6 +23044,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
     const cancelAwaitsWork = progress.state === "working" && !progress.onlyAwaitsUserRun;
     const senderRunIds = new Set(openTasks.flatMap((task) => task.runId ?? []));
+    const { owned } = followUpOwnedRuns(childControls.runs, childControls.messages);
+    const ownerOf = (run: OrchestrationV2Run) =>
+      run.delegatedTaskId ?? owned.get(run.id) ?? forkedFrom.nodeId;
     const reportRuns =
       senderRunIds.size < 2
         ? undefined
@@ -23049,12 +23056,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (yield* projectionStore.getThreadRecords(parentThreadId, ["runs"], {
               runIds: [...senderRunIds],
             })).runs,
-            (run) =>
-              run.delegatedTaskId ??
-              followUpOwnedRuns(childControls.runs, childControls.messages).owned.get(run.id) ??
-              forkedFrom.nodeId,
+            ownerOf,
+            progress.state === "result_available",
           );
-    for (const task of openTasks) {
+    const inOrder = inFinishOrder(openTasks, (task) =>
+      delegatedTaskResultRun(
+        task.id === forkedFrom.nodeId
+          ? childControls.runs.filter((run) => ownerOf(run) === task.id)
+          : delegatedTaskRuns(childControls, task.id),
+      ),
+    );
+    for (const task of inOrder) {
       // A cancelled task does not wait for the work its cancel is stopping.
       const cancelled = task.cancelledRunId !== undefined;
       if (
