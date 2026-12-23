@@ -597,6 +597,38 @@ it.effect("shows a subagent's wait after its parent's turn, until the row ends",
   }).pipe(Effect.provide(layer), Effect.scoped);
 });
 
+// Fork audit, Dec 22, 2026: one failed read closed the hold on every waiting turn.
+it.effect("keeps a shown hold through failed reads and drops it once the router says so", () => {
+  const control: { status: number; body: unknown } = {
+    status: 200,
+    body: {
+      held: [
+        {
+          session: "root",
+          kind: "keep_warm",
+          release_at: hold.releaseAt,
+          reset_at: hold.resetAt,
+        },
+      ],
+    },
+  };
+  const { layer } = fixture(control);
+  return Effect.gen(function* () {
+    const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const live = fakeSession("root", 1);
+    yield* keepWarm.register(live.session);
+    yield* TestClock.adjust("30 seconds");
+    assert.isNotNull(live.shown.at(-1));
+    control.status = 500;
+    yield* TestClock.adjust("1 minute");
+    assert.notInclude(live.shown, null);
+    control.status = 200;
+    control.body = { held: [] };
+    yield* TestClock.adjust("30 seconds");
+    assert.isNull(live.shown.at(-1));
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
 it.effect("treats a router without the control endpoint as holding nothing", () => {
   const { layer } = fixture({ status: 404, body: { error: "not found" } });
   return Effect.gen(function* () {

@@ -550,7 +550,9 @@ export const make = Effect.gen(function* () {
     }
     if (active.length === 0) return;
     // A startup receipt can expire before the next background poll. Share fresh reads across starts.
-    const { holds, reporting } = yield* readHolds(target === undefined ? READ_TTL_MS : 2_000);
+    const { holds, reporting, failed } = yield* readHolds(
+      target === undefined ? READ_TTL_MS : 2_000,
+    );
     let ambiguous = false;
     yield* Effect.forEach(
       active,
@@ -569,6 +571,10 @@ export const make = Effect.gen(function* () {
               (right.since ?? "").localeCompare(left.since ?? "") ||
               left.releaseAt.localeCompare(right.releaseAt),
           )[0];
+        // Its router did not answer, so the shown hold may still be there. It ends with the next good
+        // read or once the turn answers.
+        const shownBy = turn.hold === null ? undefined : reportedHubs.get(turn.session);
+        if (!held && shownBy !== undefined && failed.includes(shownBy.sourceId)) return Effect.void;
         const previous = overridden.get(turn.session);
         const owner = held?.hub ?? previous;
         const releases = holds.filter(
