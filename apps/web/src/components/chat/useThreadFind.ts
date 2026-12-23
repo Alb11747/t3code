@@ -22,6 +22,7 @@ import {
   type ThreadFindStart,
   stepThreadFindIndex,
 } from "./threadFind";
+import { nearsListEnd } from "./threadFind.fork";
 import {
   CLOSED_THREAD_FIND,
   closeThreadFindIn,
@@ -158,7 +159,6 @@ export function useThreadFind({
       const nextNavigationId = previous.navigationId + 1;
       if (
         !pending &&
-        (!remote.isPending || counting) &&
         entry &&
         remote.data &&
         (!local ||
@@ -167,11 +167,26 @@ export function useThreadFind({
             (entry) =>
               entry.entryId === local.match.entryId && local.match.occurrence < entry.count,
           )) &&
-        refreshTimerRef.current === null &&
-        lastContentRef.current === content
+        // A count still running is refreshed once it ends, so changed content need not stop a step.
+        (counting ||
+          (!remote.isPending &&
+            refreshTimerRef.current === null &&
+            lastContentRef.current === content))
       ) {
+        const occurrence = nextIndex - entry.startIndex;
+        const relist =
+          counting &&
+          previous.requestId === remote.navigationId &&
+          nearsListEnd(remote.data.navigation ?? [], entry.entryId);
         return {
           ...previous,
+          ...(relist
+            ? {
+                start: { entryId: entry.entryId, occurrence },
+                offset: 0,
+                requestId: nextNavigationId,
+              }
+            : {}),
           navigationId: nextNavigationId,
           localSelection: {
             theme,
@@ -181,7 +196,7 @@ export function useThreadFind({
             match: {
               entryId: entry.entryId,
               runId: entry.runId,
-              occurrence: nextIndex - entry.startIndex,
+              occurrence,
             },
             navigationId: nextNavigationId,
           },
