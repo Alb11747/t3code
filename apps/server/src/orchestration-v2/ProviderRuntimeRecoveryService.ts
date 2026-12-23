@@ -3,6 +3,7 @@ import {
   CommandId,
   isProviderNativeSubagentThread,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type ProviderThreadId,
   type RunAttemptId,
   type RunId,
@@ -33,6 +34,8 @@ import {
   restartContinuationRun,
   restartStopRequested,
 } from "./RestartContinuation.ts";
+import { keepBatchForContinuation, returnContinuedBatches } from "./ContinuedBatchDelivery.fork.ts";
+import { rootProviderTurns } from "./ProviderTurnAcceptance.fork.ts";
 import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
 import {
   REPORT_TO_NOTICE_MESSAGE_PREFIX,
@@ -271,6 +274,20 @@ export const make = Effect.gen(function* () {
       return rewind(unaccepted);
     },
   );
+
+  /** Shutdown saves the continuation of a turn before it cuts it. */
+  const hasPreparedContinuation = (run: OrchestrationV2Run) =>
+    outbox.get(`effect:restart-continuation:${run.id}`).pipe(
+      Effect.map(Option.exists(({ status }) => status === "pending" || status === "running")),
+      Effect.mapError(
+        (cause) =>
+          new ProviderRuntimeRecoveryError({
+            operation: "reconcile",
+            threadId: run.threadId,
+            cause,
+          }),
+      ),
+    );
 
   const reconcileProjection = Effect.fn("ProviderRuntimeRecoveryService.reconcileProjection")(
     function* (
@@ -1182,6 +1199,48 @@ export const make = Effect.gen(function* () {
               now,
             )
           : undefined;
+      // Fork: the batch of a turn that continues stays with it (rules.md#restart-delivery).
+      const returnedLeads: Array<OrchestrationV2Run> = [];
+      for (const [index, event] of events.entries()) {
+        if (event.type !== "run.updated" || event.payload.status !== "cancelled") continue;
+        const run = event.payload;
+        const hasBatch = (run.queuedBatchMembers?.length ?? 0) > 0;
+        if (!hasBatch && run.restartContinuationOfRunId === undefined) continue;
+        if (run.id === continuationRun?.id || (yield* hasPreparedContinuation(run))) {
+          if (hasBatch && rootProviderTurns(run, projection.providerTurns).length > 0)
+            events[index] = { ...event, payload: keepBatchForContinuation(run) };
+          continue;
+        }
+        // This turn resumed another, and nothing resumes it.
+        returnedLeads.push(
+          ...(yield* returnContinuedBatches(
+            projections,
+            projection.thread.id,
+            run.id,
+            "declined",
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "read-projections",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          )),
+        );
+      }
+      for (const lead of returnedLeads) {
+        events.push({
+          id: yield* allocateEventId(),
+          type: "run.updated",
+          threadId: projection.thread.id,
+          runId: lead.id,
+          providerInstanceId: lead.providerInstanceId,
+          occurredAt: now,
+          payload: lead,
+        });
+      }
       let processLossCount = 1;
       // Normal upgrades must not exhaust an unfinished turn's crash allowance.
       if (

@@ -194,7 +194,7 @@ it.effect.each([
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
           hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-          streamDomainEvents: Stream.empty,
+          domainEventsFromNow: Effect.succeed(Stream.empty),
           dispatch: (command) =>
             Effect.sync(() => {
               dispatched.push(command.commandId);
@@ -283,7 +283,7 @@ it.effect("a resumed delegated child awaiting a background command compacts befo
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
           hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-          streamDomainEvents: Stream.empty,
+          domainEventsFromNow: Effect.succeed(Stream.empty),
           dispatch: (command) =>
             Effect.sync(() => {
               dispatched.push(command.commandId);

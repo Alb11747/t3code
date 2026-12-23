@@ -219,7 +219,6 @@ export const make = Effect.gen(function* () {
           : Effect.void;
       }),
     );
-    yield* rearm;
   });
 
   return FyiFlush.of({

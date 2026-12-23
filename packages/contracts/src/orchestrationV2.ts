@@ -1080,6 +1080,15 @@ export const OrchestrationV2Run = Schema.Struct({
       }),
     ),
   ),
+  /** Members of a cut run's prompt that its restart continuation still has to confirm. */
+  continuedBatchMembers: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        runId: RunId,
+        queuePosition: Schema.NullOr(NonNegativeInt),
+      }),
+    ),
+  ),
   queuedBatchPromptRejected: Schema.optional(Schema.Literal(true)),
   /** Original messages joined to this provider input, in delivery order. */
   queuedReportMessageIds: Schema.optional(Schema.Array(MessageId)),

@@ -557,7 +557,6 @@ export const make = Effect.gen(function* () {
         return Effect.void;
       }),
     );
-    yield* resume;
     // Removing or retargeting a task can make its former thread eligible, so recheck both lists.
     let boundThreadIds = new Set<ThreadId>();
     let taskBindings: ReadonlyArray<ThreadId> = [];

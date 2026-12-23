@@ -22,9 +22,11 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -39,6 +41,7 @@ import * as RemoteReport from "../peer/RemoteReportToDelivery.fork.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { PeerMcpClient } from "../peer/PeerMcpClient.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import { ServerActivation } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapterSupport.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -51,6 +54,7 @@ import { sentClaudeWaitNoticesQuery } from "./HoldNoticeStale.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.fork.ts";
 import { queuedAgentReportBatch } from "./QueuedRunOrder.ts";
 import * as ReportToNotices from "./ReportToNotices.fork.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -83,10 +87,17 @@ const layerRemoteOutbox = RemoteReport.layer.pipe(
 // The first event stream fails, as a store outage would; resubscribing reads the real one.
 const layerFailingFirstStream = Layer.effect(
   Orchestrator.OrchestratorV2,
-  Effect.map(Orchestrator.OrchestratorV2, (orchestrator) => ({
-    ...orchestrator,
-    streamDomainEvents: Stream.die(new Error("event stream lost")),
-  })),
+  Effect.map(Orchestrator.OrchestratorV2, (orchestrator) => {
+    let subscriptions = 0;
+    return {
+      ...orchestrator,
+      domainEventsFromNow: Effect.suspend(() =>
+        subscriptions++ === 0
+          ? Effect.succeed(Stream.die(new Error("event stream lost")))
+          : orchestrator.domainEventsFromNow,
+      ),
+    };
+  }),
 );
 const layerFor = (
   fyiFlushDelays?: FyiFlushDelays,
@@ -192,6 +203,20 @@ const runsOf = (threadId: ThreadId) =>
   );
 const runFor = (runs: ReadonlyArray<OrchestrationV2Run>, id: string) =>
   runs.find((run) => run.userMessageId === MessageId.make(id));
+/** The startup scan runs in the background, so a flush it finds due starts some time later. */
+const turnStarted = (id: string) =>
+  Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
+    orchestrator.streamDomainEventsFrom(0).pipe(
+      Stream.filter(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.userMessageId === id &&
+          event.payload.status === "starting",
+      ),
+      Stream.take(1),
+      Stream.runDrain,
+    ),
+  );
 
 it.effect(
   "expires idle and overdue FYIs across restart without waking or losing a later flush",
@@ -276,10 +301,33 @@ it.effect("rearms after a restart from the stored deadline", () =>
       // Started after the FYI was stored, as after a server restart.
       yield* (yield* FyiFlush.FyiFlush).start();
       yield* TestClock.adjust(15 * MINUTE_MS);
-      expect(runFor((yield* runsOf(ownerId)).runs, "timed-fyi")?.status).toBe("starting");
+      yield* turnStarted("timed-fyi");
     }),
   ).pipe(Effect.provide(layerFor())),
 );
+
+it.effect("waits for the end of startup and then sees FYIs stored meanwhile", () => {
+  const activated = Deferred.makeUnsafe<void>();
+  return Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      yield* sendTo(ownerId, "overdue-fyi", { inbox: true, flushInMs: MINUTE_MS });
+      yield* TestClock.adjust(2 * MINUTE_MS);
+      yield* (yield* FyiFlush.FyiFlush).start();
+      // Recovery ends the starts it finds, so a turn started now could stay on "Starting".
+      yield* TestClock.adjust(1);
+      expect(runFor((yield* runsOf(ownerId)).runs, "overdue-fyi")?.status).toBe("queued");
+      yield* sendTo(childId, "startup-fyi", { inbox: true, flushInMs: MINUTE_MS });
+      yield* Deferred.succeed(activated, undefined);
+      yield* turnStarted("overdue-fyi");
+      yield* TestClock.adjust(MINUTE_MS);
+      yield* turnStarted("startup-fyi");
+    }),
+  ).pipe(
+    Effect.provideService(ServerActivation, Deferred.await(activated)),
+    Effect.provide(layerFor()),
+  );
+});
 
 const childRun = (id: string) =>
   Effect.gen(function* () {
@@ -545,6 +593,72 @@ it.effect("starts one turn when a stopped queue of timed FYIs is resumed", () =>
       expect(after.runs.filter((run) => run.status === "starting")).toHaveLength(1);
     }),
   ).pipe(Effect.provide(layerFor())),
+);
+
+// The watch forgets a thread once a prompt takes its last timed FYI.
+it.effect.each([
+  { refused: true, expected: "starting" },
+  { refused: false, expected: "queued" },
+])(
+  "keeps the deadline of an FYI whose prompt was refused, not of an unconfirmed one ($refused)",
+  ({ refused, expected }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* setup;
+        yield* (yield* FyiFlush.FyiFlush).start();
+        yield* sendTo(ownerId, "timed-fyi", { inbox: true, flushInMs: 15 * MINUTE_MS });
+        yield* sendTo(ownerId, "user-work");
+        const sink = yield* EventSink.EventSinkV2;
+        const { messages, runs } = yield* runsOf(ownerId);
+        const starting = runFor(runs, "user-work")!;
+        const now = yield* DateTime.now;
+        const updateRun = (payload: OrchestrationV2Run) =>
+          sink.write({
+            events: [
+              {
+                id: EventId.make(`event:${payload.status}`),
+                type: "run.updated",
+                threadId: ownerId,
+                runId: payload.id,
+                occurredAt: now,
+                payload,
+              },
+            ],
+          });
+        const running = { ...starting, status: "running" as const, startedAt: now };
+        yield* updateRun(running);
+        yield* prepareQueuedAgentReportDelivery({
+          store: yield* ProjectionStore.ProjectionStoreV2,
+          sink,
+          ids: yield* IdAllocator.IdAllocatorV2,
+          run: running,
+          message: messages.find((message) => message.id === "user-work")!,
+          providerText: "Update user-work",
+          leadPrefix: "",
+          includeQueuedReports: false,
+        });
+        yield* TestClock.adjust(MINUTE_MS);
+        const lead = (yield* runsOf(ownerId)).runs.find((run) => run.id === starting.id)!;
+        expect(lead.queuedBatchMembers).toHaveLength(1);
+        yield* updateRun({
+          ...lead,
+          status: "failed",
+          completedAt: now,
+          ...(refused ? { queuedBatchPromptRejected: true as const } : {}),
+        });
+        yield* TestClock.adjust(13 * MINUTE_MS);
+        expect(runFor((yield* runsOf(ownerId)).runs, "timed-fyi")?.status).toBe("queued");
+        yield* TestClock.adjust(MINUTE_MS);
+        expect(runFor((yield* runsOf(ownerId)).runs, "timed-fyi")?.status).toBe(expected);
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.merge(
+          layerFor(),
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+        ),
+      ),
+    ),
 );
 
 it.effect("retries a flush a held queue refused, under a new command id", () =>

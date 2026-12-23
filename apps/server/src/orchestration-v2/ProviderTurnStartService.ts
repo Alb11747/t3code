@@ -135,6 +135,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { TurnNotices } from "./turnNotices.fork.ts";
 import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.fork.ts";
 import { coalesceInboxReports } from "./ReportInboxBatch.fork.ts";
+import { returnContinuedBatches } from "./ContinuedBatchDelivery.fork.ts";
 import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.fork.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -3096,6 +3097,25 @@ export const layer: Layer.Layer<
             },
           },
         ];
+        // Fork: the summary leaves out the FYIs that the cut turn's session had received.
+        if (run.restartContinuationOfRunId !== undefined) {
+          for (const lead of yield* returnContinuedBatches(
+            projectionStore,
+            projection.thread.id,
+            run.restartContinuationOfRunId,
+            "fresh-session",
+          )) {
+            events.push({
+              id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+              type: "run.updated",
+              threadId: projection.thread.id,
+              runId: lead.id,
+              providerInstanceId: lead.providerInstanceId,
+              occurredAt: createdAt,
+              payload: lead,
+            });
+          }
+        }
         return { handoff, turnItem: handoffTurnItem, events };
       });
       // A fresh session would orphan background work still running on the native thread.

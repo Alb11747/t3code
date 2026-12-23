@@ -10,12 +10,14 @@ import {
   ProviderSessionId,
   ProviderTurnId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -37,6 +39,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
+import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.fork.ts";
 import { createWatchingThread, delegate, send } from "./ThreadStop.fork.testkit.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -72,11 +75,12 @@ const makeLayerTest = (
     ProviderReplayHarness.ProviderReplayLayerOptions,
     "continuationRequests" | "continueThreadsAfterServerUpdate"
   > = {},
+  testAdapter = adapter,
 ) =>
-  Layer.merge(
+  Layer.mergeAll(
     ProviderReplayHarness.layerWithRegistry(
       { name: "restart-delivery" },
-      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+      ProviderAdapterRegistry.layerFromAdapters([testAdapter]),
       {
         runEffectWorker: false,
         databaseLayer: layerDatabase,
@@ -84,6 +88,7 @@ const makeLayerTest = (
       },
     ),
     layerProjectionReplay,
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   );
 const layerTest = makeLayerTest();
 
@@ -629,6 +634,178 @@ it.effect("starts a message that began to wait just as the resume was declined",
   }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }))),
 );
 
+// 2026-12-11: three FYIs that Claude had received with a prompt were held as unconfirmed after a
+// restart, although the resumed turn already had them.
+const cutBatchedPrompt = Effect.fnUntraced(function* (trigger: "startup" | "shutdown") {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+  const threadId = ThreadId.make("thread");
+  yield* createWatchingThread(threadId, 1);
+  yield* send(threadId, "start", "start_immediately");
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    createdBy: "agent",
+    creationSource: "mcp",
+    senderThreadId: threadId,
+    commandId: CommandId.make("fyi"),
+    threadId,
+    messageId: MessageId.make("fyi"),
+    text: "The build is green.",
+    attachments: [],
+    inboxOnly: true,
+    dispatchMode: { type: "queue_after_active" },
+  });
+  const sink = yield* EventSink.EventSinkV2;
+  yield* sink.write({ events: yield* resumableTurnEvents(threadId) });
+  const { messages, runs } = yield* orchestrator.getThreadProjection(threadId);
+  yield* prepareQueuedAgentReportDelivery({
+    store: yield* ProjectionStore.ProjectionStoreV2,
+    sink,
+    ids: yield* IdAllocator.IdAllocatorV2,
+    run: runs[0]!,
+    message: messages.find((message) => message.id === runs[0]!.userMessageId)!,
+    providerText: "start",
+    leadPrefix: "",
+    includeQueuedReports: false,
+  });
+  assert.equal(yield* fyiState(threadId), "delivered with 0");
+  if (trigger === "shutdown") {
+    yield* recovery.prepareForShutdown;
+    yield* recovery.reconcile("shutdown");
+    yield* TestClock.adjust("1 millis");
+  }
+  yield* recovery.recover;
+  return threadId;
+});
+
+/** Which run carried the FYI, or how it waits in the queue. */
+const fyiState = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const { messages, runs } = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(
+    threadId,
+  );
+  const run = runs.find((candidate) => candidate.userMessageId === "fyi")!;
+  if (run.status !== "queued")
+    return `delivered with ${runs.findIndex(({ id }) => id === messages.find((message) => message.id === "fyi")!.runId)}`;
+  return run.deliveryUncertain === true ? "unconfirmed" : "waiting";
+});
+
+it.effect.each(["startup", "shutdown"] as const)(
+  "keeps an FYI delivered when a restart resumes the turn that got it (%s)",
+  (trigger) =>
+    Effect.gen(function* () {
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { recover } = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const threadId = yield* cutBatchedPrompt(trigger);
+      assert.equal(yield* fyiState(threadId), "delivered with 0");
+      yield* worker.runOnce();
+      assert.equal(yield* fyiState(threadId), "delivered with 0");
+      // The resumed turn is cut off before it starts, and resumed again.
+      yield* TestClock.adjust("1 millis");
+      yield* recover;
+      yield* worker.runOnce();
+      assert.equal(yield* fyiState(threadId), "delivered with 0");
+      assert.isTrue((yield* (yield* ProjectionReplay.ProjectionReplay).rebuild).valid);
+    }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }))),
+);
+
+it.effect.each([1, 2])(
+  "holds an FYI as unconfirmed when the turn that got it is not resumed, restarts: %i",
+  (count) =>
+    Effect.gen(function* () {
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { recover } = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const threadId = yield* cutBatchedPrompt("startup");
+      if (count === 2) {
+        yield* worker.runOnce();
+        yield* TestClock.adjust("1 millis");
+        yield* recover;
+      }
+      // Newer work, so the resume is declined.
+      yield* send(threadId, "new plan", "start_immediately");
+      assert.equal(yield* fyiState(threadId), "delivered with 0");
+      yield* worker.runOnce();
+      assert.equal(yield* fyiState(threadId), "unconfirmed");
+      assert.isTrue((yield* (yield* ProjectionReplay.ProjectionReplay).rebuild).valid);
+    }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }))),
+);
+
+it.effect("holds an FYI as unconfirmed when nothing resumes the turn that got it", () =>
+  Effect.gen(function* () {
+    const threadId = yield* cutBatchedPrompt("startup");
+    assert.equal(yield* fyiState(threadId), "unconfirmed");
+  }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: false }))),
+);
+
+// The summary a fresh session starts from leaves out notifications, so the FYI would be lost.
+it.effect("gives an FYI to the fresh session that replaces the one that got it", () => {
+  const prompted = Deferred.makeUnsafe<void>();
+  const freshSessionAdapter = {
+    ...adapter,
+    openSession: ({ providerSessionId }) =>
+      Effect.map(DateTime.now, (now) => ({
+        instanceId,
+        driver: adapter.driver,
+        providerSessionId,
+        providerSession: {
+          id: providerSessionId,
+          driver: adapter.driver,
+          providerInstanceId: instanceId,
+          status: "ready",
+          cwd: "/repo",
+          model: modelSelection.model,
+          capabilities: CodexProviderCapabilities,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+        events: Stream.never,
+        resumeThread: ({ providerThread }) =>
+          Effect.fail(
+            new ProviderAdapter.ProviderAdapterResumeThreadError({
+              driver: adapter.driver,
+              providerSessionId,
+              providerThreadId: providerThread.id,
+            }),
+          ),
+        ensureThread: ({ existingProviderThread }) =>
+          Effect.succeed({
+            ...existingProviderThread!,
+            providerSessionId,
+            nativeThreadRef: { driver: adapter.driver, nativeId: "fresh", strength: "strong" },
+          }),
+        startTurn: (turn) =>
+          (turn.preparePrompt?.() ?? Effect.undefined).pipe(
+            Effect.orDie,
+            Effect.andThen(Deferred.succeed(prompted, undefined)),
+            Effect.asVoid,
+          ),
+        steerTurn: () => Effect.die("unused"),
+        interruptTurn: () => Effect.void,
+        respondToRuntimeRequest: () => Effect.void,
+        readThreadSnapshot: () => Effect.die("unused"),
+        rollbackThread: () => Effect.die("unused"),
+        forkThread: () => Effect.die("unused"),
+      })),
+  } as ProviderAdapter.ProviderAdapter["Service"];
+  return Effect.gen(function* () {
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const threadId = yield* cutBatchedPrompt("startup");
+    yield* worker.runOnce();
+    assert.equal(yield* fyiState(threadId), "delivered with 0");
+    yield* worker.runOnce();
+    yield* Deferred.await(prompted);
+    assert.equal(yield* fyiState(threadId), "delivered with 2");
+    assert.isTrue((yield* (yield* ProjectionReplay.ProjectionReplay).rebuild).valid);
+  }).pipe(
+    Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }, freshSessionAdapter)),
+  );
+});
+
+const isFyiReturned = (event: OrchestrationV2DomainEvent) =>
+  event.type === "run.updated" &&
+  event.payload.userMessageId === "fyi" &&
+  event.payload.deliveryUncertain === true;
+
 /** Declines without newer work, so nothing but the decision itself can start what waits. */
 const settleRestartEffect = Effect.gen(function* () {
   const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -636,6 +813,91 @@ const settleRestartEffect = Effect.gen(function* () {
   assert.equal(claimed.request.type, "provider-runtime.continue");
   yield* outbox.succeed({ effectId: claimed.id, workerId: "worker" });
 });
+
+it.effect.each(["stopped", "failed", "cut off and snoozed"] as const)(
+  "returns an FYI as unconfirmed when the resumed turn is %s before it starts",
+  (end) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { recover } = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const threadId = yield* cutBatchedPrompt("startup");
+      yield* worker.runOnce();
+      assert.equal(yield* fyiState(threadId), "delivered with 0");
+      const { runs, thread } = yield* orchestrator.getThreadProjection(threadId);
+      const resumed = runs.at(-1)!;
+      const now = yield* DateTime.now;
+      const common = { threadId, runId: resumed.id, occurredAt: now };
+      const returned = yield* orchestrator
+        .streamDomainEventsFrom(0)
+        .pipe(Stream.filter(isFyiReturned), Stream.take(1), Stream.runDrain, Effect.forkChild);
+      if (end === "stopped") {
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("stop"),
+          threadId,
+        });
+      } else if (end === "failed") {
+        yield* sink.write({
+          events: [
+            {
+              ...common,
+              id: EventId.make("failure"),
+              type: "turn-item.updated",
+              payload: {
+                id: TurnItemId.make("failure"),
+                type: "error",
+                threadId,
+                runId: resumed.id,
+                nodeId: resumed.rootNodeId,
+                providerThreadId: resumed.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 0,
+                status: "failed",
+                title: null,
+                // T3 never retries this class.
+                failure: {
+                  class: "permission_error",
+                  message: "Sign in again.",
+                  code: null,
+                  retryable: false,
+                },
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              ...common,
+              id: EventId.make("failed"),
+              type: "run.updated",
+              payload: { ...resumed, status: "failed", completedAt: now },
+            },
+          ],
+        });
+      } else {
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("snoozed"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...thread, snoozedUntil: DateTime.add(now, { hours: 1 }) },
+            },
+          ],
+        });
+        yield* TestClock.adjust("1 millis");
+        yield* recover;
+      }
+      yield* Fiber.join(returned);
+      assert.equal(yield* fyiState(threadId), "unconfirmed");
+      assert.isTrue((yield* (yield* ProjectionReplay.ProjectionReplay).rebuild).valid);
+    }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }))),
+);
 
 it.effect("starts a server message past a person's held message once the resume is declined", () =>
   Effect.gen(function* () {
@@ -664,6 +926,79 @@ it.effect("starts a server message past a person's held message once the resume 
     yield* automaticMessage(threadId, "notice");
     assert.deepEqual(yield* runStates(threadId), ["cancelled", "queued", "queued"]);
     const started = yield* turnStarts(`${threadId}:notice`).pipe(Effect.forkChild);
+    yield* settleRestartEffect;
+    yield* Fiber.join(started);
+  }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }))),
+);
+
+it.effect("keeps an FYI delivered when a turn that was resumed again gets a late update", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const { recover } = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+    const threadId = yield* cutBatchedPrompt("startup");
+    yield* worker.runOnce();
+    yield* TestClock.adjust("1 millis");
+    yield* recover;
+    const { runs } = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+    const lateUpdate = Effect.fnUntraced(function* (id: string) {
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(id),
+            type: "run.updated",
+            threadId,
+            runId: runs.at(-1)!.id,
+            occurredAt: yield* DateTime.now,
+            payload: runs.at(-1)!,
+          },
+        ],
+      });
+      // Lets the reaction to that update finish.
+      yield* TestClock.adjust("1 millis");
+      assert.equal(yield* fyiState(threadId), "delivered with 0");
+    });
+    yield* lateUpdate("before the second resume");
+    yield* worker.runOnce();
+    yield* lateUpdate("after the second resume");
+  }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }))),
+);
+
+it.effect("starts an overdue FYI once the resume that refused it is declined", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const { recover } = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+    const threadId = ThreadId.make("thread");
+    yield* createWatchingThread(threadId, 1);
+    yield* send(threadId, "start", "start_immediately");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      createdBy: "agent",
+      creationSource: "mcp",
+      senderThreadId: threadId,
+      commandId: CommandId.make("fyi"),
+      threadId,
+      messageId: MessageId.make("fyi"),
+      text: "The build is green.",
+      attachments: [],
+      inboxOnly: true,
+      inboxFlushAt: yield* DateTime.now,
+      dispatchMode: { type: "queue_after_active" },
+    });
+    yield* (yield* EventSink.EventSinkV2).write({ events: yield* resumableTurnEvents(threadId) });
+    yield* recover;
+    const fyi = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+    yield* orchestrator
+      .dispatch({
+        type: "queued-run.start",
+        commandId: CommandId.make("flush"),
+        threadId,
+        runId: fyi.id,
+        inboxFlush: true,
+      })
+      .pipe(Effect.ignore);
+    assert.equal(yield* fyiState(threadId), "waiting");
+    const started = yield* turnStarts("fyi").pipe(Effect.forkChild);
     yield* settleRestartEffect;
     yield* Fiber.join(started);
   }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }))),

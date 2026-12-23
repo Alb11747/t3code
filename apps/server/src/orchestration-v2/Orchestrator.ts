@@ -352,6 +352,7 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
+import { returnContinuedBatches } from "./ContinuedBatchDelivery.fork.ts";
 import { receivingTurnAccepted } from "./ProviderTurnAcceptance.fork.ts";
 import {
   isAutomaticCompletionRun,
@@ -25697,7 +25698,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ),
               ));
           // The retry takes over what the run's load kept running.
-          if (!retries) yield* endRestartLoad(threadId, run.id);
+          if (!retries) {
+            yield* endRestartLoad(threadId, run.id);
+            // Fork: a resumed turn that ended before its prompt was accepted confirms no FYI.
+            yield* threadDispatch.withLock(threadId, returnUnresumedBatches(run)).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to return the FYIs of a turn that did not resume", {
+                  threadId,
+                  runId: run.id,
+                  cause,
+                }),
+              ),
+            );
+          }
         }
         yield* threadDispatch
           .withLock(
@@ -26305,6 +26318,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.map(({ pending }) => pending),
     );
 
+  const returnDeclinedBatches = Effect.fn("Orchestrator.returnDeclinedBatches")(function* (
+    threadId: ThreadId,
+    sourceRunId: RunId,
+  ) {
+    const updated = yield* returnContinuedBatches(
+      projectionStore,
+      threadId,
+      sourceRunId,
+      "declined",
+    );
+    if (updated.length === 0) return;
+    const occurredAt = yield* DateTime.now;
+    yield* writeSystemEvents(
+      updated.map((run) => ({
+        type: "run.updated" as const,
+        threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt,
+        payload: run,
+      })),
+    );
+  });
+
+  /** An old resumed turn also gets late updates, after another continuation took it over. */
+  const returnUnresumedBatches = Effect.fn("Orchestrator.returnUnresumedBatches")(function* (
+    run: OrchestrationV2Run,
+  ) {
+    const { runs } = yield* projectionStore.getThreadRecords(run.threadId, ["runs"], {
+      runIds: [run.id],
+      includeRestartContinuations: true,
+    });
+    if (
+      runs.some((next) => next.restartContinuationOfRunId === run.id) ||
+      (yield* awaitsRestartContinuation(run))
+    )
+      return;
+    yield* returnDeclinedBatches(run.threadId, run.id);
+  });
+
   const recoverDelegatedTask = Effect.fn("Orchestrator.recoverDelegatedTask")(
     function* (
       threadId: ThreadId,
@@ -26336,6 +26389,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         if (!runs.some((run) => run.restartContinuationOfRunId === sourceRunId)) {
           yield* endRestartLoad(threadId, sourceRunId);
+          // Fork: before the queue starts, so that it shows what this turn may not have read.
+          yield* threadDispatch.withLock(threadId, returnDeclinedBatches(threadId, sourceRunId));
         }
       }
       const parentThreadId = yield* appOwnedSubagentParentThreadId(threadId);

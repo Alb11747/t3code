@@ -188,7 +188,7 @@ it.effect.each([
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
           hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-          streamDomainEvents: Stream.empty,
+          domainEventsFromNow: Effect.succeed(Stream.empty),
           dispatch: (command) =>
             Effect.sync(() => {
               actions.push(`dispatch ${command.commandId}`);
@@ -260,7 +260,7 @@ it.effect("sends waiting FYIs once a move pending at the window start is cleared
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
           hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-          streamDomainEvents: Stream.fromQueue(events),
+          domainEventsFromNow: Effect.succeed(Stream.fromQueue(events)),
           dispatch: (command) =>
             Effect.sync(() => {
               actions.push(`dispatch ${command.commandId}`);
@@ -328,6 +328,7 @@ it.effect("resubscribes after the event stream fails and rechecks the threads it
       const actions: Array<string> = [];
       // The run completes while the watch is down, so only the catch-up scan finds it.
       let recoveries = 0;
+      let subscriptions = 0;
       const dependencies = Layer.mergeAll(
         BackgroundCompactionService.layer,
         Layer.mock(ScheduledTaskService)({
@@ -336,8 +337,9 @@ it.effect("resubscribes after the event stream fails and rechecks the threads it
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
           hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-          streamDomainEvents: Stream.die(new Error("event stream lost")),
-          domainEventsFromNow: Effect.succeed(Stream.never),
+          domainEventsFromNow: Effect.sync(() =>
+            subscriptions++ === 0 ? Stream.die(new Error("event stream lost")) : Stream.never,
+          ),
           dispatch: (command) =>
             Effect.sync(() => {
               actions.push(`dispatch ${command.commandId}`);

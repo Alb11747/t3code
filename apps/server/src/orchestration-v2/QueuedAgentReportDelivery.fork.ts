@@ -467,7 +467,12 @@ export const restoreBatchInbox = Effect.fnUntraced(function* (
           queuePosition,
           completedAt: null,
           joinedRunId: undefined,
-          ...(uncertain ? { queueHeld: true, deliveryUncertain: true } : {}),
+          ...(uncertain
+            ? { queueHeld: true, deliveryUncertain: true }
+            : // FyiFlush arms a returned FYI's deadline again only when the update releases it.
+              run.inboxOnly === true && run.inboxFlushAt !== undefined
+              ? { queueHeld: false }
+              : {}),
         },
       },
       {
