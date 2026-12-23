@@ -8,6 +8,7 @@ import {
   MessageId,
   ScheduledTaskId,
   TextGenerationError,
+  reportedScheduledRunStatus,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -103,7 +104,7 @@ describe("ThreadLaunchService fork suites (legacy harness)", () => {
           creationSource: createdBy === "agent" ? "mcp" : "web",
         });
         const result = yield* tasks.runNow({ id: task.id });
-        assert.equal(result.task.lastRunStatus, target === "existing" ? "running" : "succeeded");
+        assert.equal(reportedScheduledRunStatus(result.task), "running");
         const projectThreads = yield* threads.listProjectThreads({
           projectId,
           includeSubagents: false,
@@ -176,7 +177,7 @@ describe("ThreadLaunchService fork suites (legacy harness)", () => {
       });
 
       const result = yield* tasks.runNow({ id: task.id });
-      assert.equal(result.task.lastRunStatus, "running");
+      assert.equal(reportedScheduledRunStatus(result.task), "running");
       const projection = yield* threads.getThreadProjection(launched.threadId);
       const message = projection.messages.find((item) => item.scheduledTaskId === task.id);
       const run = projection.runs.find((item) => item.id === message?.runId);

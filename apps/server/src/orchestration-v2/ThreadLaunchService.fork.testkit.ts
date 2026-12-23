@@ -814,7 +814,7 @@ export const completeScheduledRun = Effect.fn("completeScheduledRun")(function* 
   });
   const settled = yield* tasks.subscribeList().pipe(
     Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === taskId)),
-    Stream.filter((task) => task !== undefined && task.lastRunStatus !== "running"),
+    Stream.filter((task) => task !== undefined && task.lastRunInProgress !== true),
     Stream.runHead,
   );
   assert.equal(Option.getOrThrow(settled)?.lastRunStatus, "succeeded");
