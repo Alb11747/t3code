@@ -20,6 +20,8 @@ import {
   isLiveReportToRecipient,
 } from "./DispatchModeLimit.ts";
 import { isExpiredFyi } from "./FyiInbox.fork.ts";
+import { parseClaudeHoldNotice } from "./HoldNotice.fork.ts";
+import { claudeHoldNoticeIsStale } from "./HoldNoticeStale.fork.ts";
 import { coalesceInboxReports, inboxTextPreview } from "./ReportInboxBatch.fork.ts";
 import {
   isReportToHoldNotice,
@@ -125,12 +127,24 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
       undefined,
       leadPrefix + input.providerText,
     );
-    if (batch.some(({ message }) => message.notification?.source.kind === "reporting_thread")) {
+    if (
+      batch.some(
+        ({ message }) =>
+          message.notification?.source.kind === "reporting_thread" ||
+          parseClaudeHoldNotice(message.id) !== undefined,
+      )
+    ) {
       const recipient = yield* store.getThreadShell(threadId);
       const rejected: OrchestrationV2Run[] = [];
       const canIncludeReport = Effect.fnUntraced(function* (
         message: OrchestrationV2ConversationMessage,
       ) {
+        // A restart loses the timer that drops an ended wait's notice, to a task's parent too.
+        // An unreadable child thread must not block the owner's turn.
+        const ended = yield* claudeHoldNoticeIsStale(store, message.id).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (ended === true) return false;
         const source = message.notification?.source;
         if (source?.kind !== "reporting_thread") return true;
         if (isSubscriptionNotice(message.id))

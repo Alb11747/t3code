@@ -383,7 +383,7 @@ const waitItem = (
     const now = yield* DateTime.now;
     return {
       type: "turn-item.updated",
-      id: EventId.make(`event:${id}:${status}`),
+      id: EventId.make(`event:${id}:${status}:${DateTime.toEpochMillis(now)}`),
       threadId: childId,
       occurredAt: now,
       payload: {
@@ -408,9 +408,11 @@ const waitItem = (
     } satisfies OrchestrationV2DomainEvent;
   });
 
+const record = (event: OrchestrationV2DomainEvent) =>
+  Effect.flatMap(EventSink.EventSinkV2, (sink) => sink.write({ events: [event] }));
 const observe = (event: OrchestrationV2DomainEvent) =>
   Effect.gen(function* () {
-    yield* (yield* EventSink.EventSinkV2).write({ events: [event] });
+    yield* record(event);
     yield* (yield* ReportToNotices.ReportToNotices).handle(event);
   });
 
@@ -526,13 +528,17 @@ const linkedChild = (kind: "claude" | "codex") =>
       reason: "paused",
       resetAt: null,
     } as const;
-    const messageId =
+    const noticeId = (generation?: number) =>
       kind === "claude"
-        ? claudeHoldNoticeIds(childId, run.id, claude).messageId
+        ? claudeHoldNoticeIds(childId, run.id, claude, generation).messageId
         : MessageId.make(reportToHoldNoticePrefix(childId) + codexHoldKey(run.id, codex));
     /** Starts or ends the wait, as the provider would report it. */
-    const wait = Effect.fnUntraced(function* (active: boolean, item = "item:peer") {
-      yield* observe(
+    const wait = Effect.fnUntraced(function* (
+      active: boolean,
+      item = "item:peer",
+      report: typeof observe | typeof record = observe,
+    ) {
+      yield* report(
         kind === "claude"
           ? yield* waitItem(run, item, claude, active ? "running" : "completed")
           : {
@@ -547,10 +553,14 @@ const linkedChild = (kind: "claude" | "codex") =>
             },
       );
     });
-    const effectId = (action: "send" | "cancel") =>
-      EffectOutbox.peerReportEffectPrefix(reportTo, action, kind === "codex") + messageId;
+    const effectId = (action: "send" | "cancel", generation?: number) =>
+      EffectOutbox.peerReportEffectPrefix(reportTo, action, kind === "codex") +
+      noticeId(generation);
     return {
-      messageId,
+      run,
+      claude,
+      messageId: noticeId(),
+      noticeId,
       wait,
       effectId,
       reportTo: { ...reportTo, environmentId: peerEnvironmentId },
@@ -739,6 +749,176 @@ it.effect("tells a parent once about its native subagent's wait, and drops it wh
       expect((yield* notices).map(({ status }) => status)).toEqual(["cancelled", "cancelled"]);
     }),
   ).pipe(Effect.provide(layerFor())),
+);
+
+// Fork audit, Dec 22, 2026: the 30 tries ended after about 12 minutes, so a report to a machine
+// that slept longer never arrived.
+it.effect("reaches a linked owner whose machine slept for hours", () => {
+  const peer: Peer = { online: false, calls: [] };
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const { reportTo } = yield* linkedChild("claude");
+      const messageId = MessageId.make("message:report-to:slept");
+      yield* (yield* RemoteReport.RemoteReportToDelivery).enqueue({ id: childId }, reportTo, {
+        send: { messageId, text: "Done", outcome: "completed", summary: "Done" },
+      });
+      for (let step = 0; step < 8 * 12; step++) yield* TestClock.adjust(5 * MINUTE_MS);
+      peer.online = true;
+      yield* TestClock.adjust(5 * MINUTE_MS);
+      yield* (yield* EffectOutbox.EffectOutboxV2).awaitSettled(
+        EffectOutbox.peerReportEffectPrefix(reportTo, "send") + messageId,
+      );
+      expect(peer.calls).toMatchObject([{ notice: { messageId } }]);
+    }),
+  ).pipe(Effect.provide(layerFor(undefined, codexAdapter, { peer })));
+});
+
+// Fork audit, Dec 22, 2026: a linked owner's notices kept one id per run, so the outbox dropped the
+// notice of a second wait as a duplicate of the first.
+it.effect.each([
+  { link: "up", first: true },
+  { link: "down at the first deadline", first: false },
+])("tells a linked owner about a second wait in the same run, link $link", ({ first }) => {
+  const peer: Peer = { online: first, calls: [] };
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const { noticeId, wait, effectId } = yield* linkedChild("claude");
+      yield* wait(true);
+      yield* TestClock.adjust(15 * MINUTE_MS);
+      if (first) yield* outbox.awaitSettled(effectId("send"));
+      else yield* TestClock.adjust(MINUTE_MS);
+      yield* wait(false);
+      yield* TestClock.adjust(46_000);
+      yield* wait(true, "item:peer-again");
+      peer.online = true;
+      yield* TestClock.adjust(5 * MINUTE_MS);
+      yield* outbox.awaitSettled(effectId("cancel"));
+      yield* TestClock.adjust(10 * MINUTE_MS);
+      yield* outbox.awaitSettled(effectId("send", 2));
+      // A first notice that never got through is dropped, not sent next to the second one.
+      expect(peer.calls).toMatchObject([
+        ...(first ? [{ notice: { messageId: noticeId(1) } }] : []),
+        { cancel: noticeId(1) },
+        { notice: { messageId: noticeId(2) } },
+      ]);
+    }),
+  ).pipe(Effect.provide(layerFor(undefined, codexAdapter, { peer })));
+});
+
+// Found in review: counting generations from the outbox gave a wait that was briefly another kind
+// a second notice next to its first one, which was still waiting to go out.
+it.effect("tells a linked owner once about a wait that was briefly another kind", () => {
+  const peer: Peer = { online: true, calls: [] };
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const { run, claude, messageId, wait, effectId } = yield* linkedChild("claude");
+      const held = { ...claude, kind: "pin" as const };
+      yield* wait(true);
+      yield* TestClock.adjust(2 * MINUTE_MS);
+      yield* wait(false);
+      yield* observe(yield* waitItem(run, "item:held", held));
+      yield* TestClock.adjust(30_000);
+      yield* observe(yield* waitItem(run, "item:held", held, "completed"));
+      yield* wait(true, "item:peer-again");
+      yield* TestClock.adjust(13 * MINUTE_MS);
+      yield* outbox.awaitSettled(effectId("send"));
+      yield* TestClock.adjust(5 * MINUTE_MS);
+      yield* outbox.awaitSettled(effectId("send", 3));
+      expect(peer.calls).toMatchObject([{ notice: { messageId } }]);
+    }),
+  ).pipe(Effect.provide(layerFor(undefined, codexAdapter, { peer })));
+});
+
+// Found in review: an account change ends no wait item, so the replaced notice stayed and later hid
+// the return to its account.
+it.effect("tells a linked owner when a hold returns to an earlier account", () => {
+  const peer: Peer = { online: true, calls: [] };
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const { run, claude, reportTo } = yield* linkedChild("claude");
+      const held = (account: string) => ({ ...claude, kind: "pin" as const, account });
+      for (const [account, minutes] of [
+        ["claude3", 5],
+        ["claude4", 1],
+        ["claude3", 19],
+        ["claude4", 15],
+      ] as const) {
+        yield* observe(yield* waitItem(run, "item:held", held(account)));
+        yield* TestClock.adjust(minutes * MINUTE_MS);
+      }
+      const { messageId } = claudeHoldNoticeIds(childId, run.id, held("claude4"), 4);
+      yield* outbox.awaitSettled(EffectOutbox.peerReportEffectPrefix(reportTo, "send") + messageId);
+      expect(peer.calls.at(-1)).toMatchObject({ notice: { messageId } });
+    }),
+  ).pipe(Effect.provide(layerFor(undefined, codexAdapter, { peer })));
+});
+
+// Fork audit, Dec 22, 2026: the check that drops an ended wait's notice was lost with a restart.
+it.effect("cancels a linked owner's notice of a wait that ended in a restart", () => {
+  const peer: Peer = { online: true, calls: [] };
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const { messageId, wait, effectId } = yield* linkedChild("claude");
+      yield* wait(true);
+      yield* TestClock.adjust(15 * MINUTE_MS);
+      yield* outbox.awaitSettled(effectId("send"));
+      yield* wait(false, "item:peer", record);
+      yield* (yield* ReportToNotices.ReportToNotices).recover();
+      yield* TestClock.adjust(46_000);
+      yield* outbox.awaitSettled(effectId("cancel"));
+      expect(peer.calls.slice(1)).toMatchObject([{ cancel: messageId }]);
+    }),
+  ).pipe(Effect.provide(layerFor(undefined, codexAdapter, { peer })));
+});
+
+it.effect("keeps the notice of a wait that ended in a restart out of the owner's next turn", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      const run = yield* childRun("held");
+      const hold = stall(DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 5 })));
+      yield* observe(yield* waitItem(run, "item:local", hold));
+      yield* record(yield* waitItem(run, "item:local", hold, "completed"));
+      yield* (yield* ReportToNotices.ReportToNotices).recover();
+      yield* TestClock.adjust(MINUTE_MS);
+      yield* sendTo(ownerId, "user-prompt");
+      const owner = yield* runsOf(ownerId);
+      const now = yield* DateTime.now;
+      const started = {
+        ...runFor(owner.runs, "user-prompt")!,
+        status: "running" as const,
+        startedAt: now,
+      };
+      yield* record({
+        type: "run.updated",
+        id: EventId.make("event:owner-running"),
+        threadId: ownerId,
+        runId: started.id,
+        occurredAt: now,
+        payload: started,
+      });
+      const prepared = yield* prepareQueuedAgentReportDelivery({
+        store: yield* ProjectionStore.ProjectionStoreV2,
+        sink: yield* EventSink.EventSinkV2,
+        ids: yield* IdAllocator.IdAllocatorV2,
+        run: started,
+        message: owner.messages.find(({ id }) => id === started.userMessageId)!,
+        providerText: "Update user-prompt",
+        leadPrefix: "",
+        includeQueuedReports: false,
+      });
+      expect(prepared).toBeUndefined();
+      expect((yield* ownerNotices).map(({ run }) => run.status)).toEqual(["cancelled"]);
+    }),
+  ).pipe(
+    Effect.provide(
+      Layer.merge(layerFor(), IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
+    ),
+  ),
 );
 
 // fork.5 audit, Dec 10, 2026: cancellation did not cross machines, so a peer owner still got a

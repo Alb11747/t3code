@@ -946,6 +946,8 @@ export class OrchestrationEffectWorkerV2 extends Context.Service<
 export interface OrchestrationEffectWorkerOptions {
   readonly workerId?: string;
   readonly maxAttempts?: number;
+  /** Fork: the longest pause between tries, 30 seconds by default. */
+  readonly maxRetryDelayMs?: number;
   readonly peerReports?: { readonly awaitWork: Effect.Effect<void> };
 }
 
@@ -963,6 +965,7 @@ export const layerWithOptions = (
       const executor = yield* OrchestrationEffectExecutorV2;
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
+      const maxRetryDelayMs = options.maxRetryDelayMs ?? 30_000;
       const peerReports = options.peerReports;
       const wasCancelled = (effectId: string) =>
         outbox.get(effectId).pipe(
@@ -1199,7 +1202,10 @@ export const layerWithOptions = (
                     effectId: effect.id,
                     workerId,
                     error,
-                    delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
+                    delayMs: Math.min(
+                      maxRetryDelayMs,
+                      100 * 2 ** Math.max(0, effect.attemptCount - 1),
+                    ),
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (!updated) {

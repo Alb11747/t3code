@@ -104,6 +104,14 @@ export const layer = Layer.effect(
           // A wait that ended while the peer was unreachable must not reach it after its cancel.
           if ("send" in notice && (yield* claudeHoldNoticeIsStale(projections, messageId)) === true)
             return;
+          // Its cancel is queued behind it, and the same wait may be back under a newer notice.
+          if (
+            "send" in notice &&
+            Option.isSome(
+              yield* outbox.get(peerReportEffectPrefix(reportTo, "cancel", codexHold) + messageId),
+            )
+          )
+            return;
           const active = "send" in notice ? notice.active : undefined;
           if (active !== undefined) {
             if ("requestId" in active) {
@@ -130,13 +138,16 @@ export const layer = Layer.effect(
             }
           }
 
+          // A cancel that cannot be sent loses the owner no report.
           const failed = (reason: string) =>
-            recordReportToDeliveryFailure(projections, sink, {
-              reporterId: reporter.id,
-              ownerId: request.ownerId,
-              messageId: "send" in notice ? notice.send.messageId : notice.cancel,
-              reason,
-            });
+            "send" in notice
+              ? recordReportToDeliveryFailure(projections, sink, {
+                  reporterId: reporter.id,
+                  ownerId: request.ownerId,
+                  messageId: notice.send.messageId,
+                  reason,
+                })
+              : Effect.void;
           if (reporter.linkOrigin !== undefined && linkOriginIsFenced(reporter.linkOrigin)) {
             yield* failed("The reporting thread cannot use links from this environment.");
             return;
@@ -201,10 +212,13 @@ export const layer = Layer.effect(
           ),
       ),
     });
-    // Keep retrying a sleeping peer; an ambiguous reply can be replayed with the same receiver key.
+    // Keep retrying a sleeping peer for about a day; an ambiguous reply can be replayed with the
+    // same receiver key. The pause doubles up to five minutes, so that sleeping peers rarely hold
+    // one of the two delivery slots.
     const worker = layerWithOptions({
       workerId: `peer-report-to:${process.pid}`,
-      maxAttempts: 30,
+      maxAttempts: 300,
+      maxRetryDelayMs: 5 * 60_000,
       peerReports: { awaitWork: Queue.take(wake) },
     }).pipe(
       Layer.provide(Layer.succeed(OrchestrationEffectExecutorV2, deliveryExecutor)),

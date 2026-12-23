@@ -66,7 +66,7 @@ import {
   reportPromptPreview,
 } from "./ReportInboxBatch.fork.ts";
 import { canDeliverReportTo, findLocalHoldRecipient } from "./DispatchModeLimit.ts";
-import { peerReportEffectPrefix } from "./EffectOutbox.ts";
+import { peerReportEffectPrefix, SETTLED_EFFECT_RETENTION } from "./EffectOutbox.ts";
 import { EventStoreV2 } from "./EventStore.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -75,6 +75,8 @@ import { QUOTA_PIN_HOLD_GRACE_MS } from "../provider/ClaudeKeepWarm.fork.ts";
 import {
   claudeHoldNoticeIds,
   claudeRunHoldNoticePrefix,
+  holdNoticePrefix,
+  parseClaudeHoldNotice,
   sameClaudeWait,
 } from "./HoldNotice.fork.ts";
 import {
@@ -704,6 +706,53 @@ const make = Effect.gen(function* () {
   });
 
   /**
+   * The Claude wait notices sent to a linked owner for one run, or for all of the thread's runs,
+   * newest generation first. A range read on the outbox key: no copy of them is stored here.
+   */
+  const linkedWaitNotices = Effect.fnUntraced(function* (
+    owner: ThreadReportTo,
+    threadId: ThreadId,
+    runId?: RunId,
+  ) {
+    const sendPrefix = peerReportEffectPrefix(owner, "send");
+    const cancelPrefix = peerReportEffectPrefix(owner, "cancel");
+    const from =
+      sendPrefix +
+      (runId === undefined
+        ? holdNoticePrefix(threadId)
+        : claudeRunHoldNoticePrefix(threadId, runId));
+    const rows = yield* sql<{
+      readonly message_id: string;
+      readonly completed_at: string | null;
+      readonly cancelled: number;
+    }>`
+      SELECT substr(sent.effect_id, ${sendPrefix.length + 1}) AS message_id, sent.completed_at,
+        EXISTS (
+          SELECT 1 FROM orchestration_v2_effect_outbox AS cancelled
+          WHERE cancelled.effect_id =
+            ${cancelPrefix} || substr(sent.effect_id, ${sendPrefix.length + 1})
+        ) AS cancelled
+      FROM orchestration_v2_effect_outbox AS sent
+      WHERE sent.effect_id >= ${from} AND sent.effect_id < ${from + "\uffff"}
+    `.pipe(NodeSqliteClient.readOnly);
+    return rows
+      .flatMap((row) => {
+        const notice = parseClaudeHoldNotice(row.message_id);
+        return notice === undefined
+          ? []
+          : [
+              {
+                ...notice,
+                messageId: MessageId.make(row.message_id),
+                completedAt: row.completed_at,
+                cancelled: row.cancelled === 1,
+              },
+            ];
+      })
+      .toSorted((left, right) => right.generation - left.generation);
+  });
+
+  /**
    * Fork: the one sender of Claude router wait notices: to the parent of an unresolved delegated
    * task, else to the reportTo owner (even "never"). Ids name the wait, not the item; a new
    * generation reports a kind or account change, or the same wait after a notice dropped unread.
@@ -772,7 +821,19 @@ const make = Effect.gen(function* () {
     const [latest] = yield* sentClaudeWaitNotices(thread.id, runId).pipe(
       Effect.provideService(SqlClient, sql),
     );
-    let generation = 1;
+    const linked =
+      owner.environmentId === undefined ? [] : yield* linkedWaitNotices(owner, thread.id, runId);
+    // An older notice still waiting to go out covers a wait that was briefly another kind.
+    if (
+      linked.some(
+        (notice, index) =>
+          !notice.cancelled &&
+          (index === 0 || notice.completedAt === null) &&
+          sameClaudeWait(notice, hold),
+      )
+    )
+      return;
+    let generation = (linked[0]?.generation ?? 0) + 1;
     if (latest !== undefined) {
       if (
         owner.environmentId === undefined &&
@@ -784,7 +845,7 @@ const make = Effect.gen(function* () {
         });
         if (runs[0]?.status !== "cancelled") return;
       }
-      generation = latest.generation + 1;
+      generation = Math.max(generation, latest.generation + 1);
     }
     const notice = keepWarmHoldNotice(hold, native);
     const nextCheck = `The next router release or check is at ${hold.releaseAt}.`;
@@ -809,48 +870,46 @@ const make = Effect.gen(function* () {
       ...(notice.reason === null ? {} : { waitReason: notice.reason }),
       summary: `${taskId === undefined ? threadName(thread) : subject} is ${notice.state}`,
     });
+    // An account change ends no wait item, so the replaced notice needs its own check.
+    if (linked.length > 0) yield* checkEndedWait(thread.id, runId);
   });
 
-  /**
-   * Fork: drops this run's still-undelivered wait notices once their wait is over, after the
-   * poll grace. A peer owner gets a cancel for each one sent, which drops it if still queued.
-   */
+  /** A linked owner gets a cancel for each ended wait's notice, which drops it if still queued. */
+  const dropLinkedEndedWaits = Effect.fnUntraced(function* (
+    thread: OrchestrationV2AppThread,
+    runId?: RunId,
+  ) {
+    const peer = thread.reportTo;
+    if (peer?.environmentId == null) return;
+    // Older receipts may have lost their cancel's receipt to pruning.
+    const since = DateTime.formatIso(
+      DateTime.subtractDuration(yield* DateTime.now, SETTLED_EFFECT_RETENTION),
+    );
+    for (const notice of yield* linkedWaitNotices(peer, thread.id, runId)) {
+      if (notice.cancelled || (notice.completedAt !== null && notice.completedAt < since)) continue;
+      const { messageId } = notice;
+      if ((yield* claudeHoldNoticeIsStale(projections, messageId)) !== true) continue;
+      // A never-tried notice goes away with its row, so the same wait can come back under this id.
+      const unsent = yield* sql`
+        DELETE FROM orchestration_v2_effect_outbox
+        WHERE effect_id = ${peerReportEffectPrefix(peer, "send") + messageId}
+          AND status = 'pending' AND attempt_count = 0
+        RETURNING effect_id
+      `;
+      if (unsent.length > 0) continue;
+      yield* remote.enqueue(
+        thread,
+        { ...peer, environmentId: peer.environmentId },
+        { cancel: messageId },
+      );
+    }
+  });
+
+  /** Fork: drops this run's still-undelivered wait notices once their wait is over. */
   const dropEndedWait = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
     const thread = yield* projections.findThread(threadId);
     if (thread == null) return;
-    const peer = thread.reportTo;
-    if (peer?.environmentId != null) {
-      const sendPrefix = peerReportEffectPrefix(peer, "send");
-      const cancelPrefix = peerReportEffectPrefix(peer, "cancel");
-      const from = sendPrefix + claudeRunHoldNoticePrefix(threadId, runId);
-      // A range read on the outbox key, like the Codex hold reconcile: this run's sends only.
-      const rows = yield* sql<{ readonly message_id: string }>`
-        SELECT substr(sent.effect_id, ${sendPrefix.length + 1}) AS message_id
-        FROM orchestration_v2_effect_outbox AS sent
-        WHERE sent.effect_id >= ${from} AND sent.effect_id < ${from + "\uffff"}
-          AND NOT EXISTS (
-            SELECT 1 FROM orchestration_v2_effect_outbox AS cancelled
-            WHERE cancelled.effect_id =
-              ${cancelPrefix} || substr(sent.effect_id, ${sendPrefix.length + 1})
-          )
-      `.pipe(NodeSqliteClient.readOnly);
-      for (const { message_id } of rows) {
-        if ((yield* claudeHoldNoticeIsStale(projections, message_id)) !== true) continue;
-        // A never-tried notice goes away with its row, so the same wait can come back under this id.
-        const unsent = yield* sql`
-          DELETE FROM orchestration_v2_effect_outbox
-          WHERE effect_id = ${sendPrefix + message_id}
-            AND status = 'pending' AND attempt_count = 0
-          RETURNING effect_id
-        `;
-        if (unsent.length > 0) continue;
-        yield* remote.enqueue(
-          thread,
-          { ...peer, environmentId: peer.environmentId },
-          { cancel: MessageId.make(message_id) },
-        );
-      }
-    }
+    yield* dropLinkedEndedWaits(thread, runId);
     const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
     const delegated =
       runs[0] === undefined ? undefined : yield* delegatedOwner(projections, thread, runs[0]);
@@ -882,18 +941,20 @@ const make = Effect.gen(function* () {
     }
   });
 
-  // The next poll can show the same wait again, so check once the grace has passed.
-  const checkEndedWait = (threadId: ThreadId, runId: RunId) =>
+  /** The next poll can show the same wait again, so its end counts only after the poll grace. */
+  const afterWaitGrace = <E>(key: string, drop: Effect.Effect<void, E>) =>
     FiberMap.run(
       endedWaitChecks,
-      `${threadId}\u0000${runId}`,
+      key,
       Effect.sleep(Duration.millis(QUOTA_PIN_HOLD_GRACE_MS)).pipe(
-        Effect.andThen(dropEndedWait(threadId, runId)),
+        Effect.andThen(drop),
         Effect.catchCause((cause) =>
           Effect.logWarning("dropping an ended wait notice failed", { cause }),
         ),
       ),
     );
+  const checkEndedWait = (threadId: ThreadId, runId: RunId) =>
+    afterWaitGrace(`${threadId}\u0000${runId}`, dropEndedWait(threadId, runId));
 
   const cancelQueued = (owner: ThreadReportTo, childThreadId: ThreadId, key: string) =>
     cancelQueuedMessage(owner, childThreadId, reportToNoticeIds(childThreadId, key).messageId);
@@ -1074,6 +1135,9 @@ const make = Effect.gen(function* () {
             ),
           );
         yield* keepGoing(holdReactions.withLock(thread.id, reconcileCodexHolds(thread.id)));
+        // A restart ends waits and loses their pending checks. A local owner's are made on delivery.
+        if (thread.reportTo?.environmentId !== undefined)
+          yield* afterWaitGrace(thread.id, dropLinkedEndedWaits(thread));
         yield* keepGoing(
           Effect.gen(function* () {
             const reportTo = thread.reportTo;
