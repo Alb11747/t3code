@@ -101,6 +101,7 @@
     "./state/assets": "./src/state/assets.ts",
     "./state/claudeKeepWarm": "./src/state/claudeKeepWarm.fork.ts",
     "./state/limitContinuation": "./src/state/limitContinuation.fork.ts",
+    "./state/notificationLinkedTask": "./src/state/notificationLinkedTask.fork.ts",
     "./state/upcomingTime": "./src/state/upcomingTime.fork.ts",
     "./state/attachments": "./src/state/attachments.ts",
     "./state/attachment-uploads": "./src/state/attachmentUploads.ts",

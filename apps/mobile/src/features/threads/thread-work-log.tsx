@@ -134,6 +134,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useAssetUrl } from "../../state/assets";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import { useNotifiedLinkedTask } from "./useNotifiedLinkedTask.fork";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 import { environmentThreadShells } from "../../state/threads";
 import { useQuietThreadShell } from "../../state/entities";
@@ -1237,6 +1238,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     (typeof lookedUpTitle === "string" ? lookedUpTitle.trim() : "") ||
     readTarget?.title;
 
+  const openLinkedTask = useNotifiedLinkedTask(props.environmentId, row.projectedItem.item);
   const canSignInToMcp = useAtomValue(
     threadEnvironment.mcpSignInStart.permissionAtom(props.environmentId),
   );
@@ -1399,6 +1401,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     row.projectedItem.item.type === "notification"
       ? notificationChildThreadId(row.projectedItem.item.source)
       : undefined;
+  const opensNotifiedAgent = notifiedSubagentThreadId !== undefined || openLinkedTask !== null;
   const notice = row.projectedItem.item;
   const mcpSignInTarget: McpSignInTarget | null =
     canSignInToMcp &&
@@ -1414,7 +1417,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   // Signed in or turned off, the notice is an ordinary row again.
   const opensMcpSignIn = mcpSignInTarget !== null && !mcpSignedIn && !mcpTurnedOff;
   // A sign-in notice opens its sheet instead; a nested button would be out of VoiceOver's reach.
-  const canExpand = row.canExpand && notifiedSubagentThreadId === undefined && !opensMcpSignIn;
+  const canExpand = row.canExpand && !opensNotifiedAgent && !opensMcpSignIn;
   const fetchedItem = fetchedDetail.data?.item ?? null;
   const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
   const reasoningText = reasoning
@@ -1545,11 +1548,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ) : null
         }
         accessibilityRole={
-          notifiedSubagentThreadId !== undefined
-            ? "link"
-            : canExpand || opensMcpSignIn
-              ? "button"
-              : undefined
+          opensNotifiedAgent ? "link" : canExpand || opensMcpSignIn ? "button" : undefined
         }
         accessibilityLabel={
           failed
@@ -1561,7 +1560,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 : accessiblePreview
         }
         accessibilityHint={
-          notifiedSubagentThreadId !== undefined
+          opensNotifiedAgent
             ? gt`Opens this agent's thread. Long press to copy.`
             : opensMcpSignIn
               ? gt`Opens the sign-in. Long press to copy.`
@@ -1573,6 +1572,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         }
         accessibilityState={canExpand ? { expanded } : undefined}
         onPress={() => {
+          if (openLinkedTask !== null) {
+            openLinkedTask();
+            return;
+          }
           if (notifiedSubagentThreadId !== undefined) {
             const item = row.projectedItem?.item;
             const source = item?.type === "notification" ? item.source : undefined;

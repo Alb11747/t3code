@@ -105,6 +105,7 @@ import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
+import { useNotifiedLinkedTask } from "./useNotifiedLinkedTask.fork.ts";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import {
   inlineReferencedAttachmentIds,
@@ -1557,6 +1558,7 @@ const WorkRow = memo(function WorkRow(props: {
   );
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
   const openAgentThread = useOpenAgentThread();
+  const linkedTask = useNotifiedLinkedTask(threadRef.environmentId, item);
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
   const workEntry =
     liveReasoningText !== null && liveReasoningText !== row.workEntry.detail
@@ -1595,11 +1597,13 @@ const WorkRow = memo(function WorkRow(props: {
   const tone = usageLimit ? theme.warningForeground : destructive ? theme.closed : undefined;
   // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn && !mcpSignIn.turnedOff;
-  const canExpand = row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
+  const canExpand =
+    row.canExpand && notifiedThreadId === undefined && linkedTask === null && !opensMcpSignIn;
   const header = (
     <Pressable
       onPress={() => {
-        if (notifiedThreadId !== undefined) {
+        if (linkedTask !== null) openAgentThread(linkedTask.target, linkedTask.title);
+        else if (notifiedThreadId !== undefined) {
           const target = { environmentId: threadRef.environmentId, threadId: notifiedThreadId };
           openAgentThread(
             target,
