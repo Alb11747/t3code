@@ -29,6 +29,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
@@ -52,6 +53,7 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import * as DirectMove from "./DirectMove.fork.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
@@ -66,10 +68,10 @@ const LFS_DOWNLOAD_GUIDANCE =
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
 
 /**
- * Moves a thread to a linked environment with its conversation and files. One copy stays
- * live: this one takes no turns while moving and only reads once moved; a failed move releases
- * it. An agent can only ask, with a card in its thread: the user accepts it and picks the
- * machine. Accepted mid-turn, it waits for the turn to end, and a message before then cancels.
+ * Moves a thread to a linked environment with its conversation and files. One copy stays live, and
+ * a failed move releases it. An agent's request becomes a card its user accepts, unless nothing is
+ * left to confirm (rules.md#direct-move). Mid-turn, a move waits for the turn to end, and a message
+ * before then cancels it.
  */
 export class ThreadHandoff extends Context.Service<
   ThreadHandoff,
@@ -82,8 +84,9 @@ export class ThreadHandoff extends Context.Service<
       ThreadHandoffError
     >;
     /**
-     * Shows a card in the calling agent's thread asking its user to move it. Nothing moves
-     * until a client answers with `start`; `environmentId` is a suggestion the user may change.
+     * `queued`: the calling agent's thread moves to `environmentId` once its turn ends.
+     * `proposed`: a card in the thread asks its user, and nothing moves until a client answers
+     * with `start`; `environmentId` is a suggestion the user may change.
      */
     readonly propose: (
       scope: McpInvocationContext.McpInvocationScope,
@@ -93,7 +96,12 @@ export class ThreadHandoff extends Context.Service<
         readonly continuationPrompt?: string | undefined;
       },
     ) => Effect.Effect<
-      { readonly environmentId?: EnvironmentId; readonly label?: string },
+      {
+        readonly state: "proposed" | "queued";
+        readonly environmentId?: EnvironmentId;
+        readonly label?: string;
+        readonly note?: string;
+      },
       ThreadHandoffError
     >;
     /**
@@ -223,6 +231,8 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
 const make = Effect.gen(function* () {
   const handoffs = yield* Scope.Scope;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  // Fork: two requests from one turn queue one move.
+  const queueing = yield* Semaphore.make(1);
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
@@ -240,6 +250,9 @@ const make = Effect.gen(function* () {
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
+
+  const notFound = () =>
+    new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." });
 
   /** The thread's agent, acting on its own behalf there through the link. */
   const scopeFor = (thread: {
@@ -288,25 +301,33 @@ const make = Effect.gen(function* () {
   /**
    * Ends a move as failed. An agent whose request the user accepted ended its turn to wait for
    * the move, so it is woken with the reason, as a link request's answer wakes its agent.
+   * `quietly` leaves the agent alone after a direct move's turn was stopped or written to.
    */
   const failMove = Effect.fnUntraced(function* (
     threadId: ThreadId,
     expected: HandoffState,
     failed: Extract<OrchestrationV2ThreadHandoff, { readonly state: "failed" }>,
+    quietly = false,
   ) {
     yield* setHandoff(threadId, expected, failed, "failed");
+    if (quietly) return;
     yield* Effect.gen(function* () {
       const records = yield* threads.getThreadRecords(threadId, ["turnItems"], {
         turnItemTypes: ["handoff_request"],
         messageRoles: [],
       });
-      const asked = records.turnItems.some(
-        (item) =>
-          item.type === "handoff_request" &&
-          item.acceptedHandoffId === failed.handoffId &&
-          item.failure !== undefined,
-      );
-      if (!asked || records.thread.archivedAt !== null || records.thread.deletedAt !== null) {
+      const asked = records.turnItems.flatMap((item) =>
+        item.type === "handoff_request" &&
+        item.acceptedHandoffId === failed.handoffId &&
+        item.failure !== undefined
+          ? [item]
+          : [],
+      )[0];
+      if (
+        asked === undefined ||
+        records.thread.archivedAt !== null ||
+        records.thread.deletedAt !== null
+      ) {
         return;
       }
       yield* threads.dispatch({
@@ -314,7 +335,10 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(`command:handoff:${threadId}:${failed.handoffId}:tell-agent`),
         threadId,
         messageId: MessageId.make(`message:handoff-failed:${failed.handoffId}`),
-        text: `The user accepted moving this thread to ${failed.label}, but the move failed: ${failed.lastError} The thread stays here.`,
+        text:
+          asked.direct === true
+            ? `This thread did not move to ${failed.label}: ${failed.lastError} The thread stays here. Ask again only if the user still wants the move and the reason is gone.`
+            : `The user accepted moving this thread to ${failed.label}, but the move failed: ${failed.lastError} The thread stays here.`,
         notification: {
           source: { kind: "background_task" },
           outcome: "failed",
@@ -676,6 +700,21 @@ const make = Effect.gen(function* () {
     if (uncertain) recovering.set(threadId, recovery);
     const scope = scopeFor(thread);
     let replaceBundle = false;
+    // Fork: access lowered since the turn ended keeps the code and thread here. Once an import may
+    // have landed, it is only confirmed.
+    const stillDirect = Effect.gen(function* () {
+      if (handoff.requestedByRunId === undefined || handoff.confirmingImport === true) return;
+      const now = yield* threads.getThreadRecords(threadId, []).pipe(Effect.mapError(notFound));
+      const problem = yield* DirectMove.directMoveProblem(
+        links,
+        threads,
+        now.thread,
+        handoff.environmentId,
+      );
+      if (problem !== undefined) {
+        return yield* new ThreadHandoffError({ reason: "refused", message: problem });
+      }
+    });
     const attempt = Effect.gen(function* () {
       const projectId =
         handoff.sentScratch !== undefined
@@ -765,6 +804,7 @@ const make = Effect.gen(function* () {
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
+        yield* stillDirect;
         // Remember a replacement before POST. Shutdown can lose the reply to a stored archive.
         return yield* upload(
           scope,
@@ -808,6 +848,7 @@ const make = Effect.gen(function* () {
                 ),
               );
       if (packed !== undefined) {
+        yield* stillDirect;
         if (replaceBundle) uncertain = true;
         const attachmentId = yield* upload(scope, handoff.environmentId, packed);
         const { branch, tip, snapshot, extras, lfs } = packed;
@@ -927,6 +968,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      yield* stillDirect;
       // Persist the fence before sending an import whose reply may be lost.
       if (handoff.confirmingImport !== true) {
         yield* setHandoff(
@@ -1075,12 +1117,12 @@ const make = Effect.gen(function* () {
   });
 
   /** Background subagents outlive their turn and still change the checkout a move would pack. */
-  const subagentsStillWork = (threadId: ThreadId) =>
+  const subagentsStillWork = (threadId: ThreadId, unknown = false) =>
     threads.getThreadShell(threadId).pipe(
       Effect.map(
         (shell) => shell?.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false,
       ),
-      Effect.orElseSucceed(() => false),
+      Effect.orElseSucceed(() => unknown),
     );
 
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
@@ -1155,9 +1197,6 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const notFound = () =>
-    new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." });
-
   const requestCards = (threadId: ThreadId) =>
     threads
       .getThreadRecords(threadId, ["turnItems"], {
@@ -1218,6 +1257,45 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** Fork: where `thread` can go without asking its user, or undefined when a card must ask. */
+  const directDestination = Effect.fn("ThreadHandoff.directDestination")(
+    function* (
+      thread: OrchestrationV2AppThread,
+      environmentId: EnvironmentId,
+      requested: ProjectId | undefined,
+    ) {
+      if (
+        (yield* DirectMove.directMoveProblem(links, threads, thread, environmentId)) !== undefined
+      ) {
+        return undefined;
+      }
+      const link = yield* DirectMove.certainLink(links, environmentId);
+      if (link === undefined) return undefined;
+      const destination = { environmentId, label: link.label };
+      const cwd =
+        thread.worktreePath ??
+        Option.getOrUndefined(yield* projects.getById(thread.projectId))?.workspaceRoot;
+      if (cwd === undefined) return undefined;
+      if (!(yield* git.canPack(cwd))) {
+        const scratch =
+          thread.worktreePath !== null &&
+          (yield* managedFolders.isScratchProject(thread.projectId));
+        return scratch ? { ...destination, projectId: undefined } : undefined;
+      }
+      const match = yield* inspectRemoteProject(scopeFor(thread), environmentId, thread.projectId);
+      if (requested === undefined || requested === match.projectId) {
+        return match.projectId === null
+          ? undefined
+          : { ...destination, projectId: match.projectId };
+      }
+      // A named project settles which copy of this repository, never which repository.
+      return "projectChoices" in match && match.projectChoices?.some(({ id }) => id === requested)
+        ? { ...destination, projectId: requested }
+        : undefined;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
   const propose: ThreadHandoff["Service"]["propose"] = Effect.fn("ThreadHandoff.propose")(
     function* (scope, input) {
       if (scope.thread === undefined) {
@@ -1227,10 +1305,20 @@ const make = Effect.gen(function* () {
         });
       }
       const threadId = scope.thread.threadId;
+      // Taken before the checks, so a message sent while they run keeps the thread here.
+      const requestedAt = DateTime.formatIso(yield* DateTime.now);
       const records = yield* threads
         .getThreadRecords(threadId, ["runs"], { messageRoles: [] })
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
+      if (DirectMove.resultIsAwaitedHere(thread)) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: DirectMove.RESULT_IS_AWAITED,
+        });
+      }
+      const queued = DirectMove.queuedMoveTo(thread.handoff, input.environmentId);
+      if (queued !== undefined) return queued;
       if (thread.archivedAt !== null) {
         return yield* new ThreadHandoffError({
           reason: "refused",
@@ -1275,21 +1363,91 @@ const make = Effect.gen(function* () {
               ...(suggested === undefined ? {} : { label: suggested.label }),
               ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
             };
-      yield* closeOpenRequests(threadId);
-      yield* recordRequest(
-        {
-          id: TurnItemId.make(
-            `turn-item:handoff-request:${(yield* random.uuidV4()).replaceAll("-", "")}`,
-          ),
-          threadId,
-          runId: run.id,
-          nodeId: run.rootNodeId,
-          ...suggestion,
-          continuationPrompt: input.continuationPrompt,
-        },
-        "pending",
+      const direct =
+        input.environmentId === undefined
+          ? undefined
+          : yield* directDestination(thread, input.environmentId, input.projectId);
+      const cardId = TurnItemId.make(
+        `turn-item:handoff-request:${(yield* random.uuidV4()).replaceAll("-", "")}`,
       );
-      return suggestion;
+      const queueOrAsk = Effect.gen(function* () {
+        const now = yield* threads
+          .getThreadRecords(threadId, ["runs"], { messageRoles: [] })
+          .pipe(Effect.mapError(notFound));
+        const already = DirectMove.queuedMoveTo(now.thread.handoff, input.environmentId);
+        if (already !== undefined) return already;
+        // Another request, or the user accepting an older card, can win while the checks run.
+        const state = now.thread.handoff?.state ?? null;
+        if (state !== null && state !== "failed") {
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message: `This thread's move is already ${state}.`,
+          });
+        }
+        const asking = ThreadManagement.latestActiveRun(now);
+        if (asking?.id !== run.id || asking.rootNodeId === null) {
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message: DirectMove.TURN_CUT_SHORT,
+          });
+        }
+        // After a failed move, or one the user cancelled in this turn, only the user starts another.
+        const confirm =
+          direct === undefined ||
+          state === "failed" ||
+          (yield* requestCards(threadId)).some(
+            (item) => item.runId === run.id && item.direct === true,
+          );
+        yield* closeOpenRequests(threadId);
+        yield* recordRequest(
+          {
+            id: cardId,
+            threadId,
+            runId: run.id,
+            nodeId: asking.rootNodeId,
+            ...suggestion,
+            continuationPrompt: input.continuationPrompt,
+          },
+          "pending",
+        );
+        if (confirm) {
+          return {
+            state: "proposed" as const,
+            ...suggestion,
+            ...(thread.reportTo == null ? {} : { note: DirectMove.OWNER_STOPS_HEARING }),
+          };
+        }
+        yield* setHandoff(
+          threadId,
+          state,
+          {
+            state: "pending",
+            handoffId: (yield* random.uuidV4()).replaceAll("-", ""),
+            ...direct,
+            ...(input.continuationPrompt === undefined
+              ? {}
+              : { continuationPrompt: input.continuationPrompt }),
+            acceptedAt: requestedAt,
+            requestedByRunId: run.id,
+          },
+          "pending",
+          undefined,
+          cardId,
+        );
+        return {
+          state: "queued" as const,
+          environmentId: direct.environmentId,
+          label: direct.label,
+        };
+      });
+      // Accepts its own card, so a crash in between leaves only a card. Runs on its own fiber:
+      // Stop interrupts this tool call, and a move queued but not settled would hold the queue.
+      return yield* queueOrAsk.pipe(
+        queueing.withPermits(1),
+        Effect.tap(() => settle(threadId)),
+        Effect.forkIn(handoffs),
+        Effect.flatMap(Fiber.join),
+      );
     },
   );
 
@@ -1485,14 +1643,33 @@ const make = Effect.gen(function* () {
         });
         const handoff = records.thread.handoff;
         if (handoff?.state !== "pending") return;
-        const live = records.runs.some(
+        const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...rest } = handoff;
+        const { requestedByRunId, ...kept } = rest;
+        const callOff = (lastError: string, quietly?: boolean) =>
+          failMove(threadId, "pending", { ...kept, state: "failed", lastError }, quietly);
+        // Fork: only a turn that finished hands its own move on (rules.md#direct-move).
+        const liveRuns = records.runs.filter(
           (run) =>
             run.status === "running" ||
             run.status === "starting" ||
             run.status === "waiting" ||
             run.status === "preparing",
         );
-        if (live) return;
+        if (
+          requestedByRunId !== undefined &&
+          !liveRuns.some((run) => run.id === requestedByRunId) &&
+          (!records.runs.some((run) => run.id === requestedByRunId && run.status === "completed") ||
+            // A turn that finishes just as it is stopped still ends as completed.
+            (yield* threads.getThreadRecords(threadId, ["turnItems"], {
+              turnItemRunIds: [requestedByRunId],
+              turnItemTypes: ["run_interrupt_request"],
+              turnItemStatuses: ["completed"],
+            })).turnItems.length > 0)
+        ) {
+          yield* callOff(DirectMove.TURN_CUT_SHORT, true);
+          return;
+        }
+        if (liveRuns.length > 0) return;
         // Someone wrote after the user accepted, steered into the turn or queued
         // after it: new instructions win. That is the user, or an agent the
         // user works through, such as an orchestrator.
@@ -1501,24 +1678,50 @@ const make = Effect.gen(function* () {
             ? undefined
             : Option.getOrUndefined(DateTime.make(handoff.acceptedAt))) ??
           records.runs.at(-1)?.requestedAt;
+        const unread = requestedByRunId === undefined ? [] : records.runs.filter(isPassiveInboxRun);
         const writtenSince = records.messages.some(
-          (message) => asked !== undefined && DateTime.isGreaterThan(message.createdAt, asked),
+          (message) =>
+            asked !== undefined &&
+            DateTime.isGreaterThan(message.createdAt, asked) &&
+            !unread.some((run) => run.userMessageId === message.id),
         );
-        if (writtenSince || records.runs.some((run) => run.status === "queued")) {
+        if (
+          writtenSince ||
+          records.runs.some((run) => run.status === "queued" && !unread.includes(run))
+        ) {
+          if (requestedByRunId !== undefined) {
+            yield* callOff(DirectMove.MESSAGE_ARRIVED, true);
+            return;
+          }
           yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
           return;
         }
-        if (yield* subagentsStillWork(threadId)) {
-          const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
-          yield* failMove(threadId, "pending", {
-            ...failed,
-            state: "failed",
-            lastError: SUBAGENTS_STILL_WORK,
-          });
+        if (yield* subagentsStillWork(threadId, requestedByRunId !== undefined)) {
+          yield* callOff(SUBAGENTS_STILL_WORK);
+          return;
+        }
+        const problem =
+          requestedByRunId === undefined
+            ? undefined
+            : unread.length > 0
+              ? DirectMove.INBOX_ARRIVED
+              : yield* DirectMove.directMoveProblem(
+                  links,
+                  threads,
+                  records.thread,
+                  handoff.environmentId,
+                );
+        if (problem !== undefined) {
+          yield* callOff(problem);
           return;
         }
         const { acceptedAt: _accepted, ...moving } = handoff;
-        yield* setHandoff(threadId, "pending", { ...moving, state: "departing" }, "departing");
+        yield* setHandoff(threadId, "pending", { ...moving, state: "departing" }, "departing").pipe(
+          // Something arrived since the read above. Left pending, nothing would settle it again.
+          Effect.catch((error) =>
+            requestedByRunId === undefined ? Effect.fail(error) : callOff(error.message),
+          ),
+        );
       }
       const now = yield* threads.getThreadRecords(threadId, []);
       if (now.thread.handoff?.state === "departing") {

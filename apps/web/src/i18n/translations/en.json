@@ -12800,5 +12800,7 @@
   "ce733a6f56769149": "Plan ends",
   "ec862d197fafa23c": "Credits",
   "09e13b2e2bdd8d5b": "Saved reset",
-  "0e8175709eec2eca": ["ends ", ["duration"]]
+  "0e8175709eec2eca": ["ends ", ["duration"]],
+  "d8abbb2eb4134023": ["Queued for ", ["machine"], " by the agent"],
+  "3c06068be39147d1": ["Not moved to ", ["machine"], ": ", ["reason"]]
 }

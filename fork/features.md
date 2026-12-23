@@ -74,6 +74,12 @@ Claude questions have configurable minimum and maximum waits (defaults 5 and 60 
 
 An agent can also ask without waiting (`t3_ask_user`). The call returns at once with a request ID, the turn goes on or ends, and the answer arrives as a user message: in the running turn where the provider can take one, otherwise as the next turn. Until it is answered, dismissed or withdrawn, the thread shows that it needs input, including after its turn, a restart or a compaction. It notifies once. The same question asked again returns the open card, and the agent sees which of its other cards are open and can withdraw them. Such a card holds nothing back: agents' reports, scheduled checks and the automatic resume after a usage limit still arrive. An owner in a linked environment hears of a delegated task's question while the task runs, as a local owner does. A turn that ended or was stopped cannot post one.
 
+### Moves without a card
+
+An agent asked to move its thread to a linked machine moves it when its turn ends, without a card, if nothing is left to confirm. The thread row records the move, and the reason if it did not happen. Every other request keeps the card, and moving by hand is unchanged. Repeating the request for the same machine returns the queued move unchanged, so a message sent after the first request still cancels it. [Conditions](rules.md#direct-move)
+
+Known limits: a move does not carry a reporting owner along, and reports from linked machines to a moved thread fail. If a link is removed while the reply to an import is lost, the thread here stays closed, because the other copy may exist.
+
 ## Scheduled work and models
 
 ### Schedules and webhooks

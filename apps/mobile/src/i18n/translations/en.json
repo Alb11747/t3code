@@ -7454,5 +7454,7 @@
   "b0b0ac82c16a369e": "Run now options",
   "0216a8a7a679e94c": "Run now is on",
   "753caf4cb428c4a0": "Overdue",
-  "b7fc537f481e74dd": [["time"], " left"]
+  "b7fc537f481e74dd": [["time"], " left"],
+  "d8abbb2eb4134023": ["Queued for ", ["machine"], " by the agent"],
+  "3c06068be39147d1": ["Not moved to ", ["machine"], ": ", ["reason"]]
 }

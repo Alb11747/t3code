@@ -220,6 +220,12 @@ Owner decisions on command, file and permission approvals require full access. A
 
 Scheduled check script changes require full access in default mode. Withdrawn approvals close. Unattended full-access Codex command approvals exclude execution and network policy amendments. Manual usage refreshes respect source limits and require full access in default mode for agents. Hub credentials stay private.
 
+### direct-move
+
+An agent moves its own thread without a card only if all of this holds: its turn is active, the thread has full access in its default mode, one stored link names the machine, answers and has full access, and one project there holds the thread's repository (or the agent named one that does). A side chat, a thread with a reporting owner and a thread that local threads report to keep the card. So does a request after a failed move, or after the user cancelled one the same turn queued. A delegated thread or workflow step is refused, because its result is awaited here. The user can still move it by hand.
+
+The thread, its owners and the stored link are checked again when the turn ends and just before the code and the import are sent. A failed check keeps the thread here. So do Stop, a failed turn, a new message, an unread inbox item and a running subagent. The agent is told only if its turn completed and no message is waiting. A move never grants access, and an import whose reply was lost keeps the source closed until the other machine answers.
+
 ### data-isolation
 
 Development runs never use the live data home or resume copied live work. Archived settled tool output remains identifiable and byte-for-byte restorable. Machine-readable results and unfinished commands stay intact. Database repair keeps temporary copies beside the database.
