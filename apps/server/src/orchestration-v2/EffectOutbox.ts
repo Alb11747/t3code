@@ -636,6 +636,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 active.status = 'pending'
                 AND active.rowid < candidate.rowid
                 AND active.effect_type <> 'provider-turn.admit'
+                -- Fork: a wait notice that is not due yet holds back no other peer report.
+                AND NOT (
+                  active.effect_type = 'peer-report-to.deliver'
+                  AND active.attempt_count = 0
+                  AND active.available_at > active.created_at
+                )
                 AND ${
                   excludeRestartContinuations
                     ? sql`active.effect_type != 'provider-runtime.continue'`

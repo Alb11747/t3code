@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -33,6 +34,7 @@ import {
   reportToHoldNoticePrefix,
 } from "../orchestration-v2/ReportToDeliveryFailure.fork.ts";
 import { activeCodexHoldNotice, CODEX_HOLD_KEY } from "../orchestration-v2/CodexHoldNotice.fork.ts";
+import { parseClaudeHoldNotice } from "../orchestration-v2/HoldNotice.fork.ts";
 import { claudeHoldNoticeIsStale } from "../orchestration-v2/HoldNoticeStale.fork.ts";
 import { forkParked } from "../serverActivation.ts";
 import { PeerLinks } from "./PeerLinks.ts";
@@ -216,17 +218,29 @@ export const layer = Layer.effect(
           reportToHoldNoticePrefix(reporter.id) + CODEX_HOLD_KEY,
         );
         const id = peerReportEffectPrefix(owner, reason, codexHold) + messageId;
+        // The owner cannot see a wait end while the link is down, so its delay runs here and the
+        // checks above drop the notice of an ended wait. Other timed notices never go stale.
+        const holdDelayMs =
+          "send" in notice && (codexHold || parseClaudeHoldNotice(messageId) !== undefined)
+            ? (notice.send.flushAfterMs ?? 0)
+            : 0;
         yield* outbox.enqueue([
           {
             id,
             commandId: CommandId.make(id),
             threadId: reporter.id,
+            ...(holdDelayMs === 0
+              ? {}
+              : { availableAt: DateTime.add(yield* DateTime.now, { milliseconds: holdDelayMs }) }),
             request: {
               type: "peer-report-to.deliver",
               environmentId: owner.environmentId,
               ownerId: owner.threadId,
               ...(owner.boundAt === undefined ? {} : { boundAt: owner.boundAt }),
-              notice,
+              notice:
+                "send" in notice && holdDelayMs > 0
+                  ? { ...notice, send: { ...notice.send, flushAfterMs: 0 } }
+                  : notice,
             },
           },
         ]);

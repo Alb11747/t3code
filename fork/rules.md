@@ -172,7 +172,7 @@ Warm turns can move or stall, never enter a cold hold. Stalls retain cache with 
 
 ### wait-reports
 
-A parent or reporting owner receives one notice per wait start or change of account or wait kind only if the wait persists for the hold delay (default 15 minutes), regardless of notification mode. Ending a wait cancels undelivered notices even across linked environments. Unchanged checks, release-time changes, reset jitter under a minute and reason or flag changes stay silent.
+A parent or reporting owner receives one notice per wait start or change of account or wait kind only if the wait persists for the hold delay (default 15 minutes), regardless of notification mode. Ending a wait cancels undelivered notices even across linked environments. For a linked owner the delay runs on the reporting machine, and the notice leaves it only if the wait still holds then, so a wait that ends sooner never wakes the owner, even after an outage. Unchanged checks, release-time changes, reset jitter under a minute and reason or flag changes stay silent.
 
 A delegated run waiting in T3's own launch queue keeps its starting status, says that T3 has not launched it and gives the reason, with the expected start when one is known. This is never called stalled or held. A slow start with no known cause never gets a guessed reason. Reporting the wait never changes when the run starts.
 

@@ -39,7 +39,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as RemoteReport from "../peer/RemoteReportToDelivery.fork.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
-import { PeerMcpClient } from "../peer/PeerMcpClient.ts";
+import { PeerMcpClient, transportFailure } from "../peer/PeerMcpClient.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -49,6 +49,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as FyiFlush from "./FyiFlush.fork.ts";
+import { codexHoldKey } from "./CodexHoldNotice.fork.ts";
 import { claudeHoldNoticeIds } from "./HoldNotice.fork.ts";
 import { sentClaudeWaitNoticesQuery } from "./HoldNoticeStale.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -56,6 +57,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.fork.ts";
 import { queuedAgentReportBatch } from "./QueuedRunOrder.ts";
+import { reportToHoldNoticePrefix } from "./ReportToDeliveryFailure.fork.ts";
 import * as ReportToNotices from "./ReportToNotices.fork.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
@@ -72,18 +74,40 @@ const codexAdapter = {
   openSession: () => Effect.die("FYI flush tests must not open a provider process"),
 } as ProviderAdapter.ProviderAdapter["Service"];
 const peerEnvironmentId = EnvironmentId.make("owner-environment");
-// The real delivery service writes its outbox rows; it is never started, so nothing is sent.
-const layerRemoteOutbox = RemoteReport.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      Layer.mock(PeerMcpClient)({}),
-      Layer.mock(PeerLinks)({}),
-      Layer.succeed(ServerEnvironmentIdentity, {
-        getEnvironmentId: Effect.succeed(EnvironmentId.make("reporter-environment")),
-      }),
+type Peer = { online: boolean; readonly calls: Array<Record<string, unknown>> };
+/** The real delivery service with a peer that records each call that reaches it. */
+const layerRemoteOutbox = (peer: Peer) =>
+  RemoteReport.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(PeerMcpClient, {
+          call: ({ arguments: received, success }) =>
+            peer.online
+              ? Effect.suspend(() => {
+                  peer.calls.push(received);
+                  return Schema.decodeEffect(success)({}).pipe(Effect.orDie);
+                })
+              : Effect.fail(transportFailure.unreachable("The peer is offline.")),
+        }),
+        Layer.mock(PeerLinks)({
+          get: () =>
+            Effect.succeedSome({
+              environmentId: peerEnvironmentId,
+              label: "Owner",
+              urls: [],
+              access: "full-access",
+              linkedAt: DateTime.makeUnsafe(0),
+              expiresAt: DateTime.makeUnsafe(24 * 60 * MINUTE_MS),
+              lastReachedAt: null,
+              lastError: null,
+            }),
+        }),
+        Layer.succeed(ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("reporter-environment")),
+        }),
+      ),
     ),
-  ),
-);
+  );
 // The first event stream fails, as a store outage would; resubscribing reads the real one.
 const layerFailingFirstStream = Layer.effect(
   Orchestrator.OrchestratorV2,
@@ -102,7 +126,7 @@ const layerFailingFirstStream = Layer.effect(
 const layerFor = (
   fyiFlushDelays?: FyiFlushDelays,
   adapter = codexAdapter,
-  variant: { readonly peerOutbox?: true; readonly failFirstStream?: true } = {},
+  variant: { readonly peer?: Peer; readonly failFirstStream?: true } = {},
 ) =>
   Layer.mergeAll(
     ReportToNotices.layer,
@@ -113,8 +137,8 @@ const layerFor = (
     Layer.provide(layerDatabase),
     Layer.provide(ServerSettings.layerTest(fyiFlushDelays === undefined ? {} : { fyiFlushDelays })),
     Layer.provideMerge(
-      (variant.peerOutbox === true
-        ? layerRemoteOutbox
+      (variant.peer !== undefined
+        ? layerRemoteOutbox(variant.peer)
         : Layer.mock(RemoteReport.RemoteReportToDelivery)({})
       ).pipe(
         Layer.provideMerge(
@@ -460,54 +484,155 @@ it.effect("drops the undelivered notice of a hold that ends before its flush", (
   ).pipe(Effect.provide(layerFor())),
 );
 
+/** A child whose owner is on another machine, with that machine's delivery worker running. */
+const linkedChild = (kind: "claude" | "codex") =>
+  Effect.gen(function* () {
+    const engine = yield* Orchestrator.OrchestratorV2;
+    yield* engine.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${childId}`),
+      projectId: ProjectId.make("project:fyi"),
+      threadId: childId,
+      title: "Worker",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      reportTo: { threadId: ThreadId.make("thread:peer-owner"), environmentId: peerEnvironmentId },
+    });
+    yield* (yield* RemoteReport.RemoteReportToDelivery).start();
+    const reportTo = (yield* engine.getThreadRecords(childId, [])).thread.reportTo!;
+    const run = yield* childRun("peer-hold");
+    const claude = stall(DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 5 })));
+    const codex = {
+      token: EventId.make("event:codex-hold"),
+      reason: "paused",
+      resetAt: null,
+    } as const;
+    const messageId =
+      kind === "claude"
+        ? claudeHoldNoticeIds(childId, run.id, claude).messageId
+        : MessageId.make(reportToHoldNoticePrefix(childId) + codexHoldKey(run.id, codex));
+    /** Starts or ends the wait, as the provider would report it. */
+    const wait = Effect.fnUntraced(function* (active: boolean, item = "item:peer") {
+      yield* observe(
+        kind === "claude"
+          ? yield* waitItem(run, item, claude, active ? "running" : "completed")
+          : {
+              type: "run.updated",
+              id: active ? codex.token : EventId.make("event:codex-released"),
+              threadId: childId,
+              runId: run.id,
+              occurredAt: yield* DateTime.now,
+              payload: active
+                ? { ...run, status: "starting", codexUsageHold: codex }
+                : { ...run, status: "running", codexUsageHold: null },
+            },
+      );
+    });
+    const effectId = (action: "send" | "cancel") =>
+      EffectOutbox.peerReportEffectPrefix(reportTo, action, kind === "codex") + messageId;
+    return {
+      messageId,
+      wait,
+      effectId,
+      reportTo: { ...reportTo, environmentId: peerEnvironmentId },
+    };
+  });
+
+// Reported Dec 14, 2026: the owner's machine ran the delay, so a wait that ended while
+// the link was down still woke the owner once the cancel had run out of retries.
+it.effect.each(["claude", "codex"] as const)(
+  "never sends a linked owner a %s wait that ended while the link was down",
+  (kind) => {
+    const peer: Peer = { online: true, calls: [] };
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const { wait, effectId, reportTo } = yield* linkedChild(kind);
+        yield* wait(true);
+        yield* TestClock.adjust(MINUTE_MS);
+        // The thread's other reports do not wait for the notice.
+        const other = MessageId.make("message:report-to:other");
+        yield* (yield* RemoteReport.RemoteReportToDelivery).enqueue({ id: childId }, reportTo, {
+          send: { messageId: other, text: "Done", outcome: "completed", summary: "Done" },
+        });
+        yield* outbox.awaitSettled(EffectOutbox.peerReportEffectPrefix(reportTo, "send") + other);
+        expect(peer.calls).toMatchObject([{ notice: { messageId: other } }]);
+
+        peer.online = false;
+        yield* wait(false);
+        yield* TestClock.adjust(20 * MINUTE_MS);
+        peer.online = true;
+        yield* TestClock.adjust(MINUTE_MS);
+        yield* outbox.awaitSettled(effectId("send"));
+        expect(peer.calls).toHaveLength(1);
+        // Nothing went out, so nothing is cancelled and the thread shows no delivery problem.
+        expect(Option.isNone(yield* outbox.get(effectId("cancel")))).toBe(true);
+        const { turnItems } = yield* runsOf(childId);
+        expect(turnItems.map(({ title }) => title)).not.toContain("Report delivery issue");
+      }),
+    ).pipe(Effect.provide(layerFor(undefined, codexAdapter, { peer })));
+  },
+);
+
+// Found in review: an ended wait's unsent notice kept its outbox id, so the same wait coming back
+// was reported at the first wait's deadline, or never once that deadline had passed.
+it.effect("gives a linked owner's returning wait its own full delay", () => {
+  const peer: Peer = { online: true, calls: [] };
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const { messageId, wait, effectId } = yield* linkedChild("claude");
+      yield* wait(true);
+      yield* TestClock.adjust(2 * MINUTE_MS);
+      yield* wait(false);
+      yield* TestClock.adjust(8 * MINUTE_MS);
+      yield* wait(true, "item:peer-again");
+      yield* TestClock.adjust(14 * MINUTE_MS);
+      expect(peer.calls).toEqual([]);
+      yield* TestClock.adjust(MINUTE_MS);
+      yield* outbox.awaitSettled(effectId("send"));
+      expect(peer.calls).toMatchObject([{ notice: { messageId } }]);
+    }),
+  ).pipe(Effect.provide(layerFor(undefined, codexAdapter, { peer })));
+});
+
 // fork.5 audit, Dec 10, 2026: cancellation did not cross machines, so a peer owner still got a
 // stall notice 15 minutes after a short stall ended (router rule wait-reports).
-it.effect("cancels a peer owner's wait notice when the hold ends before its flush", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const engine = yield* Orchestrator.OrchestratorV2;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const peerOwner = {
-        threadId: ThreadId.make("thread:peer-owner"),
-        environmentId: peerEnvironmentId,
-      };
-      yield* engine.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make(`create:${childId}`),
-        projectId: ProjectId.make("project:fyi"),
-        threadId: childId,
-        title: "Worker",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-        reportTo: peerOwner,
-      });
-      const reportTo = (yield* engine.getThreadRecords(childId, [])).thread.reportTo!;
-      const run = yield* childRun("peer-short-hold");
-      const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 5 }));
-      const hold = stall(resetAt);
-      yield* observe(yield* waitItem(run, "item:peer-short", hold));
-      const { messageId } = claudeHoldNoticeIds(childId, run.id, hold);
-      const sent = EffectOutbox.peerReportEffectPrefix(reportTo, "send") + messageId;
-      const cancel = EffectOutbox.peerReportEffectPrefix(reportTo, "cancel") + messageId;
-      expect(Option.isSome(yield* outbox.get(sent))).toBe(true);
+it.effect.each(["claude", "codex"] as const)(
+  "tells a linked owner about a %s wait when it is due and cancels the notice when it ends",
+  (kind) => {
+    const peer: Peer = { online: true, calls: [] };
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const { messageId, wait, effectId } = yield* linkedChild(kind);
+        yield* wait(true);
+        yield* TestClock.adjust(14 * MINUTE_MS);
+        expect(peer.calls).toEqual([]);
+        // The link is down at the deadline: a wait that goes on is reported once it is back.
+        peer.online = false;
+        yield* TestClock.adjust(2 * MINUTE_MS);
+        peer.online = true;
+        yield* TestClock.adjust(MINUTE_MS);
+        yield* outbox.awaitSettled(effectId("send"));
+        expect(peer.calls).toMatchObject([{ notice: { messageId, flushAfterMs: 0 } }]);
 
-      yield* TestClock.adjust(5 * MINUTE_MS);
-      yield* observe(yield* waitItem(run, "item:peer-short", hold, "completed"));
-      // Within the poll grace the same wait can come back, so nothing is cancelled yet.
-      expect(Option.isNone(yield* outbox.get(cancel))).toBe(true);
-      yield* TestClock.adjust(46_000);
-      expect(Option.getOrThrow(yield* outbox.get(cancel)).request).toMatchObject({
-        type: "peer-report-to.deliver",
-        environmentId: peerEnvironmentId,
-        notice: { cancel: messageId },
-      });
-    }),
-  ).pipe(Effect.provide(layerFor(undefined, codexAdapter, { peerOutbox: true }))),
+        yield* wait(false);
+        if (kind === "claude") {
+          // Within the poll grace the same wait can come back, so nothing is cancelled yet.
+          expect(Option.isNone(yield* outbox.get(effectId("cancel")))).toBe(true);
+          yield* TestClock.adjust(46_000);
+        }
+        yield* outbox.awaitSettled(effectId("cancel"));
+        expect(peer.calls.slice(1)).toMatchObject([{ cancel: messageId }]);
+      }),
+    ).pipe(Effect.provide(layerFor(undefined, codexAdapter, { peer })));
+  },
 );
 
 // fork.5 audit, Dec 10, 2026: one failed domain event stream stopped timed FYIs for good.

@@ -711,6 +711,14 @@ const make = Effect.gen(function* () {
       `.pipe(NodeSqliteClient.readOnly);
       for (const { message_id } of rows) {
         if ((yield* claudeHoldNoticeIsStale(projections, message_id)) !== true) continue;
+        // A never-tried notice goes away with its row, so the same wait can come back under this id.
+        const unsent = yield* sql`
+          DELETE FROM orchestration_v2_effect_outbox
+          WHERE effect_id = ${sendPrefix + message_id}
+            AND status = 'pending' AND attempt_count = 0
+          RETURNING effect_id
+        `;
+        if (unsent.length > 0) continue;
         yield* remote.enqueue(
           thread,
           { ...peer, environmentId: peer.environmentId },
@@ -808,11 +816,13 @@ const make = Effect.gen(function* () {
       const cancelPrefix = peerReportEffectPrefix(reportTo, "cancel", true);
       const from = sendPrefix + prefix;
       // The send records retain the exact peer message IDs, including an unconfirmed send.
+      // One that was never tried needs no cancel: the checks before it goes out drop it.
       const rows = yield* sql<{ readonly message_id: string }>`
         SELECT substr(sent.effect_id, ${sendPrefix.length + 1}) AS message_id
         FROM orchestration_v2_effect_outbox AS sent
         WHERE sent.effect_id >= ${from} AND sent.effect_id < ${from + "\uffff"}
           AND sent.thread_id = ${threadId}
+          AND sent.attempt_count > 0
           AND NOT EXISTS (
             SELECT 1 FROM orchestration_v2_effect_outbox AS cancelled
             WHERE cancelled.effect_id =
@@ -884,9 +894,6 @@ const make = Effect.gen(function* () {
             return yield* onClaudeWait(event.threadId, item, item.keepWarm);
           // A wait that ended before the owner read its notice no longer needs it. The next poll
           // can show the same wait again, so check once the grace has passed.
-          const context = yield* reportingThread(event.threadId, true);
-          if (context !== undefined)
-            yield* cancelQueued(context.reportTo, event.threadId, `hold:${item.id}`);
           const runId = item.runId;
           if (runId !== null) {
             yield* FiberMap.run(
