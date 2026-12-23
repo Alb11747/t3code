@@ -7314,6 +7314,17 @@ it.effect.each(["next", "/goal ship it", "fresh next", "compaction follow-up"])(
           const threadId = yield* startFirstTurn;
           yield* send("compact", "/compact", "queue");
           yield* send("queued", "queued", "queue");
+          // A long thread leaves many of these between the messages that still wait.
+          for (const id of ["dropped-1", "dropped-2", "dropped-3"]) {
+            yield* send(id, id, "queue");
+            const { runs } = yield* orchestrator.getThreadProjection(threadId);
+            yield* orchestrator.dispatch({
+              type: "queued-run.cancel",
+              commandId: CommandId.make(`cancel:${id}`),
+              threadId,
+              runId: runs.find((run) => run.userMessageId === `message:${id}`)!.id,
+            });
+          }
           const dependent = promoted === "compaction follow-up";
           const senderThreadId = ThreadId.make("thread:report-sender");
           if (dependent) {
@@ -7334,6 +7345,7 @@ it.effect.each(["next", "/goal ship it", "fresh next", "compaction follow-up"])(
           } else {
             yield* send("next", promoted, "queue", promoted.startsWith("fresh"));
           }
+          yield* send("later", "later", "queue");
           const settled = yield* orchestrator.streamDomainEvents.pipe(
             Stream.filter(
               (event) =>
@@ -7401,7 +7413,7 @@ it.effect.each(["next", "/goal ship it", "fresh next", "compaction follow-up"])(
               (item) => item.type === "run_interrupt_request" && item.runId === compactRun.id,
             ),
           );
-          assert.deepEqual((yield* read(threadId)).queue, ["queued"]);
+          assert.deepEqual((yield* read(threadId)).queue, ["queued", "later"]);
           assert.lengthOf(started, 3);
           assert.deepEqual(
             started.slice(0, 2).map((turn) => turn.message.text),

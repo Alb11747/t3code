@@ -785,6 +785,73 @@ it.effect("compact and send commits its compaction and message in one command", 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a message can join a turn that started after its compaction and another turn", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("thread:join-after-compaction");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:join-after-compaction"),
+      threadId,
+      projectId: ProjectId.make("project:join-after-compaction"),
+      title: "Join after compaction",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const runOf = (id: MessageId) =>
+      Effect.map(orchestrator.getThreadRecords(threadId, ["runs"]), ({ runs }) =>
+        runs.find((run) => run.userMessageId === id)!,
+      );
+    const complete = Effect.fnUntraced(function* (id: MessageId) {
+      const run = yield* runOf(id);
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`event:completed:${id}`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* orchestrator.resumeQueuedRuns;
+    });
+    const earlier = MessageId.make("message:earlier");
+    const compact = MessageId.make("message:compact");
+    const first = MessageId.make("message:first");
+    const second = MessageId.make("message:second");
+    const third = MessageId.make("message:third");
+    yield* sendFromWeb(threadId, earlier, "Hello");
+    yield* complete(earlier);
+    yield* sendFromWeb(threadId, compact, "/compact");
+    for (const id of [first, second, third])
+      yield* sendFromWeb(threadId, id, "Continue", { afterCompactionMessageId: compact });
+    yield* endCompaction(threadId, yield* runOf(compact), true);
+    yield* orchestrator.resumeQueuedRuns;
+    yield* complete(first);
+    const target = yield* runOf(second);
+    expect(target.status).toBe("starting");
+    yield* orchestrator.dispatch({
+      type: "queued-message.promote-to-steer",
+      commandId: CommandId.make("promote:join-after-compaction"),
+      threadId,
+      queuedRunId: (yield* runOf(third)).id,
+      targetRunId: target.id,
+      requestedBy: "agent",
+    });
+    expect((yield* runOf(third)).steerWhenReadyRunId).toBe(target.id);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("two messages behind a compaction that did nothing go out one after the other", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

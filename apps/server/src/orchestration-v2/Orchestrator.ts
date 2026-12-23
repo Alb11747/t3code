@@ -18179,12 +18179,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.boundaryOffer === undefined;
     if (
       !sendNow &&
-      storedQueuedRun.afterCompactionMessageId !== undefined &&
-      !(yield* compactionSucceeded(
-        command.threadId,
-        storedQueuedRun.afterCompactionMessageId,
-        projection.runs,
-      ))
+      !["none", "succeeded"].includes((yield* prerequisiteCompaction(storedQueuedRun)).state)
     ) {
       return yield* new OrchestratorCommandRejectedError({
         commandId: command.commandId,
