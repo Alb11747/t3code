@@ -18093,29 +18093,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             subagentIds: [],
           }
         : undefined;
-    const projection = yield* loadProjectionForCommand(
-      command,
-      boundaryFilter === undefined
-        ? [
-            "runs",
-            "nodes",
-            "attempts",
-            "messages",
-            "providerThreads",
-            "providerTurns",
-            "providerSessions",
-            "turnItems",
-            "runtimeRequests",
-            "subagents",
-          ]
-        : ["runs", "nodes", "attempts", "messages", "providerTurns", "subagents"],
-      // User messages measure a restart's model switch. Steering reads root and live nodes only.
-      boundaryFilter ?? {
-        turnItemTypes: ["user_message"],
-        messageRoles: ["user"],
-        omitSettledLeafNodes: true,
-      },
-    );
+    const loadRecords = (recentCommandRuns?: ProjectionRecordFilter["recentCommandRuns"]) =>
+      loadProjectionForCommand(
+        command,
+        boundaryFilter === undefined
+          ? [
+              "runs",
+              "nodes",
+              "attempts",
+              "messages",
+              "providerThreads",
+              "providerTurns",
+              "providerSessions",
+              "turnItems",
+              "runtimeRequests",
+              "subagents",
+            ]
+          : ["runs", "nodes", "attempts", "messages", "providerTurns", "subagents"],
+        boundaryFilter ?? {
+          // User messages measure a restart's model switch. Steering reads root and live nodes only.
+          turnItemTypes: ["user_message"],
+          messageRoles: ["user"],
+          omitSettledLeafNodes: true,
+          omitSettledSubagents: true,
+          ...(recentCommandRuns === undefined ? {} : { recentCommandRuns }),
+        },
+      );
+    let projection = yield* loadRecords({
+      keepRunIds: [command.queuedRunId, command.targetRunId],
+      omitOlderCompletedRuns: "dispatch",
+    });
     const storedQueuedRun = projection.runs.find(
       (candidate) => candidate.id === command.queuedRunId,
     );
@@ -18709,6 +18716,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         return;
       }
+    }
+    // A steer that changes the model can restart on another provider, whose handoff covers every run.
+    if (target !== undefined && !modelSelectionsEqual(target.modelSelection, modelSelection)) {
+      projection = yield* loadRecords();
     }
     yield* joinQueuedRunToTurn({
       command,
