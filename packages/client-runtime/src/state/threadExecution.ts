@@ -505,7 +505,8 @@ function runProviderSession(
 
 /**
  * Whether Resume can start: the run's continuation, else the held queue. The server refuses that
- * continuation while any request is pending, so the queue must not be released in its place.
+ * continuation while the turn waits on a request, so the queue must not be released in its place.
+ * An async question (`message`) holds nothing back.
  */
 export function canResumeThread(
   projection: Pick<ThreadStructure, "runtimeRequests">,
@@ -513,7 +514,9 @@ export function canResumeThread(
   queueHeld: boolean,
 ): boolean {
   if (resumableRunId === null) return queueHeld;
-  return !projection.runtimeRequests.some((request) => request.status === "pending");
+  return !projection.runtimeRequests.some(
+    (request) => request.status === "pending" && request.responseCapability.type !== "message",
+  );
 }
 
 export function deriveThreadRuntime(

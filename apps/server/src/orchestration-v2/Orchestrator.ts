@@ -1,3 +1,4 @@
+import { answersQuestionCard, isBlockingRuntimeRequest } from "./BlockingRequest.fork.ts";
 import { reminderGuard } from "./CompactReminderGuard.fork.ts";
 import {
   inboxRunFields,
@@ -6235,7 +6236,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Stop drops user steers. An unread launch result joins the held queue instead.
       if (
         item.type === "user_message" &&
-        (run.status === "cancelled" ||
+        ((run.status === "cancelled" && !answersQuestionCard(message.id)) ||
           (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)))
       ) {
         const now = yield* DateTime.now;
@@ -8050,7 +8051,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         run?.id !== command.limitRecovery.runId ||
         failure?.class !== "usage_limit" ||
         resetAt !== (command.limitRecovery.resetUnknown ? null : command.limitRecovery.resetAt) ||
-        projection.runtimeRequests.some((request) => request.status === "pending")
+        projection.runtimeRequests.some(isBlockingRuntimeRequest)
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -11290,7 +11291,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        projection.runtimeRequests.some((request) => request.status === "pending")
+        projection.runtimeRequests.some(isBlockingRuntimeRequest)
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -11341,7 +11342,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
         projection.thread.providerInstanceId !== run.providerInstanceId ||
-        projection.runtimeRequests.some((request) => request.status === "pending") ||
+        projection.runtimeRequests.some(isBlockingRuntimeRequest) ||
         (projection.thread.snoozedUntil != null &&
           !(command.usageLimitReady === true && recoveryOwnsSnooze) &&
           DateTime.toEpochMillis(projection.thread.snoozedUntil) > DateTime.toEpochMillis(now))
@@ -11360,7 +11361,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             recovery.runId === command.usageLimitContinuationOfRunId &&
             (projection.thread.archivedAt !== null ||
               projection.thread.providerInstanceId !== run?.providerInstanceId ||
-              projection.runtimeRequests.some((request) => request.status === "pending") ||
+              projection.runtimeRequests.some(isBlockingRuntimeRequest) ||
               (projection.thread.snoozedUntil != null &&
                 DateTime.toEpochMillis(projection.thread.snoozedUntil) >
                   DateTime.toEpochMillis(now)))
@@ -12991,7 +12992,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
         compactionLoopRun !== undefined ||
-        steerFollowUpSource?.status === "cancelled" ||
+        (steerFollowUpSource?.status === "cancelled" && !answersQuestionCard(command.messageId)) ||
         stopStillHoldsSteer ||
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
@@ -26810,7 +26811,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.settledOverride === "settled" ||
             thread.settledAt !== null ||
             runs.some(isActiveRun) ||
-            runtimeRequests.some((request) => request.status === "pending") ||
+            runtimeRequests.some(isBlockingRuntimeRequest) ||
             (yield* stopReachedRun(continuation, input.threadId, input.runId))
           ) {
             return "skipped" as const;

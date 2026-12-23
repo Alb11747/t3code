@@ -355,6 +355,15 @@ describe("thread execution presentation", () => {
       expected: false,
     },
     {
+      name: "an open async question",
+      requests: [
+        { ...request("question", "pending"), responseCapability: { type: "message" as const } },
+      ],
+      runId: "run-stopped",
+      held: false,
+      expected: true,
+    },
+    {
       name: "only a resolved request",
       requests: [request("approval", "resolved")],
       runId: "run-stopped",

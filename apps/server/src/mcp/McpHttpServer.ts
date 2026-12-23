@@ -47,6 +47,7 @@ import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as MessageSearch from "../orchestration-v2/MessageSearch.fork.ts";
 import { withOlderCompactionArguments } from "./compactionLimits.fork.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -74,6 +75,7 @@ import {
   MAX_TOOL_OUTPUT_IMAGES,
 } from "@t3tools/shared/toolOutput";
 import { resolveT3McpToolId, type T3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   CODEX_DIRECT_ONLY_T3_TOOL_SET,
@@ -119,6 +121,8 @@ import * as IssueWatchesHandlers from "./toolkits/issueWatches/handlers.fork.ts"
 import { IssueWatchesToolkit } from "./toolkits/issueWatches/tools.fork.ts";
 import * as StallHandlers from "./toolkits/stall/handlers.fork.ts";
 import { StallToolkit } from "./toolkits/stall/tools.fork.ts";
+import * as QuestionHandlers from "./toolkits/question/handlers.fork.ts";
+import { QuestionToolkit } from "./toolkits/question/tools.fork.ts";
 import * as MessageSearchHandlers from "./toolkits/messageSearch/handlers.fork.ts";
 import { MessageSearchToolkit } from "./toolkits/messageSearch/tools.fork.ts";
 import * as UsageHandlers from "./toolkits/usage/handlers.fork.ts";
@@ -1767,6 +1771,11 @@ export const layerTools = Layer.mergeAll(
   layerIssuesToolkit,
   toolkitRegistration(IssueWatchesToolkit, IssueWatchesHandlers.layer),
   toolkitRegistration(StallToolkit, StallHandlers.layer),
+  toolkitRegistration(QuestionToolkit, QuestionHandlers.layer).pipe(
+    Layer.provide(
+      Layer.mergeAll(ThreadCommandExecutor.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
+    ),
+  ),
   toolkitRegistration(UsageToolkit, UsageHandlers.layer),
   toolkitRegistration(SettingsToolkit, SettingsHandlers.layer).pipe(
     Layer.provide(ThreadCommandExecutor.layer),

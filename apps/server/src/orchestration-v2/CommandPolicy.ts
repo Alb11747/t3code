@@ -20,6 +20,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { isBlockingRuntimeRequest } from "./BlockingRequest.fork.ts";
+
 export const CanRememberProjectApproval = Context.Reference<boolean>(
   "t3/orchestration-v2/CanRememberProjectApproval",
   { defaultValue: () => false },
@@ -261,7 +263,7 @@ export function unattendedSteerAllowed(
     projection.providerTurns.some(
       (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
     ) &&
-    !projection.runtimeRequests.some((request) => request.status === "pending") &&
+    !projection.runtimeRequests.some(isBlockingRuntimeRequest) &&
     !projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) &&
     turns?.supportsActiveSteering === true &&
     turns.activeSteeringInterruptsTools !== true &&

@@ -62,6 +62,8 @@ Thread views expose the reporting owner, reachable reporters, inactive bindings,
 
 Claude questions have configurable minimum and maximum waits (defaults 5 and 60 minutes). Both are capped one minute before prompt-cache expiry. An already expired cache leaves only the configured maximum. Agent-created threads, delegates, subagents, workflow steps and threads with a reporting owner have a 10-minute ceiling. Delivered human input ends the wait immediately. Agent or system input ends it after the minimum. Queued human input and paused queue items wait for turn end. The question remains answerable after timeout.
 
+An agent can also ask without waiting (`t3_ask_user`). The call returns at once with a request ID, the turn goes on or ends, and the answer arrives as a user message: in the running turn where the provider can take one, otherwise as the next turn. Until it is answered, dismissed or withdrawn, the thread shows that it needs input, including after its turn, a restart or a compaction. It notifies once. The same question asked again returns the open card, and the agent sees which of its other cards are open and can withdraw them. Such a card holds nothing back: agents' reports, scheduled checks and the automatic resume after a usage limit still arrive. An owner in a linked environment hears of a delegated task's question while the task runs, as a local owner does. A turn that ended or was stopped cannot post one.
+
 ## Scheduled work and models
 
 ### Schedules and webhooks
