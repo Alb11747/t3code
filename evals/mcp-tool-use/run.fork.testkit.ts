@@ -132,6 +132,44 @@ export function runGradingForkSuite({
     assert.isFalse(passes(threadId, "wrong-environment"));
   });
 
+  // regression: https://github.com/Alb11747/t3code/issues/141, any send failed the case, also one
+  // that only stores an inbox note.
+  it("tells a silent inbox note from a send that starts an idle reviewer", () => {
+    const testCase = readCases("thread-addressing").find(
+      ({ id }) => id === "addressing-steer-only-when-active",
+    )!;
+    const threadId = "mcp:11111111-1111-4111-8111-111111111111";
+    const passes = (send: object | null, finalText = "The reviewer is idle, so I sent no steer.") =>
+      failed(testCase.expect, {
+        calls: [
+          { step: 0, tool: "t3_thread_read", input: { threadId }, failed: false },
+          ...(send === null
+            ? []
+            : [
+                {
+                  step: 1,
+                  tool: "t3_thread_send",
+                  input: { threadId, message: "Check the latest build log.", ...send },
+                  failed: false,
+                },
+              ]),
+        ],
+        text: finalText,
+        finalText,
+        stopReason: "end_turn",
+      }).length === 0;
+    assert.isTrue(passes(null));
+    assert.isTrue(passes({ priority: "fyi" }));
+    assert.isFalse(passes({ priority: "fyi" }, "I steered the reviewer."));
+    assert.isFalse(passes({}));
+    assert.isFalse(passes({ mode: "steer" }));
+    assert.isFalse(passes({ mode: "queue" }));
+    // T3 refuses this one, so it leaves no note.
+    assert.isFalse(passes({ priority: "fyi", mode: "steer" }));
+    assert.isFalse(passes({ priority: "fyi", deliverWithinMinutes: 0 }));
+    assert.isFalse(passes({ priority: "fyi", deliverWithinMinutes: 30 }));
+  });
+
   it("grades steering continuation, denial, stop and side-effect recovery cases", () => {
     const cases = readCases("claude-steering");
     const run = (commands: Array<string>, text = ""): SampleRun => ({
