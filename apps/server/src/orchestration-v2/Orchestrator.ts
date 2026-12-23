@@ -144,6 +144,7 @@ import {
   COMPACTION_BACKLOG_FAILURE_CODE,
   readCompactionBacklogError,
 } from "./CompactionBacklog.fork.ts";
+import { isCompactionLimitsMove } from "./compactionLimitsMoveCommand.fork.ts";
 import { queuedRunCancellationEvents } from "./QueuedAgentReportDelivery.fork.ts";
 import {
   accountMoveDropsThinking,
@@ -2444,11 +2445,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runtimePolicy
       .resolve({ thread, modelSelection, includeWorkspace: false })
       .pipe(Effect.map((policy) => policy.cwd));
-  /** A removed instance has no adapter; the ID of a built-in one is its driver. */
+  /** An instance that failed to load still has its settings; the ID of a built-in one is its driver. */
   const driverOf = (instanceId: ProviderInstanceId) =>
     providerAdapters.get(instanceId).pipe(
       Effect.map((adapter): string => adapter.driver),
-      Effect.orElseSucceed((): string => instanceId),
+      Effect.catch(() =>
+        serverSettings.getSettings.pipe(
+          Effect.map((settings) => settings.providerInstances[instanceId]?.driver),
+        ),
+      ),
+      Effect.orElseSucceed(() => undefined),
+      Effect.map((driver): string => driver ?? instanceId),
     );
   /** Fork: what a thread's older compaction limits do depends on the provider it leaves. */
   const beforeProviderSwitch = (thread: OrchestrationV2AppThread) =>
@@ -8181,6 +8188,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
     const threadDriver = yield* driverOf(thread.providerInstanceId);
+    // Fork: not activity, so it keeps `updatedAt` and uses the event that wakes no worker.
+    if (isCompactionLimitsMove(command)) {
+      const moved = keepCompactionLimitsMeaning(thread, threadDriver);
+      if (!("compactionLimits" in moved)) return;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.tags-updated",
+        threadId: command.threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: { ...thread, ...moved },
+      });
+      return;
+    }
     const codexUsageAlias =
       command.type === "thread.metadata.update" &&
       command.planUsageOnly !== undefined &&
@@ -25051,6 +25074,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.group.set" ||
           // Another account choice replaced the expected one, and it stays.
           (command.type === "thread.account-choice.set" && command.replaces !== undefined) ||
+          // Fork: a thread without older limits, or whose limits just changed, has none to move.
+          isCompactionLimitsMove(command) ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({
