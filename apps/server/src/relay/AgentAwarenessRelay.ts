@@ -2,6 +2,7 @@ import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import {
   isListedThreadLineage,
+  notifyingNeedsAttention,
   ThreadId,
   type EnvironmentId,
   type OrchestrationV2DomainEvent,
@@ -391,7 +392,9 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     subagentWait,
     waitRequestId:
       subagentWait?.requestId ??
-      (ownRequest !== null && ownRequest.kind !== "auth_refresh" ? ownRequest.id : null),
+      (ownRequest !== null && ownRequest.kind !== "auth_refresh"
+        ? ownRequest.id
+        : (notifyingNeedsAttention(input.thread.value)?.at ?? null)),
     reason: "snapshot",
   };
 }

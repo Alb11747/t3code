@@ -576,6 +576,9 @@ function threadCardStatus(
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && wokeAt !== null;
   const busy = status === "preparing" || status === "working" || status === "waiting";
+  // Fork: a marked thread that works keeps its working time next to the badge.
+  const timed = status === "action" ? resolveThreadListStatus(thread) : status;
+  const showsTimer = timed === "preparing" || timed === "working" || timed === "waiting";
   const recede = shouldRecedeThreadListRow({
     status,
     isUnread,
@@ -592,12 +595,12 @@ function threadCardStatus(
         : // A completion read from rows that are still checking in can be old news.
           (STATUS_BY_STATUS[status] ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
     /** When the timer after the label started, or null for no timer. */
-    timerStartedAt: !busy
+    timerStartedAt: !showsTimer
       ? null
-      : status === "waiting"
+      : timed === "waiting"
         ? (thread.latestRun?.completedAt ?? null)
         : resolveThreadWorkingStartedAt(thread),
-    showsTimer: busy,
+    showsTimer,
     recede,
     muteTitle:
       status === "ready" &&
