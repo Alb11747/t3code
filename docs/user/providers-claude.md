@@ -74,6 +74,7 @@ field to restore the computed values.
   unsettled threads.
 - **Compact settled threads** (509,000 tokens on Opus and 510,000 on Fable) is off by
   default. Turn it on if you often reopen settled threads. Compacting one keeps it settled.
+  A settled thread whose last answer lists work as **NOT DONE** counts as an open thread.
 
 The computed minimums come from `idleCompactionCosts` in `settings.json`: weekly
 usage percent on Pro per million tokens of 1-hour cache writes, cache reads and output for

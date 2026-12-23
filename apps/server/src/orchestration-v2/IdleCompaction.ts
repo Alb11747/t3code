@@ -115,6 +115,10 @@ export interface IdleCompactionPolicy {
   readonly scheduledWakesMs: ReadonlyArray<number>;
 }
 
+// Fork: agents list unfinished work in an entry that starts a line with "NOT DONE", sometimes
+// tagged "(changed)" or "(unchanged)". An entry that is only "none" or "nothing" has none left.
+const NOT_DONE = /^[ \t*#-]*NOT DONE\b(?!\W*(?:(?:un)?changed\W+)?[Nn]o(?:ne|thing)\b[^\w\n]*$)/m;
+
 const DEFAULT_POLICY: IdleCompactionPolicy = {
   compactSnoozed: false,
   scheduledWakesMs: [],
@@ -222,16 +226,20 @@ export function idleCompactionWindow(
   // A wake before the cache expires reuses it, and its own run schedules the next check.
   if (wakesMs.some((wakeMs) => wakeMs < endMs)) return null;
   const delegated = thread.lineage.relationshipToParent === "subagent";
+  const lastAnswer = messages.findLast(
+    (candidate) => candidate.role === "assistant" && candidate.runId === latestRun.id,
+  );
   return {
     runId: latestRun.id,
     startMs: endMs - LEAD_MS,
     endMs,
     usedTokens,
-    // Fork: subagents never settle, so a delegated task its parent never resumed counts as settled.
+    // Fork: subagents never settle, so a delegated task its parent never resumed counts as settled,
+    // also with work left: few of those come back. A settled thread with work left counts as open.
     settled:
-      thread.settledAt !== null ||
-      thread.settledOverride === "settled" ||
-      (delegated && latestRun.ordinal === 1),
+      (delegated && latestRun.ordinal === 1) ||
+      ((thread.settledAt !== null || thread.settledOverride === "settled") &&
+        !NOT_DONE.test(lastAnswer?.text ?? "")),
     hasWakeSignal: idleWaitSignal(records, latestRun, nowMs, wakesMs),
   };
 }

@@ -5,6 +5,7 @@ import {
   EventId,
   GuestMessageId,
   GuestShareId,
+  MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadProjection,
   NodeId,
@@ -104,6 +105,34 @@ export function runIdleCompactionForkSuite({
       expect(compactOnceApplies(iso(-2 * MINUTE_MS), [{ ...runs[0]!, startedAt: null }])).toBe(
         true,
       );
+    });
+
+    it.each([
+      { answers: ["Pushed.\n\n- **NOT DONE:** the release"], settled: false },
+      { answers: ["**NOT DONE** - none of the hosts have been updated"], settled: false },
+      { answers: ["The previous report said **NOT DONE**. All checks now pass."], settled: true },
+      { answers: ["**NOT DONE:** the release", "Released."], settled: true },
+      { answers: ["**NOT DONE** (unchanged): nothing"], settled: true },
+      { answers: ["**NOT DONE:** None."], settled: true },
+      { answers: ["**NOT DONE:** the release"], delegated: true, settled: true },
+    ])("a settled thread ending with $answers stays settled: $settled", (test) => {
+      const data = records({ cacheExpiresInMs: 60 * MINUTE_MS });
+      data.thread = test.delegated
+        ? {
+            ...data.thread,
+            lineage: { ...data.thread.lineage, relationshipToParent: "subagent" },
+          }
+        : { ...data.thread, settledOverride: "settled", settledAt: at() };
+      data.messages = [
+        ...data.messages,
+        ...test.answers.map((text, index) => ({
+          ...data.messages[0]!,
+          id: MessageId.make(`answer-${index}`),
+          role: "assistant" as const,
+          text,
+        })),
+      ];
+      expect(idleCompactionWindow(data, NOW_MS)?.settled).toBe(test.settled);
     });
 
     it.each([
@@ -326,6 +355,7 @@ export function runIdleCompactionForkSuite({
       },
       { mode: "beforeCacheExpires", openMinTokens: 300_000, reads: 1, dispatches: 0 },
       { mode: "beforeCacheExpires", settled: true, reads: 1, dispatches: 0 },
+      { mode: "beforeCacheExpires", settled: true, answer: "NOT DONE: the release", reads: 1 },
       { mode: "beforeCacheExpires", settled: true, usedTokens: 300_000, reads: 1, waitReads: 0 },
       { mode: "beforeCacheExpires", settled: true, projectedWait: true, reads: 1, waitReads: 1 },
       {
@@ -362,7 +392,7 @@ export function runIdleCompactionForkSuite({
       { mode: "beforeCacheExpires", threadOverride: false, compactOnce: "set", reads: 0 },
       { mode: "off", compactOnce: "set", reads: 0 },
     ] as const)(
-      "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured/$threadOverride/$compactOnce/$usedTokens/$settled/$waiting/$open/$settledTier/$openMinTokens/$model/$needsAttention",
+      "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured/$threadOverride/$compactOnce/$usedTokens/$settled/$waiting/$open/$settledTier/$openMinTokens/$model/$needsAttention/$answer",
       (scenario) => {
         const test = {
           override: "default",
@@ -424,6 +454,19 @@ export function runIdleCompactionForkSuite({
                 driver,
                 providerInstanceId: selectedInstance,
               })),
+              messages: [
+                ...base.messages,
+                ...("answer" in test
+                  ? [
+                      {
+                        ...base.messages[0]!,
+                        id: MessageId.make("answer"),
+                        role: "assistant" as const,
+                        text: test.answer,
+                      },
+                    ]
+                  : []),
+              ],
               attempts: [],
               nodes: [],
               subagents: [],
