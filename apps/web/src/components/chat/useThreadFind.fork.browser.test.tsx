@@ -9,6 +9,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
+import { environmentThreadDetails } from "~/state/threads";
 import { act, render } from "../../../test/render";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { closeThreadFind, openThreadFindOnQuery, useThreadFindStore } from "./threadFindStore";
@@ -97,6 +98,44 @@ it("steps through a running count and keeps the match when newer counts arrive",
   await receive(frame({ a: 4, b: 2, c: 5, d: 1 }, "b", true));
   await expect.poll(label).toBe("7/12");
   expect(matches.slice(seen)).toEqual([]);
+  closeThreadFind();
+});
+
+it("keeps stepping during a long count, also when the thread changes", async () => {
+  const matches: string[] = [];
+  open("needle");
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <Find matches={matches} />
+    </RegistryContext>,
+  );
+  const label = () => shownLabel(screen.getByRole("search").element());
+  const next = screen.getByRole("button", { name: "Next match" });
+  const listed = Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`m${i}`, 1]));
+  await receive(frame(listed, "m8", false));
+  await expect.poll(label).toBe("9/17+");
+  // Going to an old match loads history, which changes the thread's content.
+  const content = [...registry.getNodes().values()].find(
+    (node) => node.atom === environmentThreadDetails.threadAtom(thread),
+  );
+  await act(() => content?.setInitialValue({ projection: {} } as never));
+  for (const step of [10, 11, 12, 13]) {
+    await userEvent.click(next);
+    await expect.poll(label).toBe(`${step}/17+`);
+  }
+  expect(request()).toBe(answered);
+  // The fifth step nears the end of the list, so a new one is asked for around it.
+  await userEvent.click(next);
+  await expect.poll(label).toBe("14/17+");
+  await expect.poll(() => request() !== undefined && request() !== answered).toBe(true);
+  expect(useThreadFindStore.getState()).toMatchObject({
+    start: { entryId: "m13", occurrence: 0 },
+    offset: 0,
+  });
+  const selected = matches.at(-1);
+  await receive(frame({ m13: 1, m14: 1, m15: 1 }, "m13", false));
+  await expect.poll(label).toBe("1/3+");
+  expect(matches.at(-1)).toBe(selected);
   closeThreadFind();
 });
 
