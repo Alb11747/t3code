@@ -229,7 +229,7 @@ export const queuedReceiptOutcome = Effect.fn("RunStartOutcome.queuedReceiptOutc
   return work === undefined ? undefined : backgroundWorkOutcome(work);
 });
 
-export function queuedStartOutcome(
+function queuedStartOutcome(
   run: Pick<
     OrchestrationV2Run,
     "afterCompactionMessageId" | "queueHeld" | "waitsForBackgroundWork"
