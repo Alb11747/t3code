@@ -293,6 +293,7 @@ export const make = Effect.gen(function* () {
       environmentIcon: true,
       environmentName: true,
       compactionRules: true,
+      promptCleanup: true,
       projectCloneTracking: true,
       projectOrganization: true,
       ignoredFileListing: true,

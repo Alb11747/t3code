@@ -424,6 +424,9 @@ export function makeManagedProviders(
       )
         ? settings.speechPostProcessingModelSelection
         : null,
+      promptCleanupModelSelection: allowedSelection(settings, settings.promptCleanupModelSelection)
+        ? settings.promptCleanupModelSelection
+        : null,
     };
     cache.set(settings, result);
     return result;

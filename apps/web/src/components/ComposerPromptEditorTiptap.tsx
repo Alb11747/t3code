@@ -214,6 +214,10 @@ export interface ComposerPromptEditorHandle {
     contextIds: string[];
   };
   isCaretOnVisualEdge: (edge: "start" | "end") => boolean;
+  /** Fork: reverts the latest history step, as Mod+Z does. */
+  undo: () => void;
+  /** Fork: whether a quote's open comment holds text the draft does not have yet. */
+  hasUnsavedComment: () => boolean;
 }
 
 export interface ComposerPromptEditorProps {
@@ -2648,6 +2652,10 @@ function ComposerPromptEditorTiptapInner(
         }
       },
       readSnapshot,
+      undo: () => {
+        editor?.commands.undo();
+      },
+      hasUnsavedComment: () => citationDraftRef.current !== null,
       isCaretOnVisualEdge: (edge) => {
         const snapshot = readSnapshot();
         if (snapshot.value.length === 0) return true;

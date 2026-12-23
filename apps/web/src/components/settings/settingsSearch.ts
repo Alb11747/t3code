@@ -1259,6 +1259,15 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("generated thread titles prompt custom style naming rename regenerate")],
   },
   {
+    id: "prompt-cleanup",
+    title: msg("Prompt cleanup"),
+    to: "/settings/threads",
+    scope: "environment",
+    searchTerms: [
+      msg("clean up draft typos spelling grammar model instructions personal dictionary composer"),
+    ],
+  },
+  {
     id: "app-version",
     title: msg("Version"),
     to: "/settings/about",

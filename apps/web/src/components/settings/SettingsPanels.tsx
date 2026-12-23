@@ -45,6 +45,7 @@ import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cli
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
+import * as Struct from "effect/Struct";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
@@ -83,6 +84,7 @@ import {
   scopedIdleCompactionTier,
 } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
+import { PROMPT_CLEANUP_DEFAULTS, PromptCleanupSettings } from "./PromptCleanupSettings.fork";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
@@ -686,6 +688,11 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
       ? [gt`Thread title instructions`]
       : []),
+    ...(Struct.keys(PROMPT_CLEANUP_DEFAULTS).some(
+      (key) => !Equal.equals(settings[key], PROMPT_CLEANUP_DEFAULTS[key]),
+    )
+      ? [gt`Prompt cleanup`]
+      : []),
     ...getChangedBrowserSettingLabels(settings, messages),
     ...(settings.enableAgentBrowserAccess !== DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess
       ? [gt`Agent browser access`]
@@ -810,6 +817,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       closeToTray: DEFAULT_UNIFIED_SETTINGS.closeToTray,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
+      ...PROMPT_CLEANUP_DEFAULTS,
       sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
       sidebarRowLayoutSetAt: localSidebarRowLayoutSetAt(),
       ...RESET_THREAD_DETAILS_ITEMS,
@@ -2804,9 +2812,14 @@ export function ThreadsSettingsPanel() {
         />
         <PromptSuggestionsRow />
         <AdvancedSettings
-          targetIds={[setting("thread-title-instructions").id, setting("response-streaming").id]}
+          targetIds={[
+            setting("thread-title-instructions").id,
+            setting("prompt-cleanup").id,
+            setting("response-streaming").id,
+          ]}
         >
           <ThreadTitleInstructionsSettings />
+          <PromptCleanupSettings />
           <SettingsRow
             serverScoped
             settingKeys={["responseStreamingMode"]}

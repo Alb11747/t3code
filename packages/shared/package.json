@@ -218,7 +218,8 @@
     "./assistantInsights": "./src/assistantInsights.ts",
     "./hostRequest": "./src/hostRequest.ts",
     "./turnFoldReplies": "./src/turnFoldReplies.ts",
-    "./releaseLineage.fork": "./src/releaseLineage.fork.ts"
+    "./releaseLineage.fork": "./src/releaseLineage.fork.ts",
+    "./promptAssist.fork": "./src/promptAssist.fork.ts"
   },
   "dependencies": {
     "@noble/curves": "catalog:",

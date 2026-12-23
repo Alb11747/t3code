@@ -294,6 +294,7 @@ import { useCompactionAccountNote } from "./threadAccountSendGuard.fork";
 import { FileLinkOpenerContext } from "../files/fileLinkOpener";
 import { openFileLinkFromChat } from "../files/FilePreviewDialog";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import { usePromptCleanup } from "./PromptCleanup.fork";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import {
@@ -431,6 +432,8 @@ export interface ChatComposerHandle {
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
+  /** Fork: starts Clean up; null where this composer does not offer it. */
+  readonly cleanUpDraft: (() => void) | null;
   readonly acceptsNewAttachments: boolean;
   /**
    * Stages files only when this composer belongs to `threadRef`: null for another thread, else
@@ -3433,6 +3436,51 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           }
         : null,
   });
+  const promptCleanup = usePromptCleanup({
+    threadRef: routeThreadRef,
+    projectId: activeProjectId,
+    available:
+      canOperateThread &&
+      pendingUserInputs.length === 0 &&
+      !isEditingQueuedMessage &&
+      !projectSelectionRequired &&
+      !speechInput.freezesEditor,
+    busy: isSendBusy || composerSendHeld,
+    hidden: hiddenThread,
+    prompt,
+    keybindings,
+    readDraft: () => ({
+      prompt: promptRef.current,
+      reviewComments: composerReviewComments,
+      previewAnnotations: composerPreviewAnnotations,
+    }),
+    hasUnsavedComment: () => composerEditorRef.current?.hasUnsavedComment() === true,
+    readSelection: () => composerEditorRef.current?.readSelectionRange(),
+    replaceDraft: (text, { focus, records }) => {
+      for (const comment of records?.reviewComments ?? []) {
+        retainedContextPayloads.reviewComments.set(reviewCommentContextId(comment.id), comment);
+      }
+      for (const { originalId, annotation } of records?.previewAnnotations ?? []) {
+        const image = composerImages.find(({ id }) => id === originalId);
+        retainedContextPayloads.previewAnnotations.set(previewAnnotationContextId(annotation.id), {
+          annotation,
+          image: image && { ...image, id: annotation.id },
+        });
+      }
+      const replaced = applyPromptReplacement(0, promptRef.current.length, text, {
+        focusEditorAfterReplace: focus,
+      });
+      if (!replaced) return false;
+      const cursor = collapseExpandedComposerCursor(text, text.length);
+      // Swaps the records whose links changed, as an edit in the editor would.
+      onPromptChange(text, cursor, text.length, true, collectInlineContextIds(text), true);
+      return true;
+    },
+    undo: () => {
+      composerEditorRef.current?.undo();
+      composerEditorRef.current?.focusAtEnd();
+    },
+  });
   const hasBlockingComposerTopDrawer = pendingUserInputs.length > 0;
   const composerControlsCollapsed = isComposerCollapsedMobile;
   // The collapsed mobile web composer keeps a second controls row inside the card.
@@ -3591,7 +3639,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         },
       ]
     : [];
-  const bannerItems: readonly ComposerBannerStackItem[] =
+  let bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
       ? [...props.bannerItems, ...replyBannerItems]
       : [
@@ -3620,6 +3668,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 }),
           },
         ];
+  if (promptCleanup.banner) bannerItems = [...bannerItems, promptCleanup.banner];
   const shelfItems = hasBlockingComposerTopDrawer
     ? bannerItems.filter(
         (item) =>
@@ -4611,6 +4660,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         composerEditorRef.current?.focusAt(cursor);
       },
       addDroppedFiles: addComposerAttachmentsAndFocus,
+      cleanUpDraft: promptCleanup.start,
       acceptsNewAttachments: !speechInput.freezesEditor,
       attachFilesToThread: (threadRef, files, options) => {
         if (!composerBelongsToThread(threadRef)) return null;
@@ -4921,6 +4971,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
     }),
     [
+      promptCleanup.start,
       activeThread,
       activeThreadId,
       addComposerAttachments,
@@ -5521,7 +5572,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {composerAttachButton || promptCleanup.button ? (
+                  <div className="me-2 flex items-center">
+                    {composerAttachButton}
+                    {promptCleanup.button}
+                  </div>
+                ) : null}
                 {keys.length > 0 ? (
                   <Button
                     type="button"

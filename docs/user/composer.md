@@ -100,6 +100,17 @@ On web and desktop, select **Edit from here** under a sent message to rewind the
 
 Rewinding removes later messages from the active thread and provider history (requires provider rewind support), but cannot undo external actions or separate provider memory.
 
+## Clean up a draft
+
+On web and desktop, press **Clean up draft** beside the attach button, `Cmd+Option+K` (macOS) or `Ctrl+Alt+K` (Windows/Linux) to fix typos, grammar and shorthand before you send. Select text first to clean up only that part. It never sends the message, and **Undo** brings back your text and any comments it corrected inside attached quotes, review comments and browser annotations.
+
+- If the draft has a problem that corrections cannot fix, such as a contradiction, a note appears above the composer, sometimes with **Apply suggestion**.
+- You can switch threads while it runs. If you edit or send the draft in the meantime, your draft stays as it is and you can **Copy result**.
+- Code, links and paths stay exactly as you typed them.
+- The draft and a short excerpt of the recent chat go to your [text generation model](./text-generation.md), without tools or project files.
+
+Change the model or the instructions, turn off the chat excerpt or code protection, and add words to your [personal dictionary](./voice-input.md#improve-recognition-and-cleanup) in **Settings → Threads → Text generation → Advanced → Prompt cleanup**.
+
 ## Prompt stash
 
 On web and desktop, press `Cmd+S` (macOS) or `Ctrl+S` (Windows/Linux) to stash the current draft and its attachments (wait for uploads to finish first). Press the same shortcut in an empty composer to restore the stash (or open the stash menu if you have multiple).

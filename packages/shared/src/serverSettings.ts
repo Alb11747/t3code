@@ -193,6 +193,17 @@ export function resolveSpeechPostProcessingModelSelection(
     : settings.textGenerationModelSelection;
 }
 
+/** Fork: Clean up follows the text generation model unless its own usable model is set. */
+export function resolvePromptCleanupModelSelection(
+  settings: ServerSettings,
+  providers?: ReadonlyArray<ServerProvider>,
+): ModelSelection {
+  return resolveSpeechPostProcessingModelSelection(
+    { ...settings, speechPostProcessingModelSelection: settings.promptCleanupModelSelection },
+    providers,
+  );
+}
+
 export interface PersistedServerObservabilitySettings {
   readonly otlpTracesUrl: string | undefined;
   readonly otlpMetricsUrl: string | undefined;
@@ -719,6 +730,9 @@ export function applyServerSettingsPatch(
       : {}),
     ...(patch.speechPostProcessingModelSelection !== undefined
       ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
+      : {}),
+    ...(patch.promptCleanupModelSelection !== undefined
+      ? { promptCleanupModelSelection: patch.promptCleanupModelSelection }
       : {}),
     ...(patch.defaultProjectScripts !== undefined
       ? { defaultProjectScripts: patch.defaultProjectScripts }

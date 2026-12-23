@@ -11,6 +11,7 @@
     "thread-titles": "node --import ./shared/envFile.fork.ts thread-titles/run.ts",
     "pr-content": "node --import ./shared/envFile.fork.ts pr-content/run.ts",
     "prompt-suggestions": "node prompt-suggestions/run.ts",
+    "prompt-cleanup": "node --import ./shared/envFile.fork.ts prompt-cleanup/run.ts",
     "voice-cleanup": "node --import ./shared/envFile.fork.ts voice-cleanup/run.ts",
     "test-signal": "node --import ./shared/envFile.fork.ts test-signal/run.ts",
     "workflow-authoring": "node --import ./shared/envFile.fork.ts workflow-authoring/run.ts"

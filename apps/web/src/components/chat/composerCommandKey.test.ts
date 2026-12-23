@@ -35,6 +35,8 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     composerEditorRef: {
       current: {
         focus: vi.fn(),
+        undo: vi.fn(),
+        hasUnsavedComment: () => false,
         focusAt: vi.fn(),
         focusAtEnd: vi.fn(),
         pasteAtCodeBlockEnd: () => false,

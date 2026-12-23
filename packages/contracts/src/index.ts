@@ -32,6 +32,7 @@ export * from "./usageResetSnooze.fork.ts";
 export * from "./threadAccount.fork.ts";
 export * from "./runUsage.fork.ts";
 export * from "./threadReportTo.fork.ts";
+export * from "./promptAssist.fork.ts";
 export * from "./checkpointDiff.ts";
 export * from "./model.ts";
 export * from "./keybindings.ts";

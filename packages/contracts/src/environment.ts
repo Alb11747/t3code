@@ -196,6 +196,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   environmentName: Schema.optionalKey(Schema.Boolean),
   /** Fork: settings accept `compactionRules`. Older servers drop them without an error. */
   compactionRules: Schema.optionalKey(Schema.Boolean),
+  /** Fork: serves `promptCleanup.run`. */
+  promptCleanup: Schema.optionalKey(Schema.Boolean),
   desktopAppUpdate: Schema.optionalKey(Schema.Boolean),
   /** The desktop app switches update tracks when a server update request names one. */
   desktopAppChannelSwitch: Schema.optionalKey(Schema.Boolean),

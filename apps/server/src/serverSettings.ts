@@ -323,6 +323,7 @@ const NULLABLE_MODEL_SELECTION_KEYS = [
   "sourceControlWriterModelSelection",
   "reviewGuideModelSelection",
   "speechPostProcessingModelSelection",
+  "promptCleanupModelSelection",
 ] as const satisfies ReadonlyArray<keyof ServerSettings>;
 
 const PROJECT_MODEL_SELECTION_KEYS = [

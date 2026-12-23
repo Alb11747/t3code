@@ -84,6 +84,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  SpellCheckIcon,
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
@@ -968,6 +969,11 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectEnvironmentId =
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
+  const composerHandleRef = useComposerHandleContext();
+  const cleanUpDraft = useStableCallback(() => composerHandleRef?.current?.cleanUpDraft?.());
+  const supportsPromptCleanup =
+    environments.find((environment) => environment.environmentId === currentProjectEnvironmentId)
+      ?.serverConfig?.environment.capabilities.promptCleanup === true;
   const scratchTargetEnvironmentId = scratchEnvironmentId(
     currentProjectEnvironmentId,
     lastSelectedMachine,
@@ -1728,6 +1734,18 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         openThreadFind(activeThreadKey);
       },
+    });
+  }
+
+  if (previewPanelThreadRef !== null && supportsPromptCleanup) {
+    actionItems.push({
+      kind: "action",
+      value: "action:clean-up-draft",
+      title: gt`Clean up draft`,
+      searchTerms: ["clean up", "prompt", "draft", "typos", "spelling", "grammar", "fix"],
+      icon: <SpellCheckIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "composer.cleanUp",
+      run: async () => cleanUpDraft(),
     });
   }
 

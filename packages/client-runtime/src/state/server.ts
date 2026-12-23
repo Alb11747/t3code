@@ -2225,6 +2225,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:secrets:store-pasted",
       tag: WS_METHODS.secretsStorePasted,
     }),
+    cleanUpPrompt: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:prompt-cleanup:run",
+      tag: WS_METHODS.promptCleanupRun,
+    }),
     answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agent-feedback:answer-request",
       tag: WS_METHODS.agentFeedbackAnswerRequest,

@@ -373,7 +373,7 @@ function ModelCard(props: ModelCardProps) {
   );
 }
 
-function DictionaryEditor(props: {
+export function DictionaryEditor(props: {
   readonly label: string;
   readonly words: SpeechCustomWords;
   readonly disabled?: boolean;
@@ -526,7 +526,7 @@ function DictionaryEditor(props: {
 }
 
 /** Device-saved editor content, locked with the reason its row shows while a project is selected. */
-function DeviceEditorLock({ children }: { children: ReactNode }) {
+export function DeviceEditorLock({ children }: { children: ReactNode }) {
   const { reason } = useSettingsControlLock({ devicePreference: true });
   if (reason === undefined) return children;
   return (
@@ -573,6 +573,32 @@ function ProjectDictionaryRow() {
 function CleanupModelRow() {
   const setting = useSearchableSetting();
   const gt = useGT();
+  return (
+    <ModelOverrideRow
+      settingKey="speechPostProcessingModelSelection"
+      {...setting("speech-post-processing-model")}
+      title={gt`Cleanup model`}
+      description={gt`Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.`}
+      switchLabel={gt`Use a separate cleanup model`}
+      notSavedTitle={gt`Cleanup model not saved`}
+    />
+  );
+}
+
+/** A switch and picker for one kind of text work that can leave the text generation model. */
+export function ModelOverrideRow({
+  settingKey,
+  switchLabel,
+  notSavedTitle,
+  ...row
+}: {
+  readonly id?: string;
+  readonly title: string;
+  readonly description: string;
+  readonly settingKey: "speechPostProcessingModelSelection" | "promptCleanupModelSelection";
+  readonly switchLabel: string;
+  readonly notSavedTitle: string;
+}) {
   const { environment, connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -586,20 +612,17 @@ function CleanupModelRow() {
     settings,
     providers: providers.filter((provider) => provider.supportsTextGeneration !== false),
     projectId: null,
-    selections: [
-      settings.speechPostProcessingModelSelection,
-      settings.textGenerationModelSelection,
-    ],
+    selections: [settings[settingKey], settings.textGenerationModelSelection],
   });
   const textGenerationProviders = targets.providers;
   const instanceEntries = targets.entries;
   const hasProvider = instanceEntries.some((entry) => entry.enabled && entry.isAvailable);
-  const dedicated = settings.speechPostProcessingModelSelection !== null;
+  const dedicated = settings[settingKey] !== null;
   const selection = resolveAppModelSelectionState(
     {
       ...settings,
       textGenerationModelSelection: resolveSpeechPostProcessingModelSelection(
-        settings,
+        { ...settings, speechPostProcessingModelSelection: settings[settingKey] },
         textGenerationProviders,
       ),
     },
@@ -618,20 +641,18 @@ function CleanupModelRow() {
     if (reason) {
       toastManager.add({
         type: "error",
-        title: gt`Cleanup model not saved`,
+        title: notSavedTitle,
         description: reason,
       });
       return;
     }
-    updateSettings({ speechPostProcessingModelSelection: next });
+    updateSettings({ [settingKey]: next });
   };
   return (
     <SettingsRow
       serverScoped
-      settingKeys={["speechPostProcessingModelSelection"]}
-      {...setting("speech-post-processing-model")}
-      title={gt`Cleanup model`}
-      description={gt`Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.`}
+      settingKeys={[settingKey]}
+      {...row}
       control={
         connectedEnvironments.length === 0 ? (
           <span className="text-sm text-muted-foreground">
@@ -677,7 +698,7 @@ function CleanupModelRow() {
               disabled={!dedicated && !hasProvider}
               onCheckedChange={(checked) =>
                 updateSettings({
-                  speechPostProcessingModelSelection: checked
+                  [settingKey]: checked
                     ? createModelSelection(
                         settings.textGenerationModelSelection.instanceId,
                         settings.textGenerationModelSelection.model,
@@ -686,7 +707,7 @@ function CleanupModelRow() {
                     : null,
                 })
               }
-              aria-label={gt`Use a separate cleanup model`}
+              aria-label={switchLabel}
             />
           </div>
         )

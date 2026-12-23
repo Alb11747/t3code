@@ -1986,6 +1986,13 @@ export const ServerSettings = Schema.Struct({
     ),
   ),
   threadTitleInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  // Fork: null follows textGenerationModelSelection, and empty instructions the built-in prompt.
+  promptCleanupModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  promptCleanupInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  promptCleanupUsesChat: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  promptCleanupProtectsCode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   branchNamingMode: BranchNamingMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("static" as const)),
   ),
@@ -2807,6 +2814,10 @@ export const ServerSettingsPatch = Schema.Struct({
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
+  promptCleanupModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  promptCleanupInstructions: Schema.optionalKey(TrimmedString),
+  promptCleanupUsesChat: Schema.optionalKey(Schema.Boolean),
+  promptCleanupProtectsCode: Schema.optionalKey(Schema.Boolean),
   branchNamingMode: Schema.optionalKey(BranchNamingMode),
   branchNamePrefix: Schema.optionalKey(TrimmedString),
   branchNameInstructions: Schema.optionalKey(TrimmedString),

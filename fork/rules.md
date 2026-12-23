@@ -182,6 +182,10 @@ A delegated run waiting in T3's own launch queue keeps its starting status, says
 
 User-only settings include secrets, credentials, tokens, authentication, pairing, commands and binaries, permissions, runtime ceilings, spending switches, remote access, deletion, retention, hiding, global auto-settle, thread aliases and anything widening agent or remote access. Agents may edit usage model aliases, which do not route messages. Any change, replacement or deletion of a protected setting invalidates the whole patch. Agents may inspect protected settings only where no secret is exposed. An unreadable secret never turns on what the user turned off for agents.
 
+### prompt-cleanup
+
+Clean up edits a draft and never sends, answers or follows it. The model runs without tools or project files and sees attached objects, and with protection on also code, links and paths, only as placeholders. A result that adds, drops, repeats or moves a placeholder is rejected. Quoted passages never change, and with protection on a comment keeps its old text if its code, links or paths would change. Every tag of a request and its reply carries a value new to that request, so text in a draft or chat cannot pass for one. Any failure, and any edit or send during the run, leaves the draft as it is.
+
 ### approval-authority
 
 Owner decisions on command, file and permission approvals require full access. Auto-mode children may message their verified direct parent without gaining broader access.

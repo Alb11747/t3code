@@ -156,9 +156,13 @@ Confirmed Codex capacity waits continue until progress or Stop. Other temporary 
 
 ## Workspace and installation
 
+### Clean up
+
+On web and desktop, **Clean up draft** corrects the selection or the whole draft in place and never sends it. It also corrects the user's comments inside quotes, review comments and browser annotations. One undo restores text, chips and comments. A run belongs to its thread's draft: it finishes while another thread is open, and waits while a question is open. If the draft was edited or sent meanwhile, it offers **Copy result** instead. A model may add a note, and a full suggestion that applies only when chosen, with a warning when it changes or leaves out something the draft mentions. Settings > Threads > Advanced > **Prompt cleanup** holds the model (default: the text generation model), the instructions, the recent-chat excerpt (on), code protection (on) and the personal dictionary ([prompt-cleanup](rules.md#prompt-cleanup)).
+
 ### Personal dictionary
 
-One device-saved word list serves voice input and the desktop app's spellcheck. Right-click an underlined word and choose **Add to dictionary**, or edit the list in Settings > Voice. It holds up to 100 entries. Aliases are corrected to their term and never count as correctly spelled. On macOS and Windows the words also enter the system dictionary.
+One device-saved word list serves voice input, Clean up and the desktop app's spellcheck. Right-click an underlined word and choose **Add to dictionary**, or edit the list in Settings > Voice or **Prompt cleanup**. It holds up to 100 entries. Aliases are corrected to their term and never count as correctly spelled. Capitalization does not matter to spellcheck. On macOS and Windows, adding or removing a word also changes the system dictionary.
 
 ### Folder ownership
 
