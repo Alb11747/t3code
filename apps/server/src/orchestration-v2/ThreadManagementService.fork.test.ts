@@ -463,6 +463,13 @@ it.effect.each(["requeued", "retired", "reassigned during lookup"] as const)(
           Layer.mock(Orchestrator.OrchestratorV2)({
             getThreadEventSequence: () => Effect.succeed(0),
             restartContinuationPending: () => Effect.succeed(false),
+            hasUnreadSteer: () =>
+              Effect.sync(() => pending).pipe(
+                Effect.tap(() =>
+                  receivingEnded ? Deferred.succeed(terminalPendingRead, undefined) : Effect.void,
+                ),
+              ),
+            awaitActiveSteerDelivery: () => Effect.never,
             streamStoredEventsFrom: (input) =>
               input?.eventType === "run.updated"
                 ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(

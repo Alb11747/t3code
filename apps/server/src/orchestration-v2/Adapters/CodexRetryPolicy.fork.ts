@@ -2,7 +2,7 @@ import type * as CodexSchema from "effect-codex-app-server/schema";
 import * as Effect from "effect/Effect";
 import * as Random from "effect/Random";
 
-type CodexErrorInfo = CodexSchema.ServerNotification__CodexErrorInfo;
+type CodexErrorInfo = CodexSchema.V2CodexErrorInfo;
 
 // Stagger retries from threads that failed together. Confirmed model capacity
 // keeps retrying, with a shorter ceiling than other temporary failures.

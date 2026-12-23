@@ -7,13 +7,13 @@
     "mcp-tool-use:trim-capture": "node mcp-tool-use/trim-capture.ts",
     "mcp-tool-use:regrade": "node mcp-tool-use/regrade.ts",
     "mcp-tool-use:compare": "node mcp-tool-use/compare-arms.ts",
+    "thread-search": "node thread-search/run.ts",
     "thread-titles": "node --import ./shared/envFile.fork.ts thread-titles/run.ts",
     "pr-content": "node --import ./shared/envFile.fork.ts pr-content/run.ts",
     "prompt-suggestions": "node prompt-suggestions/run.ts",
     "voice-cleanup": "node --import ./shared/envFile.fork.ts voice-cleanup/run.ts",
     "test-signal": "node --import ./shared/envFile.fork.ts test-signal/run.ts",
-    "workflow-authoring": "node --import ./shared/envFile.fork.ts workflow-authoring/run.ts",
-    "test": "vp test run --config ../vite.config.ts --dir ."
+    "workflow-authoring": "node --import ./shared/envFile.fork.ts workflow-authoring/run.ts"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",

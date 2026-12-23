@@ -332,7 +332,7 @@ it.effect.each([
         ...requests,
         offer: (request: ProviderContinuationRequests.ProviderContinuationRequest) =>
           requests.offer(request).pipe(Effect.andThen(Deferred.succeed(offered, undefined))),
-        takeTracked: requests.takeTracked!.pipe(Effect.tap(() => Effect.sync(() => taken++))),
+        take: requests.take.pipe(Effect.tap(() => Effect.sync(() => taken++))),
       })),
     ).pipe(Layer.provide(ProviderContinuationRequests.layer));
     return Effect.gen(function* () {

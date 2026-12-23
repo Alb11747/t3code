@@ -772,6 +772,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           return { sequence: result.sequence };
         }
         const answers = yield* required(input.answers, "answers");
+        const answeredBy = McpInvocationContext.callerThread(
+          yield* McpInvocationContext.McpInvocationContext,
+        );
         const { threads, projection, item } = yield* readQuestion({
           threadId: input.threadId,
           requestId,
@@ -786,6 +789,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             answers: normalizeAnswerKeys(answers, questionIds),
             createdBy: "agent",
             creationSource: "mcp",
+            ...(answeredBy === undefined ? {} : { answeredBy }),
           })
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence: result.sequence };

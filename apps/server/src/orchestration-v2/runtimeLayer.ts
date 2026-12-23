@@ -356,7 +356,9 @@ const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
   ),
 );
 const layerProviderContinuationWorkerProvided = ProviderContinuationService.layer.pipe(
-  Layer.provide(Layer.merge(layerThreadManagementProvided, IdAllocator.layer)),
+  Layer.provide(
+    Layer.mergeAll(layerThreadManagementProvided, IdAllocator.layer, EffectOutbox.layer),
+  ),
 );
 // Fork: serves Claude's root tool boundaries ordinary FYIs under the thread command lock.
 const layerFyiToolBoundaryProvided = FyiToolBoundary.layer.pipe(

@@ -1,8 +1,8 @@
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-list";
 import { EnvironmentId, EventId, RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { makeRawThreadShell } from "../../test-fixtures";
-import { resolveThreadListStatus } from "./threadList";
 const environmentId = EnvironmentId.make("environment-1");
 
 describe("resolveThreadListStatus", () => {

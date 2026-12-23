@@ -1,14 +1,16 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  buildThreadListItems,
+  buildThreadListRowItems,
+} from "@t3tools/client-runtime/state/thread-list";
+import {
+  resolveThreadListV2ReportRollup,
+  visibleThreadListThreads,
+} from "@t3tools/client-runtime/state/thread-list-report-folders";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadShellFixture } from "../../test-fixtures";
-import {
-  buildThreadListItems,
-  buildThreadListRowItems,
-  visibleThreadListThreads,
-} from "./threadList";
-import { resolveThreadListV2ReportRollup } from "./threadListV2ReportFolders.fork";
 
 const environmentId = EnvironmentId.make("environment-1");
 const NOW = "2026-06-02T00:00:00.000Z";

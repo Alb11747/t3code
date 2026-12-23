@@ -71,10 +71,11 @@ export function makeSubagentChildThread(input: {
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
   // Task completion routes to the immediate parent. Reporting relationships belong to the parent thread.
-  // The remote parent delegated the parent thread, not its subagents.
+  // The remote parent delegated the parent thread, and an agent launched it, not its subagents.
   // Nor does a subagent take part in its parent's move, or join its group.
   const {
     delegatedFrom: _delegatedFrom,
+    launchedFrom: _launchedFrom,
     reportTo: _reportTo,
     reportToClearedAt: _reportToClearedAt,
     handoff: _handoff,

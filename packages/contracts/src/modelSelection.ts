@@ -13,20 +13,15 @@ const ModelSelectionWire = Schema.Struct({
 });
 
 const ModelSelectionSource = Schema.Struct({
-  provider: Schema.optional(Schema.Unknown),
-  instanceId: Schema.optional(Schema.Unknown),
-  model: Schema.Unknown,
+  provider: Schema.optional(Schema.NullOr(Schema.String)).annotateKey({ advertiseNull: true }),
+  instanceId: Schema.optional(Schema.NullOr(Schema.String)).annotateKey({ advertiseNull: true }),
+  model: Schema.String,
   // Keep decoding array or object forms; advertised MCP JSON Schema uses the object map.
   options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
 });
 
 const modelSelectionWireInput = (raw: typeof ModelSelectionSource.Type) => {
-  const instanceId =
-    raw.instanceId !== undefined
-      ? raw.instanceId
-      : typeof raw.provider === "string"
-        ? raw.provider
-        : undefined;
+  const instanceId = raw.instanceId ?? raw.provider ?? undefined;
   return {
     ...(instanceId === undefined ? {} : { instanceId }),
     model: raw.model,

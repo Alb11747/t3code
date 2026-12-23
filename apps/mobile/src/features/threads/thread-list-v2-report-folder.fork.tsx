@@ -1,3 +1,4 @@
+import type { ThreadListV2ReportRollup } from "@t3tools/client-runtime/state/thread-list-report-folders";
 import { plural, part, useGT, useMessages } from "gt-react-native";
 import { memo, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -6,7 +7,6 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { threadRowStatusLabel } from "./thread-list-items";
-import type { ThreadListV2ReportRollup } from "./threadListV2ReportFolders.fork";
 import { useToggleThreadListReportFolder } from "./use-thread-list-v2-report-folders.fork";
 
 /**

@@ -105,6 +105,7 @@ interface AgentMessageDelivery {
   readonly withdraw: AcknowledgeAgentMessages;
 }
 
+/** Call `release` once the work the request starts is tracked elsewhere. */
 export interface TrackedProviderContinuationRequest {
   readonly request: ProviderContinuationRequest;
   readonly release: () => void;
@@ -113,12 +114,11 @@ export interface TrackedProviderContinuationRequest {
 /** The default drops requests; share the live layer with the worker that drains them. */
 export class ProviderContinuationRequests extends Context.Reference<{
   readonly offer: (request: ProviderContinuationRequest) => Effect.Effect<void>;
-  readonly take: Effect.Effect<ProviderContinuationRequest>;
+  readonly take: Effect.Effect<TrackedProviderContinuationRequest>;
   readonly claimAgentMessages?: ClaimAgentMessages;
   readonly acknowledgeAgentMessages?: AcknowledgeAgentMessages;
   readonly withdrawAgentMessages?: AcknowledgeAgentMessages;
   readonly serveAgentMessages?: (delivery: AgentMessageDelivery) => Effect.Effect<void>;
-  readonly takeTracked?: Effect.Effect<TrackedProviderContinuationRequest>;
   readonly claimBoundaryFyis?: ClaimBoundaryFyis;
   readonly serveBoundaryFyis?: (claim: ClaimBoundaryFyis) => Effect.Effect<void>;
 }>("@t3tools/provider-core/server/ProviderContinuationRequests", {
@@ -130,7 +130,6 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const quiescence = yield* Quiescence;
     const queue = yield* Queue.unbounded<TrackedProviderContinuationRequest>();
-    const takeTracked = Queue.take(queue);
     const delivery = yield* Ref.make<AgentMessageDelivery>({
       claim: () => Effect.succeed([]),
       acknowledge: () => Effect.void,
@@ -149,11 +148,7 @@ export const layer = Layer.effect(
           );
         });
       }),
-      take: Effect.map(takeTracked, ({ request, release }) => {
-        release();
-        return request;
-      }),
-      takeTracked,
+      take: Queue.take(queue),
       claimAgentMessages: Effect.fn("ProviderContinuationRequests.claimAgentMessages")((input) =>
         Ref.get(delivery).pipe(Effect.flatMap((served) => served.claim(input))),
       ),

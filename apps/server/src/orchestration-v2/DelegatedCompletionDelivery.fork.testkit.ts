@@ -120,15 +120,29 @@ const layerTestProviderInstanceRegistry = Layer.merge(
   }),
 );
 
+const wakes = new WeakMap<
+  object,
+  Effect.Effect<ProviderContinuationRequests.TrackedProviderContinuationRequest>
+>();
+
 // Upstream's layerCore runs the continuation worker, which would consume the wakes these tests
-// take and dispatch themselves. Park its `takeTracked` on the shared instance (tests decorate that
-// same object) while `take` still drains the queue.
+// take and dispatch themselves. Park its `take` on the shared instance (tests decorate that same
+// object); `takeWake` still drains the queue.
 const layerContinuationRequestsWithoutWorker = Layer.effect(
   ProviderContinuationRequests.ProviderContinuationRequests,
-  Effect.map(ProviderContinuationRequests.ProviderContinuationRequests, (requests) =>
-    Object.assign(requests, { takeTracked: Effect.never }),
-  ),
+  Effect.map(ProviderContinuationRequests.ProviderContinuationRequests, (requests) => {
+    wakes.set(requests, requests.take);
+    return Object.assign(requests, { take: Effect.never });
+  }),
 ).pipe(Layer.provide(ProviderContinuationRequests.layer));
+
+export const takeWake = (requests: object) =>
+  (wakes.get(requests) ?? Effect.die("these requests have no parked wakes")).pipe(
+    Effect.map(({ request, release }) => {
+      release();
+      return request;
+    }),
+  );
 
 // RuntimeLayer.layer's leaves, with the parked continuation queue.
 const layerRuntimeLeaves = Layer.mergeAll(

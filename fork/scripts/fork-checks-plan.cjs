@@ -118,6 +118,13 @@ function planSelection({ changed, upstreamChanged, upstreamRootChange, packages 
   };
 }
 
+// Upstream keeps some packages' `test` task in vite.config.ts, where Vite+ can cache it.
+function hasTestTask(manifest, viteConfig) {
+  return (
+    Boolean(manifest.scripts?.test) || /\btasks: \{\s[^]*?^ {6}test: \{/m.test(viteConfig ?? "")
+  );
+}
+
 // A base status must name a fork-checks.yml with the same blob as this run's.
 function acceptedBase(statuses, workflowBlobAt, currentBlob) {
   return statuses.some((status) => {
@@ -180,7 +187,14 @@ function readGit(args, onOverflow, optional = false) {
   }
 }
 
-module.exports = { acceptedBase, backstopDecision, outputs, planSelection, readGit };
+module.exports = {
+  acceptedBase,
+  backstopDecision,
+  hasTestTask,
+  outputs,
+  planSelection,
+  readGit,
+};
 
 if (require.main === module) {
   // Runs in a blobless clone of the checked repository (see fork-checks.yml).
@@ -299,7 +313,7 @@ if (require.main === module) {
     });
     packages.set(dir, {
       name: manifest.name,
-      test: Boolean(manifest.scripts?.test),
+      test: hasTestTask(manifest, tryGit("show", `${sha}:${dir}/vite.config.ts`)),
       deps: names.map((name) => dirByName.get(name)).filter(Boolean),
     });
   }

@@ -40,7 +40,8 @@ export function runProjectServiceDeletionForkSuite({
         const parent = nativeThreadCreated(a, ThreadId.make("owner"));
         const child = nativeThreadCreated(b, ThreadId.make("child"));
         const nested = nativeThreadCreated(b, ThreadId.make("nested"));
-        const { occurredAt, providerInstanceId } = parent;
+        const { occurredAt } = parent;
+        const { providerInstanceId } = parent.payload;
         const completedTask = (threadId: ThreadId, childThreadId: ThreadId) => ({
           id: EventId.make(`delegated:${childThreadId}`),
           type: "subagent.updated" as const,

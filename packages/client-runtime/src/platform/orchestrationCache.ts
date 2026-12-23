@@ -12,8 +12,9 @@ import * as Schema from "effect/Schema";
 // 3 can hold rows whose thread `group` an older decoder dropped; replay never resends it.
 export const ORCHESTRATION_CACHE_SCHEMA_VERSION = 4 as const;
 // Older versions lack bounded history, compaction fork evidence, or deferred-turn folds.
-// Upstream's 7 and the fork's 9 diverged; 10 drops caches written by either before this merge.
-export const ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION = 10 as const;
+// Full records take odd versions and compact ones even: with a shared version, a compact record
+// that lost its metadata would read as a full one. The fork wrote both as 10.
+export const ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION = 11 as const;
 
 /**
  * The server snapshot the cached rows descend from. Written only for rows that have one, so a

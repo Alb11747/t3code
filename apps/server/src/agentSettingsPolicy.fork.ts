@@ -139,6 +139,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   worktreeCleanup: "user",
   // Every field decides when worktrees, browser artifacts or logs are deleted.
   storageCleanup: "user",
+  // Deletes old tool calls from threads.
+  deleteOldToolCalls: "user",
   // Moves the boundary worktree cleanup deletes inside; the UI also records the old one.
   worktreesDirectory: "user",
   fastWorktreeCheckout: "agent",
@@ -256,6 +258,9 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   providerInstances: { each: providerInstance },
   // OTLP endpoints receive telemetry, and their URLs can carry credentials.
   observability: "user",
+  // The user's consent. Only server.setTelemetryTier checks its locks.
+  telemetryTier: "user",
+  telemetryTierUpdatedAt: "user",
   sourceControlHosts: "user",
   offeredSourceControlProviders: "agent",
   // Adding a source chooses where T3 sends a management key.

@@ -1,0 +1,31 @@
+import { assert } from "@effect/vitest";
+import type { ProviderReplayTranscript } from "@t3tools/contracts";
+
+import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
+import {
+  assertBaseProjection,
+  assertSemanticProjectionIntegrity,
+  assertVisibleTurnItemsMirrorLocalTurnItems,
+  projectionFor,
+} from "../shared.ts";
+
+export function assertClaudeSendUserMessageOutput(
+  result: OrchestratorV2ScenarioResult,
+  transcript: ProviderReplayTranscript,
+) {
+  assertBaseProjection({ result, transcript, runCount: 1, runStatuses: ["completed"] });
+  const projection = projectionFor(result, transcript.scenario);
+  assertSemanticProjectionIntegrity(projection);
+  assertVisibleTurnItemsMirrorLocalTurnItems(projection);
+
+  assert.deepEqual(
+    projection.turnItems.flatMap((item) =>
+      item.type === "assistant_message" ? [[item.text, item.phase]] : [],
+    ),
+    [
+      ["**Report:** all checks passed.", "final_answer"],
+      // Fork: Claude's stop reason also marks the closing text as final.
+      ["The report is in the message above.", "final_answer"],
+    ],
+  );
+}

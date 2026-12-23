@@ -3,6 +3,7 @@ const test = require("node:test");
 const {
   acceptedBase,
   backstopDecision,
+  hasTestTask,
   outputs,
   planSelection,
   readGit,
@@ -26,6 +27,25 @@ const plan = (changed, upstreamChanged = everywhere, upstreamRootChange = false)
 test("workspace packages outside apps and packages run too", () => {
   assert.deepEqual(plan(["evals/src/case.ts"]).testsChanged, ["@t3tools/evals"]);
   assert.deepEqual(plan(["evals/cases/a.ndjson"]).testsFull, ["@t3tools/evals"]);
+});
+
+test("a package whose test task lives in vite.config.ts still has tests", () => {
+  const { existsSync, readFileSync } = require("node:fs");
+  const { join } = require("node:path");
+  const read = (dir) => {
+    const root = join(__dirname, "../..", dir);
+    const config = join(root, "vite.config.ts");
+    return hasTestTask(
+      JSON.parse(readFileSync(join(root, "package.json"), "utf8")),
+      existsSync(config) ? readFileSync(config, "utf8") : undefined,
+    );
+  };
+  for (const dir of ["packages/shared", "apps/desktop", "evals", "infra/relay", "apps/server"]) {
+    assert.equal(read(dir), true, dir);
+  }
+  assert.equal(read("packages/terminal-ghostty"), false);
+  // Vitest's own `test` settings are not a task.
+  assert.equal(hasTestTask({}, "export default {\n  test: {\n      test: {},\n  },\n};\n"), false);
 });
 
 test("a server-only change runs one server shard and nothing else", () => {

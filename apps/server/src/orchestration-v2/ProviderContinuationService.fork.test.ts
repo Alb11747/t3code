@@ -18,6 +18,8 @@ import * as Queue from "effect/Queue";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { groupAgentReportOffers } from "./AgentMessageBatch.fork.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -34,6 +36,7 @@ import { layerTest as layerRuntime } from "./ThreadStop.fork.testkit.ts";
 
 // The runtime graph builds the same worker layer; fresh keeps this one on the test's own queue.
 const layerContinuationService = Layer.fresh(ProviderContinuationService.layer);
+const layerOutbox = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
 // Queued delivery order interleaves lanes by request time.
 const requestedAt = (index: number) => DateTime.makeUnsafe(Date.UTC(2026, 0, 1) + index * 1_000);
 
@@ -107,6 +110,7 @@ describe("ProviderContinuationService", () => {
               Layer.mergeAll(
                 IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
                 ProviderContinuationRequests.layer,
+                layerOutbox,
                 layerBoundary({
                   dispatch: (command) =>
                     Queue.offer(dispatched, command).pipe(
@@ -181,6 +185,7 @@ describe("ProviderContinuationService", () => {
               Layer.mergeAll(
                 IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
                 ProviderContinuationRequests.layer,
+                layerOutbox,
                 layerThreads,
               ),
             ),
@@ -226,6 +231,7 @@ describe("ProviderContinuationService", () => {
               Layer.mergeAll(
                 IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
                 ProviderContinuationRequests.layer,
+                layerOutbox,
                 layerThreads,
               ),
             ),
@@ -308,6 +314,7 @@ describe("ProviderContinuationService", () => {
                 Layer.mergeAll(
                   IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
                   ProviderContinuationRequests.layer,
+                  layerOutbox,
                   layerThreads,
                 ),
               ),

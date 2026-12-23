@@ -235,6 +235,86 @@ export function runProjectionStoreForkSuite<E>({
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // Older servers stored an idle FYI as an ordinary `turn_start` message.
+  it.effect("keeps an unread FYI out of the full timeline index", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("inbox-full-index");
+      const {
+        runs: [previous],
+      } = yield* store.getThreadProjection(threadId);
+      const now = yield* DateTime.now;
+      const itemId = TurnItemId.make("turn-item:inbox-full-index");
+      const run = {
+        ...previous!,
+        id: RunId.make("run:inbox-full-index"),
+        ordinal: 2,
+        inboxOnly: true as const,
+      };
+      yield* store.apply({
+        id: EventId.make("inbox-full-index-item"),
+        type: "turn-item.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: {
+          id: itemId,
+          threadId,
+          runId: run.id,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1_000,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "user_message",
+          createdBy: "agent",
+          creationSource: "mcp",
+          messageId: MessageId.make("message:inbox-full-index"),
+          inputIntent: "turn_start",
+          text: "FYI",
+          attachments: [
+            {
+              type: "file",
+              id: "inbox-full-index-file",
+              name: "notes.txt",
+              mimeType: "text/plain",
+              sizeBytes: 1,
+            },
+          ],
+        },
+      });
+      for (const [status, startedAt, shown] of [
+        ["queued", null, false],
+        ["cancelled", null, false],
+        ["completed", now, true],
+      ] as const) {
+        yield* store.apply({
+          id: EventId.make(`inbox-full-index-${status}`),
+          type: "run.updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...run, status, startedAt, completedAt: status === "queued" ? null : now },
+        });
+        // Only the full index answers an attachment lookup.
+        const { items } = yield* store.getTimelinePage(threadId, {
+          attachmentId: "inbox-full-index-file",
+          limit: 10,
+        });
+        assert.equal(
+          items.some(({ sourceItemId }) => sourceItemId === itemId),
+          shown,
+          status,
+        );
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: 2026-12-17, direct FYIs folded into a coordinator's prompts were missing from
   // `t3_thread_read`'s default messages view. Thousands of other notices keep the matches sparse.
   it.effect("lists attached agent FYIs, not restored ones, in the messages view", () =>

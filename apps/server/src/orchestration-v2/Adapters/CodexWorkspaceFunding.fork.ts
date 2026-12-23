@@ -19,7 +19,7 @@ export class CodexAdmissionConfigUnavailableError extends Schema.TaggedError<Cod
   }
 }
 
-const decodeAdmittedConfig = Schema.decodeUnknownEffect(CodexSchema.V2ConfigReadResponse__Config);
+const decodeAdmittedConfig = Schema.decodeUnknownEffect(CodexSchema.V2Config);
 
 /** Funding and T3's router work marks share one header key per loaded thread. */
 export const makeCodexWorkspaceFunding = (input: {
