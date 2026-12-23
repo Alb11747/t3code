@@ -413,7 +413,7 @@ import {
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
-import { threadCompactionLimits } from "./chat/ThreadCompactionLimits.fork";
+import { threadCompactionLimits } from "@t3tools/client-runtime/state/thread-compaction-limits";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
   offersWorkspaceModes,

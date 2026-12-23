@@ -37,9 +37,9 @@ import { formatContextWindowTokens } from "../../lib/contextWindow";
 import {
   autoCompactOutOfReach,
   compactionPoint,
-  CompactionLimitHelp,
   shownCompactionLimits,
-} from "./ThreadCompactionLimits.fork";
+} from "@t3tools/client-runtime/state/thread-compaction-limits";
+import { CompactionLimitHelp } from "./ThreadCompactionLimits.fork";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";

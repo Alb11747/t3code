@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ruleCompactsDuringTurn, ruleFromDraft, type RuleDraft } from "./compactionRules.fork";
+import { ruleCompactsDuringTurn, ruleFromDraft, type RuleDraft } from "./compactionRules.fork.ts";
 
 const unset = { mode: "unset", tokens: "" } as const;
 const tokens = (value: string) => ({ mode: "tokens", tokens: value }) as const;
