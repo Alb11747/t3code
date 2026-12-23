@@ -69,8 +69,10 @@ export function stepThreadFindIndex(index: number, total: number, delta: number)
   return (((clamped + delta) % total) + total) % total;
 }
 
-export function formatThreadFindCount(index: number, total: number): string {
-  return total <= 0 ? "0/0" : `${clampThreadFindIndex(index, total) + 1}/${total}`;
+/** `counting` marks a total that may still grow, as in "1/7+". */
+export function formatThreadFindCount(index: number, total: number, counting = false): string {
+  if (total <= 0) return "0/0";
+  return `${clampThreadFindIndex(index, total) + 1}/${total}${counting ? "+" : ""}`;
 }
 
 export interface ThreadFindAnnouncement {

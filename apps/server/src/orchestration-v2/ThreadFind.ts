@@ -19,6 +19,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -28,6 +29,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
+import {
+  countLikelyRows,
+  nearestThreadFindRows,
+  planThreadFind,
+  selectPinned,
+  type ThreadFindPin,
+} from "./ThreadFindRunning.fork.ts";
 import {
   ProjectionStoreReadError,
   ProjectionStoreThreadNotFoundError,
@@ -69,7 +77,7 @@ interface RenderedSnapshot {
     | {
         key: string;
         sequence: number;
-        documents: readonly RenderedDocument[];
+        documents: readonly (FindPayload | RenderedDocument)[];
       }
     | undefined;
 }
@@ -400,6 +408,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       input: OrchestrationV2SearchThreadInput,
       scans: CompletedScans,
       renderedSnapshot: RenderedSnapshot,
+      nearOnly: boolean,
+      pinned: ThreadFindPin | null,
     ) {
       const { threadId, theme, noneSelectedLabel } = input;
       // The newest event of the thread and its fork sources identifies the snapshot. Reading it with
@@ -438,7 +448,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
       if (cached?.sequence === sequence) {
-        const selected = selectMatch(cached.documents, input);
+        const selected =
+          (pinned && selectPinned(cached.documents, pinned)) ??
+          selectMatch(cached.documents, input);
         scans.delete(cacheKey);
         scans.set(cacheKey, cached);
         return { result: resultForSelection(selected, cached.documents, cached.sequence) };
@@ -468,7 +480,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         }
         return loaded;
       });
-      const payloads = yield* loadAll(candidates);
+      const near = nearOnly
+        ? yield* nearestThreadFindRows(sql, threadId, candidates, input.start?.entryId)
+        : null;
+      const payloads = yield* loadAll(near ?? candidates);
       // Only runs with an empty reply can hide its fallback, so other tool payloads stay unread.
       const emptyReplyRunIds = new Set(
         payloads.flatMap((row) =>
@@ -500,6 +515,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         sequence,
         cacheKey,
         documentKey,
+        near: near !== null,
       };
     },
     (effect) => sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly),
@@ -512,12 +528,17 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         ),
       ),
   );
-  const searchThreadStream = (input: OrchestrationV2SearchThreadInput) =>
+  // In a long thread the first pass reads only the messages near the start, for a first match.
+  const searchThreadStream = (
+    input: OrchestrationV2SearchThreadInput,
+    nearOnly = input.index === undefined && !input.offset,
+    pinned: ThreadFindPin | null = null,
+  ): Stream.Stream<OrchestrationV2SearchThreadResult, ProjectionStoreV2Error> =>
     Stream.unwrap(
       Effect.gen(function* () {
         const { scans, rendered: renderedSnapshot, ...textCache } = yield* RcRef.get(findCaches);
-        // Release SQLite before decoding and parsing. Both frames describe one snapshot.
-        const data = yield* snapshot(input, scans, renderedSnapshot);
+        // Release SQLite before decoding and parsing.
+        const data = yield* snapshot(input, scans, renderedSnapshot, nearOnly, pinned);
         if (data.result) return Stream.succeed(data.result);
         const { cwd, sequence, cacheKey, documentKey } = data;
         const payloads = data.payloads ?? [];
@@ -580,6 +601,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               (row.type !== "user_input_request" || answeredCards.has(row.position)) &&
               !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
           );
+        const { start } = input;
+        const anchor = Math.max(
+          0,
+          rows.findIndex((row) => row.entryId === (pinned ?? start)?.entryId),
+        );
+        const folders = [cwd, homeDirectory];
+        const { likely, skipped } = yield* planThreadFind(rows, input, folders, anchor);
         const documents = new Map<number, FindDocument & RenderedDocument>();
         // Large bodies this scan resolved; the first LARGE_TEXT_CAPACITY are the ones it holds in
         // the LRU. Caching more would evict one the next keystroke's scan needs first, so every
@@ -605,6 +633,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           const card = "segments" in row ? undefined : answeredCards.get(row.position);
           if ("segments" in row) {
             rendered = row;
+          } else if (skipped.has(row.position)) {
+            const { payload, ...document } = row;
+            return { ...document, segments: [], sourceLength: payload.length, count: 0 };
           } else if (card) {
             rendered = card;
           } else {
@@ -633,9 +664,23 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           }
           return document;
         });
+        const select = (counted: readonly (FindDocument & RenderedDocument)[]) => {
+          const kept = pinned && selectPinned(counted, pinned);
+          if (kept) return kept;
+          const startDocument = start?.near && counted.find((doc) => doc.entryId === start.entryId);
+          if (!startDocument) return selectMatch(counted, input);
+          const occurrence = startOccurrence(startDocument.segments, input.query, start);
+          return selectMatch(counted, { ...input, start: { entryId: start.entryId, occurrence } });
+        };
+        const running = (): OrchestrationV2SearchThreadResult => {
+          const counted = rows.flatMap((row) => documents.get(row.position) ?? []);
+          const selected = select(counted);
+          if (selected.document)
+            pinned = { entryId: selected.document.entryId, occurrence: selected.occurrence };
+          return { ...resultForSelection(selected, counted, sequence), complete: false };
+        };
         const finish = Effect.gen(function* () {
-          for (const row of rows) yield* count(row);
-          const ordered = rows.map((row) => documents.get(row.position)!);
+          const ordered = yield* Effect.forEach(rows, count);
           renderedSnapshot.current =
             ordered.length <= 8192 &&
             ordered.reduce(
@@ -643,7 +688,12 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
                 size + doc.sourceLength + doc.segments.reduce((sum, text) => sum + text.length, 0),
               0,
             ) <= 2_097_152
-              ? { key: documentKey, sequence, documents: ordered }
+              ? {
+                  key: documentKey,
+                  sequence,
+                  // A skipped message keeps its source, as the next query may need it parsed.
+                  documents: rows.map((row) => documents.get(row.position) ?? row),
+                }
               : undefined;
           scans.delete(cacheKey);
           scans.set(cacheKey, {
@@ -656,52 +706,41 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             const oldest = scans.keys().next().value;
             if (oldest !== undefined) scans.delete(oldest);
           }
-          const { start } = input;
-          const startDocument = start?.near && ordered.find((doc) => doc.entryId === start.entryId);
-          const from = startDocument
-            ? {
-                ...input,
-                start: {
-                  entryId: start.entryId,
-                  occurrence: startOccurrence(startDocument.segments, input.query, start),
-                },
-              }
-            : input;
-          return resultForSelection(selectMatch(ordered, from), ordered, sequence);
+          return resultForSelection(select(ordered), ordered, sequence);
         });
-        if (input.index !== undefined || (input.offset ?? 0) !== 0)
-          return Stream.fromEffect(finish);
-        const anchor = Math.max(
-          0,
-          rows.findIndex((row) => row.entryId === input.start?.entryId),
+        // A step to another match needs every match between them, so it waits for the full count.
+        if (input.index !== undefined || input.offset) return Stream.fromEffect(finish);
+        const isLikely = (row: FindRow) => likely.has(row.position);
+        const rest = Stream.callback<OrchestrationV2SearchThreadResult, ProjectionStoreV2Error>(
+          (queue) =>
+            Effect.gen(function* () {
+              const emit = Effect.suspend(() => Queue.offer(queue, running()));
+              yield* countLikelyRows(rows, anchor, isLikely, count, emit);
+              if (documents.values().some((doc) => doc.count > 0)) yield* emit;
+              yield* Queue.offer(queue, yield* finish);
+              yield* Queue.end(queue);
+            }),
         );
-        for (let step = 0; step <= rows.length; step++) {
-          const index = (anchor + step) % rows.length;
-          const row = rows[index];
-          if (!row) break;
+        if (pinned !== null) return rest;
+        const next = data.near ? () => searchThreadStream(input, false, pinned) : () => rest;
+        for (let step = 0; step < rows.length; step++) {
+          const row = rows[(anchor + step) % rows.length]!;
+          // The answer's card, which replaces this message, may be outside the near messages.
+          if (!isLikely(row) || (data.near && row.entryId.startsWith("async-answer:"))) continue;
           const document = yield* count(row);
           const occurrence =
-            step === 0 && row.entryId === input.start?.entryId
-              ? Math.min(
-                  startOccurrence(document.segments, input.query, input.start),
-                  document.count,
-                )
+            step === 0 && row.entryId === start?.entryId
+              ? Math.min(startOccurrence(document.segments, input.query, start), document.count)
               : 0;
           if (occurrence >= document.count) continue;
-          const first: OrchestrationV2SearchThreadResult = {
-            complete: false,
-            snapshotSequence: sequence,
-            totalMatches: 1,
-            activeIndex: 0,
-            match: { entryId: document.entryId, runId: document.runId, occurrence },
-          };
-          return Stream.concat(Stream.succeed(first), Stream.fromEffect(finish));
+          pinned = { entryId: document.entryId, occurrence };
+          return Stream.concat(Stream.succeed(running()), Stream.suspend(next));
         }
-        return Stream.fromEffect(finish);
+        return Stream.suspend(next);
       }),
     );
   return {
-    searchThreadStream,
+    searchThreadStream: (input: OrchestrationV2SearchThreadInput) => searchThreadStream(input),
     searchThread: (input: OrchestrationV2SearchThreadInput) =>
       searchThreadStream(input).pipe(
         Stream.runCollect,

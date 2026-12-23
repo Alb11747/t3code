@@ -23,6 +23,8 @@ interface ThreadFindBarProps {
   readonly query: string;
   readonly matchCount: number;
   readonly counting?: boolean;
+  /** Whether Previous and Next work, also while `counting`. */
+  readonly steppable?: boolean;
   readonly status: "loading" | "error" | null;
   readonly onRetry: () => void;
   readonly activeIndex: number;
@@ -59,7 +61,10 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
   const noResults = hasQuery && !props.status && props.matchCount === 0;
   let label = "";
   if (hasQuery) {
-    label = props.counting ? "1/…" : formatThreadFindCount(props.activeIndex, props.matchCount);
+    label =
+      props.steppable === false
+        ? "1/…"
+        : formatThreadFindCount(props.activeIndex, props.matchCount, props.counting);
   }
   if (props.status === "loading") label = gt`Searching…`;
   if (props.status === "error") label = gt`Search failed`;
@@ -75,7 +80,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
   if (!props.open) return null;
 
   const navigationDisabled =
-    props.matchCount === 0 || props.status === "loading" || props.counting === true;
+    props.matchCount === 0 || props.status === "loading" || props.steppable === false;
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key !== "Enter") return;
