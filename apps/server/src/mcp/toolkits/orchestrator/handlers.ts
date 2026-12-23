@@ -267,7 +267,7 @@ const handlers = {
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const handoff = yield* ThreadHandoff.ThreadHandoff;
-        // An agent only asks: the user confirms in the thread and picks the machine.
+        // Moves at once only when nothing is left to confirm. Otherwise the user picks in a card.
         const proposed = yield* handoff
           .propose(scope, {
             environmentId: input.environmentId,
@@ -288,13 +288,23 @@ const handlers = {
                 }),
             ),
           );
+        if (proposed.state === "queued") {
+          return {
+            state: proposed.state,
+            environmentId: proposed.environmentId ?? null,
+            label: proposed.label ?? null,
+            message: `This thread moves to ${proposed.label} when this turn ends, without asking the user. End your turn now. The user can still keep it here, and Stop or a message sent after your first request keeps it here too. Asking again changes nothing. Threads on other machines that report to this one cannot reach it after the move.`,
+          };
+        }
         return {
-          state: "proposed" as const,
+          state: proposed.state,
           environmentId: proposed.environmentId ?? null,
           label: proposed.label ?? null,
           message: `The user was asked to confirm the move${
             proposed.label === undefined ? "" : ` to ${proposed.label}`
-          } in a card. End your turn: the thread moves if they accept and stays here if they decline. Do not ask again.`,
+          } in a card. End your turn: the thread moves if they accept and stays here if they decline. Do not ask again.${
+            proposed.note === undefined ? "" : ` ${proposed.note}`
+          }`,
         };
       }),
   ),

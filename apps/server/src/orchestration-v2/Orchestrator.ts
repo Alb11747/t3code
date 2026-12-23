@@ -15906,6 +15906,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             acceptedEnvironmentId: handoff.environmentId,
             acceptedLabel: handoff.label,
             acceptedHandoffId: handoff.handoffId,
+            ...(handoff.requestedByRunId === undefined ? {} : { direct: true as const }),
           },
         });
       }

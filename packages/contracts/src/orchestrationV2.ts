@@ -223,6 +223,8 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     continuationPrompt: Schema.optional(Schema.String),
     /** When the user accepted, as ISO text; a message after it keeps the thread here. */
     acceptedAt: Schema.optional(Schema.String),
+    /** Fork: the run whose agent started this move without a card (rules.md#direct-move). */
+    requestedByRunId: Schema.optional(RunId),
   }),
   Schema.Struct({
     state: Schema.Literal("departing"),
@@ -234,6 +236,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
     sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
     sentScratch: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+    requestedByRunId: Schema.optional(RunId),
   }),
   Schema.Struct({
     state: Schema.Literal("departed"),
@@ -2449,6 +2452,8 @@ const OrchestrationV2HandoffRequestFields = {
   acceptedLabel: Schema.optional(Schema.String),
   /** The move accepting started, so its failure reaches this card. */
   acceptedHandoffId: Schema.optional(TrimmedNonEmptyString),
+  /** Fork: the agent started the move and nobody was asked (rules.md#direct-move). */
+  direct: Schema.optional(Schema.Literal(true)),
   /**
    * Why the accepted move failed. The status stays `accepted`, the user's answer: a new
    * status value would be rejected by clients that predate it.

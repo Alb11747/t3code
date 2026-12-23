@@ -12791,5 +12791,7 @@
   "36299d305c183c2e": "Requested prompt suggestions",
   "bc0877f934540a94": "Composer: Suggest Next Prompt",
   "de99e19089f0d7fe": "model for requested suggestions shortcut ask",
-  "27094168135f93b5": "No prompt can be suggested right now"
+  "27094168135f93b5": "No prompt can be suggested right now",
+  "d8abbb2eb4134023": ["Queued for ", ["machine"], " by the agent"],
+  "3c06068be39147d1": ["Not moved to ", ["machine"], ": ", ["reason"]]
 }

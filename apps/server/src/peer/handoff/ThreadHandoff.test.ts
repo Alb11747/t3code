@@ -62,6 +62,7 @@ import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../PeerMcpClient.ts";
+import { runDirectMoveSuite } from "./DirectMove.fork.testkit.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
@@ -301,6 +302,8 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  // Runs whenever the checkout is probed, as it is while a request to move is checked.
+  duringChecks?: Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -353,7 +356,7 @@ const makeLaptop = (
             }),
           ).pipe(Layer.provide(PeerForwarding.layer));
     const handoffGit =
-      pauseFirstPack === undefined
+      pauseFirstPack === undefined && duringChecks === undefined
         ? HandoffGit.layer
         : Layer.effect(
             HandoffGit.HandoffGit,
@@ -362,9 +365,13 @@ const makeLaptop = (
               const first = yield* Ref.make(true);
               return HandoffGit.HandoffGit.of({
                 ...git,
+                canPack: (cwd) =>
+                  (duringChecks ?? Effect.void).pipe(Effect.andThen(git.canPack(cwd))),
                 pack: (input) =>
                   Ref.getAndSet(first, false).pipe(
-                    Effect.flatMap((pause) => (pause ? pauseFirstPack : Effect.void)),
+                    Effect.flatMap((pause) =>
+                      pause ? (pauseFirstPack ?? Effect.void) : Effect.void,
+                    ),
                     Effect.andThen(git.pack(input)),
                   ),
               });
@@ -1383,7 +1390,7 @@ it.live("a stalled upload does not block another thread's accepted move", () =>
               capabilities: new Set(["orchestration"]),
               issuedAt: 0,
             },
-            { environmentId },
+            {},
           );
           const { turnItems } = yield* a.orchestrator.getThreadProjection(id);
           const card = turnItems.find((item) => item.type === "handoff_request");
@@ -1845,3 +1852,20 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
+
+const forkFixtures = {
+  laptop,
+  box,
+  git,
+  idle,
+  layerTestHost,
+  makeLaptop,
+  makeRepos,
+  modelSelection,
+  projectAt,
+  serveBox,
+  threadId,
+  until,
+};
+export type ThreadHandoffFixtures = typeof forkFixtures;
+runDirectMoveSuite(forkFixtures);
