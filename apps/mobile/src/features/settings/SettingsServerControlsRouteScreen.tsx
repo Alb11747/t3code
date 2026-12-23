@@ -33,6 +33,7 @@ import { BranchNamingSettings } from "./components/BranchNamingSettings";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { CompactionRulesSections } from "./CompactionRulesSection.fork";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
@@ -444,6 +445,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
+                {projectSelected ? null : (
+                  <CompactionRulesSections
+                    targets={selectedTargets}
+                    writable={writableEnvironments}
+                  />
+                )}
                 {rememberedApprovals.length > 0 ? (
                   <SettingsSection>
                     <Pressable

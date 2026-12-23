@@ -66,6 +66,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ThreadAccountSection } from "./ThreadAccountSection.fork";
+import { ThreadCompactionLimitsSection } from "./ThreadCompactionLimitsSection.fork";
 import { ThreadReportFoldSection } from "./ThreadReportFoldSection.fork";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
@@ -1441,6 +1442,7 @@ export function ExistingThreadSettingsRouteScreen({
             modelSelection={modelSelection}
             choice={selectedThread.accountChoice ?? null}
           />
+          <ThreadCompactionLimitsSection projection={structure?.projection} config={serverConfig} />
           <ThreadReportFoldSection
             environmentId={selectedThread.environmentId}
             threadId={selectedThread.id}

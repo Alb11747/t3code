@@ -396,13 +396,13 @@ export function compactBeforeSendTokens(input: {
     : null;
 }
 
-/** Fork: the active conversation's context size, as the composer's context meter reads it. */
-export function threadContextTokens(
+/** Fork: the active conversation's context, as the composer's context meter reads it. */
+export function threadContextWindow(
   projection: Pick<
     ThreadStructure,
     "thread" | "contextTransfers" | "providerThreads" | "providerTurns" | "visibleTurnItems"
   >,
-): number | null {
+): ContextWindowSnapshot | null {
   const providerThread = projection.providerThreads.find(
     (thread) => thread.id === projection.thread.activeProviderThreadId,
   );
@@ -411,8 +411,8 @@ export function threadContextTokens(
     projection,
     providerThread,
   );
-  return (
-    deriveLatestContextWindowSnapshot(projection.visibleTurnItems, liveUsage, providerThread)
-      ?.usedTokens ?? null
-  );
+  return deriveLatestContextWindowSnapshot(projection.visibleTurnItems, liveUsage, providerThread);
 }
+
+export const threadContextTokens = (projection: Parameters<typeof threadContextWindow>[0]) =>
+  threadContextWindow(projection)?.usedTokens ?? null;

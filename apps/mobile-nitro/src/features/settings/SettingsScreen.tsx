@@ -408,6 +408,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`tab complete`,
             msg({ context: "settings search keyword" })`autocomplete`,
             msg({ context: "settings search keyword" })`auto-settle`,
+            msg("Compaction limits"),
           ],
           open: serverPage("threads"),
         },

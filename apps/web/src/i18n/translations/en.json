@@ -12768,5 +12768,6 @@
   ],
   "b47822980d6e1709": "Turn off the Codex credit block",
   "b07a4a3179295110": "Codex allow paid credits plan only block",
-  "5fdde25b80225af0": "Let every Codex request use paid credits. No credit reserve is kept, so runs can spend all remaining paid credits. Your default and each thread's choice are kept and apply again when you turn this off. Turns already running keep their credit access."
+  "5fdde25b80225af0": "Let every Codex request use paid credits. No credit reserve is kept, so runs can spend all remaining paid credits. Your default and each thread's choice are kept and apply again when you turn this off. Turns already running keep their credit access.",
+  "83f9c84743efdcbb": "Set by a compaction rule."
 }

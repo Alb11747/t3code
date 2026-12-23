@@ -177,6 +177,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`usage limits`,
     msg({ context: "settings search keyword" })`auto-resume`,
     msg({ context: "settings search keyword" })`thread behavior`,
+    msg("Compaction limits"),
   ],
   SettingsFollowUp: [
     msg({ context: "settings search keyword" })`follow-ups`,

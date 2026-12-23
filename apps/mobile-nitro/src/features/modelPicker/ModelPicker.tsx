@@ -80,6 +80,7 @@ import {
   withOption,
 } from "./modelOptions.ts";
 import { ProviderIcon } from "./ProviderIcon.tsx";
+import { ThreadCompactionLimits } from "./ThreadCompactionLimits.fork.tsx";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 export type DraftModelPickerTarget = {
@@ -500,6 +501,7 @@ function OptionToggleRow(props: {
 
 function OptionsCardView(props: { readonly state: OptionsState; readonly bottomInset: number }) {
   const theme = useTheme();
+  const target = useAtomValue(targetAtom);
   const m = useMessages();
   const actions = useContext(ActionsContext);
   const { state } = props;
@@ -609,6 +611,9 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
           </Fragment>
         ))}
       </View>
+      {target === null || isDraftTarget(target) ? null : (
+        <ThreadCompactionLimits threadRef={target} />
+      )}
     </View>
   );
 }

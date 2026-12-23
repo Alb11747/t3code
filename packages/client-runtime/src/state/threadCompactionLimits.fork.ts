@@ -12,6 +12,9 @@ import {
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { COMPACTION_LIMIT_LABELS } from "./compactionRules.fork.ts";
+import { threadContextWindow } from "./contextWindow.ts";
+
 /**
  * The thread's limits as its server applies them. A server from before the rules knows only what
  * the thread itself saves, so the default rules this client would read are left out there.
@@ -97,4 +100,49 @@ export function compactionLimitWarning(
     );
   }
   return null;
+}
+
+export interface ThreadLimitRow {
+  readonly name: CompactionLimitName;
+  readonly label: string;
+  readonly value: string;
+  readonly source: string;
+  readonly warning: string | null;
+}
+
+/** A thread's shown limits as a native client lists them. */
+export function threadLimitRows(
+  projection: Parameters<typeof threadContextWindow>[0],
+  config: Pick<ServerConfig, "environment" | "settings" | "providers"> | null,
+  formatTokens: (tokens: number) => string,
+  m: M = mSource,
+): ReadonlyArray<ThreadLimitRow> {
+  const { thread } = projection;
+  const provider = config?.providers.find(
+    ({ instanceId }) => instanceId === thread.modelSelection.instanceId,
+  );
+  const limits = threadCompactionLimits(thread, provider ?? null, config);
+  const shown = shownCompactionLimits(limits);
+  if (limits === null || shown.length === 0) return [];
+  const usage = threadContextWindow(projection);
+  const problems = {
+    providerCompactsFirst: limits.providerCompactsFirst,
+    outOfReach: autoCompactOutOfReach(limits, {
+      autoCompactThreshold: usage?.autoCompactThreshold ?? null,
+      maxTokens: usage?.maxTokens ?? null,
+    }),
+  };
+  return shown.map(([name, limit]) => ({
+    name,
+    label: m(COMPACTION_LIMIT_LABELS[name]),
+    value:
+      limit.effective === "off"
+        ? m(msg({ context: "a limit that is turned off" })`off`)
+        : formatTokens(limit.effective),
+    source:
+      limit.source === "thread"
+        ? m(msg("Set for this thread."))
+        : m(msg("Set by a compaction rule.")),
+    warning: compactionLimitWarning(name, problems, m),
+  }));
 }

@@ -47,6 +47,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
+import { CompactionRulesSections } from "./CompactionRulesSection.fork.tsx";
 import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
@@ -860,6 +861,7 @@ export function ServerSettingsScreen() {
                 </View>
               </GroupedSection>
             ) : null}
+            {projectSelected ? null : <CompactionRulesSections targets={selectedTargets} />}
           </>
         ) : null}
 
