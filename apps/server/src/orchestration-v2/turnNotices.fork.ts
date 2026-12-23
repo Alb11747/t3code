@@ -135,11 +135,7 @@ export const layer = Layer.effect(
     >();
 
     return {
-      prepare: Effect.fn("TurnNotices.prepare")(function* (
-        conversation,
-        context,
-        needsAttention,
-      ) {
+      prepare: Effect.fn("TurnNotices.prepare")(function* (conversation, context, needsAttention) {
         const now = yield* Clock.currentTimeMillis;
         const snapshot = readTurnUsageSnapshot(
           yield* providers.getProviders,
