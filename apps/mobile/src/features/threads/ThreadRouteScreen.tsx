@@ -11,6 +11,7 @@ import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
+import { threadLimitContinuation } from "@t3tools/client-runtime/state/limitContinuation";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import {
   StackActions,
@@ -1129,11 +1130,11 @@ function ThreadRouteContent(
     });
   });
 
-  const handleResumeQueue = async () => {
+  const resumeRun = async (resumableRunId: RunId | null) => {
     if (!selectedThread || missingWorkspace) return;
     const result = await resumeThread({
       thread: selectedThread,
-      resumableRunId: composer.resumableRunId,
+      resumableRunId,
       queueHeld: composer.queueHeld,
       runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
       interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
@@ -1158,6 +1159,20 @@ function ThreadRouteContent(
       projectTitle: selectedEnvironmentConnection?.environmentLabel ?? "T3 Code",
     });
   };
+  const handleResumeQueue = () => resumeRun(composer.resumableRunId);
+  // While a queued message is edited, the composer's selection belongs to that message.
+  const limitContinuation =
+    selectedThread === null ||
+    selectedThreadDetail === null ||
+    missingWorkspace !== null ||
+    composer.queuedRunEdit !== null
+      ? null
+      : threadLimitContinuation({
+          thread: selectedThread,
+          projection: selectedThreadDetail,
+          providers: routeEnvironmentRuntime?.serverConfig?.providers ?? [],
+          selection: composer.modelSelection,
+        });
 
   const handleOpenTerminal = (nextTerminalId?: string | null) => {
     if (
@@ -1733,6 +1748,12 @@ function ThreadRouteContent(
         serverConfig={serverConfig}
         onStopThread={handleRequestStopThread}
         missingWorkspace={missingWorkspace}
+        limitContinuation={
+          limitContinuation && {
+            name: limitContinuation.name,
+            run: () => resumeRun(limitContinuation.runId),
+          }
+        }
         onResumeQueue={composer.canResume && missingWorkspace === null ? handleResumeQueue : null}
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}

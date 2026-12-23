@@ -20,6 +20,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useDeadlinePassed, useNowAfter } from "../../state/threadList.ts";
+import type { resumeThreadRun } from "../../state/threadRun.ts";
 import { threadEnvironment } from "../../state/threads.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -33,6 +34,12 @@ const formatResetDate = (iso: string) =>
     minute: "2-digit",
   });
 
+/** Fork: continues the stopped run on the model picked from another provider or account. */
+interface LimitContinuation {
+  readonly name: string;
+  readonly run: () => ReturnType<typeof resumeThreadRun>;
+}
+
 /**
  * apps/mobile's UsageLimitRecoveryCard above the composer: a failed run's usage limit, with
  * auto-resume and snooze at the reported reset, and ChatGPT's own notice and action.
@@ -40,6 +47,7 @@ const formatResetDate = (iso: string) =>
 export function UsageLimitRecoveryCard(props: {
   readonly thread: EnvironmentThreadShell;
   readonly environmentId: EnvironmentId;
+  readonly continuation: LimitContinuation | null;
 }) {
   if (props.thread.runtime?.status !== "failed" || !props.thread.latestRun?.runId) return null;
   return <UsageLimitRecoveryCardContent {...props} />;
@@ -48,10 +56,11 @@ export function UsageLimitRecoveryCard(props: {
 function UsageLimitRecoveryCardContent(props: {
   readonly thread: EnvironmentThreadShell;
   readonly environmentId: EnvironmentId;
+  readonly continuation: LimitContinuation | null;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { thread, environmentId } = props;
+  const { thread, environmentId, continuation } = props;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -137,6 +146,19 @@ function UsageLimitRecoveryCardContent(props: {
     }
   }
 
+  async function continueRun(target: LimitContinuation) {
+    setActionPending(true);
+    setError(null);
+    const result = await target.run();
+    setActionPending(false);
+    if (result?._tag === "Failure") {
+      setError(
+        errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
+          mNow(msg("Could not resume thread")),
+      );
+    }
+  }
+
   const action = workspaceLimit
     ? {
         label: m(msg("Copy request for admin")),
@@ -214,7 +236,7 @@ function UsageLimitRecoveryCardContent(props: {
             {resetText}
           </Text>
         ) : null}
-        {chatGptLimit || canSchedule ? (
+        {chatGptLimit || canSchedule || continuation !== null ? (
           // The margins cancel the 44 pt touch height so the links sit 8 pt under the text.
           <View
             layout={{
@@ -225,6 +247,13 @@ function UsageLimitRecoveryCardContent(props: {
               marginBottom: -12,
             }}
           >
+            {continuation !== null ? (
+              <RecoveryAction
+                label={m(msg`Continue on ${{ name: continuation.name }}`)}
+                disabled={actionPending}
+                onPress={() => void continueRun(continuation)}
+              />
+            ) : null}
             {chatGptLimit ? (
               <RecoveryAction label={action.label} disabled={actionPending} onPress={action.run} />
             ) : null}

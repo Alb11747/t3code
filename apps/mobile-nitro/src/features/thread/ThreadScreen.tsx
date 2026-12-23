@@ -5,6 +5,7 @@ import {
   type ThreadStructure,
   threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
+import { threadLimitContinuation } from "@t3tools/client-runtime/state/limitContinuation";
 import {
   threadCanChangeProject,
   threadHandoffClosesComposer,
@@ -103,7 +104,12 @@ import {
   useEnvironmentScope,
 } from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
-import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
+import {
+  resumeThreadRun,
+  stopThread,
+  useQueuedRunEdit,
+  useThreadRunControls,
+} from "../../state/threadRun.ts";
 import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
   composerSettingsAtom,
@@ -1235,6 +1241,38 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       userInput,
     ],
   );
+  const pickedSelection = useAtomValue(
+    composerSettingsAtom(threadRef),
+    (settings) => settings.modelSelection,
+  );
+  const editsQueuedRun = useQueuedRunEdit(threadRef) !== null;
+  const limitContinuation = useMemo(() => {
+    // While a queued message is edited, the composer shows that message's model, not the pick.
+    if (shell === null || projection === null || !canOperate) return null;
+    if (missingWorkspace !== null || editsQueuedRun) return null;
+    const selection = pickedSelection ?? shell.modelSelection;
+    const offer = threadLimitContinuation({
+      thread: shell,
+      projection,
+      providers: providers ?? [],
+      selection,
+    });
+    return (
+      offer && {
+        name: offer.name,
+        run: () => resumeThreadRun(threadRef, selection, offer.runId),
+      }
+    );
+  }, [
+    canOperate,
+    editsQueuedRun,
+    missingWorkspace,
+    pickedSelection,
+    projection,
+    providers,
+    shell,
+    threadRef,
+  ]);
   const composerAccessory = useMemo(
     () => (
       <>
@@ -1247,6 +1285,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             key={shell.latestRun?.runId}
             thread={shell}
             environmentId={environmentId}
+            continuation={limitContinuation}
           />
         ) : null}
         <ChildThreadApprovals threadRef={threadRef} />
@@ -1295,6 +1334,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       guestShare,
       hasSubagents,
       hideAccessory,
+      limitContinuation,
       missingWorkspace,
       openThreadReview,
       runControls.queuedCount,

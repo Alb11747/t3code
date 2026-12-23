@@ -38,10 +38,13 @@ export function UsageLimitRecoveryCard({
   thread,
   environmentId,
   canUseCodexCredits,
+  continuation,
 }: {
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
   canUseCodexCredits?: boolean;
+  /** Fork: continues the stopped run on the model picked from another provider or account. */
+  continuation?: { readonly name: string; readonly run: () => Promise<void> } | null;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -159,6 +162,7 @@ export function UsageLimitRecoveryCard({
     !runId
   )
     return null;
+  const showsContinuation = continuation != null && canOperate;
   const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
@@ -286,9 +290,19 @@ export function UsageLimitRecoveryCard({
         {workspaceLimit && isRetry && resumes && resetText !== null ? (
           <Text className="text-sm text-foreground-muted">{resetText}</Text>
         ) : null}
-        {chatGptLimit || canSchedule || (canUseCodexCredits && canOperate) ? (
+        {chatGptLimit || canSchedule || (canUseCodexCredits && canOperate) || showsContinuation ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
+            {showsContinuation ? (
+              <RecoveryAction
+                label={gt`Continue on ${{ name: continuation.name }}`}
+                disabled={actionPending}
+                onPress={() => {
+                  setActionPending(true);
+                  void continuation.run().finally(() => setActionPending(false));
+                }}
+              />
+            ) : null}
             {canUseCodexCredits && canOperate ? (
               <RecoveryAction
                 label={gt`Use credits for this run`}

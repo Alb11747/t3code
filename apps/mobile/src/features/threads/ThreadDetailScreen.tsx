@@ -362,6 +362,7 @@ export interface ThreadDetailScreenProps {
   readonly onStopThread: () => void;
   /** Present while the thread's queue is held. */
   readonly onResumeQueue: (() => Promise<void>) | null;
+  readonly limitContinuation?: ComponentProps<typeof UsageLimitRecoveryCard>["continuation"];
   readonly missingWorkspace?: ReturnType<typeof useMissingWorkspace>;
   readonly offersSideChat: boolean;
   readonly onSendMessage: (
@@ -2091,6 +2092,7 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                      continuation={props.limitContinuation}
                       canUseCodexCredits={
                         props.selectedThread.source.codexFunding !== undefined &&
                         canOfferCodexCredits(
