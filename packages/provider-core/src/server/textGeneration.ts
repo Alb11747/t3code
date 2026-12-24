@@ -117,6 +117,11 @@ export interface TranscriptionPostProcessingInput {
   modelSelection: ModelSelection;
   /** Fork: the project whose providers a fallback may use. */
   projectId?: ProjectId | null;
+  /**
+   * Fork: the caller finds its answer in plain text, so a runner may skip the output schema. For
+   * Claude Code a schema costs a second turn and several times the output tokens.
+   */
+  plainReply?: boolean;
 }
 
 export interface TranscriptionPostProcessingResult {

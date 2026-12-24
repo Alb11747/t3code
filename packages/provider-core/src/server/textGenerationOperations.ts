@@ -36,6 +36,8 @@ export interface Request<S extends Schema.Top> {
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+  /** Fork: see `TranscriptionPostProcessingInput.plainReply`. */
+  readonly plainReply?: boolean | undefined;
   /** Bounds the model's answer; a runner that times it itself excludes its provider's startup. */
   readonly responseTimeout?: `${number} ${Duration.Unit}` | undefined;
   /** Investigate cwd with read-only tools across turns; fail if the runner cannot guarantee read-only access. */
@@ -229,6 +231,7 @@ export function fromRunner(
           : `${input.prompt}\n\n${TRANSCRIPTION_JSON_REPLY_INSTRUCTION}`,
         outputSchema: TranscriptionPostProcessingOutput,
         modelSelection: input.modelSelection,
+        plainReply: input.plainReply,
       });
     });
 

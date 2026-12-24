@@ -85,6 +85,7 @@ await Effect.runPromise(
               mark: MARK,
             }),
             modelSelection: { instanceId: ProviderInstanceId.make("claude"), model },
+            plainReply: true,
           })
           .pipe(Effect.result);
         const graded = Result.isSuccess(generated)

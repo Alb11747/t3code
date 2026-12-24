@@ -148,6 +148,7 @@ const make = Effect.gen(function* () {
             yield* providerRegistry.getProviders,
           ),
           projectId,
+          plainReply: true,
         });
         const reply = parsePromptReply(transcription, mark);
         if (reply === null) {

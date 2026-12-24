@@ -98,6 +98,13 @@ const decodeClaudeOutput = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Union([ClaudeOutputEnvelope, Schema.Array(ClaudeOutputMessage)])),
 );
 
+const ClaudeTextResult = Schema.Struct({
+  type: Schema.Literal("result"),
+  is_error: Schema.optionalKey(Schema.Literal(false)),
+  result: Schema.String,
+});
+const isClaudeTextResult = Schema.is(ClaudeTextResult);
+
 // Only `success` results carry `result`; error subtypes such as
 // error_max_structured_output_retries report through `errors` instead.
 const ClaudeErrorResult = Schema.Struct({
@@ -123,6 +130,13 @@ function claudeErrorResult(stdout: string): string | undefined {
       ).trim(),
     )
     .findLast((result) => result.length > 0);
+}
+
+/** Fork: the final text of a run without an output schema. */
+function claudeTextResult(stdout: string): string | undefined {
+  const output = Option.getOrUndefined(decodeJsonOption(stdout));
+  const messages: ReadonlyArray<unknown> = Array.isArray(output) ? output : [output];
+  return messages.findLast(isClaudeTextResult)?.result.trim();
 }
 
 export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(function* (
@@ -214,6 +228,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     modelSelection,
     investigate,
     attachments,
+    plainReply,
   }: TextGenerationOperations.Request<S>): Effect.fn.Return<
     S["Type"],
     TextGenerationError,
@@ -339,8 +354,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           ...(streamJson
             ? ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
             : ["--output-format", "json"]),
-          "--json-schema",
-          jsonSchemaStr,
+          // Fork: no short --system-prompt instead; it made Haiku reason before every reply.
+          ...(plainReply ? [] : ["--json-schema", jsonSchemaStr]),
           "--model",
           apiModelId,
           ...(cliEffort ? ["--effort", cliEffort] : []),
@@ -460,6 +475,17 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       ),
     );
 
+    const decodeOutput = Schema.decodeEffect(outputSchemaJson);
+    if (plainReply) {
+      const transcription = claudeTextResult(rawStdout);
+      return yield* transcription
+        ? decodeOutput({ transcription }).pipe(Effect.orDie)
+        : new TextGenerationError({
+            operation,
+            detail: claudeErrorResult(rawStdout) ?? "Claude returned an empty reply.",
+          });
+    }
+
     const output = yield* decodeClaudeOutput(rawStdout).pipe(
       Effect.catchTags({
         SchemaError: (cause) =>
@@ -476,7 +502,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       ? output
       : output.findLast((message) => message.type === "result");
 
-    const decodeOutput = Schema.decodeEffect(outputSchemaJson);
     return yield* decodeOutput(envelope?.structured_output).pipe(
       Effect.catchTags({
         SchemaError: (cause) =>
