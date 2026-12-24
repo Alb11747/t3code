@@ -6,26 +6,14 @@ import { isPassiveInboxRun } from "./QueuedRunOrder.ts";
 /** The inbox fields a new run copies from its message. A deadline means nothing outside the inbox. */
 export const inboxRunFields = (command: {
   readonly inboxOnly?: true | undefined;
-  readonly inboxExpiresAt?: DateTime.Utc | undefined;
   readonly inboxFlushAt?: DateTime.Utc | undefined;
 }) =>
   command.inboxOnly !== true
     ? {}
     : {
         inboxOnly: true as const,
-        ...(command.inboxExpiresAt === undefined ? {} : { inboxExpiresAt: command.inboxExpiresAt }),
         ...(command.inboxFlushAt === undefined ? {} : { inboxFlushAt: command.inboxFlushAt }),
       };
-
-type InboxRun = Pick<
-  OrchestrationV2Run,
-  "status" | "inboxOnly" | "deliveryUncertain" | "inboxExpiresAt"
->;
-
-export const isExpiredFyi = (run: InboxRun, now: DateTime.Utc) =>
-  run.inboxExpiresAt !== undefined &&
-  isPassiveInboxRun(run) &&
-  DateTime.toEpochMillis(run.inboxExpiresAt) <= DateTime.toEpochMillis(now);
 
 export const isTimedInboxRun = (run: OrchestrationV2Run) =>
   isPassiveInboxRun(run) && run.inboxFlushAt !== undefined;
@@ -51,10 +39,9 @@ export function earliestTimedInboxRun(
 
 /** The task field for FYIs a delegated child left unread at completion; absent when none. */
 export const unreadFyiCountField = (
-  runs: ReadonlyArray<InboxRun>,
-  now: DateTime.Utc,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "status" | "inboxOnly" | "deliveryUncertain">>,
 ): { readonly unreadFyiCount?: number } => {
-  const count = runs.filter((run) => isPassiveInboxRun(run) && !isExpiredFyi(run, now)).length;
+  const count = runs.filter(isPassiveInboxRun).length;
   return count === 0 ? {} : { unreadFyiCount: count };
 };
 

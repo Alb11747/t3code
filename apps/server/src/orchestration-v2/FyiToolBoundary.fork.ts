@@ -18,7 +18,6 @@ import {
   agentFyiNotification,
   queuedRunCancellationEvents,
 } from "./QueuedAgentReportDelivery.fork.ts";
-import { isExpiredFyi } from "./FyiInbox.fork.ts";
 import { isPassiveInboxRun } from "./QueuedRunOrder.ts";
 import { compareInboxArrival } from "./ReportInboxBatch.fork.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -123,7 +122,6 @@ const make = Effect.gen(function* () {
         current.deliveryUncertain === true &&
         current.userMessageId === claim.run.userMessageId &&
         current.queuePosition === claim.run.queuePosition &&
-        epochOf(current.inboxExpiresAt) === epochOf(claim.run.inboxExpiresAt) &&
         epochOf(current.inboxFlushAt) === epochOf(claim.run.inboxFlushAt) &&
         message !== undefined &&
         message.text === claim.message.text &&
@@ -284,11 +282,7 @@ const make = Effect.gen(function* () {
               runs.map((run) => run.userMessageId),
             );
             const now = yield* DateTime.now;
-            const selected = selectBoundaryFyis(
-              runs.filter((run) => !isExpiredFyi(run, now)),
-              messages,
-              input.maxChars,
-            );
+            const selected = selectBoundaryFyis(runs, messages, input.maxChars);
             if (selected.length === 0) return;
             // Unconfirmed until settled: neither a prompt, a deadline flush nor a restart replays it.
             const result = yield* sink.writeIfRunCurrent({

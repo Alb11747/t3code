@@ -17,7 +17,6 @@ import type * as Scope from "effect/Scope";
 import { forkParked } from "../serverActivation.ts";
 import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
-import { isPassiveInboxRun } from "./QueuedRunOrder.ts";
 import { earliestTimedInboxRun, isTimedInboxRun } from "./FyiInbox.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -85,24 +84,12 @@ export const make = Effect.gen(function* () {
           ? { ...run, inboxFlushAt: DateTime.max(run.inboxFlushAt, snoozedUntil) }
           : run,
       );
-    let expiry: { at: number; runId: RunId } | undefined;
-    for (const run of runs) {
-      if (
-        !isPassiveInboxRun(run) ||
-        run.inboxExpiresAt === undefined ||
-        run.boundaryOffer !== undefined
-      )
-        continue;
-      const at = DateTime.toEpochMillis(run.inboxExpiresAt);
-      if (expiry === undefined || at < expiry.at) expiry = { at, runId: run.id };
-    }
     return {
       thread,
       lead: earliestTimedInboxRun(wakes),
       /** The lead of a flush right now, which can come before any deadline. */
       ready: earliestTimedInboxRun(wakes.filter((run) => !snoozed || !isQuiet(run))),
       busy: runs.some(isActiveRun),
-      expiry,
       timed: runs.some(isTimedInboxRun),
     };
   });
@@ -181,48 +168,20 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const expire = Effect.fn("FyiFlush.expire")(function* (threadId: ThreadId, runId: RunId) {
-    yield* orchestrator
-      .dispatch({
-        type: "queued-run.cancel",
-        commandId: CommandId.make(
-          `server:fyi-expire:${encodeURIComponent(runId)}:${processStartMs}-${++attempts}`,
-        ),
-        threadId,
-        runId,
-        onlyIfExpired: true,
-      })
-      .pipe(
-        Effect.uninterruptible,
-        Effect.catch((cause) => Effect.logWarning("FYI expiry failed", { threadId, runId, cause })),
-      );
-  });
-
-  // A refused flush waits for an eligibility change. Expiry must still run during a hold or turn.
+  // A refused flush waits for an eligibility change.
   const flushWhenDue = Effect.fn("FyiFlush.flushWhenDue")(
     function* (threadId: ThreadId) {
-      const { lead, busy, expiry, timed } = yield* pending(threadId);
-      if (lead === undefined && expiry === undefined && !timed) {
+      const { lead, busy, timed } = yield* pending(threadId);
+      if (!timed) {
         watched.delete(threadId);
         return;
       }
       watched.add(threadId);
+      if (lead === undefined || busy) return;
       const now = DateTime.toEpochMillis(yield* DateTime.now);
-      const waitUntil = (at: number) =>
-        at > now ? Effect.sleep(Duration.millis(at - now)) : Effect.void;
-      yield* Effect.all(
-        [
-          lead === undefined || busy
-            ? Effect.void
-            : waitUntil(DateTime.toEpochMillis(lead.inboxFlushAt)).pipe(
-                Effect.andThen(flush(threadId)),
-              ),
-          expiry === undefined
-            ? Effect.void
-            : waitUntil(expiry.at).pipe(Effect.andThen(expire(threadId, expiry.runId))),
-        ],
-        { concurrency: "unbounded", discard: true },
-      );
+      const at = DateTime.toEpochMillis(lead.inboxFlushAt);
+      if (at > now) yield* Effect.sleep(Duration.millis(at - now));
+      yield* flush(threadId);
     },
     (effect, threadId) =>
       effect.pipe(
@@ -231,7 +190,7 @@ export const make = Effect.gen(function* () {
   );
 
   const start: FyiFlush["Service"]["start"] = Effect.fn("FyiFlush.start")(function* () {
-    // Watch the earliest wake and expiry per thread; a recheck replaces it.
+    // Watch the earliest wake per thread; a recheck replaces it.
     const timers = yield* FiberMap.make<ThreadId>();
     const recheck = (threadId: ThreadId) => FiberMap.run(timers, threadId, flushWhenDue(threadId));
     // Timers live in memory; a restart rearms every thread still holding a timed FYI.
@@ -255,9 +214,6 @@ export const make = Effect.gen(function* () {
         // A released timed FYI (a restored tool-boundary claim) can belong to a thread no longer
         // watched, since its claim hid the thread's last deadline.
         if (
-          ((event.type === "run.created" || event.type === "run.updated") &&
-            event.payload.inboxExpiresAt !== undefined &&
-            isPassiveInboxRun(event.payload)) ||
           (event.type === "run.created" && event.payload.inboxFlushAt !== undefined) ||
           (event.type === "run.updated" &&
             isTimedInboxRun(event.payload) &&

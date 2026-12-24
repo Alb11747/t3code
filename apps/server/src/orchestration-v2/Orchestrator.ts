@@ -1,7 +1,6 @@
 import { answersQuestionCard, isBlockingRuntimeRequest } from "./BlockingRequest.fork.ts";
 import {
   inboxRunFields,
-  isExpiredFyi,
   isTimedInboxRun,
   unreadFyiCountField,
   unreadFyiNote,
@@ -18732,21 +18731,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Settling disposes a cancelled wake's whole cohort, so a sibling's late result cannot unsettle it.
     disposes: "wake" | "cohort" = "wake",
   ) {
-    if (command.onlyIfExpired) {
-      // Recheck under the thread lock. A hook can claim the FYI while the timer waits.
-      const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
-        runIds: [command.runId],
-      });
-      const run = runs[0];
-      const now = yield* DateTime.now;
-      if (!run || !isExpiredFyi(run, now) || run.boundaryOffer !== undefined) return;
-      const projection = yield* loadProjectionForCommand(command, ["nodes", "attempts"], {
-        nodeIds: run.rootNodeId === null ? [] : [run.rootNodeId],
-        attemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
-      });
-      yield* emitQueuedRunCancellation({ command, events, projection, run, now });
-      return;
-    }
     const projection = yield* loadProjectionForCommand(
       command,
       ["runs", "messages", "nodes", "attempts", "subagents", "turnItems"],
@@ -22599,7 +22583,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         result: result.text,
         ...(backgroundWork.length === 0 ? {} : { backgroundWork }),
         // Fork: the bounded control read holds every queued run, so this counts all of them.
-        ...unreadFyiCountField(childControls.runs, now),
+        ...unreadFyiCountField(childControls.runs),
         completedAt: now,
         updatedAt: now,
         ...(deliveredElsewhere

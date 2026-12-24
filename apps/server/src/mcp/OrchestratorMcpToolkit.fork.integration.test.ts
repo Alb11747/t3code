@@ -16,7 +16,6 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ThreadProjection,
   OrchestratorMcpThreadReadResult,
-  OrchestratorMcpThreadSendInput,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -2831,32 +2830,22 @@ describe("orchestrator MCP toolkit", () => {
               creationSource: "mcp",
             });
 
-            const passive = {
+            const timedUpdate = {
               threadId: forkedThreadId,
-              message: "Temporary update",
-              expireAfterMinutes: 3,
+              message: "Timed update",
+              deliverWithinMinutes: 60,
             };
-            const validSend = Schema.is(OrchestratorMcpThreadSendInput);
-            expect(validSend({ ...passive, priority: "fyi" })).toBe(true);
-            for (const expireAfterMinutes of [0, -1, 1441, NaN, Infinity, "1"]) {
-              expect(validSend({ ...passive, priority: "fyi", expireAfterMinutes })).toBe(false);
-            }
-            for (const invalid of [
-              passive,
-              { ...passive, priority: "fyi", deliverWithinMinutes: 1 },
-            ]) {
-              expect(declaredFailure(yield* invoke("t3_thread_send", invalid))).toMatchObject({
-                code: "invalid_request",
-              });
-            }
-            const saved = yield* invoke("t3_thread_send", { ...passive, priority: "fyi" });
+            expect(declaredFailure(yield* invoke("t3_thread_send", timedUpdate))).toMatchObject({
+              code: "invalid_request",
+            });
+            const saved = yield* invoke("t3_thread_send", { ...timedUpdate, priority: "fyi" });
             const receipt = yield* decodeThreadSendResult(saved.structuredContent).pipe(
               Effect.orDie,
             );
             const inbox = yield* orchestrator.getThreadProjection(forkedThreadId);
-            const temporary = inbox.runs.find((run) => run.userMessageId === receipt.messageId);
-            expect(temporary?.inboxExpiresAt).toBeDefined();
-            expect(temporary?.inboxFlushAt).toBeUndefined();
+            const timed = inbox.runs.find((run) => run.userMessageId === receipt.messageId);
+            expect(timed?.inboxOnly).toBe(true);
+            expect(timed?.inboxFlushAt).toBeDefined();
             const ordinaryLoopPrompt = "Run an ordinary thread loop iteration.";
             const sendCall = yield* invoke("t3_thread_send", {
               threadId: emptyThread.threadId,

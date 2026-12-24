@@ -93,9 +93,6 @@ it("explains passive inbox delivery and model-specific effort before dispatch", 
   expect(sendOptionProblem({ priority: "fyi", deliverWithinMinutes: 5 })).toBeUndefined();
   expect(sendOptionProblem({ mode: "steer" })).toBeUndefined();
   expect(sendOptionProblem({ deliverWithinMinutes: 0 })).toContain("priority");
-  expect(
-    sendOptionProblem({ priority: "fyi", expireAfterMinutes: 1, deliverWithinMinutes: 1 }),
-  ).toContain("expireAfterMinutes");
   const claude = { id: "effort" };
   const codex = { id: "reasoningEffort" };
   expect(effortHint("reasoning_effort", [codex])).toContain("options.reasoningEffort");

@@ -1089,16 +1089,6 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
         "Passive inbox message. Omit mode and turn options. For immediate steering omit priority and deliverWithinMinutes.",
     }),
   ),
-  expireAfterMinutes: Schema.optional(
-    Schema.Number.check(
-      Schema.isFinite(),
-      Schema.isGreaterThan(0),
-      Schema.isLessThanOrEqualTo(1440),
-    ).annotate({
-      description:
-        "With priority:'fyi' only, silently discard the pending FYI after this many minutes without waking the thread. Cannot combine with deliverWithinMinutes.",
-    }),
-  ),
   deliverWithinMinutes: Schema.optional(
     Schema.Number.check(
       Schema.isFinite(),

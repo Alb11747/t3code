@@ -121,7 +121,7 @@ interface Scenario {
     input: HookInput,
     signal?: AbortSignal,
   ) => Effect.Effect<Record<string, unknown>>;
-  readonly sendFyi: (id: string, flushInMs?: number, expireInMs?: number) => Effect.Effect<void>;
+  readonly sendFyi: (id: string, flushInMs?: number) => Effect.Effect<void>;
   readonly dispatch: (
     command: Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0],
   ) => Effect.Effect<void>;
@@ -296,7 +296,7 @@ const withRunningTurn = <A, E>(
             Effect.promise((own) => hook(input, undefined, { signal: signal ?? own })).pipe(
               Effect.map((output) => output as Record<string, unknown>),
             ),
-          sendFyi: (id, flushInMs, expireInMs) =>
+          sendFyi: (id, flushInMs) =>
             Effect.gen(function* () {
               const now = yield* DateTime.now;
               yield* orchestrator.dispatch({
@@ -310,9 +310,6 @@ const withRunningTurn = <A, E>(
                 createdBy: "agent",
                 creationSource: "mcp",
                 inboxOnly: true,
-                ...(expireInMs === undefined
-                  ? {}
-                  : { inboxExpiresAt: DateTime.add(now, { milliseconds: expireInMs }) }),
                 ...(flushInMs === undefined
                   ? {}
                   : { inboxFlushAt: DateTime.add(now, { milliseconds: flushInMs }) }),
@@ -482,41 +479,6 @@ it.effect("a native subagent's tool batch never takes the parent's FYIs", () =>
   ),
 );
 
-it.effect("hook and prompt skip expired FYIs before timer recovery and keep live neighbors", () =>
-  withRunningTurn(
-    "fyi-expiry-gap",
-    (scenario) =>
-      Effect.gen(function* () {
-        yield* scenario.sendFyi("expired-hook", undefined, 100);
-        yield* scenario.sendFyi("live-hook", undefined, 5000);
-        yield* TestClock.adjust(100);
-        const text = additionalContext(yield* scenario.postToolBatch(rootBatch())) ?? "";
-        assert.include(text, "Update live-hook");
-        assert.notInclude(text, "Update expired-hook");
-        yield* finishTurn(scenario);
-        yield* scenario.sendFyi("expired-prompt", undefined, 100);
-        yield* scenario.sendFyi("live-prompt");
-        yield* TestClock.adjust(100);
-        yield* scenario.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("next"),
-          threadId,
-          messageId: MessageId.make("next"),
-          text: "Next.",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        yield* scenario.worker.drain();
-        const prompt = JSON.stringify(scenario.prompts[1]);
-        assert.include(prompt, "Update live-prompt");
-        assert.notInclude(prompt, "Update expired");
-      }),
-    false,
-  ),
-);
-
 it.effect("competing boundaries deliver each FYI once", () =>
   withRunningTurn("fyi-boundary-competing", (scenario) =>
     Effect.gen(function* () {
@@ -593,17 +555,13 @@ it.effect("an unconfirmed handoff stays visible and is never replayed", () =>
   withRunningTurn("fyi-boundary-uncertain", (scenario) =>
     Effect.gen(function* () {
       yield* scenario.sendFyi("fyi-uncertain", 60_000);
-      yield* scenario.sendFyi("expiry-uncertain", undefined, 100);
       // Claimed and returned, then the settlement never ran (a crash or an abort after return).
-      assert.equal((yield* claimAtLiveTurn(scenario))?.count, 2);
-      yield* TestClock.adjust(100);
+      assert.equal((yield* claimAtLiveTurn(scenario))?.count, 1);
       yield* finishTurn(scenario);
       yield* scenario.orchestrator.recoverDelegatedTasks;
       yield* scenario.orchestrator.resumeQueuedRuns;
       yield* scenario.worker.drain();
       const after = yield* scenario.projection;
-      assert.equal(fyiRun(after, "expiry-uncertain")?.deliveryUncertain, true);
-      assert.equal(fyiRun(after, "expiry-uncertain")?.status, "queued");
       const fyi = fyiRun(after, "fyi-uncertain")!;
       assert.equal(fyi.status, "queued");
       assert.equal(fyi.deliveryUncertain, true);

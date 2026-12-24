@@ -216,7 +216,6 @@ export interface ThreadManagementSendInput {
   readonly inboxOnly?: true;
   /** Fork: with inboxOnly, when T3 starts a turn to deliver pending FYIs if none has started. */
   readonly inboxFlushAt?: DateTime.Utc;
-  readonly inboxExpiresAt?: DateTime.Utc;
   /** Ask the run for a result as data matching this JSON Schema; it is queued, never steered. */
   readonly outputSchema?: Readonly<Record<string, Schema.Json>>;
   readonly createdBy: OrchestrationV2Actor;
@@ -1300,9 +1299,6 @@ const make = Effect.gen(function* () {
       threadId: input.threadId,
       messageId: input.messageId,
       ...(input.inboxOnly === true ? { inboxOnly: true } : {}),
-      ...(input.inboxOnly === true && input.inboxExpiresAt !== undefined
-        ? { inboxExpiresAt: input.inboxExpiresAt }
-        : {}),
       ...(input.inboxOnly === true && input.inboxFlushAt !== undefined
         ? { inboxFlushAt: input.inboxFlushAt }
         : {}),

@@ -10,10 +10,6 @@ FYI arrival never starts, steers or interrupts a turn. Only an unread FYI with a
 
 Delivery before a warm Claude cache expires, even well ahead of the deadline, takes priority over idle compaction. Settled owners stay settled.
 
-### fyi-expiry
-
-Expiry silently cancels a pending FYI without waking the thread, even during a hold or after restart. Prompts and tool hooks skip expired FYIs. An unconfirmed handoff stays available for inspection.
-
 ### fyi-completion
 
 Unread FYIs alone never keep a child working, a parent waiting or a settlement report pending. The parent receives one completion with the unread count when nonzero. The messages remain unread in the child's inbox without a separate reporting wake.
