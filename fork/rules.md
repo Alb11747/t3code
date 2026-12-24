@@ -194,7 +194,7 @@ The result of starting an agent thread names the account that serves it only fro
 
 ### cache-waits
 
-Warm turns can move or stall, never enter a cold hold. Stalls retain cache with hourly refreshes and warn that moving rewrites context cold. Cold turns can be held, never stalled. Holds receive no refreshes and may offer account switching. A waiting turn whose cache cools becomes held. A hold release follows its thread to a new session with its original end, tier and ceiling, and never revives after a restore or expiry. All surfaces use these terms consistently. Neither implies exhaustion.
+Warm turns can move or stall, never enter a cold hold. Stalls retain cache with hourly refreshes and warn that moving rewrites context cold. Cold turns can be held, never stalled. Holds receive no refreshes and may offer account switching. When the router reports that a held turn's cache still lives, as on a used-up account that takes no refresh, notices say until when and advise against moving it. They call a cache cold only when the router does. A waiting turn whose cache cools becomes held. A hold release follows its thread to a new session with its original end, tier and ceiling, and never revives after a restore or expiry. All surfaces use these terms consistently. Neither implies exhaustion.
 
 ### wait-reports
 

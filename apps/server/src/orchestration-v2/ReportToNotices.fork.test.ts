@@ -1259,14 +1259,36 @@ it.each([
       "checks again at 2026-12-08T03:00:00.000Z",
       "then move it",
     ],
+    omits: ["cold", "warm"],
   },
-] as const)("describes $name as $state", ({ hold, state, says }) => {
+  {
+    name: "a pin hold with a cold cache",
+    hold: { kind: "pin", cache: "cold", resetAt: "2026-12-08T05:00:00.000Z" },
+    state: "held",
+    says: ["Its prompt cache is cold.", "then move it"],
+  },
+  {
+    // Dec 24, 2026: two delegates on a used-up account were called cold with 40 minutes left.
+    name: "a pin hold whose cache still lives",
+    hold: {
+      kind: "pin",
+      cache: "warm",
+      cacheExpiresAt: "2026-12-08T04:00:00.000Z",
+      accountSpent: true,
+      resetAt: "2026-12-08T05:00:00.000Z",
+    },
+    state: "held",
+    says: ["still warm until 2026-12-08T04:00:00.000Z", "Do not move it"],
+    omits: ["cold", "then move it"],
+  },
+] as const)("describes $name as $state", ({ hold, state, says, ...row }) => {
   const notice = ReportToNotices.keepWarmHoldNotice({
     releaseAt: "2026-12-08T03:00:00.000Z",
     ...hold,
   });
   expect(notice.state).toBe(state);
   for (const text of says) expect(notice.body).toContain(text);
+  for (const text of "omits" in row ? row.omits : []) expect(notice.body).not.toContain(text);
   expect(notice.body).not.toContain("unknown");
   if (state === "stalled") expect(notice.body).not.toContain("then move it");
 });

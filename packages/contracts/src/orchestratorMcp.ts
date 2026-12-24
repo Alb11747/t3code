@@ -499,7 +499,7 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
 const OrchestratorMcpRouterHold = Schema.Struct({
   // "paced": linked environments on versions before pacing was removed.
   kind: Schema.Literals(["keep_warm", "account_hold", "paced", "reserve", "short_cap"]),
-  /** The router's kind: stalled keeps the prompt cache warm, held does not. Absent from older environments. */
+  /** The router's kind: stalled refreshes the prompt cache, held does not. Absent from older environments. */
   wait: Schema.optional(Schema.Literals(["stalled", "held"])),
   /** The router's reason, verbatim. */
   routerReason: Schema.optional(Schema.String),

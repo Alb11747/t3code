@@ -12543,6 +12543,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             shown.waitingForAccount === hold.waitingForAccount &&
             shown.usageHoldOverride === hold.usageHoldOverride &&
             shown.accountSpent === hold.accountSpent &&
+            shown.cache === hold.cache &&
+            shown.cacheExpiresAt === hold.cacheExpiresAt &&
             shown.window === hold.window &&
             shown.account === hold.account &&
             shown.quotaWaitSince === hold.quotaWaitSince &&

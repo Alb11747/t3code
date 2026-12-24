@@ -33,6 +33,13 @@ export const ClaudeKeepWarmHold = Schema.Struct({
    */
   accountSpent: Schema.optionalKey(Schema.Literal(true)),
   /**
+   * Whether a pin's prompt cache still lives, as the router reports it. A pin only says that no
+   * refresh is allowed, which on a spent account does not end the cache. Absent when unknown.
+   */
+  cache: Schema.optionalKey(Schema.Literals(["warm", "cold"])),
+  /** When a pin's warm cache expires, if the router knows. */
+  cacheExpiresAt: Schema.optionalKey(IsoDateTime),
+  /**
    * When the hold's cause ends: the account's blocking window resets. A pin hold with no known
    * reset repeats `releaseAt`.
    */

@@ -455,6 +455,8 @@ it.effect.each([
           kind: "pin",
           reason,
           root_request: true,
+          cache: "warm",
+          cache_expires_at: "2026-11-03T14:00:00.5-00:00",
         },
       ],
     },
@@ -469,11 +471,21 @@ it.effect.each([
       routerReason: reason,
       ...(reason === "short_cap" ? { reason } : { protectedReserve: true as const }),
       account: WARM,
+      cache: "warm",
+      cacheExpiresAt: "2026-11-03T14:00:00.500Z",
       releaseAt: "2026-11-03T13:05:00.000Z",
       resetAt: "2026-11-03T15:00:00.000Z",
       quotaWaitSince: "2026-11-03T13:00:00.000Z",
     } as const;
     assert.deepEqual(capped.shown, [shown]);
+    // A pin keeps its cache until it expires, so nothing may call it cold or advise a move.
+    const outcome = ClaudeKeepWarm.routerHoldOutcome(threadId, shown);
+    const { reason: told, next } = outcome;
+    assert.equal(outcome.hold.action, "pause");
+    assert.include(told, "still warm until 2026-11-03T14:00:00.500Z");
+    assert.notInclude(told + next, "cold");
+    assert.include(next, "do not move it");
+    assert.notInclude(next, "t3_thread_stall_action");
     const notice = ClaudeKeepWarm.describeKeepWarmHold(shown);
     assert.include(notice, explanation);
     assert.include(notice, shown.resetAt);
