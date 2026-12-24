@@ -12774,5 +12774,10 @@
   "abe31aff0e6701e2": "Priority",
   "5c12dba5e36ec162": "Goes first when Claude usage is short",
   "32526e726d1059b5": "Priority threads go first",
-  "139812926d859d81": "Priority threads go first."
+  "139812926d859d81": "Priority threads go first.",
+  "f2096731a51ced98": "Could not clear the safety-margin override",
+  "651bfbe3efb3fc52": "Clear…",
+  "23acf773950b0782": "Clear the safety-margin override?",
+  "543027f084c242eb": "The normal safety margin applies again. New requests from this thread may wait or start on another account sooner.",
+  "4f113bb0bc732b3d": "Clear"
 }

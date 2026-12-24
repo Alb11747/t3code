@@ -54,6 +54,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadAccountState]: "provider",
   [WS_METHODS.threadAccountPreview]: "provider",
   [WS_METHODS.threadAccountSet]: "provider",
+  [WS_METHODS.threadAccountMarginClear]: "provider",
   [WS_METHODS.threadAccountRouting]: "provider",
   [WS_METHODS.providerResolveUsageResetSnooze]: "provider",
   [WS_METHODS.providerAuthComplete]: "provider",

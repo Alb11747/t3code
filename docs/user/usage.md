@@ -127,7 +127,8 @@ resets. **Run now** beside an account runs all of its threads that can run, each
 reset. It leaves out threads whose account is at 100%, because Run now could only move those to
 another account. **Run now is on** lists every
 thread you let past the router's limits, also while it is idle, and **Turn off** ends it. The
-section also shows any safety-margin overrides and when each ends.
+section also shows any safety-margin overrides and when each ends. **Clear…** on one gives that
+thread the normal safety margin back.
 
 Agents can manage the same routing: ask one which account has quota left, to move a thread to
 another account (it asks you first when that drops the thread's earlier thinking), to let a Claude thread use the router's spare safety margin for a while,

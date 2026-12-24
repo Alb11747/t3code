@@ -4329,6 +4329,7 @@ const layerWsRpc = (
                   Effect.flatMap(withBlockingWork(input.threadId, input.reportBackgroundWork)),
                 ),
           [WS_METHODS.threadAccountRouting]: (input) => threadAccounts.routing(input),
+          [WS_METHODS.threadAccountMarginClear]: (input) => threadAccounts.clearMargin(input),
           [WS_METHODS.refreshHttpQuota]: usageLimitSources.refreshHttpQuota,
           [WS_METHODS.setCodexCreditProtection]: ({ sourceId, enabled }) =>
             usageLimitSources.updateCodexCreditPolicy(sourceId, {

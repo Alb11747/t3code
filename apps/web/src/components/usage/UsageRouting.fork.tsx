@@ -26,6 +26,15 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { accountLabel } from "../chat/threadAccountChoice.fork";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -94,6 +103,13 @@ function RoutingSection(props: {
   const threadActionPermitted = useAtomValue(
     orchestrationEnvironment.claudeKeepWarmAction.permissionAtom(environmentId),
   );
+  const runClearMargin = useAtomCommand(serverEnvironment.clearThreadAccountMargin, {
+    reportFailure: false,
+  });
+  const clearMarginPermitted = useAtomValue(
+    serverEnvironment.clearThreadAccountMargin.permissionAtom(environmentId),
+  );
+  const [clearingMargin, setClearingMargin] = useState<ThreadId | null>(null);
   const [ran, setRan] = useState<ReadonlySet<string>>(new Set());
   const heldAccounts = groupAccountHolds(routing.held, ran);
   const nameOf = (alias: string) => {
@@ -170,6 +186,11 @@ function RoutingSection(props: {
   const removePin = (threadId: ThreadId) =>
     run(gt`Could not set the thread back to Automatic`, () =>
       runSet({ environmentId, input: { threadId, account: null } }),
+    );
+
+  const clearMargin = (threadId: ThreadId) =>
+    run(gt`Could not clear the safety-margin override`, () =>
+      runClearMargin({ environmentId, input: { sourceId: source.id, threadId } }),
     );
 
   const turnOff = (threadId: ThreadId) =>
@@ -341,10 +362,55 @@ function RoutingSection(props: {
               ]
                 .filter(Boolean)
                 .join(" · ")}
+              action={
+                margin.thread ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={busy || !clearMarginPermitted}
+                    onClick={() => setClearingMargin(margin.thread!.id)}
+                  >
+                    <T>Clear…</T>
+                  </Button>
+                ) : undefined
+              }
             />
           ))}
         </div>
       ) : null}
+      <AlertDialog
+        open={clearingMargin !== null}
+        onOpenChange={(open) => {
+          if (!open) setClearingMargin(null);
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              <T>Clear the safety-margin override?</T>
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              <T>
+                The normal safety margin applies again. New requests from this thread may wait or
+                start on another account sooner.
+              </T>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="ghost" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              onClick={() => {
+                setClearingMargin(null);
+                if (clearingMargin) void clearMargin(clearingMargin);
+              }}
+            >
+              <T>Clear</T>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </section>
   );
 }

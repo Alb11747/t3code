@@ -1896,6 +1896,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:set-thread-account",
       tag: WS_METHODS.threadAccountSet,
     }),
+    clearThreadAccountMargin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:clear-thread-account-margin",
+      tag: WS_METHODS.threadAccountMarginClear,
+    }),
     // Fork: a hub's pins and holds, for the Usage page; refreshed after Clear and Remove.
     threadAccountRouting: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:thread-account-routing",

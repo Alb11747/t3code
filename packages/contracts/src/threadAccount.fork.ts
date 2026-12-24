@@ -333,6 +333,13 @@ export const ThreadAccountMarginInput = Schema.Struct({
 });
 export type ThreadAccountMarginInput = typeof ThreadAccountMarginInput.Type;
 
+/** Clears the overrides of every session of the thread on this hub, whatever the thread uses now. */
+export const ThreadAccountMarginClearInput = Schema.Struct({
+  sourceId: UsageLimitSourceId,
+  threadId: ThreadId,
+});
+export type ThreadAccountMarginClearInput = typeof ThreadAccountMarginClearInput.Type;
+
 /** `endsAt: null` removes the declaration. */
 export const ThreadAccountEndInput = Schema.Struct({
   account: RouterAccountAlias,

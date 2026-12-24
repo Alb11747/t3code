@@ -116,6 +116,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.claudeKeepWarmAccountRelease]: AuthOrchestrationOperateScope,
   // Pins a thread to a quota-router account, like a model switch.
   [WS_METHODS.threadAccountSet]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadAccountMarginClear]: AuthOrchestrationOperateScope,
   // A guest link hands thread access to someone outside, like a pairing link.
   [WS_METHODS.guestShareCreate]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksLink]: AuthAccessWriteScope,

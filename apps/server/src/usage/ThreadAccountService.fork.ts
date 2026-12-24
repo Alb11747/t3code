@@ -26,6 +26,7 @@ import {
   type ThreadAccountChoice,
   type ThreadAccountEndInput,
   type ThreadAccountLateMove,
+  type ThreadAccountMarginClearInput,
   type ThreadAccountMarginInput,
   type ThreadAccountPreview,
   type ThreadAccountPreviewInput,
@@ -363,6 +364,9 @@ export class ThreadAccounts extends Context.Reference<{
     input: ThreadAccountUsageInput,
   ) => Effect.Effect<ThreadAccountUsage, ThreadAccountError>;
   readonly margin: (input: ThreadAccountMarginInput) => Effect.Effect<void, ThreadAccountError>;
+  readonly clearMargin: (
+    input: ThreadAccountMarginClearInput,
+  ) => Effect.Effect<void, ThreadAccountError>;
   readonly end: (input: ThreadAccountEndInput) => Effect.Effect<void, ThreadAccountError>;
   /** Redeems a banked reset for the user, as the Usage page does. */
   readonly consumeResetCredit: (
@@ -405,6 +409,7 @@ export class ThreadAccounts extends Context.Reference<{
     pendingMove: () => Effect.succeed(null),
     launchChoice: () => Effect.fail(fail("Account choice is unavailable.")),
     margin: () => Effect.fail(fail("Account choice is unavailable.")),
+    clearMargin: () => Effect.fail(fail("Account choice is unavailable.")),
     end: () => Effect.fail(fail("Account choice is unavailable.")),
     consumeResetCredit: () =>
       Effect.fail(new UsageLimitSourceError({ detail: "Reset credits are unavailable." })),
@@ -2003,6 +2008,22 @@ export const make = Effect.gen(function* () {
     return DateTime.formatIso(DateTime.makeUnsafe(until));
   });
 
+  // The router lists overrides by session, and an earlier session of the thread can still have one.
+  const clearMargin = Effect.fn("ThreadAccounts.clearMargin")(function* (
+    input: ThreadAccountMarginClearInput,
+  ) {
+    const hub = yield* sources.hub(input.sourceId);
+    if (hub === null) return yield* fail("This usage limit source is not available.");
+    const sessions = yield* threadSessions(input.threadId, undefined);
+    if (sessions.length === 0) return;
+    yield* api.margin(hub, {
+      sessions,
+      headroomScale: null,
+      expiresAt: yield* controlUntil(undefined),
+      actor: MARGIN_ACTOR,
+    });
+  });
+
   const margin = Effect.fn("ThreadAccounts.margin")(function* (input: ThreadAccountMarginInput) {
     const thread = yield* threadOf(input.threadId);
     const target = yield* resolveTarget(thread.modelSelection.instanceId);
@@ -2010,6 +2031,8 @@ export const make = Effect.gen(function* () {
     if (target.routerProvider !== "claude") {
       return yield* fail("Safety-margin overrides apply to Claude threads only.");
     }
+    if (input.headroomScale === null)
+      return yield* clearMargin({ sourceId: target.source.id, threadId: thread.id });
     const session = yield* sessionOf(thread.id, thread.modelSelection);
     if (!session) {
       return yield* fail(
@@ -2189,6 +2212,8 @@ export const make = Effect.gen(function* () {
     usage: (input: ThreadAccountUsageInput) => asThreadAccountError(usage(input)),
     margin: (input: ThreadAccountMarginInput) =>
       asThreadAccountError(margin(input)).pipe(Effect.ensuring(forgetPicks)),
+    clearMargin: (input: ThreadAccountMarginClearInput) =>
+      asThreadAccountError(clearMargin(input)).pipe(Effect.ensuring(forgetPicks)),
     end: (input: ThreadAccountEndInput) => asThreadAccountError(end(input)),
     consumeResetCredit,
     redeem: (input: ThreadAccountRedeemInput) => asThreadAccountError(redeem(input)),

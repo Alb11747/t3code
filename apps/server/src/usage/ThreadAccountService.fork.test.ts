@@ -1849,6 +1849,23 @@ describe("ThreadAccountService agent controls", () => {
     }).pipe(Effect.provide(testLayer({ controls })));
   });
 
+  it.effect("clears the margins of every session of a thread, for people and agents", () => {
+    const controls: Array<{ readonly margin?: object }> = [];
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const service = yield* ThreadAccountService.make;
+      yield* service.clearMargin({ sourceId: UsageLimitSourceId.make("hub"), threadId });
+      yield* service.margin({ threadId, headroomScale: null });
+      expect(controls).toHaveLength(2);
+      for (const { margin } of controls) {
+        expect(margin).toMatchObject({
+          headroomScale: null,
+          sessions: expect.arrayContaining(["native-session", "older-session"]),
+        });
+      }
+    }).pipe(Effect.provide(testLayer({ controls })));
+  });
+
   it.effect.each([
     { enabled: undefined, input: { account: OTHER }, redemptions: [] },
     { enabled: false, input: { instanceId: "claude" }, redemptions: [] },

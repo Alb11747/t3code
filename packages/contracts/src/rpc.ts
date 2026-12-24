@@ -18,6 +18,7 @@ import {
   ThreadAccountPreview,
   ThreadAccountPreviewInput,
   ThreadAccountRouting,
+  ThreadAccountMarginClearInput,
   ThreadAccountRoutingInput,
   ThreadAccountSetInput,
   ThreadAccountState,
@@ -631,6 +632,7 @@ export const WS_METHODS = {
   threadAccountPreview: "provider.threadAccount.preview",
   threadAccountSet: "provider.threadAccount.set",
   threadAccountRouting: "provider.threadAccount.routing",
+  threadAccountMarginClear: "provider.threadAccount.marginClear",
   providerResolveUsageResetSnooze: "provider.resolveUsageResetSnooze",
   providerAuthComplete: "provider.auth.complete",
   chatGptReconnectProfile: "provider.chatgpt.reconnect-profile",
@@ -1016,6 +1018,11 @@ const WsThreadAccountSetRpc = Rpc.make(WS_METHODS.threadAccountSet, {
   success: Schema.UndefinedOr(
     Schema.Union([Schema.Literals(["pending", "pin-may-linger"]), ThreadAccountWaits]),
   ),
+  error: ThreadAccountRpcError,
+});
+
+const WsThreadAccountMarginClearRpc = Rpc.make(WS_METHODS.threadAccountMarginClear, {
+  payload: ThreadAccountMarginClearInput,
   error: ThreadAccountRpcError,
 });
 
@@ -2945,6 +2952,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadAccountStateRpc,
   WsThreadAccountPreviewRpc,
   WsThreadAccountSetRpc,
+  WsThreadAccountMarginClearRpc,
   WsThreadAccountRoutingRpc,
   WsProviderAuthStartRpc,
   WsProviderAuthCompleteRpc,
