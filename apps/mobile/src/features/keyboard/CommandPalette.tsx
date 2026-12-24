@@ -489,6 +489,13 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
+      actions.push({
+        key: "threadSubscriptions",
+        kind: "action",
+        title: gt`Subscriptions`,
+        searchTerms: ["subscribe", "reports", "subscribers", "follow"],
+        run: () => navigation.navigate("ThreadSubscriptions", activeThreadRef),
+      });
       if (canShareWithGuest) {
         actions.push({
           key: "shareWithGuest",

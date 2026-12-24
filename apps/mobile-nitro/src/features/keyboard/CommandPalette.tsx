@@ -574,6 +574,13 @@ function OpenCommandPaletteContent() {
           run: () => runCommand(command),
         })),
       );
+      actions.push({
+        key: "threadSubscriptions",
+        kind: "action",
+        title: m(msg("Subscriptions")),
+        searchTerms: ["subscribe", "reports", "subscribers", "follow"],
+        run: () => openTabDetail("Chats", "ThreadSubscriptions", activeThreadRef),
+      });
       if (shareWithGuestAllowed) {
         actions.push({
           key: "shareWithGuest",

@@ -3,7 +3,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
-import type { ThreadSubscriptionsView } from "../../state/threadSubscriptions.fork";
+import type { ThreadSubscriptionsView } from "@t3tools/client-runtime/state/thread-subscriptions";
 import { ThreadSubscriptionsEditor } from "./ThreadSubscriptionsPanel.fork";
 
 const emptyView: ThreadSubscriptionsView = {

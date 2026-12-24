@@ -787,6 +787,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
+    {
+      id: "thread-subscriptions",
+      title: m(msg("Subscriptions")),
+      icon: "bell.badge",
+      onPress: () => navigation.push("ThreadSubscriptions", threadRef),
+    },
     ...(canShareWithGuest
       ? [
           {

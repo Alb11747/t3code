@@ -167,6 +167,7 @@
     "./state/thread-sort": "./src/state/threadSort.ts",
     "./state/thread-inbox": "./src/state/threadInbox.ts",
     "./state/report-folders": "./src/state/reportFolders.fork.ts",
+    "./state/thread-subscriptions": "./src/state/threadSubscriptions.fork.ts",
     "./state/thread-list-report-folders": "./src/state/threadListReportFolders.fork.ts",
     "./state/workspace": "./src/state/workspace.ts",
     "./icon-search": "./src/iconSearch.ts",

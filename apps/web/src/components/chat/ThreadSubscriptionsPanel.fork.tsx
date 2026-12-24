@@ -1,9 +1,19 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  createThreadSubscriptionsAtoms,
+  subscriptionDeadlineChoices,
+  subscriptionDeadlineLabel,
+  subscriptionsShownKey,
+  type ThreadSubscriptionEdit,
+  type ThreadSubscriptionRow,
+  type ThreadSubscriptionsView,
+} from "@t3tools/client-runtime/state/thread-subscriptions";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -16,12 +26,7 @@ import { useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useEnvironmentScope } from "../../state/session";
-import { threadEnvironment } from "../../state/threads";
-import {
-  useThreadSubscriptions,
-  type ThreadSubscriptionRow,
-  type ThreadSubscriptionsView,
-} from "../../state/threadSubscriptions.fork";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { ThreadLinkPicker } from "../ThreadLinkPicker";
@@ -37,17 +42,14 @@ import {
   THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
 } from "./threadDetailsPanelStyles";
 
-const DEADLINE_CHOICES: ReadonlyArray<number> = [15, 60, 240, 1440];
 const NEXT_TURN = "next-turn";
+const threadSubscriptionsAtom = createThreadSubscriptionsAtoms(
+  environmentThreadShells.environmentThreadsAtom,
+);
 
 interface ThreadSubscriptionsPanelProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-}
-
-interface SubscriptionEdit {
-  readonly subscribeTo?: ReadonlyArray<{ readonly threadId: ThreadId }>;
-  readonly subscriptionDeliverWithinMinutes?: number | null;
 }
 
 /**
@@ -61,13 +63,13 @@ export function ThreadSubscriptionsPanel({
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
-  const view = useThreadSubscriptions(scopeThreadRef(environmentId, threadId));
+  const view = useAtomValue(threadSubscriptionsAtom(scopeThreadRef(environmentId, threadId)));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
     label: "thread subscriptions update",
     reportFailure: false,
   });
-  const save = async (edit: SubscriptionEdit) => {
+  const save = async (edit: ThreadSubscriptionEdit) => {
     const result = await updateMetadata({ environmentId, input: { threadId, ...edit } });
     if (result._tag !== "Failure") return true;
     if (!isAtomCommandInterrupted(result))
@@ -111,23 +113,21 @@ export function ThreadSubscriptionsEditor({
   readonly view: ThreadSubscriptionsView;
   readonly canEdit: boolean;
   /** Resolves to false when the edit was not saved. */
-  readonly save: (edit: SubscriptionEdit) => Promise<boolean>;
+  readonly save: (edit: ThreadSubscriptionEdit) => Promise<boolean>;
   readonly openThread: (id: ThreadId) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [editedFrom, setEditedFrom] = useState<string | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
 
-  const shown = JSON.stringify([
-    view.subscribeTo.map((entry) => entry.threadId),
-    view.deliverWithinMinutes,
-  ]);
+  const shown = subscriptionsShownKey(view);
   // Each edit sends the whole list, so the next one waits until this one shows.
   if (editedFrom !== null && editedFrom !== shown) setEditedFrom(null);
   const locked = !canEdit || editedFrom === shown;
 
-  const update = async (edit: SubscriptionEdit) => {
+  const update = async (edit: ThreadSubscriptionEdit) => {
     setEditedFrom(shown);
     if (!(await save(edit))) setEditedFrom(null);
   };
@@ -138,12 +138,7 @@ export function ThreadSubscriptionsEditor({
   const empty = view.sources.length === 0 && view.subscribers.length === 0;
   if (empty && !canEdit) return null;
 
-  const deadlineLabel = (minutes: number | null) =>
-    minutes === null
-      ? gt`Next turn`
-      : minutes > 0 && minutes % 60 === 0
-        ? gt`Within ${{ hours: minutes / 60 }} h`
-        : gt`Within ${{ minutes }} min`;
+  const deadlineLabel = (minutes: number | null) => subscriptionDeadlineLabel(minutes, m);
   const deadline = view.deliverWithinMinutes;
 
   return (
@@ -234,11 +229,7 @@ export function ThreadSubscriptionsEditor({
                       void update({ subscriptionDeliverWithinMinutes: minutes });
                   }}
                 >
-                  {[
-                    null,
-                    ...DEADLINE_CHOICES,
-                    ...(deadline === null || DEADLINE_CHOICES.includes(deadline) ? [] : [deadline]),
-                  ].map((minutes) => (
+                  {subscriptionDeadlineChoices(deadline).map((minutes) => (
                     <MenuRadioItem
                       key={minutes ?? NEXT_TURN}
                       value={minutes === null ? NEXT_TURN : String(minutes)}

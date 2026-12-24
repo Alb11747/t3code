@@ -1423,6 +1423,12 @@ function ThreadListRowView(props: ThreadRowData) {
           threadId: thread.id,
         });
         return;
+      case "subscriptions":
+        navigation.push("ThreadSubscriptions", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+        return;
       case "turn-into-project":
         void Actions.turnThreadIntoProject(thread);
         return;
@@ -2093,6 +2099,7 @@ function threadRowMenu(input: {
       ]
     : [];
   const secondaryMeta: RowMenuAction[] = [
+    { id: "subscriptions", title: m(msg("Subscriptions")), image: "bell.badge" },
     ...(canMarkThreadUnread(thread)
       ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
       : []),

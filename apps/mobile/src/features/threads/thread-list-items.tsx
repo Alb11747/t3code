@@ -2050,6 +2050,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const secondaryMetaItems = useMemo<MenuAction[]>(
     () => [
       { id: "context-note", title: gt`Context note…`, image: "note.text" },
+      { id: "subscriptions", title: gt`Subscriptions`, image: "bell.badge" },
       ...(canMarkUnread
         ? [{ id: "mark-unread", title: gt`Mark unread`, image: "envelope.badge" }]
         : []),
@@ -2322,6 +2323,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       }
       if (nativeEvent.event === "continue-elsewhere") {
         navigation.navigate("ThreadHandoff", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+      }
+      if (nativeEvent.event === "subscriptions") {
+        navigation.navigate("ThreadSubscriptions", {
           environmentId: thread.environmentId,
           threadId: thread.id,
         });

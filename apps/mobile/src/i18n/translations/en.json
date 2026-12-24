@@ -7408,5 +7408,22 @@
   "3506d6a4687d91af": "At",
   "76b4690f4f22dd1c": "Provider's default",
   "8483677c997cd58b": "Off",
-  "83f9c84743efdcbb": "Set by a compaction rule."
+  "83f9c84743efdcbb": "Set by a compaction rule.",
+  "7b09352f3267f212": "Subscriptions",
+  "8d05c546c2715f0a": "Could not update subscriptions",
+  "ced63b45ce2a86b3": "Unavailable thread",
+  "2c8054341e21e50f": ["Blocked: ", ["reason"]],
+  "7594db947467c56f": "Subscribed to",
+  "143b7c464e847251": "Each finished turn of these threads arrives here as one short report.",
+  "43d5417f51574676": "Subscribe to a thread's reports",
+  "1cfec9b48f9e1fe1": "Batch deadline",
+  "c140c0503736e02a": "Reports wait for this thread's next turn. A deadline wakes the thread if that takes longer.",
+  "6d0864558444bd82": "Subscribers",
+  "71b26337290cb0eb": "No subscriptions",
+  "3d3df7927c5d6c92": "Back to subscriptions",
+  "97997b64983b4f64": "Next turn",
+  "576bfbb6fecde750": ["Within ", ["hours"], " h"],
+  "121a8f90090d1352": ["Within ", ["minutes"], " min"],
+  "e175a5256e005834": ["Unsubscribe from ", ["title"]],
+  "a08d0b24b01d7612": "No subscriptions"
 }
