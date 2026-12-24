@@ -12776,8 +12776,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               DateTime.toEpochMillis(startedAt) +
               STEER_TOOL_GRACE_MS -
               (yield* Clock.currentTimeMillis);
-            const move = Effect.gen(function* () {
-              if (
+            const moveUnneeded = Effect.gen(function* () {
+              return (
                 context.pendingSteers.size === 0 ||
                 context.steersClosed ||
                 live.stopping ||
@@ -12786,14 +12786,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 (yield* Ref.get(interruptedTurns)).has(context.providerTurnId) ||
                 !isForeground() ||
                 hasLaterCallInBatch(context, toolUseId)
-              ) {
-                return;
-              }
+              );
+            });
+            const move = Effect.gen(function* () {
+              if (yield* moveUnneeded) return;
               // Fork: wait on a move Claude has not answered yet, then retry here if it did not move.
               const inFlight = backgroundMovesByToolUseId.get(toolUseId);
               if (inFlight !== undefined && inFlight.pollUnsafe() === undefined) {
                 yield* Fiber.await(inFlight);
-                if (!isForeground()) return;
+                // A Stop meanwhile must still end this subagent, and a moved one would survive it.
+                if (yield* moveUnneeded) return;
               }
               // Fork: registered so a steer's pre-move waits on this request instead of repeating it.
               const request = yield* live.query.backgroundTasks(toolUseId).pipe(
