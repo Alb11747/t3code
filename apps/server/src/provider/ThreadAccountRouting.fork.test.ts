@@ -440,6 +440,7 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       sent: [] as Pin[],
       unpinned: [] as Array<string>,
       late: null as ThreadAccountLateMove | null,
+      unpinFails: false,
       readMeanwhile: Effect.void as Effect.Effect<unknown>,
       pin: input.pin ?? (Effect.undefined as Effect.Effect<undefined, UsageLimitSourceError>),
     };
@@ -499,9 +500,12 @@ describe("ThreadAccountRouting.prepareTurn", () => {
                 return undefined;
               }),
             unpin: (_hub, sessions) =>
-              Effect.sync(() => {
+              Effect.suspend(() => {
+                if (world.unpinFails)
+                  return Effect.fail(new UsageLimitSourceError({ detail: "503" }));
                 world.unpinned.push(...sessions);
                 world.listed = [];
+                return Effect.void;
               }),
           }),
         ),
@@ -540,6 +544,7 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       const { world, start, turn, threadId } = oneTimeMoves({ choice: {} });
       yield* turn(yield* start, 1);
       expect(world.sent).toMatchObject([{ sessions: ["native"], stall: false, move: true }]);
+      expect(world.sent[0]).toMatchObject({ once: true });
       expect(world.sent[0]).not.toHaveProperty("renew");
 
       const restarted = yield* start;
@@ -689,10 +694,34 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       expect(world.unpinned).toEqual([]);
       // Routers write the same time in their own format.
       world.listed = [{ ...pin, expires_at: pin.expires_at.replace("Z", "+00:00") }];
+      // A pin that could not be removed is looked for again.
+      world.unpinFails = true;
       yield* turn(restarted, 3);
+      expect(world.late).not.toBeNull();
+      world.unpinFails = false;
+      yield* turn(restarted, 4);
       expect(world.unpinned).toEqual(["native"]);
       expect(world.late).toBeNull();
       expect(world.sent).toHaveLength(1);
+    }),
+  );
+
+  it.effect("uses an unconfirmed move from the menu that arrived before the next turn", () =>
+    Effect.gen(function* () {
+      const expiresAt = "2027-01-04T11:00:00.000Z";
+      const { world, start, turn } = oneTimeMoves({
+        choice: { movePin: sentMark },
+        pins: [{ session: "native", account: CHOICE.account, move: true, expires_at: expiresAt }],
+      });
+      world.late = {
+        ...sentMark,
+        sourceId: CHOICE.sourceId,
+        account: CHOICE.account,
+        expiresAt,
+      } as never;
+      yield* turn(yield* start, 1);
+      expect(world.unpinned).toEqual([]);
+      expect(world.stored?.movePin).toEqual(sentMark);
     }),
   );
 

@@ -25,6 +25,7 @@ import {
   type ServerProviderUsageLimits,
   type ThreadAccountChoice,
   type ThreadAccountEndInput,
+  type ThreadAccountLateMove,
   type ThreadAccountMarginInput,
   type ThreadAccountPreview,
   type ThreadAccountPreviewInput,
@@ -75,6 +76,7 @@ import {
   accountMoveCommandId,
   accountMoveCompactionMessageId,
   controlExpiry,
+  type SaveAccountChoice,
 } from "../provider/ThreadAccountRouting.fork.ts";
 import * as Settings from "../serverSettings.ts";
 import { routerHolds, routerProviderOf } from "./cliproxyApi.ts";
@@ -464,8 +466,8 @@ export const make = Effect.gen(function* () {
 
   // A repeated command id would replay the old receipt instead of writing.
   let savedMoves = 0;
-  yield* accountRouting.saveChoicesWith((threadId, replaces, accountChoice, lateMove) =>
-    Effect.gen(function* () {
+  const saveChoice = Effect.fn("ThreadAccounts.saveChoice")(
+    function* (...[threadId, replaces, accountChoice, lateMove]: Parameters<SaveAccountChoice>) {
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const result = yield* orchestrator.dispatch({
         type: "thread.account-choice.set",
@@ -476,15 +478,18 @@ export const make = Effect.gen(function* () {
         ...(lateMove === undefined ? {} : { lateMove }),
       });
       return result.storedEvents.length > 0;
-    }).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Could not store what became of a thread's one-time account move.", {
-          threadId,
-          cause,
-        }).pipe(Effect.as(false)),
+    },
+    (effect, threadId) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not store what became of a thread's one-time account move.", {
+            threadId,
+            cause,
+          }).pipe(Effect.as(false)),
+        ),
       ),
-    ),
   );
+  yield* accountRouting.saveChoicesWith(saveChoice);
   // The thread, with a choice whose one-time move is over already back on Automatic.
   const settledThread = Effect.fn("ThreadAccounts.settledThread")(function* (threadId: ThreadId) {
     const thread = yield* threadOf(threadId);
@@ -1237,6 +1242,19 @@ export const make = Effect.gen(function* () {
         ...(sent === undefined ? {} : { session: sent }),
       },
     });
+    // A move whose call failed can still arrive, so later turns look for it.
+    const lateMove = (
+      sourceId: UsageLimitSourceId,
+      account: RouterAccountAlias,
+      sent: string,
+    ): ThreadAccountLateMove => ({
+      threadId: input.threadId,
+      sourceId,
+      account,
+      session: sent,
+      sentAt: DateTime.formatIso(now),
+      expiresAt: controlExpiry(now),
+    });
     if (input.requireCompaction === true && (input.account === null || !options?.compactFirst)) {
       return yield* fail("Compacting before a move needs an account to move to.");
     }
@@ -1324,7 +1342,7 @@ export const make = Effect.gen(function* () {
                 account: rename(saved.account),
                 stall: false,
                 expiresAt: controlExpiry(now),
-                ...(once ? { move: true } : {}),
+                ...(once ? { move: true, once } : {}),
                 threadId: input.threadId,
               });
               return "applied" as const;
@@ -1342,6 +1360,9 @@ export const make = Effect.gen(function* () {
             // Also after a failed call: it can have arrived, and the held request can use it.
             ...(once ? movePin(session) : {}),
           },
+          ...(once && session !== undefined && warning === "pin-may-linger"
+            ? { lateMove: lateMove(saved.sourceId, saved.account, session) }
+            : {}),
         });
         yield* keepWarm.forget;
         return warning;
@@ -1543,14 +1564,30 @@ export const make = Effect.gen(function* () {
       if (sessions.length > 0) yield* api.unpin(target.hub, sessions, input.threadId);
     }
     if (session) {
-      yield* api.pin(target.hub, {
-        sessions: [session],
-        account: rename(account),
-        stall,
-        expiresAt: controlExpiry(now),
-        move: moved || once,
-        threadId: input.threadId,
-      });
+      const stored = storedChoice ?? null;
+      yield* api
+        .pin(target.hub, {
+          sessions: [session],
+          account: rename(account),
+          stall,
+          expiresAt: controlExpiry(now),
+          move: moved || once,
+          ...(once ? { once } : {}),
+          threadId: input.threadId,
+        })
+        .pipe(
+          // Also when a move after a compaction runs out of time.
+          Effect.onError(() =>
+            once
+              ? saveChoice(
+                  input.threadId,
+                  stored,
+                  stored,
+                  lateMove(target.source.id, account, session),
+                )
+              : Effect.void,
+          ),
+        );
     }
     yield* orchestrator.dispatch({
       type: "thread.account-choice.set",

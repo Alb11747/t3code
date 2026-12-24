@@ -157,6 +157,7 @@ function testLayer(input: {
   // An HTTP quota source beside the hub, as the private Antigravity source serves.
   readonly quotaSource?: UsageLimitSourceSnapshot;
   readonly movesOnce?: boolean;
+  readonly pinError?: UsageLimitSourceError;
 }) {
   const runsCodex = input.codex || input.separateCodexHub;
   const current = input.separateCodexHub
@@ -235,7 +236,10 @@ function testLayer(input: {
             switchBelowContextTokens: null,
           };
         }),
-      pin: (_hub, pin) => Effect.sync(() => void input.pins?.push(pin)),
+      pin: (_hub, pin) =>
+        Effect.sync(() => void input.pins?.push(pin)).pipe(
+          Effect.andThen(input.pinError ? Effect.fail(input.pinError) : Effect.undefined),
+        ),
       unpin: (hub, sessions) =>
         Effect.sync(() => void input.controls?.push({ hub: hub.url, unpin: sessions })).pipe(
           Effect.andThen(input.unpinError ? Effect.fail(input.unpinError) : Effect.void),
@@ -381,6 +385,7 @@ function setAccount(input: {
   // An HTTP quota source beside the hub, as the private Antigravity source serves.
   readonly quotaSource?: UsageLimitSourceSnapshot;
   readonly movesOnce?: boolean;
+  readonly pinError?: UsageLimitSourceError;
 }) {
   const pins: Array<Parameters<UsageLimitSources.UsageLimitSources["Service"]["pin"]>[1]> = [];
   const commands: OrchestrationV2ServerCommand[] = [];
@@ -597,10 +602,39 @@ describe("ThreadAccountService.set", () => {
         accountChoice: stored && { stall: false, instanceId: "claude", ...stored },
         control: { pins: [{ session: "native-session", account: OTHER, move }] } as never,
       });
-      expect(pins).toMatchObject([{ account: OTHER, stall: false, move: true }]);
+      expect(pins).toMatchObject([{ account: OTHER, stall: false, move: true, once: true }]);
       expect(pins[0]).not.toHaveProperty("renew");
       expect(commands).toMatchObject([
         { accountChoice: { stall: false, movePin: { threadId, session: "native-session" } } },
+      ]);
+    }),
+  );
+
+  // The failed call can still reach the router, so the next turns must know which pin to look for.
+  it.effect.each([
+    { name: "a new pick", account: OWNER, tag: "Failure", stored: { account: OTHER, stall: true } },
+    { name: "a stopped wait", account: OTHER, tag: "Success", stored: { stall: false } },
+  ])("remembers $name whose move was not confirmed", ({ account, tag, stored }) =>
+    Effect.gen(function* () {
+      const { result, pins, commands } = yield* setAccount({
+        owner: null,
+        account,
+        stall: false,
+        movesOnce: true,
+        accountChoice: { sourceId: "hub", account: OTHER, stall: true, instanceId: "claude" },
+        pinError: new UsageLimitSourceError({ detail: "503" }),
+      });
+      expect(result._tag).toBe(tag);
+      expect(commands).toMatchObject([
+        {
+          accountChoice: stored,
+          lateMove: {
+            threadId,
+            account,
+            session: "native-session",
+            expiresAt: pins[0]!.expiresAt,
+          },
+        },
       ]);
     }),
   );

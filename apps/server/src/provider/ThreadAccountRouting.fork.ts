@@ -398,10 +398,14 @@ export const make = Effect.gen(function* () {
   const removePin = Effect.fn("ThreadAccountRouting.removePin")(
     function* (threadId: ThreadId, choice: Pick<ThreadAccountChoice, "sourceId">, session: string) {
       const hub = yield* sources.hub(choice.sourceId);
-      if (hub !== null) yield* sources.unpin(hub, [session], threadId);
+      if (hub === null) return false;
+      yield* sources.unpin(hub, [session], threadId);
+      return true;
     },
     Effect.timeout(TURN_PIN_TIMEOUT),
-    Effect.ignoreCause({ log: true }),
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not remove a router pin.", { cause }).pipe(Effect.as(false)),
+    ),
   );
 
   const settle = Effect.fn("ThreadAccountRouting.settleMove")(function* (
@@ -438,6 +442,9 @@ export const make = Effect.gen(function* () {
     const late = thread.accountLateMove;
     // A fork copies its source's record.
     if (late == null || late.threadId !== thread.id) return;
+    const choice = thread.accountChoice ?? null;
+    // Still the stored choice, so no turn has used it and this one may.
+    if (choice?.movePin?.session === late.session && choice.movePin.sentAt === late.sentAt) return;
     const pins = yield* pinsOf(late, late.session);
     if (pins === undefined) return;
     const arrived = pins.some(
@@ -450,9 +457,9 @@ export const make = Effect.gen(function* () {
     if (arrived) {
       // It can have replaced a newer choice's waiting pin, which this turn then sends again.
       confirmedPins.delete(thread.id);
-      yield* removePin(thread.id, late, late.session);
+      // The next turn tries again.
+      if (!(yield* removePin(thread.id, late, late.session))) return;
     } else if ((yield* Clock.currentTimeMillis) - Date.parse(late.sentAt) < LATE_MOVE_MS) return;
-    const choice = thread.accountChoice ?? null;
     yield* saveChoice(thread.id, choice, choice, null);
   });
 
@@ -497,6 +504,7 @@ export const make = Effect.gen(function* () {
           stall: false,
           expiresAt,
           move: true,
+          once: true,
           threadId,
         })
         .pipe(

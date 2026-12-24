@@ -1539,7 +1539,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
     );
   });
 
-  /** A failed explicit move can leave its pin behind. A failed renewal may leave an override. */
+  /**
+   * A failed explicit move can leave its pin behind. A failed renewal may leave an override. A
+   * failed one-time move removes nothing: unpinning takes every pin of the session, also another
+   * tool's, so the caller looks for the late move itself.
+   */
   const pin = Effect.fn("CliproxyApi.pin")(function* (
     config: CliproxyHub,
     input: {
@@ -1549,6 +1553,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       readonly expiresAt: string;
       readonly move?: boolean;
       readonly renew?: boolean;
+      readonly once?: boolean;
       readonly threadId?: string;
     },
   ) {
@@ -1570,7 +1575,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       },
     ).pipe(
       Effect.tapError(() =>
-        input.move && !input.renew
+        input.move && !input.renew && !input.once
           ? unpin(config, input.sessions, input.threadId).pipe(Effect.ignore)
           : Effect.void,
       ),
@@ -1584,7 +1589,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         (reply.value.pins ?? []).some((pin) => pin.session === session && pin.move === true),
       );
     if (moved) return;
-    if (!input.renew || Option.isSome(reply)) {
+    if (!input.once && (!input.renew || Option.isSome(reply))) {
       yield* unpin(config, input.sessions, input.threadId).pipe(Effect.ignore);
     }
     return yield* new UsageLimitSourceError({

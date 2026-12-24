@@ -278,6 +278,47 @@ describe("quota-router next-pick preview", () => {
     }),
   );
 });
+describe("quota-router pins", () => {
+  const waiting = { session: "native", account: "account-b", stall: true };
+  it.effect.each([
+    { name: "a refused one-time move", once: true, status: 503, kept: [waiting] },
+    { name: "a one-time move the reply does not show", once: true, status: 200, kept: [waiting] },
+    // Without one-time moves nothing looks for a late pin, so the failure withdraws it.
+    { name: "a refused move", once: false, status: 503, kept: [] },
+  ])("$name leaves $kept.length of another tool's pins", ({ once, status, kept }) =>
+    Effect.gen(function* () {
+      let pins: ReadonlyArray<object> = [waiting];
+      const api = yield* makeCliproxyApi.pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              if (request.method === "DELETE") pins = [];
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({ pins }, { status: request.method === "DELETE" ? 200 : status }),
+              );
+            }),
+          ),
+        ),
+        Effect.provide(NodeCrypto.layer),
+      );
+      const result = yield* api
+        .pin(config, {
+          sessions: ["native"],
+          account: "account-a",
+          stall: false,
+          expiresAt: "2026-12-30T00:00:00.000Z",
+          move: true,
+          ...(once ? { once } : {}),
+        })
+        .pipe(Effect.result);
+      expect(result._tag).toBe("Failure");
+      expect(pins).toEqual(kept);
+    }),
+  );
+});
+
 describe("hub model aliases", () => {
   it("maps each channel's retired IDs to the model that answers them", () => {
     expect(
