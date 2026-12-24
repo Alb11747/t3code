@@ -4,6 +4,8 @@ import {
   CommandId,
   IDLE_COMPACTION_TEXT,
   MessageId,
+  ROUTER_WORK_QUOTA_PAUSE,
+  canRunRefusedNow,
   hasHoldAccountAlternative,
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
@@ -15,6 +17,11 @@ import {
   type ClaudeKeepWarmHold,
   type ThreadId,
 } from "@t3tools/contracts";
+import {
+  latestExecutedRun,
+  latestRootProviderFailure,
+  usageLimitBlockedRun,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -31,7 +38,7 @@ const CHOOSE_SWITCH_ACCOUNT =
 
 const releaseExpiry = Effect.fn("ClaudeKeepWarmActions.releaseExpiry")(function* (
   input: ClaudeKeepWarmActionInput,
-  hold: NonNullable<ClaudeKeepWarm.ClaudeKeepWarmTurn["hold"]>,
+  hold: Pick<ClaudeKeepWarmHold, "resetAt" | "resetUnknown">,
 ) {
   const now = yield* Clock.currentTimeMillis;
   if (input.permanent) return hold.resetAt;
@@ -225,6 +232,8 @@ export const make = Effect.gen(function* () {
         detail: "This thread is not waiting for its chosen account.",
       });
     }
+    if (stalled === null && input.action === "release" && (yield* runRefused(input, failWith)))
+      return;
     if (stalled === null || stalled.turn.hold.released === true) {
       return yield* new ClaudeKeepWarmActionError({
         threadId,
@@ -283,6 +292,85 @@ export const make = Effect.gen(function* () {
         );
       }
     }
+  });
+
+  /**
+   * Run now for a delegate's turn the router refused with a cold cache: that ended the turn, so no
+   * request waits for a release. False when the thread's latest run was not refused this way.
+   */
+  const runRefused = Effect.fn("ClaudeKeepWarmActions.runRefused")(function* (
+    input: ClaudeKeepWarmActionInput,
+    failWith: (cause: { readonly message: string }) => ClaudeKeepWarmActionError,
+  ) {
+    const { threadId } = input;
+    const { thread, runs, turnItems } = yield* orchestrator
+      .getThreadRecords(threadId, ["runs", "turnItems"], { turnItemTypes: ["error"] })
+      .pipe(Effect.mapError(failWith));
+    const refused = usageLimitBlockedRun(runs, turnItems, null);
+    const failure = latestRootProviderFailure(refused, turnItems);
+    if (refused === null || failure?.code !== ROUTER_WORK_QUOTA_PAUSE || failure.resetAt == null)
+      return false;
+    if (!canRunRefusedNow(failure.code, failure.message))
+      return yield* failWith({ message: ACCOUNT_SPENT });
+    if (thread.archivedAt !== null || thread.settledOverride === "settled")
+      return yield* failWith({ message: "Un-settle or unarchive the thread to run it now." });
+    const { modelSelection } = thread;
+    const session = (yield* orchestrator
+      .resolveMessageProviderThread(threadId, modelSelection)
+      .pipe(Effect.mapError(failWith)))?.nativeThreadRef?.nativeId;
+    if (session == null || !keepWarm.releaseIdleSession)
+      return yield* failWith({ message: "This turn can't run now. It resumes at the reset." });
+    const account = yield* threadAccounts
+      .state({ threadId, modelSelection })
+      .pipe(Effect.mapError(failWith));
+    // Without a waiting request the router knows no blocking reset, so the end is always explicit.
+    const until = yield* releaseExpiry(input, { resetAt: failure.resetAt });
+    const { untilReset: _reset, forMinutes: _minutes, expiresAt: _expiry, ...options } = input;
+    const requestId = input.requestId ?? (yield* ClaudeKeepWarm.newRequestId);
+    yield* keepWarm
+      .releaseIdleSession({
+        threadId,
+        session,
+        sourceId: account?.sourceId,
+        expiresAt: until,
+        release: { ...options, requestId, ...(input.permanent ? {} : { expiresAt: until }) },
+      })
+      .pipe(Effect.mapError(failWith));
+    // Limit recovery continues the run once. When it cannot, the release must not outlive this
+    // call, unless another continuation was faster and now runs under it.
+    const endUnusedRelease = Effect.gen(function* () {
+      const now = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      if (keepWarm.endReleases && latestExecutedRun(now.runs)?.id === refused.id)
+        yield* keepWarm.endReleases([session]);
+    }).pipe(Effect.ignoreCause({ log: true }));
+    yield* orchestrator
+      .dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make(`router-refusal-run-now:${refused.id}:${requestId}`),
+        threadId,
+        limitRecovery: {
+          runId: refused.id,
+          resetAt: failure.resetAt,
+          nextCheckAt: DateTime.formatIso(yield* DateTime.now),
+          autoResume: true,
+          snooze: false,
+        },
+      })
+      .pipe(
+        Effect.tapError(() => endUnusedRelease),
+        Effect.mapError(failWith),
+      );
+    // Recovery waits out a snooze the user set, even past the release's end.
+    if (thread.snoozedUntil != null)
+      yield* orchestrator
+        .dispatch({
+          type: "thread.unsnooze",
+          commandId: CommandId.make(`router-refusal-wake:${refused.id}:${requestId}`),
+          threadId,
+          reason: "user",
+        })
+        .pipe(Effect.mapError(failWith));
+    return true;
   });
 
   // The router re-places a held request as soon as its pin changes, so nothing here stops the turn.

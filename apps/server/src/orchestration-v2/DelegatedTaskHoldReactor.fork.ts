@@ -185,7 +185,8 @@ const make = Effect.gen(function* () {
         return;
       }
       if (event.type === "turn-item.updated" && event.payload.type === "error") {
-        const reset = routerWorkQuotaReset(event.payload.failure);
+        const { failure } = event.payload;
+        const reset = routerWorkQuotaReset(failure);
         if (reset === undefined || event.payload.runId === null) return;
         const {
           thread,
@@ -207,7 +208,7 @@ const make = Effect.gen(function* () {
           messageId: MessageId.make(`${DELEGATED_ROUTER_PAUSE_PREFIX}${run.id}`),
           threadId: owner.ownerId,
           ...(yield* usageNoticeDelivery(owner.ownerId)),
-          text: `Delegated task ${owner.task.id} in thread ${thread.id} ${routerWorkQuotaNotice(reset)}`,
+          text: `Delegated task ${owner.task.id} in thread ${thread.id} ${routerWorkQuotaNotice(failure, reset, thread.id)}`,
           notification: {
             source: { kind: "delegated_task", taskIds: [owner.task.id], childThreadId: thread.id },
             outcome: "updated",

@@ -1,17 +1,19 @@
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
+import {
+  canRunRefusedNow,
+  ROUTER_WORK_QUOTA_PAUSE,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+  type ThreadId,
 } from "@t3tools/contracts";
 import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 
 import { MAX_OVERDUE_ARM_MS } from "./usageLimitRecovery.ts";
 
+export { ROUTER_WORK_QUOTA_PAUSE };
 export { DELEGATED_ROUTER_PAUSE_PREFIX } from "./HoldNotice.fork.ts";
-
-export const ROUTER_WORK_QUOTA_PAUSE = "router_work_quota_pause";
 
 export function routerWorkQuotaReset(failure: OrchestrationV2ProviderFailure | null | undefined) {
   return failure?.class === "usage_limit" &&
@@ -43,8 +45,17 @@ export function claudeRouterRefusal(
 
 // The router marks no hold on this error yet, so it is a usage-limit error (router rule terms):
 // not "held", and not "paused", which names a pause the user made.
-export const routerWorkQuotaNotice = (resetAt: string) =>
-  `hit a usage limit that resets at ${resetAt}, and resumes automatically then.`;
+export const routerWorkQuotaNotice = (
+  failure: OrchestrationV2ProviderFailure,
+  resetAt: string,
+  /** Undefined for a reader in a linked environment, where this ID names no thread. */
+  threadId: ThreadId | undefined,
+) =>
+  `hit a usage limit that resets at ${resetAt}, and resumes automatically then.${
+    threadId !== undefined && canRunRefusedNow(failure.code, failure.message)
+      ? ` The router keeps that quota in reserve. If the work cannot wait, run it now with t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: "release" }.`
+      : ""
+  }`;
 
 /**
  * Whether a paused worker run still waits for limit recovery to resume it, so its parent's task

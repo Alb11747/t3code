@@ -130,7 +130,7 @@ When a usage limit stops a thread and the composer shows a model on another prov
 
 `delegate_task`, `t3_thread_launch`, `create_threads` and `t3_thread_delegate` name the account of the new thread in `startOutcome.account`, by email and plan, also on a linked machine. If the router has not confirmed it yet, a later message tells the calling thread, and `t3_thread_configure` marks it as `current`. A server restart ends that watch without a message. The router reports no account for Codex when a hub has several Codex accounts. [Start account](rules.md#start-account)
 
-Agents act on a stalled or held Claude turn with `t3_thread_stall_action`, also on a linked machine by passing its `environmentId`. The link's access applies there. [Waits](rules.md#cache-waits)
+Agents act on a stalled or held Claude turn with `t3_thread_stall_action`, also on a linked machine by passing its `environmentId`. The link's access applies there. [Waits](rules.md#cache-waits) A delegate's turn that the router ended to keep quota in reserve offers **Run now** on the usage limit banner on web and desktop, and as `release` for agents. It continues that turn at once and keeps the thread released until the reset. It is not offered when the account has nothing left.
 
 ### Task usage for a local tracker
 

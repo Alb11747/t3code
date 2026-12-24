@@ -102,7 +102,7 @@ const registration = (
     Layer.provide(onlyThisThread),
     Layer.provide(
       Layer.mock(Orchestrator.OrchestratorV2)({
-        getThreadRecords: () => Effect.succeed({ attempts: [] } as never),
+        getThreadRecords: () => Effect.succeed({ attempts: [], runs: [], turnItems: [] } as never),
       }),
     ),
     Layer.provide(
