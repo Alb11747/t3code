@@ -381,19 +381,19 @@ export const modelAliasMap = (
 type ControlState = typeof Control.Type;
 type HeldRow = NonNullable<NonNullable<ControlState["held"]>>[number];
 
-/** Why Run now is refused for a warm thread whose account has nothing left. */
+/** Why Run now is refused for a thread whose account has nothing left. */
 export const ACCOUNT_SPENT =
-  "This account is at its limit. Run now can't use it, and could move the thread to another account and rewrite its cache. Switch its account or wait for the reset.";
+  "This account is at its limit. Run now can't use it, and could move the thread to another account. Switch its account or wait for the reset.";
 
-// A spent account takes no cache refresh, so the router lists its warm threads as `pin` too; only
-// `cache` tells. `excluded` means the proxy already left the account out over its limit. A bound
-// conversation's row always says physical_exhaustion, though its account may have room; drop that
-// exception once the router release that removes `account_bound` (after 2026-12-26) is live.
-const isWarmOnSpentAccount = (held: HeldRow): boolean =>
-  (held.kind === "keep_warm" || held.cache === "warm") &&
-  (held.reason === "excluded" ||
-    Math.round((held.hold?.used ?? 0) * 100) >= 100 ||
-    (held.hold?.kind === "physical_exhaustion" && held.reason !== "account_bound"));
+// `excluded` without a reset can also be an account that needs a sign-in. A forecast's share is no
+// reading: it adds what running requests may cost. A bound conversation's row always says
+// physical_exhaustion, though its account may have room; drop that exception once the router
+// release that removes `account_bound` (after 2026-12-26) is live.
+const isOnSpentAccount = ({ reason, reset_at: resetAt, hold }: HeldRow): boolean =>
+  reason === "proxy_excluded" ||
+  (reason === "excluded" && !!resetAt) ||
+  (hold?.kind !== "admission_forecast" && Math.round((hold?.used ?? 0) * 100) >= 100) ||
+  (hold?.kind === "physical_exhaustion" && reason !== "account_bound");
 
 /**
  * Quota-router control: every held row, with the router's kind (router rule stall-or-hold:
@@ -441,7 +441,7 @@ export function routerHolds(control: ControlState): {
             ? { protectedReserve: true as const }
             : {}),
         ...override,
-        ...(isWarmOnSpentAccount(held) ? { accountSpent: true as const } : {}),
+        ...(isOnSpentAccount(held) ? { accountSpent: true as const } : {}),
         ...(pin &&
         waitingAccount !== undefined &&
         (held.account === undefined || waitingAccount === held.account)
@@ -453,7 +453,8 @@ export function routerHolds(control: ControlState): {
         resetAt: resetAt ?? releaseAt,
         ...(quotaWaitSince === null ? {} : { quotaWaitSince }),
         ...(resetAt === null ? { resetUnknown: true } : {}),
-        ...(held.window === "7d" ? { window: "7d" as const } : {}),
+        // "5h and 7d" resets with its later, weekly window.
+        ...(held.window?.includes("7d") ? { window: "7d" as const } : {}),
         // Other reasons send a line that is not a reserve, such as a pace or a physical limit.
         ...(held.reason !== undefined &&
         RESERVE_REASONS.has(held.reason) &&

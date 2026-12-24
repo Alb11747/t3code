@@ -279,9 +279,12 @@ export const make = Effect.gen(function* () {
     const { session, turn } = stalled;
     const refuse = (detail: string) =>
       Effect.fail(new ClaudeKeepWarmActionError({ threadId, detail }));
+    // At its own limit, the account's reserve and cap no longer decide anything.
+    const spent = turn.hold.accountSpent === true;
     // The router holds any standard thread on a capped account, pinned or not.
-    const capped = turn.hold.reason === "short_cap";
-    const reserved = turn.hold.protectedReserve || turn.hold.routerReason === "worker_cap";
+    const capped = !spent && turn.hold.reason === "short_cap";
+    const reserved =
+      !spent && (turn.hold.protectedReserve || turn.hold.routerReason === "worker_cap");
     const heldAccount = turn.hold.account ?? "This account";
     switch (input.action) {
       case "release":

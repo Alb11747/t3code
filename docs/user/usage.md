@@ -122,8 +122,8 @@ they expire.
 
 **Waiting for quota** lists the threads each account is holding back, why, and when that account
 resets. **Run now** beside an account runs all of its threads that can run, each until its own
-reset. It leaves out threads with a warm cache whose account is at 100%, because running those
-could move them to another account and write their context again. **Run now is on** lists every
+reset. It leaves out threads whose account is at 100%, because Run now could only move those to
+another account. **Run now is on** lists every
 thread you let past the router's limits, also while it is idle, and **Turn off** ends it. The
 section also shows any safety-margin overrides and when each ends.
 

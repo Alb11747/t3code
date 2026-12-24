@@ -299,12 +299,16 @@ describe("keepWarmHoldActions", () => {
     expect(actionsFor({ ...pinHold, protectedReserve: true }).allowFallback).toBe(false);
     expect(actionsFor({ ...pinHold, reason: "short_cap" }).allowFallback).toBe(false);
     expect(actionsFor({ ...pinHold, routerReason: "worker_cap" }).allowFallback).toBe(false);
+    // Once the account has nothing left, it is.
+    expect(
+      actionsFor({ ...pinHold, routerReason: "worker_cap", accountSpent: true }).allowFallback,
+    ).toBe(true);
   });
 
   // With the reset more than priority_move_after_s away, the router moves a released warm thread
   // off a used-up account at once and rewrites its cache (its
   // TestCoordinatorMoves_OverrideMovesAtProviderExhaustion, 2026-12-22).
-  it("offers a switch, not Run now, for a warm stall on an account at its limit", () => {
+  it("offers a switch, not Run now, for a stall or hold on an account at its limit", () => {
     const warm = {
       account: HELD,
       usageHoldOverride: true as const,
@@ -317,6 +321,13 @@ describe("keepWarmHoldActions", () => {
       compact: false,
     });
     expect(actionsFor(warm).runNow).toEqual({ kind: "override", untilReset: true });
+    const cold = { ...warm, kind: "pin" as const, protectedReserve: true as const };
+    expect(actionsFor({ ...cold, accountSpent: true })).toMatchObject({
+      runNow: null,
+      switchAccount: true,
+      pause: true,
+    });
+    expect(actionsFor(cold).runNow).toEqual({ kind: "override", untilReset: true });
   });
 
   it("runs a warm stall until its reset on an older router, and only with a reset ahead", () => {
@@ -510,6 +521,28 @@ describe("keepWarmHoldCopy", () => {
     expect(
       keepWarmHoldCopy({ ...warm, kind: "pin", routerReason: "new_rule" }, (iso) => iso).title,
     ).toBe("Held · new rule");
+  });
+
+  it("says the usage limit is reached, warm or cold, once the account has nothing left", () => {
+    const spent = {
+      ...pinHold,
+      accountSpent: true as const,
+      routerReason: "worker_cap",
+      usedPercent: 100,
+      limitPercent: 40,
+    };
+    expect(keepWarmHoldCopy(spent, () => "<time>")).toEqual({
+      title: "Usage limit reached",
+      description: `${HELD} reached its usage limit, which resets <time>.`,
+    });
+    const { kind: _kind, ...warm } = spent;
+    expect(keepWarmHoldCopy({ ...warm, window: "7d" }, () => "<time>")).toEqual({
+      title: "Usage limit reached",
+      description: `${HELD} reached its weekly limit, which resets <time>.`,
+    });
+    expect(keepWarmHoldCopy({ ...warm, released: true }, () => "<time>").title).toBe(
+      "Run now is on",
+    );
   });
 
   // Read as a limit on how many agents run at once until the numbers showed it is quota.

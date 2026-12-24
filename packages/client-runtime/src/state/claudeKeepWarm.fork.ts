@@ -533,7 +533,8 @@ export function keepWarmHoldActions(input: {
 
 /** Why a Run now with a usage ceiling is not running the turn, and the numbers behind a reserve. */
 function holdQuotaText(hold: ClaudeKeepWarmHold, resolve: M): ReadonlyArray<string> {
-  const reserve = holdReserve(hold);
+  // At 0% left, the share the router keeps back no longer matters.
+  const reserve = hold.accountSpent ? null : holdReserve(hold);
   return [
     ...(!hold.activeRelease
       ? []
@@ -602,6 +603,17 @@ function holdWaitCopy(
             ]),
         ...(hold.tier === "priority" ? [resolve(msg("Coordinators go first."))] : []),
       ].join(" "),
+    };
+  }
+  if (hold.accountSpent) {
+    const account = hold.account ?? resolve(msg("This account"));
+    return {
+      title: resolve(msg("Usage limit reached")),
+      description: hold.resetUnknown
+        ? resolve(msg`${{ account }} has no usage left. The router checks again ${{ releaseAt }}.`)
+        : hold.window === "7d"
+          ? resolve(msg`${{ account }} reached its weekly limit, which resets ${{ resetAt }}.`)
+          : resolve(msg`${{ account }} reached its usage limit, which resets ${{ resetAt }}.`),
     };
   }
   // Router rule wait-reports: every surface names the router's kind and reason.

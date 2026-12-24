@@ -803,6 +803,14 @@ it.effect.each([
     resetUnknown: true,
     set: { account: WARM, stall: false, stallResumesAt: "1970-01-01T01:00:30.000Z" },
   },
+  // At its limit the worker reserve no longer matters, so the pin can fall back.
+  {
+    action: "allow_fallback",
+    workerReserve: true,
+    spent: true,
+    override: true,
+    set: { account: WARM, stall: false, stallResumesAt: hold.resetAt },
+  },
   // Stopping keeps the thread's own choice over a router pin it did not set: a choice that never
   // waited does not start waiting, and a stop in force keeps its resume (2026-12-03).
   {
@@ -873,6 +881,7 @@ it.effect.each([
           ...("shortCap" in row ? { reason: "short_cap" } : {}),
           ...("reserve" in row ? { reason: "protected_reserve" } : {}),
           ...("workerReserve" in row ? { reason: "worker_cap" } : {}),
+          ...("spent" in row ? { hold: { used: 1 } } : {}),
           release_at: hold.releaseAt,
           ...("resetUnknown" in row ? {} : { reset_at: hold.resetAt }),
         },
@@ -1373,8 +1382,8 @@ it.effect("turns Run now off when only the thread's earlier session still has it
   }).pipe(Effect.provide(Layer.merge(layer, threadSessions("older", "root"))), Effect.scoped);
 });
 
-it("knows a warm stall whose account has nothing left from the router's own row", () => {
-  const spent = (row: { kind?: string; cache?: string; reason?: string; hold?: object }) =>
+it("knows a wait whose account has nothing left from the router's own row", () => {
+  const spent = (row: Partial<NonNullable<Parameters<typeof routerHolds>[0]["held"]>[number]>) =>
     routerHolds({
       held: [
         {
@@ -1390,6 +1399,13 @@ it("knows a warm stall whose account has nothing left from the router's own row"
   assert.isTrue(spent({ reason: "no_room", hold: { kind: "physical_exhaustion" } }));
   // The proxy already left the account out, so a release could only go to another one.
   assert.isTrue(spent({ reason: "excluded", hold: { kind: "keep_warm", used: 0.4 } }));
+  const both = { session: "root", kind: "pin", release_at: hold.releaseAt, window: "5h and 7d" };
+  assert.equal(routerHolds({ held: [both] }).holds[0]?.window, "7d");
+  assert.isTrue(spent({ kind: "pin", reason: "proxy_excluded", hold: { kind: "pin_wait" } }));
+  // Without a reset, the account can also be out for a missing sign-in.
+  assert.isFalse(spent({ kind: "pin", reason: "excluded", reset_at: null }));
+  // A forecast counts what running requests may still cost.
+  assert.isFalse(spent({ reason: "no_room", hold: { kind: "admission_forecast", used: 1 } }));
   assert.isFalse(spent({ reason: "capped", hold: { kind: "keep_warm", used: 0.98 } }));
   assert.isFalse(spent({}));
   // The router labels every wait of a bound conversation this way, and it cannot move.
@@ -1406,8 +1422,9 @@ it("knows a warm stall whose account has nothing left from the router's own row"
     }),
   );
   assert.isFalse(spent({ kind: "pin", cache: "warm", reason: "no_room", hold: { used: 0.6 } }));
-  // A cold hold has no cache to lose.
-  assert.isFalse(spent({ kind: "pin", cache: "cold", hold: { used: 1 } }));
+  // A cold hold has no cache to lose, but Run now could only move it to another account.
+  assert.isTrue(spent({ kind: "pin", cache: "cold", hold: { used: 1 } }));
+  assert.isFalse(spent({ kind: "pin", cache: "cold", hold: { used: 0.98 } }));
 });
 
 it.effect("runs one hub account's held turns now and reports skips and failures", () => {
@@ -1493,8 +1510,7 @@ it.effect("runs one hub account's held turns now and reports skips and failures"
       reason: "This pin waits for its spent account. Allow fallback or switch it instead.",
     });
 
-    // At its own limit, a release can make the router move the warm thread and rewrite its cache.
-    // A cold hold has no cache to lose, so it still runs.
+    // At its own limit, a release can only make the router move the thread, warm or cold.
     control.usageOverride = true;
     const holding = (used: number) => {
       control.body = {
@@ -1512,10 +1528,10 @@ it.effect("runs one hub account's held turns now and reports skips and failures"
     };
     holding(1);
     const usedUp = yield* actions.releaseAccount({ sourceId: "hub", account: alias });
-    assert.deepEqual(usedUp.released, [ThreadId.make(`${threadId}-4`)]);
+    assert.deepEqual(usedUp.released, []);
     assert.deepEqual(
       usedUp.skipped.map((entry) => entry.threadId),
-      [ThreadId.make(`${threadId}-3`)],
+      [ThreadId.make(`${threadId}-3`), ThreadId.make(`${threadId}-4`)],
     );
     assert.include(usedUp.skipped[0]?.reason, "at its limit");
 
