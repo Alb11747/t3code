@@ -18,6 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import { type StallStack, withStallStacks } from "./EventLoopStallStack.fork.ts";
 import * as Metrics from "./Metrics.ts";
 
 // Lag is measured against this timer, so a stall can be undercounted by up to LAG_TIMER_MS.
@@ -60,6 +61,8 @@ export interface EventLoopReadings {
   /** One-minute load average, undefined on Windows. */
   readonly loadAverage: number | undefined;
   readonly cpuCount: number;
+  /** Fork: what blocked the loop, when the stall stack diagnostic is on. */
+  readonly stacks?: ReadonlyArray<StallStack> | undefined;
 }
 
 /**
@@ -232,7 +235,11 @@ const layerWith = (
           });
         }
         if (stallSink !== undefined) {
-          yield* encodeStallLine({ time: detectedAt, ...attributes }).pipe(
+          yield* encodeStallLine({
+            time: detectedAt,
+            ...attributes,
+            stacks: readings.stacks,
+          }).pipe(
             Effect.flatMap((line) =>
               Effect.try({
                 try: () => stallSink.write(`${line}\n`),
@@ -277,7 +284,7 @@ export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const { serverTracePath } = yield* ServerConfig.ServerConfig;
     const path = yield* Path.Path;
-    return layerWith(makeNodeSampler, {
+    return layerWith(withStallStacks(makeNodeSampler), {
       filePath: path.join(path.dirname(serverTracePath), "event-loop-stalls.ndjson"),
       maxBytes: STALL_LOG_MAX_BYTES,
     });
