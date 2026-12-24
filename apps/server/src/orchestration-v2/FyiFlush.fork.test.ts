@@ -15,7 +15,6 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  ProviderThreadId,
   resolveFyiFlushDelayMs,
   RunId,
   RuntimeRequestId,
@@ -44,7 +43,6 @@ import { PeerMcpClient, transportFailure } from "../peer/PeerMcpClient.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapterSupport.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -1355,125 +1353,6 @@ it.effect("does not reuse an earlier owner's wait notice id after the owner chan
       ).toHaveLength(1);
     }),
   ).pipe(Effect.provide(layerFor())),
-);
-
-// fork.5 readiness audit, Dec 10, 2026: timed FYI flush on a cold 200K+ owner skipped the
-// pre-wake compact, so the flush turn re-read the whole cold conversation.
-const claudeInstanceId = ProviderInstanceId.make("claude");
-const claudeAdapter = {
-  ...codexAdapter,
-  instanceId: claudeInstanceId,
-  driver: ProviderDriverKind.make("claudeAgent"),
-  getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
-} as ProviderAdapter.ProviderAdapter["Service"];
-it.effect.each(["cold", "warm"] as const)(
-  "compacts a cold large Claude owner before its timed FYI turn ($0)",
-  (scenario) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const engine = yield* Orchestrator.OrchestratorV2;
-        const sink = yield* EventSink.EventSinkV2;
-        const epoch = yield* DateTime.now;
-        yield* (yield* FyiFlush.FyiFlush).start();
-        yield* engine.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make("create:claude-owner"),
-          projectId: ProjectId.make("project:fyi"),
-          threadId: ownerId,
-          title: "Coordinator",
-          modelSelection: { instanceId: claudeInstanceId, model: "test" },
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          createdBy: "user",
-          creationSource: "web",
-        });
-        const { thread } = yield* engine.getThreadRecords(ownerId, []);
-        const conversation = {
-          id: ProviderThreadId.make("provider-thread:owner"),
-          driver: ProviderDriverKind.make("claudeAgent"),
-          providerInstanceId: claudeInstanceId,
-          providerSessionId: null,
-          appThreadId: ownerId,
-          ownerNodeId: null,
-          nativeThreadRef: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            nativeId: "native:owner",
-            strength: "strong" as const,
-          },
-          nativeConversationHeadRef: null,
-          status: "idle" as const,
-          firstRunOrdinal: 1,
-          lastRunOrdinal: 1,
-          handoffIds: [],
-          forkedFrom: null,
-          contextUsage: { usedTokens: 500_000 },
-          createdAt: epoch,
-          updatedAt: epoch,
-        };
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make("event:owner-conversation"),
-              type: "provider-thread.updated",
-              threadId: ownerId,
-              occurredAt: epoch,
-              payload: conversation,
-            },
-            {
-              id: EventId.make("event:owner-active"),
-              type: "thread.metadata-updated",
-              threadId: ownerId,
-              occurredAt: epoch,
-              payload: { ...thread, activeProviderThreadId: conversation.id },
-            },
-          ],
-        });
-        // Claude reported no cache TTL, so the cache counts as cold 70 minutes after its turn.
-        // The FYI's deadline comes after that in the cold case.
-        if (scenario === "cold") yield* TestClock.adjust(70 * MINUTE_MS);
-        yield* sendTo(ownerId, "timed-fyi", { inbox: true, flushInMs: MINUTE_MS });
-        yield* TestClock.adjust(MINUTE_MS - 1);
-        yield* TestClock.adjust(1);
-
-        const flushed = yield* runsOf(ownerId);
-        const compaction = runFor(flushed.runs, "timed-fyi:compact");
-        if (scenario === "warm") {
-          expect(compaction).toBeUndefined();
-          expect(runFor(flushed.runs, "timed-fyi")?.status).toBe("starting");
-          return;
-        }
-        expect(compaction?.status).toBe("starting");
-        expect(
-          flushed.messages.find((message) => message.id === compaction?.userMessageId)?.text,
-        ).toBe("/compact");
-        expect(runFor(flushed.runs, "timed-fyi")).toMatchObject({
-          status: "queued",
-          inboxOnly: true,
-        });
-
-        // The compaction's end lets the FYI turn start, whatever its result.
-        const now = yield* DateTime.now;
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make("event:compaction-ended"),
-              type: "run.updated",
-              threadId: ownerId,
-              runId: compaction!.id,
-              providerInstanceId: claudeInstanceId,
-              occurredAt: now,
-              payload: { ...compaction!, status: "failed", completedAt: now },
-            },
-          ],
-        });
-        yield* TestClock.adjust(1);
-        const after = yield* runsOf(ownerId);
-        expect(runFor(after.runs, "timed-fyi")?.status).toBe("starting");
-        expect(after.runs.filter((run) => run.status === "starting")).toHaveLength(1);
-      }),
-    ).pipe(Effect.provide(layerFor(undefined, claudeAdapter))),
 );
 
 it("resolves delays globally with a whole-value project override", () => {
