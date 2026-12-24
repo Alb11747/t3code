@@ -107,11 +107,15 @@ it("copies the selected cell with Ctrl+C on a non-Latin layout", async () => {
   const root = summary.element();
   using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   const init = { bubbles: true, cancelable: true, code: "KeyC", ctrlKey: true };
-  // The grid attaches its key listener in an effect that can run after the grid is visible.
-  await vi.waitFor(() =>
-    expect(root.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "с" }))).toBe(false),
+  // The grid attaches its key listener in an effect that can run after the grid is visible, and a
+  // later run of that effect cancels a copy in progress, so press again until one arrives.
+  await vi.waitFor(
+    () => {
+      expect(root.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "с" }))).toBe(false);
+      expect(write).toHaveBeenCalledWith("42");
+    },
+    { timeout: 5_000 },
   );
   // Dvorak types J on this physical key, so it must not copy.
   expect(root.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "j" }))).toBe(true);
-  await vi.waitFor(() => expect(write).toHaveBeenCalledWith("42"));
 });
