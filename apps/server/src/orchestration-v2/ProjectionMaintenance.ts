@@ -14,6 +14,7 @@ import {
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { StepArchive, StepArchiveError } from "./StepArchive.fork.ts";
 import { expiredOutputMark, makeStepRetention, shownThreads } from "./StepRetention.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
@@ -52,7 +53,11 @@ export interface ProjectionMaintenanceV2Shape {
    * Deletes the steps of idle threads, the tool output from before a compaction, and the nodes of
    * finished steps, which repeat their items.
    */
-  readonly pruneSteps: (options?: { readonly betweenPages?: Effect.Effect<void> }) => Effect.Effect<
+  readonly pruneSteps: (options?: {
+    readonly betweenPages?: Effect.Effect<void>;
+    /** Writes each step and output to the step archive before it goes. */
+    readonly keepCopy?: boolean;
+  }) => Effect.Effect<
     {
       readonly deletedStepCount: number;
       readonly expiredOutputCount: number;
@@ -113,6 +118,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
   ProjectionMaintenanceV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const archive = yield* StepArchive;
 
     const writeMetadata = (name: string, sequence: number, at: DateTime.Utc) => sql`
       INSERT INTO orchestration_v2_projection_metadata (
@@ -628,6 +634,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         }
       });
       for (const { thread_id: threadId } of threads) {
+        // First, so a crash leaves the thread for the next sweep to find.
+        if (archive !== null) yield* archive.remove(threadId);
         // A re-import restores a deleted thread in one transaction, and each statement here
         // commits on its own, so each checks again that the thread is still deleted.
         const stillDeleted = sql`EXISTS (
@@ -747,6 +755,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     const purgeThreadsOffline = Effect.fnUntraced(function* () {
       const threads = yield* purgeableThreads(undefined);
       if (threads.length === 0) return 0;
+      if (archive !== null) {
+        yield* Effect.forEach(threads, (thread) => archive.remove(thread.thread_id), {
+          discard: true,
+        });
+      }
       const now = DateTime.formatIso(yield* DateTime.now);
       return yield* sql.withTransaction(
         Effect.gen(function* () {
@@ -944,17 +957,24 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       ),
     );
 
-    const steps = makeStepRetention(sql);
+    const steps = makeStepRetention(sql, archive);
     const pruneSteps = Effect.fn("ProjectionMaintenance.pruneSteps")(
       function* ({
         betweenPages = Effect.void,
+        keepCopy = false,
       }: {
         readonly betweenPages?: Effect.Effect<void>;
+        readonly keepCopy?: boolean;
       } = {}) {
+        if (keepCopy && archive === null) {
+          return yield* new StepArchiveError({
+            reason: "Old tool calls cannot be saved here, so none were deleted.",
+          });
+        }
         const now = yield* DateTime.now;
         return {
-          deletedStepCount: yield* steps.deleteIdleSteps(now, betweenPages),
-          expiredOutputCount: yield* steps.expireCompactedOutput(now, betweenPages),
+          deletedStepCount: yield* steps.deleteIdleSteps(now, betweenPages, keepCopy),
+          expiredOutputCount: yield* steps.expireCompactedOutput(now, betweenPages, keepCopy),
           deletedNodeCount: yield* steps.deleteStepNodes(betweenPages),
         };
       },

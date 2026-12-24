@@ -56,6 +56,16 @@ an error. Output that has to last belongs in a message, an attachment, or a row 
 `inline_work_output`. The same pass drops a finished step's execution node, because it repeats the
 step's item, so follow a step to its attempt through the item.
 
+With `keepDeletedToolCalls` on as well, the pass first writes each step to the
+[step archive](../../apps/server/src/orchestration-v2/StepArchive.fork.ts), compressed files beside the
+database. A row may only go once its file is flushed, and only while it still equals the saved copy.
+Reads that show a timeline put the steps back first, so clients need no knowledge of the archive.
+Output shortened after a compaction is read from the file and never put back, because opening a busy
+thread would otherwise refill the database.
+
+A migration that rewrites stored steps does not reach the files. Convert the old form when the
+archive is read, and raise the version in each line.
+
 ## Turn completion and checkpoints
 
 A provider turn ending and follow-up work settling (checkpoints, diffs, PR sync) are separate

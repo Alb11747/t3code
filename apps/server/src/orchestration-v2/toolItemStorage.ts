@@ -92,3 +92,11 @@ export function expireToolItemOutput(item: ToolItem): ToolItem {
     outputExpired: true,
   };
 }
+
+/** Whether `expireToolItemOutput` may have shortened this item. */
+export const mayBeShortened = (item: OrchestrationV2TurnItem): boolean =>
+  item.type === "dynamic_tool"
+    ? item.outputExpired === true
+    : item.type === "command_execution" &&
+      (item.output?.startsWith("[truncated]\n") === true ||
+        /\n\[\d+ characters removed\]\n/u.test(item.input));

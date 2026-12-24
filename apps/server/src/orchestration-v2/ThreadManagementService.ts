@@ -92,6 +92,8 @@ import {
 } from "./threadPathUse.fork.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { StepArchive } from "./StepArchive.fork.ts";
+import { mayBeShortened } from "./toolItemStorage.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { isToolOutputExpired, projectTurnItemForDetail } from "./WireProjection.ts";
@@ -890,6 +892,13 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const stepArchive = yield* StepArchive;
+  /** For reads that show the timeline: steps the cleanup saved and deleted come back first. */
+  const openTranscript = (threadId: ThreadId) =>
+    stepArchive === null
+      ? ensureProjectionTranscript(threadId)
+      : Effect.andThen(ensureProjectionTranscript(threadId), stepArchive.restore(threadId));
+
   const ensureCommandTranscripts = Effect.fn(
     "orchestrationV2.threadManagement.ensureCommandTranscripts",
   )(function* (command: OrchestrationV2ServerCommand) {
@@ -920,7 +929,7 @@ const make = Effect.gen(function* () {
     );
 
   const getThreadSnapshot: ThreadManagementServiceShape["getThreadSnapshot"] = (threadId) =>
-    ensureProjectionTranscript(threadId).pipe(
+    openTranscript(threadId).pipe(
       Effect.andThen(orchestrator.getThreadSnapshot(threadId)),
       Effect.map((snapshot) => {
         observe?.("snapshot", snapshot.projection.visibleTurnItems);
@@ -931,7 +940,7 @@ const make = Effect.gen(function* () {
   const transcriptExportPermits = yield* Semaphore.make(2);
   const getThreadTranscript = Effect.fn("orchestrationV2.threadManagement.getThreadTranscript")(
     function* (threadId: ThreadId) {
-      yield* ensureProjectionTranscript(threadId);
+      yield* openTranscript(threadId);
       const byteFloor = yield* orchestrator.getTranscriptByteFloor(
         threadId,
         PROVIDER_SEND_TURN_MAX_FILE_BYTES,
@@ -975,7 +984,7 @@ const make = Effect.gen(function* () {
     threadId,
     options,
   ) =>
-    ensureProjectionTranscript(threadId).pipe(
+    openTranscript(threadId).pipe(
       Effect.andThen(orchestrator.getThreadSnapshotWindow(threadId, options)),
       Effect.map((snapshot) => {
         observe?.("window", snapshot.projection.visibleTurnItems);
@@ -3000,19 +3009,15 @@ const make = Effect.gen(function* () {
     ensureLegacyTranscript,
     searchThreadStream: (input) =>
       Stream.unwrap(
-        ensureProjectionTranscript(input.threadId).pipe(
-          Effect.as(orchestrator.searchThreadStream(input)),
-        ),
+        openTranscript(input.threadId).pipe(Effect.as(orchestrator.searchThreadStream(input))),
       ),
     searchThread: Effect.fn("ThreadManagementService.searchThread")(function (input) {
-      return ensureProjectionTranscript(input.threadId).pipe(
-        Effect.andThen(orchestrator.searchThread(input)),
-      );
+      return openTranscript(input.threadId).pipe(Effect.andThen(orchestrator.searchThread(input)));
     }),
     dispatch,
     getThreadHistoryPage: Effect.fn("ThreadManagementService.getThreadHistoryPage")(
       function* (threadId, cursor, throughEntryId, conversationOnly, workMode, throughStart) {
-        yield* ensureProjectionTranscript(threadId);
+        yield* openTranscript(threadId);
         const firstItemId =
           throughStart && workMode !== "work"
             ? (yield* orchestrator.getTimelinePage(threadId, {
@@ -3033,8 +3038,26 @@ const make = Effect.gen(function* () {
     ),
     getTimelinePage: Effect.fn("ThreadManagementService.getTimelinePage")(
       function (threadId, options) {
-        return ensureProjectionTranscript(threadId).pipe(
+        return (
+          options.view === "messages"
+            ? ensureProjectionTranscript(threadId)
+            : openTranscript(threadId)
+        ).pipe(
           Effect.andThen(orchestrator.getTimelinePage(threadId, options)),
+          Effect.flatMap((page) => {
+            const [row] = page.items;
+            // One step asked for by id is read in full, also after its output was shortened.
+            return options.itemId === undefined || row === undefined || !mayBeShortened(row.item)
+              ? Effect.succeed(page)
+              : orchestrator
+                  .getTurnItem({ threadId: row.sourceThreadId, itemId: row.sourceItemId })
+                  .pipe(
+                    Effect.map((item) => ({
+                      ...page,
+                      items: [{ ...row, item: item ?? row.item }],
+                    })),
+                  );
+          }),
           Effect.flatMap((page) =>
             withLiveRows(page.items).pipe(Effect.map((items) => ({ ...page, items }))),
           ),

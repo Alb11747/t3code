@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./ProjectionStore.ts";
+import type { SavedStep, StepArchiveShape } from "./StepArchive.fork.ts";
 import { DEFERRED_WORK_ITEM_TYPES, STEP_NODE_ITEM_TYPES } from "./threadHistoryPaging.ts";
 import { expireToolItemOutput } from "./toolItemStorage.ts";
 
@@ -21,6 +22,9 @@ const STEP_BATCH_SIZE = 50;
 const NODE_PAGE_SIZE = 200;
 // Each of these rows can hold megabytes, and a page is parsed in one go.
 const OUTPUT_PAGE_SIZE = 10;
+// One archive file holds up to this much. Similar steps compress better together.
+const ARCHIVE_PAGE_BYTES = 4 * 1024 ** 2;
+const ARCHIVE_PAGE_SIZE = 500;
 // Smaller rows save less than the write costs.
 const MIN_EXPIRED_ITEM_BYTES = 4 * 1024;
 
@@ -56,7 +60,7 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
  * Deletes tool calls, their output and reasoning that nobody reads anymore. Messages, answers,
  * failed steps, checkpoints and anything the timeline shows inline stay.
  */
-export const makeStepRetention = (sql: SqlClient.SqlClient) => {
+export const makeStepRetention = (sql: SqlClient.SqlClient, archive: StepArchiveShape | null) => {
   const stepTypes = sql.in(DEFERRED_WORK_ITEM_TYPES);
   // Both rules check this again in their write, since a pass runs for hours beside new forks.
   const protectedThread = sql`(
@@ -88,9 +92,120 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
     AND NOT (type = 'dynamic_tool'
       AND COALESCE(json_extract(payload_json, '$.toolName'), '') LIKE '%preview_recording_stop')`;
 
+  interface IdleThread {
+    readonly thread_id: string;
+    readonly updated_at: string;
+  }
+  const idleSteps = (threadId: string) => sql`
+    orchestration_v2_projection_turn_items
+      INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+    WHERE thread_id = ${threadId} AND type IN ${stepTypes} AND ${unread}`;
+
+  /** Deletes one batch: any idle steps, or those of `saved` that are still as they were saved. */
+  const deleteSteps = (thread: IdleThread, saved?: ReadonlyArray<SavedStep>) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        // Checked inside the transaction: whoever opens the thread next finds these steps gone.
+        if (archive !== null && (yield* archive.keepsOpen(thread.thread_id))) return 0;
+        const rows = yield* sql<{ readonly id: string; readonly node_id: string | null }>`
+          DELETE FROM orchestration_v2_projection_turn_items
+          WHERE rowid IN (${
+            saved === undefined
+              ? sql`SELECT rowid FROM ${idleSteps(thread.thread_id)} LIMIT ${STEP_BATCH_SIZE}`
+              : sql`
+                SELECT rowid FROM orchestration_v2_projection_turn_items
+                WHERE ${sql.or(
+                  saved.map(
+                    ({ item }) =>
+                      sql`(turn_item_id = ${item.turn_item_id} AND payload_json = ${item.payload_json})`,
+                  ),
+                )} AND +thread_id = ${thread.thread_id} AND ${unread}`
+          })
+            -- The thread may have woken or been forked since it was read.
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_threads AS thread
+              WHERE thread.thread_id = ${thread.thread_id}
+                AND thread.updated_at = ${thread.updated_at}
+                AND NOT ${protectedThread} AND NOT ${working}
+            )
+          RETURNING turn_item_id AS id, node_id
+        `;
+        if (rows.length === 0) return 0;
+        yield* sql`
+          DELETE FROM orchestration_v2_turn_item_positions AS gone
+          WHERE thread_id = ${thread.thread_id}
+            AND turn_item_id IN ${sql.in(rows.map((row) => row.id))}
+            -- New items follow the last position of their run, so keeping that one keeps the
+            -- others free for a restore.
+            AND ${
+              saved === undefined
+                ? sql`TRUE`
+                : sql`EXISTS (
+                    SELECT 1 FROM orchestration_v2_turn_item_positions AS later
+                    WHERE later.thread_id = gone.thread_id AND later.ordinal > gone.ordinal
+                      AND later.ordinal < (gone.ordinal / 1000000 + 1) * 1000000
+                  )`
+            }
+        `;
+        yield* sql`
+          DELETE FROM orchestration_v2_projection_nodes
+          WHERE node_id IN ${sql.in(rows.flatMap((row) => row.node_id ?? []))}
+            AND kind IN ('tool_call', 'reasoning')
+        `;
+        return rows.length;
+      }),
+    );
+
+  /** As `deleteSteps` until none are left, but each step is on disk before it goes. */
+  const archiveSteps = Effect.fnUntraced(function* (
+    { read, save, savedSteps, keepsOpen }: StepArchiveShape,
+    thread: IdleThread,
+    betweenPages: Effect.Effect<void>,
+  ) {
+    const deleteSaved = Effect.fnUntraced(function* (steps: ReadonlyArray<SavedStep>) {
+      let deleted = 0;
+      for (let start = 0; start < steps.length; start += STEP_BATCH_SIZE) {
+        deleted += yield* deleteSteps(thread, steps.slice(start, start + STEP_BATCH_SIZE));
+        yield* Effect.yieldNow;
+        yield* betweenPages;
+      }
+      return deleted;
+    });
+    let deleted = 0;
+    for (let first = true; ; first = false) {
+      if (yield* keepsOpen(thread.thread_id)) return deleted;
+      const page = yield* sql<{ readonly id: string }>`
+        SELECT turn_item_id AS id FROM (
+          SELECT turn_item_id, bytes, SUM(bytes) OVER (ORDER BY row_id) AS total FROM (
+            SELECT rowid AS row_id, turn_item_id, octet_length(payload_json) AS bytes
+            FROM ${idleSteps(thread.thread_id)} LIMIT ${ARCHIVE_PAGE_SIZE}
+          )
+        ) WHERE total - bytes < ${ARCHIVE_PAGE_BYTES}
+      `.pipe(NodeSqliteClient.readOnly);
+      yield* betweenPages;
+      if (page.length === 0) return deleted;
+      if (first) {
+        // Steps put back for a reader, or left by a crash after the save, are on disk already.
+        let known = 0;
+        for (const segment of yield* savedSteps(thread.thread_id)) {
+          known += yield* deleteSaved(yield* segment);
+        }
+        deleted += known;
+        if (known > 0) continue;
+      }
+      const steps = yield* read(page.map((row) => row.id));
+      yield* save(thread.thread_id, "steps", steps);
+      const removed = yield* deleteSaved(steps);
+      // The thread woke or somebody opened it. A later pass finds these steps on disk.
+      if (removed === 0) return deleted;
+      deleted += removed;
+    }
+  });
+
   const deleteIdleSteps = Effect.fnUntraced(function* (
     now: DateTime.Utc,
     betweenPages: Effect.Effect<void>,
+    keepCopy: boolean,
   ) {
     const idleSince = (days: number) => DateTime.formatIso(DateTime.subtract(now, { days }));
     let deleted = 0;
@@ -116,40 +231,12 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
       yield* betweenPages;
       for (const thread of threads) {
         if (thread.idle !== 1) continue;
+        if (archive !== null && keepCopy) {
+          deleted += yield* archiveSteps(archive, thread, betweenPages);
+          continue;
+        }
         for (;;) {
-          const removed = yield* sql.withTransaction(
-            Effect.gen(function* () {
-              const rows = yield* sql<{ readonly id: string; readonly node_id: string | null }>`
-                DELETE FROM orchestration_v2_projection_turn_items
-                WHERE rowid IN (
-                  SELECT rowid FROM orchestration_v2_projection_turn_items
-                    INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
-                  WHERE thread_id = ${thread.thread_id} AND type IN ${stepTypes} AND ${unread}
-                  LIMIT ${STEP_BATCH_SIZE}
-                )
-                  -- The thread may have woken or been forked since it was read.
-                  AND EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_threads AS thread
-                    WHERE thread.thread_id = ${thread.thread_id}
-                      AND thread.updated_at = ${thread.updated_at}
-                      AND NOT ${protectedThread} AND NOT ${working}
-                  )
-                RETURNING turn_item_id AS id, node_id
-              `;
-              if (rows.length === 0) return 0;
-              yield* sql`
-                DELETE FROM orchestration_v2_turn_item_positions
-                WHERE thread_id = ${thread.thread_id}
-                  AND turn_item_id IN ${sql.in(rows.map((row) => row.id))}
-              `;
-              yield* sql`
-                DELETE FROM orchestration_v2_projection_nodes
-                WHERE node_id IN ${sql.in(rows.flatMap((row) => row.node_id ?? []))}
-                  AND kind IN ('tool_call', 'reasoning')
-              `;
-              return rows.length;
-            }),
-          );
+          const removed = yield* deleteSteps(thread);
           deleted += removed;
           yield* Effect.yieldNow;
           yield* betweenPages;
@@ -165,6 +252,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
   const expireCompactedOutput = Effect.fnUntraced(function* (
     now: DateTime.Utc,
     betweenPages: Effect.Effect<void>,
+    keepCopy: boolean,
   ) {
     const cutoff = DateTime.formatIso(DateTime.subtract(now, { days: COMPACTED_OUTPUT_DAYS }));
     const oldCompaction = sql`
@@ -220,10 +308,11 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
       for (let cursor = after; ;) {
         const rows = yield* sql<{
           readonly row_id: number;
+          readonly turn_item_id: string;
           readonly ordinal: number;
           readonly payload_json: string;
         }>`
-          SELECT rowid AS row_id, ordinal, payload_json
+          SELECT rowid AS row_id, turn_item_id, ordinal, payload_json
           FROM orchestration_v2_projection_turn_items AS item
             INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
           WHERE thread_id = ${threadId} AND ordinal > ${cursor} AND ordinal < ${before}
@@ -233,14 +322,22 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
             AND ${compactedPast}
           ORDER BY ordinal LIMIT ${OUTPUT_PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
-        const updates = rows.flatMap((row) => {
+        let shortened = rows.flatMap((row) => {
           const item = decodeItem(row.payload_json);
           if (item._tag === "None") return [];
           if (item.value.type !== "command_execution" && item.value.type !== "dynamic_tool")
             return [];
-          const payload = encodeItem(expireToolItemOutput(item.value));
-          return [
-            sql`
+          return [{ row, payload: encodeItem(expireToolItemOutput(item.value)) }];
+        });
+        if (archive !== null && keepCopy && shortened.length > 0) {
+          const steps = yield* archive.read(shortened.map(({ row }) => row.turn_item_id));
+          yield* archive.save(threadId, "output", steps);
+          // A step that changed between the two reads is not the one that was saved.
+          const saved = new Set(steps.map(({ item }) => item.payload_json));
+          shortened = shortened.filter(({ row }) => saved.has(row.payload_json));
+        }
+        const updates = shortened.map(
+          ({ row, payload }) => sql`
             UPDATE orchestration_v2_projection_turn_items AS item SET payload_json = ${payload}
             WHERE item.rowid = ${row.row_id} AND item.thread_id = ${threadId}
               AND item.payload_json = ${row.payload_json} AND ${compactedPast}
@@ -249,8 +346,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
                 WHERE thread.thread_id = item.thread_id AND NOT ${protectedThread}
               )
           `,
-          ];
-        });
+        );
         const done = rows.length < OUTPUT_PAGE_SIZE;
         cursor = rows.at(-1)?.ordinal ?? cursor;
         yield* sql.batch([...updates, mark(done ? before : cursor)]).pipe(sql.withTransaction);

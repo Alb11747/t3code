@@ -69,6 +69,7 @@
     "favorites": { "value": null, "locked": true },
     "fyiFlushDelays": { "value": {}, "locked": true },
     "ghqCloneLayout": { "value": false, "locked": true },
+    "keepDeletedToolCalls": { "value": false, "locked": true },
     "githubStarPromptDismissed": { "value": false, "locked": true },
     "guestSharingEnabled": { "value": false, "locked": true },
     "hiddenThreadTags": { "value": [], "locked": true },

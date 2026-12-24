@@ -216,7 +216,9 @@ Projectless shortcuts prefer the last manually selected connected machine suppor
 
 ### Tool output archives
 
-Older settled tool results can be archived outside the database, viewed and restored.
+**Settings → Labs → Keep a copy of deleted tool calls** makes upstream's **Delete old tool calls** save each step to a compressed file beside the database before it deletes or shortens it. Both are off by default. Opening a thread puts its deleted steps back for a day, and shortened output opens from its file. Deleting a thread deletes its files. Database backups do not include them.
+
+The older command-line archive moves only long tool output out of the database. It can still view and restore what it saved, also after the step itself was deleted.
 
 ### Diagnostics
 

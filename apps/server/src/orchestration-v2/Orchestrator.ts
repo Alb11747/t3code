@@ -294,6 +294,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { StepArchive } from "./StepArchive.fork.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
   DispatchModeLimit,
@@ -391,6 +392,7 @@ import {
   contextTokensAtRunEnd,
   TURN_END_WINDOW,
 } from "./TurnEndCompaction.fork.ts";
+import { mayBeShortened } from "./toolItemStorage.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -776,7 +778,7 @@ export interface OrchestratorV2Shape {
   readonly getTurnItem: (input: {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
-  }) => Effect.Effect<OrchestrationV2TurnItem | null, OrchestratorV2Error>;
+  }) => Effect.Effect<OrchestrationV2TurnItem | null, OrchestratorProjectionError>;
   readonly getThreadRecords: <K extends ProjectionRecordField>(
     threadId: ThreadId,
     fields: ReadonlyArray<K>,
@@ -2456,6 +2458,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
+  const stepArchive = yield* StepArchive;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
@@ -27138,13 +27141,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ),
     getTurnItem: Effect.fn("OrchestratorV2.getTurnItem")(function (input) {
-      return projectionStore
-        .getTurnItem(input)
-        .pipe(
-          Effect.mapError(
-            (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
-          ),
-        );
+      return projectionStore.getTurnItem(input).pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+        ),
+        Effect.filterOrElse(
+          (item) => item !== null && !mayBeShortened(item),
+          (item) =>
+            stepArchive === null
+              ? Effect.succeed(item)
+              : stepArchive.find(input).pipe(
+                  Effect.map((saved) => saved ?? item),
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Could not read a saved tool call", { cause }).pipe(
+                      Effect.as(item),
+                    ),
+                  ),
+                ),
+        ),
+      );
     }),
     getThreadRecords: Effect.fn("OrchestratorV2.getThreadRecords")(
       function (threadId, fields, filter) {

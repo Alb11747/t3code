@@ -55,6 +55,7 @@ import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts"
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import { GUEST_FAILURE } from "../orchestration-v2/GuestShareDecider.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { StepArchive } from "../orchestration-v2/StepArchive.fork.ts";
 import {
   buildBoundedThreadProjection,
   THREAD_HISTORY_PAGE_POLICY,
@@ -261,6 +262,7 @@ const guestTurnItemRow = <Row extends { readonly item: OrchestrationV2TurnItem }
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const stepArchive = yield* StepArchive;
   const commandOutputs = yield* CommandOutputHub.CommandOutputHub;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -608,6 +610,7 @@ const make = Effect.gen(function* () {
     const textDeltas = options?.textDeltas === true;
     const compactItemBodies = options?.compactItemBodies === true;
     const pruneOffWindowMessages = options?.pruneOffWindowMessages === true;
+    if (stepArchive !== null) yield* stepArchive.restore(thread.id);
     const snapshot = yield* orchestrator
       .getThreadSnapshotWindow(thread.id, {
         rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
@@ -805,6 +808,7 @@ const make = Effect.gen(function* () {
     options?: { readonly compactItemBodies?: boolean },
   ) {
     const { thread, share } = yield* authorize(session, "session");
+    if (stepArchive !== null) yield* stepArchive.restore(thread.id);
     const page = yield* orchestrator
       .getThreadHistoryPage(thread.id, cursor)
       .pipe(Effect.mapError(() => unavailable));

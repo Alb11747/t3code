@@ -220,14 +220,17 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         // Subscribed before the read, so a change between the two is not missed.
         const changes = yield* settings.subscribeChanges;
-        const { deleteOldToolCalls } = yield* settings.getSettings;
+        const { deleteOldToolCalls, keepDeletedToolCalls } = yield* settings.getSettings;
         if (!deleteOldToolCalls || databaseBytes - reclaimableBytes < MIN_BYTES_TO_PRUNE_STEPS)
           return NO_STEPS_PRUNED;
-        // A pass can take hours at this pace, so turning the setting off ends it.
-        return yield* maintenance.pruneSteps({ betweenPages }).pipe(
+        // A pass can take hours at this pace, so changing either setting ends it.
+        return yield* maintenance.pruneSteps({ betweenPages, keepCopy: keepDeletedToolCalls }).pipe(
           Effect.raceFirst(
             changes.pipe(
-              Stream.filter((next) => !next.deleteOldToolCalls),
+              Stream.filter(
+                (next) =>
+                  !next.deleteOldToolCalls || next.keepDeletedToolCalls !== keepDeletedToolCalls,
+              ),
               Stream.concat(Stream.never),
               Stream.runHead,
               Effect.as(NO_STEPS_PRUNED),

@@ -11,6 +11,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- names the folder as the archive does.
+import * as NodeCrypto from "node:crypto";
 
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
@@ -310,7 +312,20 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           ) INSERT INTO orchestration_command_receipts (
             command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type
           ) SELECT 'legacy-' || n, 'thread', 'imported', '2026-10-17', 0, 'accepted', 'legacy' FROM history`;
+          yield* sql`INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, deleted_at, payload_json
+          ) VALUES ('deleted', 'project', 'Old', 'codex', 'full-access', 'default',
+            '2026-10-17', '2026-10-17', '2026-10-17', '{}')`;
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+        // The purge of the deleted thread must find its saved tool calls beside this database.
+        const savedToolCalls = path.join(
+          baseDir,
+          "userdata",
+          "tool-call-archive",
+          NodeCrypto.createHash("sha256").update("deleted").digest("hex").slice(0, 32),
+        );
+        yield* fs.makeDirectory(savedToolCalls, { recursive: true });
 
         const sizeBefore = (yield* fs.stat(dbPath)).size;
         const target = yield* maintenance.inspect(dbPath);
@@ -342,6 +357,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         assert.deepEqual(pauses, [], "offline doctor must not throttle compaction");
         assert.deepEqual(steps, ["prune-events", "vacuum", "rebuild-search", "checkpoint"]);
         assert.equal(result.deletedReceiptCount, 51);
+        assert.isFalse(yield* fs.exists(savedToolCalls));
         assert.isBelow(result.afterBytes, result.beforeBytes - 3 * 1024 * 1024);
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;

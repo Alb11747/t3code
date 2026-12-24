@@ -21,6 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
+import * as StepArchive from "../orchestration-v2/StepArchive.fork.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
@@ -430,6 +431,8 @@ const make = Effect.gen(function* () {
       }).pipe(
         Effect.provide(
           ProjectionMaintenance.layer.pipe(
+            // Purging a deleted thread also removes its saved tool calls.
+            Layer.provide(Layer.effect(StepArchive.StepArchive, StepArchive.makeAt(databasePath))),
             Layer.provideMerge(NodeSqliteClient.layer({ filename })),
           ),
         ),

@@ -23,6 +23,7 @@ import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+import { KeepDeletedToolCallsRow } from "./KeepDeletedToolCallsRow.fork";
 import { ScopedSwitch } from "./ScopedSwitch";
 import {
   SettingResetButton,
@@ -57,6 +58,7 @@ export function LabsSettingsPanel() {
         <BackgroundCompactionRow />
         <FastWorktreeCheckoutRow />
         <DeleteOldToolCallsRow />
+        <KeepDeletedToolCallsRow />
       </SettingsSection>
     </SettingsPageContainer>
   );
