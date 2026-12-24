@@ -39,7 +39,7 @@ it("runs until the reset in one click, and takes the other choices from its menu
 
   await page.getByRole("button", { name: "Run now options" }).click();
   await page.getByRole("radio", { name: /One hour from now/ }).click();
-  await page.getByRole("switch", { name: /Coordinators go first/ }).click();
+  await page.getByRole("switch", { name: /Priority threads go first/ }).click();
   const stopAt = page.getByRole("textbox", { name: /Stop at/ });
   // A ceiling below what is already used lifts nothing: three releases asked for 1% (2026-12).
   await userEvent.fill(stopAt, "80");
@@ -104,7 +104,7 @@ it("changes a running Run now from its own end and limits", async () => {
 
   await change.click();
   await page.getByRole("radio", { name: "You turn it off" }).click();
-  await page.getByRole("switch", { name: /Coordinators go first/ }).click();
+  await page.getByRole("switch", { name: /Priority threads go first/ }).click();
   await save.click();
   expect(onRun).toHaveBeenLastCalledWith({
     permanent: true,

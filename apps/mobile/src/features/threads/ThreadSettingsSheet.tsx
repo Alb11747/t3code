@@ -973,8 +973,8 @@ function ThreadSettingsOptionsItem(props: {
           <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
             <SwitchRow
               label={gt({
-                context: "marks the thread as a coordinator of other agents for the quota router",
-              })`Coordinator`}
+                context: "this thread goes before others when usage is short",
+              })`Priority`}
               value={session.routerCoordinator === true}
               onValueChange={(value) => session.onUpdateRouterCoordinator?.(value)}
             />

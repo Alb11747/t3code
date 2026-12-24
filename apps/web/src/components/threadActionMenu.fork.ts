@@ -144,14 +144,12 @@ export function buildForkThreadSettingsMenuItems(
           {
             id: "router-coordinator" as const,
             label: resolve(
-              msg({
-                context: "marks the thread as a coordinator of other agents for the quota router",
-              })`Coordinator`,
+              msg({ context: "this thread goes before others when usage is short" })`Priority`,
             ),
             detail: resolve(
               state.routerCoordinatorCodex === true
                 ? msg("No worker limits")
-                : msg({ context: "quota router tier" })`Router priority`,
+                : msg("Goes first when Claude usage is short"),
             ),
             checked: state.routerCoordinator,
           },

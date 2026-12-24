@@ -7293,7 +7293,6 @@
   "c66a06d133a94895": ["Reset primed until ", ["date"], ", 1 claim"],
   "a8c0188a2427b22f": ["Reset primed until ", ["date"], ", ", ["count"], " claims"],
   "fe7cca7715ae4ad7": "The thread’s choice was updated. The previous account pin may still be active on the router.",
-  "b8e15ffa86e0063f": "Coordinator",
   "069b195c7b74cd96": "Held",
   "5a06944b3cd8eb05": "Stalled",
   "f0754c9a110f41a3": "usage reserve",
@@ -7347,7 +7346,6 @@
   "7f3e9b7a9f8f79c9": ["Until ", ["time"], "."],
   "dbb4652cccae189f": ["Up to ", ["percent"], "% used across Claude accounts."],
   "74d4b5d4ef909b3a": ["Up to ", ["percent"], "% used."],
-  "4feb0fc04e38d4f0": "Coordinators go first.",
   "78c802099cc9a61e": "Waiting for background work",
   "54526f0b2da8a982": "The account changes when background work ends",
   "174b2c35626ac59f": ["The new account needs a new Claude process. New messages wait, because starting it now would stop: ", ["work"]],
@@ -7431,5 +7429,7 @@
   "a08d0b24b01d7612": "No subscriptions",
   "48941b21598b4f0a": [["account"], " has no usage left. The router checks again ", ["releaseAt"], "."],
   "e77ee05c32c62ecb": [["account"], " reached its weekly limit, which resets ", ["resetAt"], "."],
-  "64c67fefd4d681fa": [["account"], " reached its usage limit, which resets ", ["resetAt"], "."]
+  "64c67fefd4d681fa": [["account"], " reached its usage limit, which resets ", ["resetAt"], "."],
+  "abe31aff0e6701e2": "Priority",
+  "139812926d859d81": "Priority threads go first."
 }

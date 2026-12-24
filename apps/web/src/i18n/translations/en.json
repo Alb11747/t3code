@@ -12481,10 +12481,7 @@
   "a8c0188a2427b22f": ["Reset primed until ", ["date"], ", ", ["count"], " claims"],
   "000873b74cd6eb82": "Runs",
   "fe7cca7715ae4ad7": "The thread’s choice was updated. The previous account pin may still be active on the router.",
-  "b8e15ffa86e0063f": "Coordinator",
   "8690b1b034af8eb5": "No worker limits",
-  "74fd54dade282225": "Router priority",
-  "e7ddebd0d371082e": "Failed to update the Coordinator mark",
   "d01039a976ad3335": [["count", "plural", { "one": [["count"], " stalled thread will go on by itself."], "other": [["count"], " stalled threads will go on by themselves."] }]],
   "d355ae2565d6f65e": [["count", "plural", { "one": [["count"], " stalled"], "other": [["count"], " stalled"] }]],
   "a7df371e63f79acc": "When to compact an idle Claude thread. Before the cache expires, the minimum context size depends on whether the thread is waiting, open, or settled. Shown minimums are for threads that compact at 1M tokens; a thread that compacts earlier on its own uses a lower one. Threads and providers can override this.",
@@ -12602,7 +12599,6 @@
   "b7275bed548a6a0b": "Stop at",
   "00ea4a67bed26ff5": "This account",
   "93ce5b0466ca1b4c": "All accounts",
-  "a5a116da4810a728": "Coordinators go first",
   "4b8480289ca78653": "Still waits when one needs this account.",
   "db2b862000c8441e": "If the account runs out, the thread can move to another account.",
   "612cb2355105fe02": "Shows the thread again. The turn keeps waiting.",
@@ -12649,7 +12645,6 @@
   "7f3e9b7a9f8f79c9": ["Until ", ["time"], "."],
   "dbb4652cccae189f": ["Up to ", ["percent"], "% used across Claude accounts."],
   "74d4b5d4ef909b3a": ["Up to ", ["percent"], "% used."],
-  "4feb0fc04e38d4f0": "Coordinators go first.",
   "78c802099cc9a61e": "Waiting for background work",
   "a00082960fad3fd5": ["The new account needs a new Claude process. Starting it now would stop: ", ["work"]],
   "54526f0b2da8a982": "The account changes when background work ends",
@@ -12774,5 +12769,10 @@
   "e77ee05c32c62ecb": [["account"], " reached its weekly limit, which resets ", ["resetAt"], "."],
   "64c67fefd4d681fa": [["account"], " reached its usage limit, which resets ", ["resetAt"], "."],
   "facfa23082bc2bd2": "Change…",
-  "dca57a01f29ba6d0": "Could not change Run now"
+  "dca57a01f29ba6d0": "Could not change Run now",
+  "42cff69864bf83a0": "Failed to update the thread's priority",
+  "abe31aff0e6701e2": "Priority",
+  "5c12dba5e36ec162": "Goes first when Claude usage is short",
+  "32526e726d1059b5": "Priority threads go first",
+  "139812926d859d81": "Priority threads go first."
 }

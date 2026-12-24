@@ -329,7 +329,7 @@ function RunNowForm(
         <div className="flex items-center justify-between gap-3">
           <label htmlFor={coordinatorId} className="flex min-w-0 flex-col">
             <span>
-              <T>Coordinators go first</T>
+              <T>Priority threads go first</T>
             </span>
             <span className="text-xs text-muted-foreground">
               <T>Still waits when one needs this account.</T>

@@ -206,11 +206,12 @@ If your Claude traffic goes through a CLIProxyAPI usage limit source with a quot
 router, the router can make a turn wait before its account runs out, for example to
 leave room for more important threads. A **Stalled** turn keeps its prompt cache warm
 while it waits. A **Held** turn has no warm cache to keep. The banner above the
-composer says why it waits and when the limit resets.
+composer says why it waits and when the limit resets. **Priority** in a thread's menu makes it
+go first when Claude usage is short. For Codex it lifts the limits on agent-started work.
 
 **Run now** sends the turn at once and keeps the thread running until that reset. Open
 the arrow beside it to pick another end, to stop at a share of the account's usage, or
-to let coordinators go first. The account's own limit still applies. If the account
+to let priority threads go first. The account's own limit still applies. If the account
 runs out while Run now is on, the thread can move to another account, which writes its
 context again. The banner then shows **Run now is on**, and **Turn off** ends it. **Change…** sets
 another end or limit without turning it off first. Between turns, turn it off in the hub's [Routing section](./usage.md#choose-a-threads-account).

@@ -607,7 +607,7 @@ function holdWaitCopy(
                   )
                 : resolve(msg`Up to ${{ percent: hold.maxUsedPercent }}% used.`),
             ]),
-        ...(hold.tier === "priority" ? [resolve(msg("Coordinators go first."))] : []),
+        ...(hold.tier === "priority" ? [resolve(msg("Priority threads go first."))] : []),
       ].join(" "),
     };
   }

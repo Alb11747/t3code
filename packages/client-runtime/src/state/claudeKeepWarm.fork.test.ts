@@ -588,7 +588,9 @@ it("says how long Run now stays on, and that it is on while the turn still waits
       { ...released, permanent: true, maxUsedPercent: 95, scope: "overall", tier: "priority" },
       () => "3:00 PM",
     ).description,
-  ).toBe("Until you turn it off. Up to 95% used across Claude accounts. Coordinators go first.");
+  ).toBe(
+    "Until you turn it off. Up to 95% used across Claude accounts. Priority threads go first.",
+  );
   expect(keepWarmHoldCopy({ ...hold, activeRelease: true }, () => "3:00 PM").description).toMatch(
     /^Run now is on, but the router still cannot send this turn\./,
   );

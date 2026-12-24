@@ -419,7 +419,7 @@ export function useThreadActionMenu(input: {
           );
           return;
         case "router-coordinator":
-          await reportFailure(m(msg("Failed to update the Coordinator mark")), () =>
+          await reportFailure(m(msg("Failed to update the thread's priority")), () =>
             updateThreadMetadata({
               environmentId: threadRef.environmentId,
               input: { threadId: threadRef.threadId, routerCoordinator: !thread.routerCoordinator },
