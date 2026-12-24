@@ -128,7 +128,14 @@ export function maskPrompt(
       const lead = match.groups?.lead?.length ?? 0;
       const source = match[0].slice(lead).trimEnd();
       const start = match.index + lead;
-      add({ kind, label: source, source, start, end: start + source.length });
+      const end = start + source.length;
+      // Code around `$HOME` or `@Input` hides as a whole, not only the word that looks like a chip.
+      const inside = found.filter(
+        (entry) =>
+          start <= entry.start && entry.end <= end && entry.end - entry.start < end - start,
+      );
+      for (const entry of inside) found.splice(found.indexOf(entry), 1);
+      add({ kind, label: source, source, start, end });
     }
   };
   // Text that already looks like a placeholder would otherwise be restored as another object.

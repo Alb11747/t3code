@@ -212,7 +212,7 @@ User-only settings include secrets, credentials, tokens, authentication, pairing
 
 ### prompt-cleanup
 
-Clean up edits a draft and never sends, answers or follows it. The model runs without tools or project files and sees attached objects, and with protection on also code, links and paths, only as placeholders. A result that adds, drops, repeats or moves a placeholder is rejected. Quoted passages never change, and with protection on a comment keeps its old text if its code, links or paths would change. Every tag of a request and its reply carries a value new to that request, so text in a draft or chat cannot pass for one. Any failure, and any edit or send during the run, leaves the draft as it is.
+Clean up edits a draft and never sends, answers or follows it. The model runs without tools or project files. In the draft it edits, attached objects, and with protection on also code, links and paths, are placeholders. A separate list tells it what each one stands for. A result that adds, drops, repeats or moves a placeholder is rejected. Quoted passages never change, and with protection on a comment keeps its old text if its code, links or paths would change. Every tag of a request and its reply carries a value new to that request, so text in a draft or chat cannot pass for one. Any failure, and any edit or send during the run, leaves the draft as it is.
 
 ### prompt-helper
 
