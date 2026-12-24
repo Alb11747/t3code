@@ -26,7 +26,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
@@ -911,15 +910,21 @@ describe("ClaudeAdapterV2 fork assertions (AdapterHarness)", () => {
   );
 
   // A steer's scheduled move waits on the pre-move Claude has not answered, then retries it.
-  it.effect("retries a subagent move after the steer's pending pre-move moved nothing", () =>
+  // A Stop, or Claude reading the steer, during that wait ends the need for the move.
+  it.effect.each([
+    { meanwhile: "nothing", retries: true },
+    { meanwhile: "Stop", retries: false },
+    { meanwhile: "the steer is read", retries: false },
+  ] as const)("a subagent move after an unanswered pre-move, with $meanwhile", (row) =>
     Effect.gen(function* () {
       const TOOL_USE_ID = "toolu-steer-premove";
       const calls: Array<string> = [];
       const firstCall = yield* Deferred.make<void>();
       const firstReply = yield* Deferred.make<boolean>();
-      const retried = yield* Deferred.make<void>();
       const h = yield* openFakeClaude({
         query: {
+          // Claude can still answer the move while it works on the Stop.
+          onInterrupt: () => Effect.never,
           onBackgroundTasks: (toolUseId) =>
             Effect.suspend(() => {
               calls.push(toolUseId);
@@ -927,7 +932,7 @@ describe("ClaudeAdapterV2 fork assertions (AdapterHarness)", () => {
                 ? Deferred.succeed(firstCall, undefined).pipe(
                     Effect.andThen(Deferred.await(firstReply)),
                   )
-                : Deferred.succeed(retried, undefined).pipe(Effect.as(true));
+                : Effect.succeed(true);
             }),
         },
       });
@@ -948,14 +953,18 @@ describe("ClaudeAdapterV2 fork assertions (AdapterHarness)", () => {
       // The steer waits at most 5 s on the pre-move before it is offered.
       yield* TestClock.adjust("5 seconds");
       yield* Fiber.join(steering);
-      yield* Deferred.succeed(firstReply, false);
-      const retry = yield* Deferred.await(retried).pipe(
-        Effect.timeoutOption("1 second"),
-        Effect.forkChild,
-      );
+      const meanwhile = yield* (
+        row.meanwhile === "Stop"
+          ? turn.interrupt()
+          : row.meanwhile === "the steer is read"
+            ? h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(1), "started"))
+            : Effect.void
+      ).pipe(Effect.forkChild);
       yield* TestClock.adjust("1 second");
-      assert.isTrue(Option.isSome(yield* Fiber.join(retry)));
-      assert.deepEqual(calls, [TOOL_USE_ID, TOOL_USE_ID]);
+      yield* Deferred.succeed(firstReply, false);
+      yield* TestClock.adjust("2 seconds");
+      assert.deepEqual(calls, row.retries ? [TOOL_USE_ID, TOOL_USE_ID] : [TOOL_USE_ID]);
+      yield* Fiber.interrupt(meanwhile);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
