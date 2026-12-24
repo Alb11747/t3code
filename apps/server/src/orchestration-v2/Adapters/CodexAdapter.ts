@@ -1735,7 +1735,7 @@ interface TrackedRunningCommandItem {
   readonly command: string;
   readonly aggregatedOutput?: string;
   readonly processId?: string;
-  readonly awaitedTaskId?: string;
+  readonly awaited?: { readonly taskId: string; readonly needsUserAction: boolean };
 }
 
 function isPersistentCodexDynamicTool(item: CodexDynamicToolItem): boolean {
@@ -4109,14 +4109,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const running = yield* Ref.get(runningCommandItemsByTurn);
           const pendingBackgroundTasks = turns.flatMap(([turnId, turn]) =>
             [...(running.get(turnId)?.values() ?? [])].flatMap((item) =>
-              item.awaitedTaskId === undefined
+              item.awaited === undefined
                 ? []
                 : [
                     {
-                      taskId: item.awaitedTaskId,
+                      taskId: item.awaited.taskId,
                       kind: "command" as const,
                       command: item.command,
                       awaited: true as const,
+                      ...(item.awaited.needsUserAction ? { needsUserAction: true as const } : {}),
                       runId: turn.input.runId,
                       itemId: idAllocator.derive.turnItemFromProviderItem({
                         driver: CODEX_PROVIDER,
@@ -4132,7 +4133,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             previous.length === pendingBackgroundTasks.length &&
             previous.every((task, index) => {
               const next = pendingBackgroundTasks[index];
-              return task.taskId === next?.taskId && task.runId === next.runId;
+              return (
+                task.taskId === next?.taskId &&
+                task.runId === next.runId &&
+                task.needsUserAction === next.needsUserAction
+              );
             })
           )
             return;
@@ -11334,7 +11339,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           // Exec sessions, background terminals and subagents all live in the app-server process.
           backgroundTasksEndWithProcess: true,
           awaitBackgroundTasks: Effect.fn("CodexAdapter.awaitBackgroundTasks")(
-            function* ({ providerThread, taskIds, awaited }) {
+            function* ({ providerThread, taskIds, awaited, needsUserAction = false }) {
               const turns = yield* commandTurnsFor(providerThread);
               const requested = new Set(taskIds);
               const matched = yield* Ref.modify(runningCommandItemsByTurn, (current) => {
@@ -11353,8 +11358,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           : undefined;
                     if (taskId === undefined) continue;
                     matches.add(taskId);
-                    const { awaitedTaskId: _previous, ...command } = item;
-                    next.set(item.id, awaited ? { ...command, awaitedTaskId: taskId } : command);
+                    const { awaited: _previous, ...command } = item;
+                    next.set(
+                      item.id,
+                      awaited ? { ...command, awaited: { taskId, needsUserAction } } : command,
+                    );
                   }
                   updated.set(turnId, next);
                 }

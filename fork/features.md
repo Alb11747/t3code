@@ -58,7 +58,7 @@ To cancel one delegated run, an active owner passes its exact `taskId` and `expe
 
 ### Parent notifications
 
-Local `every_turn` reports finished turns except while explicitly awaited work runs. Inherited `settled` combines successful follow-ups into one wake after descendants and background work finish. Interim results remain readable. Failures, questions and direct messages need not wait for settlement. Linked children do not inherit this policy. Awaited Codex commands cease to count on completion, unmark or session cleanup.
+Local `every_turn` reports finished turns except while explicitly awaited work runs. Inherited `settled` combines successful follow-ups into one wake after descendants and background work finish. Interim results remain readable. Failures, questions and direct messages need not wait for settlement. Linked children do not inherit this policy. Awaited Codex commands cease to count on completion, unmark or session cleanup. One marked as needing the user shows **Needs you**, as on Claude.
 
 ### Lineage and status
 

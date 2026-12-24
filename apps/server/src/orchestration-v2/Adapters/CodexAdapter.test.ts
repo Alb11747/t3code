@@ -10844,6 +10844,25 @@ describe("CodexAdapter post-settle continuation", () => {
       });
       assert.deepEqual(marked.matched, ["4242"]);
       yield* harness.until(() => roster().some((work) => work.taskId === "4242" && work.awaited));
+      assert.isUndefined(roster()[0]?.needsUserAction);
+      for (const [awaited, needsUserAction, shown] of [
+        [true, true, true],
+        [true, false, undefined],
+        [true, true, true],
+        [false, false, "unmarked"],
+        [true, true, true],
+      ] as const) {
+        yield* harness.runtime.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: ["4242"],
+          awaited,
+          needsUserAction,
+        });
+        yield* harness.until(() => {
+          const [work] = roster();
+          return (work === undefined ? "unmarked" : work.needsUserAction) === shown;
+        });
+      }
       yield* Deferred.succeed(commandMayFinish, undefined);
       yield* harness.until(
         () =>
