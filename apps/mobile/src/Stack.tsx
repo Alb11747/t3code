@@ -77,6 +77,7 @@ import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet"
 import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
 import { ThreadHandoffSheet } from "./features/threads/ThreadHandoffSheet";
 import { ThreadSubscriptionsSheet } from "./features/threads/ThreadSubscriptionsSheet.fork";
+import { ThreadRunNowSheet } from "./features/threads/ThreadRunNowSheet.fork";
 import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
 import { ThreadQueueSheet } from "./features/threads/ThreadQueueControl";
 import {
@@ -872,6 +873,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ThreadSubscriptions: createNativeStackScreen({
       screen: ThreadSubscriptionsSheet,
+      options: sheetRoute({ detent: 0.75, androidMaxDetent: 0.9 }),
+    }),
+    ThreadRunNow: createNativeStackScreen({
+      screen: ThreadRunNowSheet,
       options: sheetRoute({ detent: 0.75, androidMaxDetent: 0.9 }),
     }),
     GitOverview: createNativeStackScreen({

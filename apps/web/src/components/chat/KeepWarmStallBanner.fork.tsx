@@ -8,6 +8,7 @@ import {
   keepWarmHoldActions,
   keepWarmHoldCopy,
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import type { RunNowOptions } from "@t3tools/client-runtime/state/runNowOptions";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -46,7 +47,7 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
-import { ChangeRunNowControl, RunNowControl, type RunNowOptions } from "./KeepWarmRunNow.fork";
+import { ChangeRunNowControl, RunNowControl } from "./KeepWarmRunNow.fork";
 import { accountLabel, openThreadAccountPicker } from "./threadAccountChoice.fork";
 import { useThreadAccountState } from "./ThreadAccountPicker.fork";
 import {

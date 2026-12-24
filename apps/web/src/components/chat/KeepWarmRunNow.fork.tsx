@@ -1,10 +1,16 @@
 import { msg, T, useGT, useMessages } from "gt-react";
-import type {
-  ClaudeKeepWarmActionInput,
-  ClaudeKeepWarmHold,
-  UsageLimitSourceAccount,
-} from "@t3tools/contracts";
+import type { ClaudeKeepWarmHold, UsageLimitSourceAccount } from "@t3tools/contracts";
 import type { KeepWarmRunNow } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import {
+  initialRunNowDraft,
+  MAX_RELEASE_MS,
+  runNowAccountUsage,
+  runNowDraftProblems,
+  runNowOptions,
+  type RunNowDraft,
+  type RunNowOptions,
+  type RunNowUntil,
+} from "@t3tools/client-runtime/state/runNowOptions";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { ChevronDownIcon } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
@@ -28,13 +34,8 @@ import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { composerFloatingLayerProps } from "./composerEventScope";
-import { accountWindows } from "./threadAccountChoice.fork";
 
 const HOUR_MS = 60 * 60_000;
-// The router refuses a release that ends more than a week ahead.
-const MAX_RELEASE_MS = 7 * 24 * HOUR_MS;
-
-export type RunNowOptions = Omit<ClaudeKeepWarmActionInput, "threadId" | "action">;
 
 interface RunNowProps {
   readonly runNow: KeepWarmRunNow;
@@ -141,8 +142,6 @@ export function ChangeRunNowControl(
   );
 }
 
-type Until = "reset" | "hour" | "time" | "forever";
-
 /** A `datetime-local` value in the browser's own time zone. */
 function localDateTime(ms: number): string {
   const date = new Date(ms);
@@ -161,26 +160,16 @@ function RunNowForm(
   const { runNow, hold, account, accountCount, timestampFormat, disabled, onRun, running } = props;
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const resetKnown = runNow.kind === "override" && runNow.untilReset;
-  const [until, setUntil] = useState<Until>(
-    running?.permanent
-      ? "forever"
-      : running?.overrideUntil
-        ? "time"
-        : resetKnown
-          ? "reset"
-          : "hour",
-  );
-  const [initialEnd] = useState(() =>
-    running?.overrideUntil ? Date.parse(running.overrideUntil) : Date.now() + 4 * HOUR_MS,
-  );
-  const [time, setTime] = useState(() => localDateTime(initialEnd));
-  const [percent, setPercent] = useState<number | null>(running?.maxUsedPercent ?? 100);
-  const [overall, setOverall] = useState(running?.scope === "overall");
-  const [coordinatorsFirst, setCoordinatorsFirst] = useState(running?.tier === "priority");
+  const [initial] = useState(() => initialRunNowDraft(resetKnown, Date.now(), running));
+  const [edited, setEdited] = useState(initial);
+  const change = (next: Partial<RunNowDraft>) => setEdited((draft) => ({ ...draft, ...next }));
+  // The fields can be empty while the user types, which a draft cannot hold.
+  const [time, setTime] = useState(() => localDateTime(initial.endsAt));
+  const [percent, setPercent] = useState<number | null>(initial.percent);
   const usageId = useId();
   const usageErrorId = useId();
   const timeErrorId = useId();
-  const coordinatorId = useId();
+  const priorityId = useId();
 
   const at = (ms: number) =>
     formatUpcomingTimestamp(
@@ -191,16 +180,13 @@ function RunNowForm(
       messages,
     );
   // The field has no seconds, so an end left as it was keeps its own.
-  const chosenAt = time === localDateTime(initialEnd) ? initialEnd : new Date(time).getTime();
-  const badTime = until === "time" && !(chosenAt > now && chosenAt <= now + MAX_RELEASE_MS);
-  // 100% is the account's own limit, so it needs no ceiling of its own.
-  const ceiling = percent === null || percent >= 100 ? null : percent;
-  const { session, weekly } = account
-    ? accountWindows(account)
-    : { session: undefined, weekly: undefined };
-  // The router compares both windows, so the fuller one decides.
-  const used = Math.max(session?.usedPercent ?? 0, weekly?.usedPercent ?? 0);
-  const alreadyAbove = ceiling !== null && !overall && used > ceiling;
+  const endsAt = time === localDateTime(initial.endsAt) ? initial.endsAt : new Date(time).getTime();
+  const draft: RunNowDraft = { ...edited, endsAt, percent: percent ?? 100 };
+  const { until } = draft;
+  const limited = draft.percent < 100;
+  const overall = draft.scope === "overall";
+  const { session, weekly, used } = runNowAccountUsage(account);
+  const { badTime, alreadyAbove } = runNowDraftProblems(draft, account, now);
 
   return (
     <form
@@ -208,25 +194,7 @@ function RunNowForm(
       onSubmit={(event) => {
         event.preventDefault();
         if (disabled || badTime || alreadyAbove) return;
-        onRun({
-          ...(until === "reset"
-            ? { untilReset: true }
-            : until === "forever"
-              ? { permanent: true }
-              : {
-                  expiresAt: new Date(
-                    until === "hour" ? Date.now() + HOUR_MS : chosenAt,
-                  ).toISOString(),
-                }),
-          ...(coordinatorsFirst
-            ? { tier: "priority" as const }
-            : running
-              ? { tier: "full" as const }
-              : {}),
-          ...(ceiling === null
-            ? {}
-            : { maxUsedPercent: ceiling, scope: overall ? "overall" : "account" }),
-        });
+        onRun(runNowOptions(draft, now));
       }}
     >
       <PopoverTitle>
@@ -235,7 +203,7 @@ function RunNowForm(
       <RadioGroup
         aria-label={gt`Run now until`}
         value={until}
-        onValueChange={(value) => setUntil(value as Until)}
+        onValueChange={(value) => change({ until: value as RunNowUntil })}
       >
         <div className="flex flex-col gap-1">
           {resetKnown ? (
@@ -298,18 +266,19 @@ function RunNowForm(
             </NumberField>
           </div>
           <p className="text-xs text-muted-foreground">
-            {ceiling === null
+            {!limited
               ? gt`100% is the account's own limit.`
               : overall
                 ? gt`Counts what all Claude accounts have used.`
-                : usedText(session?.usedPercent, weekly?.usedPercent, messages)}
+                : usedText(session, weekly, messages)}
           </p>
-          {ceiling !== null && accountCount > 1 ? (
+          {limited && accountCount > 1 ? (
             <ToggleGroup
               aria-label={gt`Which usage counts`}
               value={[overall ? "overall" : "account"]}
               onValueChange={([value]) => {
-                if (value !== undefined) setOverall(value === "overall");
+                if (value !== undefined)
+                  change({ scope: value === "overall" ? "overall" : "account" });
               }}
             >
               <Toggle value="account">
@@ -327,7 +296,7 @@ function RunNowForm(
           ) : null}
         </div>
         <div className="flex items-center justify-between gap-3">
-          <label htmlFor={coordinatorId} className="flex min-w-0 flex-col">
+          <label htmlFor={priorityId} className="flex min-w-0 flex-col">
             <span>
               <T>Priority threads go first</T>
             </span>
@@ -336,10 +305,10 @@ function RunNowForm(
             </span>
           </label>
           <Switch
-            id={coordinatorId}
+            id={priorityId}
             size="sm"
-            checked={coordinatorsFirst}
-            onCheckedChange={setCoordinatorsFirst}
+            checked={draft.priorityFirst}
+            onCheckedChange={(priorityFirst) => change({ priorityFirst })}
           />
         </div>
       </div>
@@ -370,7 +339,7 @@ function usedText(
 }
 
 function UntilOption(props: {
-  readonly value: Until;
+  readonly value: RunNowUntil;
   readonly label: string;
   readonly time?: string;
 }) {

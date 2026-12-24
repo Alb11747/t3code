@@ -210,10 +210,10 @@ composer says why it waits and when the limit resets. **Priority** in a thread's
 go first when Claude usage is short. For Codex it lifts the limits on agent-started work.
 
 **Run now** sends the turn at once and keeps the thread running until that reset. Open
-the arrow beside it to pick another end, to stop at a share of the account's usage, or
+the arrow beside it (**Run now options** in the mobile app) to pick another end, to stop at a share of the account's usage, or
 to let priority threads go first. The account's own limit still applies. If the account
 runs out while Run now is on, the thread can move to another account, which writes its
-context again. The banner then shows **Run now is on**, and **Turn off** ends it. **Change…** sets
+context again. The banner then shows **Run now is on**, and **Turn off** ends it. On web and desktop, **Change…** sets
 another end or limit without turning it off first. Between turns, turn it off in the hub's [Routing section](./usage.md#choose-a-threads-account).
 A thread on an account at 100% says **Usage limit reached** and offers no **Run now**,
 because only a reset or another account helps.

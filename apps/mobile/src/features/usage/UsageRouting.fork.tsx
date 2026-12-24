@@ -67,6 +67,12 @@ export function UsageRouting(props: {
   const releasePermitted = useAtomValue(
     orchestrationEnvironment.claudeKeepWarmAccountRelease.permissionAtom(props.environmentId),
   );
+  const runThreadAction = useAtomCommand(orchestrationEnvironment.claudeKeepWarmAction, {
+    reportFailure: false,
+  });
+  const threadActionPermitted = useAtomValue(
+    orchestrationEnvironment.claudeKeepWarmAction.permissionAtom(props.environmentId),
+  );
   const [ran, setRan] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -74,7 +80,10 @@ export function UsageRouting(props: {
   const heldAccounts = groupAccountHolds(routing?.held, ran);
   if (
     !routing ||
-    (routing.pins.length === 0 && heldAccounts.length === 0 && !routing.margins?.length)
+    (routing.pins.length === 0 &&
+      heldAccounts.length === 0 &&
+      !routing.releases?.length &&
+      !routing.margins?.length)
   ) {
     return null;
   }
@@ -212,6 +221,40 @@ export function UsageRouting(props: {
             />
           ))}
         </View>
+      ))}
+      {routing.releases?.length ? (
+        <Text className="text-xs text-foreground-muted">
+          <T>Run now is on</T>
+        </Text>
+      ) : null}
+      {routing.releases?.map(({ thread, session, ...release }) => (
+        <Row
+          key={`release:${thread?.id ?? session}`}
+          title={titleOf(thread, session)}
+          detail={[
+            until(release.until) ?? gt`until you turn it off`,
+            release.maxUsedPercent === undefined
+              ? undefined
+              : release.scope === "overall"
+                ? gt`up to ${{ percent: release.maxUsedPercent }}% used across Claude accounts`
+                : gt`up to ${{ percent: release.maxUsedPercent }}% used`,
+          ]}
+          action={
+            thread
+              ? {
+                  label: gt`Turn off`,
+                  disabled: pending || !threadActionPermitted,
+                  onPress: () =>
+                    void run(() =>
+                      runThreadAction({
+                        environmentId,
+                        input: { threadId: thread.id, action: "restore" },
+                      }),
+                    ),
+                }
+              : undefined
+          }
+        />
       ))}
       {routing.margins?.length ? (
         <Text className="text-xs text-foreground-muted">

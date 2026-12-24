@@ -225,6 +225,13 @@ export function KeepWarmStallCard({
   // A cold hold keeps Pause on the card unless an account switch takes the spot.
   const pauseInMore = actions.pause && (actions.compact || actions.switchAccount);
   const hasMore = actions.snooze || pauseInMore || actions.compact || compactTargets.length > 0;
+  const chooseRunNow = () =>
+    navigation.dispatch(
+      StackActions.push("ThreadRunNow", {
+        environmentId,
+        threadId: thread.id,
+      } satisfies ScopedThreadRef),
+    );
   const runNow = () =>
     Alert.alert(
       gt`Run now until ${{ time: formatUpcomingTime(hold.resetAt, now, messages) }}?`,
@@ -249,9 +256,27 @@ export function KeepWarmStallCard({
             disabled={disabled}
             onPress={() => void act("restore")}
           />
-        ) : actions.runNow === null ||
-          (actions.runNow.kind === "override" && !actions.runNow.untilReset) ? null : (
-          <Button label={gt`Run now`} tone="secondary" disabled={disabled} onPress={runNow} />
+        ) : actions.runNow === null ? null : actions.runNow.kind === "override" &&
+          !actions.runNow.untilReset ? (
+          // Without a known reset there is no safe default end.
+          <Button
+            label={gt`Run now…`}
+            tone="secondary"
+            disabled={disabled}
+            onPress={chooseRunNow}
+          />
+        ) : (
+          <>
+            <Button label={gt`Run now`} tone="secondary" disabled={disabled} onPress={runNow} />
+            {actions.runNow.kind === "override" ? (
+              <Button
+                label={gt`Run now options`}
+                tone="secondary"
+                disabled={disabled}
+                onPress={chooseRunNow}
+              />
+            ) : null}
+          </>
         )}
         {actions.switchAccount ? (
           <Button
