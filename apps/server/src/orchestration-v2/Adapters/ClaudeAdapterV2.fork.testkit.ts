@@ -48,6 +48,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { type ClaudeModelCatalog } from "../../provider/ClaudeModelCatalog.ts";
+import { refusedBeforePrompt } from "../ProviderPromptRefusal.fork.ts";
 import * as ClaudeAdapterV2 from "./ClaudeAdapter.ts";
 import { formatCompactionReminder } from "./compactionReminder.fork.ts";
 import * as Clock from "effect/Clock";
@@ -3350,6 +3351,74 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         yield* harness.runtime.compactThread!(compactInput(harness, now));
         assert.strictEqual(harness.getOpenedOptions(), liveOptions);
         assert.deepEqual(harness.offeredMessages[1]?.message.content, "/compact");
+        assert.isTrue(yield* harness.hasPendingBackgroundWork);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            McpProviderSessions.layer,
+          ),
+        ),
+      ),
+    );
+
+    it.effect("skips an idle compaction that would replace a process running background work", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({ environment: {} });
+        const now = yield* DateTime.now;
+        const turn = (attemptId: string, providerTurnOrdinal: number) =>
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make(attemptId),
+            text: "Audit in the background.",
+            attachments: [],
+            providerTurnOrdinal,
+          });
+        yield* harness.runtime.startTurn(turn("attempt-before-idle-compact", 1));
+        const liveOptions = harness.getOpenedOptions();
+        yield* harness.offerAndWait(wakeTaskStarted);
+        yield* harness.offerAndWait(turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+
+        const idleInput = {
+          ...compactInput(harness, now, DateTime.add(now, { minutes: 2 })),
+          idleCompaction: true as const,
+        };
+        const skipped = yield* harness.runtime.compactThread!(idleInput).pipe(Effect.flip);
+        assert.deepInclude(skipped.cause, {
+          _tag: "ProviderAdapterProtocolError",
+          reason: "idle_compaction_skipped",
+          detail: "Claude still had background or scheduled work.",
+        });
+        assert.isTrue(refusedBeforePrompt(skipped));
+
+        // Work someone asked for keeps the plain refusal.
+        const accountMove = yield* harness.runtime.compactThread!({
+          ...idleInput,
+          message: {
+            ...idleInput.message,
+            messageId: MessageId.make("account-move-compact:background-work:1"),
+          },
+        }).pipe(Effect.flip);
+        const sent = yield* harness.runtime
+          .startTurn({
+            ...turn("attempt-replacing-process", 2),
+            runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, planUsageOnly: true },
+          })
+          .pipe(Effect.flip);
+        for (const refused of [accountMove, sent])
+          assert.instanceOf(
+            refused.cause,
+            ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError,
+          );
+
+        assert.strictEqual(harness.getOpenedOptions(), liveOptions);
+        assert.lengthOf(harness.offeredMessages, 1);
         assert.isTrue(yield* harness.hasPendingBackgroundWork);
       }).pipe(
         Effect.scoped,

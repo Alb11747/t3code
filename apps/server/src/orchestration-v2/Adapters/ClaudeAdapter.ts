@@ -18261,7 +18261,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   heldTurnNotificationsByNativeThread.has(existing.nativeThreadId) ||
                   (yield* owedWakeTasksForNativeThread(existing.nativeThreadId)).length > 0)))
           ) {
-            return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError();
+            const blocked = new ClaudeBackgroundWorkBlocksQueryReplacementError();
+            // Fork: nobody asked for an idle compaction, so it is skipped instead of failing its run.
+            if (
+              idleCompaction !== undefined &&
+              !isAccountMoveCompaction(turnInput.message.messageId)
+            ) {
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CLAUDE_PROVIDER,
+                detail: idleCompactionRefusal.backgroundWork,
+                reason: "idle_compaction_skipped",
+                // Keeps the refusal recognizable to `refusedBeforePrompt`.
+                cause: blocked,
+              });
+            }
+            return yield* blocked;
           }
 
           if (reuseLaunchSettings) {

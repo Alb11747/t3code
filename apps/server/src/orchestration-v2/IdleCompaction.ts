@@ -28,6 +28,7 @@ export const idleCompactionRefusal = {
   expiryUnknown: "The prompt cache expiry was unknown.",
   expired: "The prompt cache had already expired.",
   nearExpiry: "The prompt cache was too close to expiring.",
+  backgroundWork: "Claude still had background or scheduled work.",
 } as const;
 
 export const idleCompactionWarning = (reason: string) =>
