@@ -2,6 +2,7 @@ import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import {
   isListedThreadLineage,
+  notifyingNeedsAttention,
   ThreadId,
   type EnvironmentId,
   type OrchestrationV2DomainEvent,
@@ -58,6 +59,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
+import { makeNeedsAttentionAlerts } from "./NeedsAttentionAlerts.fork.ts";
 
 export class AgentAwarenessRelay extends Context.Service<
   AgentAwarenessRelay,
@@ -380,7 +382,11 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   });
   const childDrivesWait =
     input.pendingSubagentRequest !== null &&
-    state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase;
+    state?.phase !==
+      projectThreadAwarenessV2({
+        ...awarenessInput,
+        thread: { ...awarenessInput.thread, needsAttention: null },
+      })?.phase;
   const ownRequest = input.thread.value.pendingRuntimeRequest;
   const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
   return {
@@ -391,7 +397,9 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     subagentWait,
     waitRequestId:
       subagentWait?.requestId ??
-      (ownRequest !== null && ownRequest.kind !== "auth_refresh" ? ownRequest.id : null),
+      (ownRequest !== null && ownRequest.kind !== "auth_refresh"
+        ? ownRequest.id
+        : (notifyingNeedsAttention(input.thread.value)?.at ?? null)),
     reason: "snapshot",
   };
 }
@@ -480,6 +488,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // Android keys alerts by phase and time. Keep each child's first alert time
   // even when a sibling's newer request temporarily takes over the parent row.
   const subagentRequests = new Map<ThreadId, WaitingChild>();
+  const needsAttentionAlerts = makeNeedsAttentionAlerts(startedAt);
   // Removals and terminal updates the relay has not confirmed. Persisted because a restart loses
   // the hold and retry timers, and nothing else re-sends them; the relay would show a live row
   // as running until its TTL.
@@ -733,12 +742,20 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const project = Option.isSome(thread)
       ? yield* projects.getById(thread.value.projectId)
       : Option.none<Project>();
-    const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
+    const projected = resolveAgentAwarenessRelayPublishSnapshot({
       environmentId,
-      thread,
+      thread: Option.map(thread, needsAttentionAlerts.visible),
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
     });
+    const snapshot = needsAttentionAlerts.hidesCompletion(
+      threadId,
+      threadShell,
+      projected.state?.phase,
+      projected.waitRequestId,
+    )
+      ? { ...projected, state: null }
+      : projected;
     const publishIdentity = agentAwarenessPublishIdentity(
       snapshot.state,
       snapshot.waitRequestId,
@@ -1221,7 +1238,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       yield* forkParked(
         Stream.runForEach(threads.streamReactorEvents("withTurnItems"), (event) => {
           const threadId = eventThreadId(event);
-          if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
+          // Fork: this event can clear a mark. Other threads skip it, or an unsettled result re-alerts.
+          const mayClearMark =
+            event.type === "thread.auto-settle-set" && publishedWaitByThread.has(threadId);
+          if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event)) && !mayClearMark) {
             return Effect.void;
           }
           return Effect.logDebug("agent activity publishing queued thread publish", {

@@ -41,6 +41,7 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { runNeedsAttentionRelayForkSuite } from "./AgentAwarenessRelay.fork.testkit.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
 
 const THREAD_ID = ThreadId.make("relay-thread");
@@ -299,6 +300,14 @@ const makeTestRelay = Effect.fnUntraced(function* (
     publications,
     catchUp,
   };
+});
+
+runNeedsAttentionRelayForkSuite({
+  threadId: THREAD_ID,
+  childThreadId: CHILD_THREAD_ID,
+  shell,
+  waitingChild,
+  makeTestRelay,
 });
 
 describe("AgentAwarenessRelay", () => {

@@ -14,6 +14,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -56,6 +57,50 @@ export function runProjectionStoreForkSuite<E>({
       Effect.gen(function* () {
         yield* verifyKeepWarmShell(yield* addRolledBackRecoveryCandidate("keep-warm"), compact);
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("phone notifications read a needs-attention mark as the thread list does", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("phone-mark");
+      const [run] = (yield* store.getThreadRecords(threadId, ["runs"])).runs;
+      if (run === undefined) return yield* Effect.die("Expected a run");
+      const startedAt = DateTime.add(run.requestedAt, { minutes: 2 });
+      yield* store.apply({
+        id: EventId.make("event:phone-mark:run"),
+        type: "run.updated",
+        threadId,
+        occurredAt: startedAt,
+        payload: { ...run, status: "completed", startedAt, completedAt: startedAt },
+      });
+      const phasesWithMarkAt = Effect.fnUntraced(function* (minutes: number) {
+        const at = DateTime.add(run.requestedAt, { minutes });
+        yield* store.apply({
+          id: EventId.make(`event:phone-mark:${minutes}`),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            ...(yield* store.getThread(threadId)),
+            needsAttention: { reason: "Pay the invoice", at: DateTime.formatIso(at) },
+          },
+        });
+        const listed = yield* store.getThreadShell(threadId);
+        const [phone] = (yield* store.getAgentAwarenessSnapshot(threadId)).threads;
+        return [listed, phone].map((thread) =>
+          thread == null
+            ? null
+            : projectThreadAwarenessV2({
+                environmentId: EnvironmentId.make("test"),
+                project: { title: "Test" },
+                thread,
+              })?.phase,
+        );
+      });
+      // Set while the run was queued: it reports its own end.
+      assert.deepEqual(yield* phasesWithMarkAt(1), ["completed", "completed"]);
+      assert.deepEqual(yield* phasesWithMarkAt(3), ["waiting_for_input", "waiting_for_input"]);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("finds threads by their provider threads' native session ids", () =>

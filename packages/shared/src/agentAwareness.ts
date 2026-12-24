@@ -2,6 +2,7 @@ import {
   isListedThreadLineage,
   type EnvironmentId,
   isProviderNativeSubagentThread,
+  notifyingNeedsAttention,
   type OrchestrationV2ThreadShell,
   type Project,
   type ThreadId,
@@ -118,8 +119,11 @@ export interface ProjectThreadAwarenessV2Input {
     | "lineage"
     | "latestRunBackgroundWake"
     | "latestRunQuiet"
+    | "latestRunRequestedAt"
+    | "latestRunStartedAt"
     | "latestRunStopRequested"
     | "modelSelection"
+    | "needsAttention"
     | "pendingBackgroundTasks"
     | "pendingRuntimeRequest"
     | "settledOverride"
@@ -207,6 +211,10 @@ function resolveThreadAwarenessPhaseV2(
   // so a child's request outranks the parent's run status.
   if (subagentRequest !== null) {
     return subagentRequest.waitsForInput === true ? "waiting_for_input" : "waiting_for_approval";
+  }
+  // Fork: a mark replaces the end of the run it was set in. A linked task's mark is its parent's to report.
+  if (thread.delegatedFrom == null && notifyingNeedsAttention(thread) !== null) {
+    return "waiting_for_input";
   }
   switch (thread.activityRunStatus ?? thread.status) {
     case "preparing":
