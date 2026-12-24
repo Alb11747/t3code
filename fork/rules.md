@@ -8,7 +8,7 @@ These guarantees apply across supported clients, tools, schedules and linked env
 
 FYI arrival never starts, steers or interrupts a turn. Only an unread FYI with an explicit deadline may wake the thread, when the deadline expires or shortly before a warm Claude cache does. Due FYIs share one wake after any active turn or hold ends. Consumption cancels the deadline, even in a race with the timer. No duplicate delivery or empty wake occurs.
 
-Delivery before a warm Claude cache expires, even well ahead of the deadline, takes priority over idle compaction. A timed flush to an idle cold Claude conversation at or above 200k tokens compacts first unless idle compaction is disabled for that provider or thread. Each lead FYI permits one attempt at most. Settled owners stay settled.
+Delivery before a warm Claude cache expires, even well ahead of the deadline, takes priority over idle compaction. Settled owners stay settled.
 
 ### fyi-expiry
 
@@ -100,13 +100,13 @@ Missing quota data remains visibly unavailable to scheduled checks. A skipped ch
 
 ### compact-and-send
 
-A message whose prerequisite compaction ends without success stops waiting and takes its normal place in the queue, with its full history. During a usage limit it waits like every other message. After Stop it stays held until the queue resumes. When it stays held or goes out without its compaction, the thread shows why and the sending agent gets one notice, unless its task report says so. Scheduled compaction is independent. Automatic cold wakes still run after failed preparation unless a hold prevents dispatch.
+A message whose prerequisite compaction ends without success stops waiting and takes its normal place in the queue, with its full history. During a usage limit it waits like every other message. After Stop it stays held until the queue resumes. When it stays held or goes out without its compaction, the thread shows why and the sending agent gets one notice, unless its task report says so. Scheduled compaction is independent.
 
 Prerequisites survive restart. A continuation starts at most once. Automatic dispatch waits while the prerequisite compaction can still succeed. Agent promotion requires its success. A person's explicit Send now can release a message from pending or failed compaction.
 
 ### compaction-notice
 
-The reminder informs without forcing compaction. Unavailable usage is unknown, never zero by default. At or above 200k tokens on cold Claude, agent sends require an explicit compact or keep choice. Ordinary server notices and delegated wakes on those idle conversations compact first unless idle compaction is disabled for the provider or thread.
+The reminder informs without forcing compaction. Unavailable usage is unknown, never zero by default. At or above 200k tokens on cold Claude, agent sends require an explicit compact or keep choice. Server notices, delegated wakes and timed FYIs start as they are.
 
 ### compaction-limits
 

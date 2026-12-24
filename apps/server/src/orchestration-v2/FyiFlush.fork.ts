@@ -143,7 +143,7 @@ export const make = Effect.gen(function* () {
         const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
           messageIds: [lead.userMessageId],
         });
-        // Checked before the start, which could first pay for a compaction to deliver nothing.
+        // Checked before the start, which would pay for a turn that delivers nothing.
         if (
           messages[0] === undefined ||
           !(yield* subscriptionNoticeAllowed(messages[0], thread, projections.findThread))
