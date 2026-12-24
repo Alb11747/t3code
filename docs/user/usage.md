@@ -67,6 +67,10 @@ If Claude threads run through the hub, also [set it up to keep Claude's prompt c
 
 An account whose recorded subscription end has passed is hidden once the provider refuses to report its usage. It comes back by itself after you resubscribe or sign in again and its usage can be read.
 
+### Keep Codex on subscription quota
+
+**Settings → Threads → Usage limits** can keep Codex threads on subscription quota. This works only when Codex sends its requests through a hub running the quota router. A Codex login used directly stops at its own limit and can use purchased credits.
+
 ### Choose a thread's account
 
 When a Claude or Codex provider sends its requests through a hub running the quota router and

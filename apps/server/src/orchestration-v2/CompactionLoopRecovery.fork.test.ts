@@ -20,7 +20,6 @@ const hubConfig = {
   model_providers: { cliproxy: { name: "cliproxy", base_url: "https://hub.example/v1" } },
 };
 const hubRoute = codexRouteKey(hubConfig);
-const credential = { key: "home-a", login: "plan@example.com" };
 
 const threadId = ThreadId.make("thread:loop");
 const runId = RunId.make("run:loop");
@@ -115,7 +114,7 @@ const harness = (
     readonly allowCodexCredits?: boolean | undefined;
   }> = [];
   const runtime = {
-    codexRoute: () => Effect.succeed({ route: options.reportedRoute ?? hubRoute, credential }),
+    codexRoute: () => Effect.succeed({ route: options.reportedRoute ?? hubRoute }),
     checkCompactionLoopRecovery: (input: {
       readonly beforeSample?: Effect.Effect<string | undefined>;
     }) =>
@@ -173,7 +172,6 @@ const harness = (
           status: "available" as const,
           route: "hub" as const,
           config: state.config as Record<string, unknown>,
-          credential,
         };
       }),
   };

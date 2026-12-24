@@ -1166,17 +1166,12 @@ export interface ProviderAdapterSessionRuntime {
     input: ProviderAdapterTurnInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
   /**
-   * Fork, Codex: the route this session's runtime resolves for `cwd` and the native credential
-   * it spends, read before any route-dependent preparation. Undefined when it can't be read.
+   * Fork, Codex: the route this session's runtime resolves for `cwd`, read before any
+   * route-dependent preparation. Undefined when it can't be read.
    */
-  readonly codexRoute?: (input: { readonly cwd: string | null }) => Effect.Effect<
-    | {
-        readonly route: string;
-        /** The auth home and the login the runtime's own `account/read` reports. */
-        readonly credential?: { readonly key: string; readonly login?: string | undefined };
-      }
-    | undefined
-  >;
+  readonly codexRoute?: (input: {
+    readonly cwd: string | null;
+  }) => Effect.Effect<{ readonly route: string } | undefined>;
   /** A pinned head means rewind on this provider. Others advance it after every turn. */
   readonly compactionRequiresUnpinnedHead?: boolean;
   /**

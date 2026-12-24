@@ -7891,7 +7891,6 @@
   "03f23d8cc540aa35": "Use T3 default (paid credits allowed)",
   "850db3eaedf8da68": ["Expected reset ", ["date"], " (", ["timezone"], ") · ", ["window"]],
   "1c5c10144668306a": "Use subscription quota by default for T3 Codex threads",
-  "a10121c9d204c718": "Use subscription quota unless a Codex thread explicitly allows paid credits.",
   "637b4ebb38213c1a": "Pause Codex",
   "a82391fb6097d383": "Hold new Codex runs until you resume. Requests already sent can finish.",
   "5e12cb120308e7d8": "Let agents allow paid Codex credits for a thread",
@@ -8132,5 +8131,6 @@
   "513dd2a8c526448a": "Steer delivery",
   "ed476fd16eb8467c": "When ordinary steers are handed to Claude during a running turn.",
   "4bf8da805ed18a48": "Claude's native queue",
-  "a07f211561b09cb7": "At tool boundary"
+  "a07f211561b09cb7": "At tool boundary",
+  "f8935e4b0c643882": "Use subscription quota unless a Codex thread explicitly allows paid credits. Works only behind a quota router: a direct Codex login can use purchased credits."
 }

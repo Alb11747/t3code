@@ -1,5 +1,4 @@
 // Fork: TextGeneration's preflight across Codex plan-only, credits, admission and fallback states.
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -18,7 +17,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
-import * as AdmissionProbe from "../usage/CodexAdmissionProbe.fork.ts";
+import * as CodexLaunchRoutes from "../usage/CodexLaunchRoutes.fork.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as TextGeneration from "./TextGeneration.ts";
@@ -181,27 +180,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         }),
       };
     });
-    const broker = Layer.effectDiscard(
-      Effect.gen(function* () {
-        const admission = yield* AdmissionProbe.CodexAdmissionProbe;
-        for (const item of instances.filter((instance) => instance.driverKind === "codex")) {
-          const snapshot = yield* item.snapshot.getSnapshot;
-          const limits = snapshot.usageLimits;
-          if (!limits) continue;
-          yield* admission.register(item.instanceId, {
-            route: () => Effect.succeed({ kind: "configured", baseUrl: null }),
-            key: item.instanceId,
-            configuration: "fixture",
-            epoch: Effect.succeed("login"),
-            read: () =>
-              Effect.succeed({
-                usageLimits: limits,
-                auth: { email: `${item.instanceId}@example.test`, workspaceId: item.instanceId },
-              }),
-          });
-        }
-      }),
-    ).pipe(Layer.provideMerge(AdmissionProbe.layer.pipe(Layer.provide(NodeCrypto.layer))));
+    const directRoutes = Layer.succeed(CodexLaunchRoutes.CodexLaunchRoutes, {
+      register: () => Effect.void,
+      read: () => Effect.succeed({}),
+    });
     const services = yield* Layer.build(
       Layer.mergeAll(
         Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
@@ -231,24 +213,31 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
             : {}),
         }),
         Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
-        ThreadUsage.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              broker,
-              Layer.mock(ProviderRegistry.ProviderRegistry)({
-                getProviders: Effect.forEach(
-                  instances,
-                  (instance) => instance.snapshot.getSnapshot,
+        primaryState === "plan quota blocked, fallback disabled for project"
+          ? Layer.succeed(ThreadUsage.ThreadUsageCheck, {
+              changes: Stream.never,
+              refreshCodexCreditPolicies: Effect.void,
+              // Only a quota router reports this for Codex.
+              check: () => Effect.succeed({ status: "limited", resetAt: null, route: "hub" }),
+            })
+          : ThreadUsage.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  directRoutes,
+                  Layer.mock(ProviderRegistry.ProviderRegistry)({
+                    getProviders: Effect.forEach(
+                      instances,
+                      (instance) => instance.snapshot.getSnapshot,
+                    ),
+                    streamChanges: Stream.never,
+                  }),
+                  Layer.mock(UsageLimitSources.UsageLimitSources)({
+                    current: Effect.succeed([]),
+                    streamChanges: Stream.never,
+                  }),
                 ),
-                streamChanges: Stream.never,
-              }),
-              Layer.mock(UsageLimitSources.UsageLimitSources)({
-                current: Effect.succeed([]),
-                streamChanges: Stream.never,
-              }),
+              ),
             ),
-          ),
-        ),
         Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
           resolveLink: () => Effect.die("unused"),
         }),
@@ -280,8 +269,6 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
     expect(calls).toEqual([
       primaryState === "ready" ||
-      primaryState === "credits allowed" ||
-      primaryState === "full bar without rate limit" ||
       primaryState === "pending" ||
       primaryState === "not installed, fallback disabled for project" ||
       primaryState === "signed out, fallback failed"

@@ -2507,7 +2507,7 @@ export function ThreadsSettingsPanel() {
             <SettingsRow
               serverScoped
               {...setting("codex-plan-usage-only")}
-              description={gt`Use subscription quota unless a Codex thread explicitly allows paid credits.`}
+              description={gt`Use subscription quota unless a Codex thread explicitly allows paid credits. Works only behind a quota router: a direct Codex login can use purchased credits.`}
               settingKeys={["codexPlanUsageOnly"]}
               control={
                 <ScopedSwitch

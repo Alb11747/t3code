@@ -105,11 +105,7 @@ import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
-import {
-  codexFundingPolicy,
-  codexRouteMatches,
-  codexUsageAdmission,
-} from "../usage/codexUsageAdmission.fork.ts";
+import { codexFundingPolicy, codexUsageAdmission } from "../usage/codexUsageAdmission.fork.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
@@ -539,12 +535,8 @@ export function keepsCodexHold(
   }
   if (reading.route !== undefined && reading.route !== "native") return false;
   if (current === undefined) return true;
-  if (current.route !== "native" || !sameCodexAdmissionRoute(held, current)) return false;
-  return reading.identityVerified === true
-    ? current.generation === held.generation
-    : current.credentialEpoch === held.credentialEpoch &&
-        (current.loginFingerprint === undefined ||
-          current.loginFingerprint === held.loginFingerprint);
+  // A hold from T3's former direct-login admission has another generation and is released.
+  return sameCodexAdmissionRoute(held, current) && held.generation === current.generation;
 }
 
 export const layer: Layer.Layer<
@@ -687,7 +679,6 @@ export const layer: Layer.Layer<
               ? undefined
               : { config: reading.config ?? undefined, nativeRoute: reading.nativeRoute === true },
           admittedRoute: reading.config ? codexRouteKey(reading.config) : undefined,
-          admittedCredential: reading.credential,
           recovered: reading.recovered,
           admittedContext: reading.context,
           admission: codexUsageAdmission({
@@ -2011,13 +2002,8 @@ export const layer: Layer.Layer<
         });
       });
       const turnEndCompaction = isTurnEndCompactionMessageId(run.userMessageId);
-      // What Codex admission checked, compared once with the session the start actually gets.
-      let admittedCodexRoute:
-        | {
-            readonly route: string;
-            readonly credential?: { readonly key: string; readonly login?: string | undefined };
-          }
-        | undefined;
+      // The route Codex admission checked, compared once with the session the start actually gets.
+      let admittedCodexRoute: string | undefined;
       if (providerThread.driver === "codex") {
         const prior = run.codexUsageHold;
         const now = yield* DateTime.now;
@@ -2026,7 +2012,6 @@ export const layer: Layer.Layer<
           allowCodexCredits,
           codexAdmission,
           admittedRoute,
-          admittedCredential,
           admittedContext,
           admission,
         } = yield* checkCodexUsage({
@@ -2036,9 +2021,7 @@ export const layer: Layer.Layer<
           nativeSession: providerThread.nativeThreadRef?.nativeId ?? undefined,
           worker: routerWorker,
           cwd: resolvedRuntimePolicy.cwd ?? undefined,
-          // Native holds reuse the broker's evidence while it still limits; any check that would
-          // admit reads the account first (see CodexAdmissionProbe.check).
-          refresh: prior?.admissionContext?.route !== "native",
+          refresh: true,
           prior,
         });
         resolvedRuntimePolicy = {
@@ -2050,13 +2033,7 @@ export const layer: Layer.Layer<
           ...(codexAdmission === undefined ? {} : { codexAdmission }),
         };
         admittedCodexContext = admittedContext;
-        admittedCodexRoute =
-          admittedRoute === undefined
-            ? undefined
-            : {
-                route: admittedRoute,
-                ...(admittedCredential ? { credential: admittedCredential } : {}),
-              };
+        admittedCodexRoute = admittedRoute;
         if (turnEndCompaction && admission.kind !== "allow") return yield* skipTurnEndCompaction();
         if (admission.kind === "hold") {
           const codexWakeRevision = input.codexWakeRevision ?? 0;
@@ -2329,15 +2306,11 @@ export const layer: Layer.Layer<
         const readRoute = (runtime: typeof session) =>
           runtime.codexRoute?.({ cwd: resolvedRuntimePolicy.cwd }) ?? Effect.undefined;
         const matches = (reported: Effect.Success<ReturnType<typeof readRoute>>) =>
-          codexRouteMatches(admitted, reported);
+          reported?.route === admitted;
         let reported = yield* readRoute(session);
         // An unreadable route is not a mismatch; reread once so a busy shared runtime, which
         // cannot be retired and reopened, doesn't fail the start over one transient read.
-        if (
-          reported === undefined ||
-          (admitted.credential?.login !== undefined && reported.credential?.login === undefined)
-        )
-          reported = yield* readRoute(session);
+        if (reported === undefined) reported = yield* readRoute(session);
         if (!matches(reported)) {
           const stale = session;
           // Refreshing the idle timer replaces the entry and makes releaseUnlessBusy retry its own check.

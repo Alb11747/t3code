@@ -108,10 +108,12 @@ export function codexUsageAdmission(input: {
   const resetAt = quota.resetAt;
   const reported = resetAt === null ? NaN : Date.parse(resetAt);
   const normalResetNear = reported > input.now && reported - input.now < HOUR_MS;
-  const wait = input.wait ?? (input.legacyPlanOnly ? "until-reset" : "default");
+  // Only a router's quota waits by itself. A direct login returns the error unless asked to wait.
+  const direct = quota.context?.route === "native";
+  const wait = input.wait ?? (input.legacyPlanOnly && !direct ? "until-reset" : "default");
   if (
     wait === "return-error" ||
-    (wait === "default" && !holdExpected && !normalResetNear && !input.priorQuotaHold)
+    (wait === "default" && (direct || (!holdExpected && !normalResetNear && !input.priorQuotaHold)))
   )
     return { kind: "limit", resetAt };
 
@@ -132,27 +134,4 @@ export function codexUsageAdmission(input: {
     },
     nextCheckAt: iso(nextCheckAt),
   };
-}
-
-/** Whether a Codex session's reported route and login are the ones admission checked. */
-export function codexRouteMatches(
-  admitted: {
-    readonly route: string;
-    readonly credential?: { readonly key: string; readonly login?: string | undefined };
-  },
-  reported:
-    | {
-        readonly route: string;
-        readonly credential?: { readonly key: string; readonly login?: string | undefined };
-      }
-    | undefined,
-): boolean {
-  return (
-    reported !== undefined &&
-    reported.route === admitted.route &&
-    (admitted.credential === undefined ||
-      (reported.credential?.key === admitted.credential.key &&
-        (admitted.credential.login === undefined ||
-          reported.credential.login === admitted.credential.login)))
-  );
 }

@@ -118,10 +118,6 @@ type UsageLimitsProbeResult =
       };
     };
 
-type ProviderWithUsagePublisher = ManagedServerProvider & {
-  readonly publishUsageReading: (result: UsageLimitsProbeResult) => Effect.Effect<void>;
-};
-
 function unpackUsageLimitsProbe(result: UsageLimitsProbeResult) {
   if (result !== undefined && "usageLimits" in result) {
     return result;
@@ -168,7 +164,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   /** A published check this accepts is retried after 30 seconds instead of the full interval. */
   readonly retryCheckSoon?: (snapshot: ServerProvider) => boolean;
 }): Effect.fn.Return<
-  ProviderWithUsagePublisher,
+  ManagedServerProvider,
   ServerSettingsError,
   Scope.Scope | ProviderHost.ProviderHost
 > {
@@ -856,11 +852,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       Effect.orDie,
     ),
     applyUsageLimits,
-    publishUsageReading: (result: UsageLimitsProbeResult) =>
-      applyUsageLimitsProbe(Effect.succeed(result)),
     refreshUsage: () => refreshUsage(),
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);
     },
-  } satisfies ProviderWithUsagePublisher;
+  } satisfies ManagedServerProvider;
 });

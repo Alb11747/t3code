@@ -1,6 +1,5 @@
 import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
-import { CodexAdmissionProbe } from "../../usage/CodexAdmissionProbe.fork.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
@@ -4085,6 +4084,84 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       if ("expectedResetAt" in testCase)
         assert.equal(terminal.failure.resetAt, testCase.expectedResetAt);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #27773 first-request 429 & late/newer rate-limit snapshot backfill
+  it.effect.each(["first-request-reset", "newer-reset-during-read", "late-reset"] as const)(
+    "resolves a direct login's usage-limit resetAt from rate-limit snapshots (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const allowance = {
+          limitId: "codex",
+          primary: { usedPercent: 100, resetsAt: 2_000_100_000, windowDurationMins: 300 },
+        };
+        const allowanceResetAt = "2033-05-19T07:20:00.000Z";
+        const readStarted = yield* Deferred.make<void>();
+        const releaseRead = yield* Deferred.make<void>();
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `rate-limit-snapshot-${mode}`,
+          runtimePolicy: { planUsageOnly: true, codexAdmission: { nativeRoute: true, config: {} } },
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({
+                threadId,
+                turnId,
+                status: "failed",
+                error: { message: "Usage limit reached", codexErrorInfo: "usageLimitExceeded" },
+              }),
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method !== "account/rateLimits/read") return fallback();
+              if (mode === "late-reset") {
+                return Effect.fail(codexRpcError(method, -32600, "Not signed in."));
+              }
+              const read = Effect.succeed({
+                rateLimits: { limitId: "premium", primary: { usedPercent: 100 } },
+                rateLimitsByLimitId: { codex: allowance },
+              });
+              return mode === "newer-reset-during-read"
+                ? Deferred.succeed(readStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseRead)),
+                    Effect.andThen(read),
+                  )
+                : read;
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("Continue.");
+        if (mode === "newer-reset-during-read") {
+          yield* Deferred.await(readStarted);
+          yield* controller.emitNotification("account/rateLimits/updated", {
+            rateLimits: {
+              ...allowance,
+              primary: { ...allowance.primary, resetsAt: 2_000_200_000 },
+            },
+          });
+          yield* Deferred.succeed(releaseRead, undefined);
+        }
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "usage_limit");
+        assert.equal(
+          terminal.failure.resetAt,
+          {
+            "first-request-reset": allowanceResetAt,
+            "newer-reset-during-read": "2033-05-20T11:06:40.000Z",
+            "late-reset": null,
+          }[mode],
+        );
+        if (mode === "late-reset") {
+          yield* controller.emitNotification("account/rateLimits/updated", {
+            rateLimits: allowance,
+          });
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.type === "error" &&
+              event.turnItem.failure.resetAt === allowanceResetAt,
+          );
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   // regression: #28032 an unlisted codexErrorInfo dropped the failed turn/completed
@@ -12327,15 +12404,25 @@ describe("CodexAdapter post-settle continuation", () => {
             Parameters<NonNullable<CodexAdapter.CodexAdapterOptions["onUsageLimits"]>>[0]
           >();
         const methods: string[] = [];
-        const rejections: string[] = [];
-        const broker = yield* CodexAdmissionProbe;
-        const native =
+        const direct =
           scenario.name === "matching-details" ||
           scenario.name === "deferred-reset" ||
           scenario.name === "retry" ||
           scenario.name === "chatgpt-workspace-limit";
         const harness = yield* makeCodexReplayHarness(
-          transcript,
+          direct
+            ? {
+                ...transcript,
+                exactRequests: true,
+                // Admission already read the config this turn launches with.
+                entries: withConfigReadBeforeTurnStart(
+                  transcript.entries,
+                  undefined,
+                  false,
+                  (id) => id !== 3,
+                ),
+              }
+            : transcript,
           undefined,
           (method) =>
             Effect.sync(() => {
@@ -12346,17 +12433,6 @@ describe("CodexAdapter post-settle continuation", () => {
           undefined,
           undefined,
           (update) => Deferred.succeed(snapshotReceipt, update),
-        ).pipe(
-          Effect.provideService(CodexAdmissionProbe, {
-            ...broker,
-            // The broker gives a receipt only for a native route.
-            capture: () =>
-              Effect.succeed(native ? { generation: "fixture", plan: "plus" } : undefined),
-            reject: (_id, _receipt, rejection) =>
-              Effect.sync(() => {
-                rejections.push(rejection.id);
-              }),
-          }),
         );
         yield* harness.runtime.startTurn({
           ...makeCodexTestTurnInput({
@@ -12366,7 +12442,9 @@ describe("CodexAdapter post-settle continuation", () => {
             text: "Continue.",
             attemptId: RunAttemptId.make(`attempt-limit-${scenario.name}`),
           }),
-          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          runtimePolicy: direct
+            ? { ...CODEX_TEST_RUNTIME_POLICY, codexAdmission: { nativeRoute: true } }
+            : CODEX_TEST_RUNTIME_POLICY,
         });
         if ("forkRetry" in scenario) {
           yield* harness.until(() =>
@@ -12402,16 +12480,10 @@ describe("CodexAdapter post-settle continuation", () => {
         assert.equal(terminal?.status, "failed");
         if (terminal?.status !== "failed") return;
         assert.equal(terminal.failure.class, scenario.expectedClass);
-        assert.deepEqual(
-          rejections,
-          native && scenario.name !== "chatgpt-workspace-limit"
-            ? [`attempt-limit-${scenario.name}:1`]
-            : [],
-        );
         if (scenario.name === "matching-details") {
           const update = yield* Deferred.await(snapshotReceipt);
           assert.equal(update.rateLimitReached, true);
-          assert.equal(terminal.failure.resetAt, null);
+          assert.equal(terminal.failure.resetAt, resetAt);
         }
         if (scenario.name === "router-429-without-rate-limit-headers") {
           assert.equal(terminal.failure.code, "usageLimitExceeded");
@@ -12420,7 +12492,7 @@ describe("CodexAdapter post-settle continuation", () => {
         }
         assert.notInclude(terminal.failure.message, "dummy-sensitive");
         assert.equal(terminal.threadDisposition, "reusable");
-        if (scenario.name === "deferred-reset") assert.equal(terminal.failure.resetAt, null);
+        if (scenario.name === "deferred-reset") assert.equal(terminal.failure.resetAt, resetAt);
         if (scenario.name === "matching-details")
           assert.equal(terminal.failure.message, "Detailed provider allowance explanation.");
         if ("resetAfter" in scenario) {

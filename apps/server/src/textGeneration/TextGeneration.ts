@@ -150,13 +150,28 @@ export const make = Effect.gen(function* () {
           Effect.map((reading) =>
             reading._tag === "Some" ? reading.value : ({ status: "unknown" } as const),
           ),
+          Effect.map((reading) => ({
+            refused: reading.status === "limited",
+            // Nothing judges a direct login's quota, so its last reading picks the model.
+            limited:
+              reading.status === "limited" ||
+              (reading.nativeRoute === true &&
+                exhaustedUsageWindow(
+                  snapshots.find((provider) => provider.instanceId === candidate.instanceId),
+                  now,
+                  candidate.model,
+                ) !== undefined),
+          })),
         );
     const selectedSettings =
       !unusable && selected?.driver === "codex" ? yield* codexSettings : undefined;
+    const codexUsage =
+      selectedSettings !== undefined && !selectedSettings.codexPaused
+        ? yield* checkCodexUsage(selection, selectedSettings)
+        : undefined;
     const limited =
       selectedSettings !== undefined
-        ? !selectedSettings.codexPaused &&
-          (yield* checkCodexUsage(selection, selectedSettings)).status === "limited"
+        ? codexUsage?.limited === true
         : !unusable && exhaustedUsageWindow(selected, now, selection.model) !== undefined;
     if (unusable || limited) {
       const settings =
@@ -188,10 +203,7 @@ export const make = Effect.gen(function* () {
           }
 
           if (provider.driver === "codex") {
-            if (
-              settings.codexPaused ||
-              (yield* checkCodexUsage(candidate, settings)).status === "limited"
-            )
+            if (settings.codexPaused || (yield* checkCodexUsage(candidate, settings)).limited)
               continue;
           } else if (exhaustedUsageWindow(provider, now, model)) {
             continue;
@@ -203,7 +215,7 @@ export const make = Effect.gen(function* () {
       // Another instance first; the rejected instance's other models only when none qualifies.
       selection = (yield* fallbackWhere(false)) ?? (yield* fallbackWhere(true)) ?? selection;
       // Limited Codex with no fallback: this reading already decided, so don't read it again.
-      if (limited && selectedSettings !== undefined && selection === rejected) {
+      if (codexUsage?.refused === true && selection === rejected) {
         return yield* new TextGenerationError({ operation, detail: CODEX_QUOTA_DETAIL });
       }
     }

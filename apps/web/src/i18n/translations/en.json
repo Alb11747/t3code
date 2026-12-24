@@ -12684,7 +12684,6 @@
   "b4f727ba6f6803f5": "Use credits for this run",
   "1c5c10144668306a": "Use subscription quota by default for T3 Codex threads",
   "637b4ebb38213c1a": "Pause Codex",
-  "a10121c9d204c718": "Use subscription quota unless a Codex thread explicitly allows paid credits.",
   "a82391fb6097d383": "Hold new Codex runs until you resume. Requests already sent can finish.",
   "5e12cb120308e7d8": "Let agents allow paid Codex credits for a thread",
   "a8eeacfd2f0dde0e": "Codex subscription paid credits",
@@ -13067,5 +13066,6 @@
   "4b74814a9d59305c": "Threads",
   "86fd6b7b7e08dd58": "Unmark as lead",
   "2dbcc464c99f8c37": "Mark as lead",
-  "045076474aac3ec0": "Failed to update the lead mark"
+  "045076474aac3ec0": "Failed to update the lead mark",
+  "f8935e4b0c643882": "Use subscription quota unless a Codex thread explicitly allows paid credits. Works only behind a quota router: a direct Codex login can use purchased credits."
 }

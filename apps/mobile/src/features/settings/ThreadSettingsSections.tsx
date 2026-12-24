@@ -197,7 +197,7 @@ export function AutoSettleSettingsRows(props: {
           <SettingsSwitchRow
             icon="clock"
             label={gt`Use subscription quota by default for T3 Codex threads`}
-            subtitle={gt`Use subscription quota unless a Codex thread explicitly allows paid credits.`}
+            subtitle={gt`Use subscription quota unless a Codex thread explicitly allows paid credits. Works only behind a quota router: a direct Codex login can use purchased credits.`}
             value={uniformMobileSetting(displayTargets, "codexPlanUsageOnly")}
             disabled={disabledFor("codexPlanUsageOnly")}
             onValueChange={(value) => writeToAll({ codexPlanUsageOnly: value })}

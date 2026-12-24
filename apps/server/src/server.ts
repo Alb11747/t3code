@@ -1,4 +1,4 @@
-import * as CodexAdmissionProbe from "./usage/CodexAdmissionProbe.fork.ts";
+import * as CodexLaunchRoutes from "./usage/CodexLaunchRoutes.fork.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
 import * as Random from "effect/Random";
@@ -992,7 +992,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       Layer.mergeAll(
         ProviderInstallationGate.layer,
         HubModelAliases.layer,
-        CodexAdmissionProbe.layer,
+        CodexLaunchRoutes.layer,
       ),
     ),
   )

@@ -34,11 +34,7 @@ import type { ProviderSessionManagerV2Shape } from "./ProviderSessionManager.ts"
 import type { RuntimePolicyV2Shape } from "./RuntimePolicy.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
-import {
-  codexFundingPolicy,
-  codexRouteMatches,
-  codexUsageAdmission,
-} from "../usage/codexUsageAdmission.fork.ts";
+import { codexFundingPolicy, codexUsageAdmission } from "../usage/codexUsageAdmission.fork.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 
 type FailureScan = Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">;
@@ -171,15 +167,7 @@ const admitCompactionLoopSample = Effect.fn("CompactionLoopRecovery.admitSample"
   const admittedRoute = reading.config ? codexRouteKey(reading.config) : undefined;
   if (admittedRoute !== undefined) {
     const reported = yield* input.runtime.codexRoute?.({ cwd: resolved.cwd }) ?? Effect.undefined;
-    if (
-      !codexRouteMatches(
-        {
-          route: admittedRoute,
-          ...(reading.credential ? { credential: reading.credential } : {}),
-        },
-        reported,
-      )
-    ) {
+    if (reported?.route !== admittedRoute) {
       return "The Codex session does not use the route its usage check admitted.";
     }
   }
@@ -203,7 +191,6 @@ const admitCompactionLoopSample = Effect.fn("CompactionLoopRecovery.admitSample"
       allowCodexCredits,
       thread.accountChoice ?? null,
       admittedRoute ?? null,
-      reading.credential ?? null,
       reading.nativeRoute === true,
       reading.config ?? null,
     ]),

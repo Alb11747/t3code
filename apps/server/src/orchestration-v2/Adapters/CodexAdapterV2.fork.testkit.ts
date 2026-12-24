@@ -4203,6 +4203,53 @@ export function runCodexCancellationForkSuite(
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
     );
 
+    it.effect.each([
+      { route: "direct", loadedPlanOnly: false, action: "turn" },
+      { route: "direct", loadedPlanOnly: true, action: "turn" },
+      { route: "direct", loadedPlanOnly: true, action: "compact" },
+      { route: "router", loadedPlanOnly: false, action: "turn" },
+      { route: "router", loadedPlanOnly: true, action: "turn" },
+    ] as const)(
+      "never sends plan-only work it could not route: $route $action, loaded plan-only $loadedPlanOnly",
+      ({ route, loadedPlanOnly, action }) =>
+        Effect.gen(function* () {
+          const { thread, controller } = yield* openCodexHarness({
+            scenario: `unreadable-route-${route}-${loadedPlanOnly}-${action}`,
+            runtimePolicy: { planUsageOnly: loadedPlanOnly },
+            client: {
+              onRequest: (method, _params, _ctrl, fallback) =>
+                method === "config/read" && route === "router"
+                  ? Effect.succeed({
+                      config: {
+                        model_provider: "hub",
+                        model_providers: { hub: { base_url: "https://hub.test/v1" } },
+                      },
+                      origins: {},
+                    })
+                  : fallback(),
+            },
+          });
+          // The config read before the start failed, so nothing says where the request goes.
+          const runtimePolicy = { planUsageOnly: true, codexAdmission: { nativeRoute: false } };
+          const outcome = yield* Effect.exit(
+            action === "turn"
+              ? thread.startTurn("Continue.", { runtimePolicy })
+              : thread.compact(undefined, { runtimePolicy }),
+          );
+          const sent = controller
+            .requests()
+            .some((r) => r.method === "turn/start" || r.method === "thread/compact/start");
+          // Only a thread already loaded with the router's plan-only header stays plan-only.
+          if (route === "router" && loadedPlanOnly) {
+            assert.isTrue(sent);
+            return;
+          }
+          assert.isFalse(sent);
+          if (!Exit.isFailure(outcome)) return assert.fail("Expected the start to fail");
+          assert.include(Cause.pretty(outcome.cause), "Could not read the Codex workspace config.");
+        }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+
     it.effect("retries a late interrupt after Codex recorded the prompt", () =>
       Effect.gen(function* () {
         const error = {

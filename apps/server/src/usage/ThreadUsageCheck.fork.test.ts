@@ -1,5 +1,4 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as AdmissionProbe from "./CodexAdmissionProbe.fork.ts";
+import * as CodexLaunchRoutes from "./CodexLaunchRoutes.fork.ts";
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
@@ -17,7 +16,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
+import { codexUsageAdmission } from "./codexUsageAdmission.fork.ts";
 import * as ThreadUsage from "./ThreadUsageCheck.fork.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
@@ -93,65 +92,29 @@ const codexProvider = (usageLimits?: ServerProvider["usageLimits"], endpoint?: s
     },
     usageLimits,
   }) as ServerProvider;
-const brokerLayer = AdmissionProbe.layer.pipe(Layer.provide(NodeCrypto.layer));
-
-it.effect.each([
-  ["free", 100, true, RESET],
-  ["go", 100, true, RESET],
-  ["free", 100, false, null],
-  ["plus", undefined, true, "2026-11-30T03:15:00.000Z"],
-  ["plus", undefined, false, null],
-] as const)(
-  "checks a fresh %s native probe with use %s and backend flag %s",
-  ([planType, percent, flag, expiresAt]) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        yield* TestClock.setTime(NOW);
-        const probe = yield* AdmissionProbe.CodexAdmissionProbe;
-        const usage = yield* ThreadUsage.ThreadUsageCheck;
-        const limits = codexRateLimitsToLimits({
-          checkedAt: CHECKED,
-          snapshot: {
-            planType,
-            ...(percent === undefined
-              ? {}
-              : { primary: { usedPercent: percent, resetsAt: Date.parse(RESET) / 1_000 } }),
-            rateLimitReachedType: flag ? "rate_limit_reached" : null,
-          },
-        });
-        if (percent !== undefined) expect(limits.windows[0]?.kind).toBe("monthly");
-        yield* probe.register(codex, {
-          key: "codex-home",
-          configuration: "config",
-          epoch: Effect.succeed("login"),
-          route: () => Effect.succeed({}),
-          read: () =>
-            Effect.succeed({
-              usageLimits: limits,
-              auth: { email: "test@example.test", workspaceId: "workspace" },
-            }),
-        });
-        for (const planUsageOnly of [true, false]) {
-          expect(
-            yield* usage.check({ modelSelection, planUsageOnly, cwd: "/workspace" }),
-          ).toMatchObject(
-            expiresAt
-              ? {
-                  status: "limited",
-                  evidenceExpiresAt: expiresAt,
-                  // A windowless flag gives no reset; its recheck time isn't one.
-                  resetAt: percent === undefined ? null : expiresAt,
-                }
-              : { status: "available" },
-          );
-        }
-      }),
-    ).pipe(
+it.effect.each([true, false])(
+  "starts a direct login that has no plan usage left like upstream (plan-only: %s)",
+  (planUsageOnly) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      yield* (yield* CodexLaunchRoutes.CodexLaunchRoutes).register(codex, () => Effect.succeed({}));
+      const usage = yield* ThreadUsage.ThreadUsageCheck;
+      const reading = yield* usage.check({ modelSelection, planUsageOnly, cwd: "/workspace" });
+      expect(reading).toMatchObject({
+        status: "unknown",
+        route: "native",
+        nativeRoute: true,
+        context: { route: "native", generation: "direct" },
+      });
+      const admission = { now: NOW, paused: false, quota: reading } as const;
+      expect(codexUsageAdmission(admission).kind).toBe("allow");
+    }).pipe(
+      Effect.scoped,
       Effect.provide(
         ThreadUsage.layer.pipe(
           Layer.provideMerge(
             Layer.mergeAll(
-              brokerLayer,
+              CodexLaunchRoutes.layer,
               Layer.mock(ProviderRegistry.ProviderRegistry)({
                 getProviders: Effect.succeed([
                   codexProvider({
@@ -213,30 +176,12 @@ it.effect(
         });
         const seen: unknown[] = [];
         let state: "unknown" | "available" | "limited" | "legacy" | "timeout" = "legacy";
-        const broker = yield* AdmissionProbe.CodexAdmissionProbe;
-        yield* broker.register(codex, {
-          key: "native-credential",
-          configuration: "hub-default",
-          epoch: Effect.succeed("login"),
-          read: (_, __, nativeRoute) => {
-            expect(nativeRoute).toBe(true);
-            return Effect.succeed({
-              usageLimits: {
-                planType: "plus",
-                checkedAt: CHECKED,
-                windows: [],
-                rateLimitReached: true,
-              },
-              auth: { email: "native@example.test", workspaceId: "native" },
-            });
-          },
-        });
         const layer = ThreadUsage.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
-              Layer.succeed(AdmissionProbe.CodexAdmissionProbe, {
-                ...broker,
-                route: (_, cwd) =>
+              Layer.succeed(CodexLaunchRoutes.CodexLaunchRoutes, {
+                register: () => Effect.void,
+                read: (_, cwd) =>
                   Effect.sync(() => {
                     const route = cwd === switchingCwd ? switchingRoute : workspaceRoute;
                     return route === undefined
@@ -352,12 +297,12 @@ it.effect(
           const heldIdentity = held.context?.sourceIdentity;
           expect(heldIdentity).toMatch(/^[0-9a-f]{32}$/);
           expect(yield* usage.check({ ...planOnly, cwd: switchingCwd })).toMatchObject({
-            status: "limited",
+            status: "unknown",
             route: "native",
             nativeRoute: true,
             context: { route: "native" },
           });
-          // A launch check asks a proxy, so it never probes a direct login.
+          // Only a proxy can prove that a refused launch has recovered.
           const direct = { ...planOnly, cwd: switchingCwd, recoverAfter: NOW - 1 };
           expect(yield* usage.check(direct)).toMatchObject({ status: "unknown", route: "native" });
           // A preview that never answers is unknown, with nothing retained from earlier ones.
@@ -413,7 +358,7 @@ it.effect(
           expect(yield* usage.check(credits)).toMatchObject({ status: "unknown" });
         }).pipe(Effect.provide(layer));
       }),
-    ).pipe(Effect.provide(brokerLayer)),
+    ),
 );
 
 // 2026-12-22: a Codex subagent allowed to use credits waited for a plan reset four days away, with
@@ -489,10 +434,9 @@ it.effect.each([
         const layer = ThreadUsage.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
-              Layer.mock(AdmissionProbe.CodexAdmissionProbe)({
-                configured: true,
-                route: () => Effect.succeed({ openai_base_url: endpoint }),
-                changes: Stream.never,
+              Layer.succeed(CodexLaunchRoutes.CodexLaunchRoutes, {
+                register: () => Effect.void,
+                read: () => Effect.succeed({ openai_base_url: endpoint }),
               }),
               Layer.mock(ProviderRegistry.ProviderRegistry)({
                 getProviders: Effect.succeed([codexProvider(undefined, endpoint)]),

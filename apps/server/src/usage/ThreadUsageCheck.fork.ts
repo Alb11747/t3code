@@ -28,7 +28,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
-import { CodexAdmissionProbe } from "./CodexAdmissionProbe.fork.ts";
+import { CodexLaunchRoutes } from "./CodexLaunchRoutes.fork.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 import { accountResetAtMs } from "./usageResetSnooze.fork.ts";
@@ -43,11 +43,8 @@ export type UsageVerdict = {
   readonly config?: Readonly<Record<string, unknown>> | null | undefined;
   /** Codex: where that config routes. Absent when the config couldn't be read. */
   readonly route?: "native" | "hub" | "other" | undefined;
+  /** Codex: a direct login or API key with no router in between, which starts like upstream. */
   readonly nativeRoute?: boolean;
-  /** Codex native: the auth home and login admission checked. */
-  readonly credential?: { readonly key: string; readonly login?: string | undefined } | undefined;
-  /** Codex native: whether the broker verified the login behind the generation. */
-  readonly identityVerified?: boolean | undefined;
 } & (
   | {
       readonly status: "unknown" | "available";
@@ -62,8 +59,6 @@ export type UsageVerdict = {
       readonly expectation?: { readonly at: string; readonly expiresAt: string };
     }
 );
-
-const iso = (value: number) => DateTime.formatIso(DateTime.makeUnsafe(value));
 
 function normalizeBaseUrl(url: string | null): string | undefined {
   if (url === null) return undefined;
@@ -87,7 +82,6 @@ export class ThreadUsageCheck extends Context.Reference<{
   };
   readonly changes: Stream.Stream<void>;
   readonly codexChanges?: Stream.Stream<void>;
-  readonly codexCredentialChanges?: Stream.Stream<readonly ProviderInstanceId[]>;
   /** Completes once hub sources first loaded or failed to; until then hub wakes are skipped. */
   readonly codexSourcesReady?: Effect.Effect<void>;
   readonly refreshCodexCreditPolicies: Effect.Effect<void>;
@@ -163,7 +157,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const providers = yield* ProviderRegistry.ProviderRegistry;
     const sources = yield* UsageLimitSources.UsageLimitSources;
-    const admission = yield* CodexAdmissionProbe;
+    const launchRoutes = yield* CodexLaunchRoutes;
     const changes = Stream.merge(
       providers.streamChanges.pipe(
         Stream.map((items) =>
@@ -218,9 +212,8 @@ export const layer = Layer.effect(
     let freshPlan: { at: number; read: Fiber.Fiber<boolean> } | undefined;
     return {
       routerPolicy: { sources },
-      changes: Stream.merge(changes, admission.changes.pipe(Stream.map(() => undefined))),
+      changes,
       codexChanges,
-      codexCredentialChanges: admission.changes,
       codexSourcesReady: sources.firstRefreshDone,
       refreshCodexCreditPolicies: sources.refreshCodexCreditPolicies,
       freshCodexPlan: Effect.fn("ThreadUsageCheck.freshCodexPlan")(function* (instanceId) {
@@ -247,7 +240,7 @@ export const layer = Layer.effect(
           const common = { instanceId, model, funding };
           // Unregistered instances (managed Codex) and failed reads have no known route.
           const config =
-            input.cwd === undefined ? undefined : yield* admission.route(instanceId, input.cwd);
+            input.cwd === undefined ? undefined : yield* launchRoutes.read(instanceId, input.cwd);
           if (config == null)
             return { status: "unknown", ...(config === null ? { config } : {}) } as const;
           const baseUrl = codexRouteBaseUrl(config);
@@ -364,53 +357,17 @@ export const layer = Layer.effect(
               evidenceExpiresAt: expiresAt,
             } as const;
           }
-          const nativeRoute = openAi && hubs.length === 0 && provider.auth.type !== "apiKey";
-          // Only a proxy can prove a recovery, so a launch check never probes a direct login.
-          if (!nativeRoute || input.recoverAfter !== undefined)
-            return {
-              status: "unknown",
-              config,
-              route: openAi ? "native" : "other",
-              nativeRoute,
-            } as const;
-          const result = yield* admission.check(
-            instanceId,
-            planOnly,
-            input.refresh !== false,
-            true,
-          );
-          if (!result) return { status: "unknown", config, route: "native", nativeRoute } as const;
-          const routed = {
+          if (!openAi || hubs.length > 0)
+            return { status: "unknown", config, route: openAi ? "native" : "other" } as const;
+          // T3 judges no quota here: Codex itself refuses, and the turn fails like upstream's. The
+          // fixed generation keeps a hold made on such a refusal, and matches no older evidence.
+          return {
+            status: "unknown",
             config,
-            route: "native" as const,
-            nativeRoute,
-            credential: result.credential,
-            context: {
-              ...common,
-              route: "native" as const,
-              generation: result.generation,
-              credentialEpoch: result.credentialEpoch,
-              ...(result.loginFingerprint ? { loginFingerprint: result.loginFingerprint } : {}),
-            },
-            identityVerified: result.identityVerified,
-          };
-          if (result.status === "unknown") return { ...routed, status: "unknown" } as const;
-          const now = yield* Clock.currentTimeMillis;
-          const until = result.status === "limited" ? result.until : (result.nextProbeAt ?? now);
-          const expiresAt = iso(until);
-          return result.status === "limited"
-            ? ({
-                ...routed,
-                status: "limited",
-                // A reset-less blocker may extend the evidence past the reported reset.
-                resetAt: !("resetsAt" in result)
-                  ? expiresAt
-                  : result.resetsAt === null
-                    ? null
-                    : iso(result.resetsAt),
-                evidenceExpiresAt: expiresAt,
-              } as const)
-            : ({ ...routed, status: "available", expiresAt } as const);
+            route: "native",
+            nativeRoute: true,
+            context: { ...common, route: "native", generation: "direct" },
+          } as const;
         }
         const getHubs = sources.current.pipe(
           Effect.map((items) =>

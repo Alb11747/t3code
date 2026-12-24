@@ -24,6 +24,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -37,7 +39,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.fork.ts";
 import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
-import * as CodexAdmissionProbe from "../usage/CodexAdmissionProbe.fork.ts";
+import * as CodexLaunchRoutes from "../usage/CodexLaunchRoutes.fork.ts";
 import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
@@ -52,6 +54,9 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
+import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 
 import {
   nextTurnSelectionHarness,
@@ -76,7 +81,7 @@ const prepareStart = Effect.fn("prepareStart")(function* ({
 } = {}) {
   const routing = yield* ThreadAccountRouting.ThreadAccountRouting;
   const usage = yield* ThreadUsage.ThreadUsageCheck;
-  const { layer, createThread, started, databaseLayer } = yield* nextTurnSelectionHarness(
+  const { layer, createThread, started, databaseLayer, events } = yield* nextTurnSelectionHarness(
     "provider-start",
     { beforePrompt: (turn) => turn.beforeCodexSubmission?.() ?? Effect.void, ...options },
   );
@@ -180,6 +185,7 @@ const prepareStart = Effect.fn("prepareStart")(function* ({
       orchestrator,
       threadId,
       runtime,
+      events,
       sessions: yield* ProviderSessionManager.ProviderSessionManagerV2,
     };
   }).pipe(Effect.provide(runtime));
@@ -212,7 +218,7 @@ effectIt.effect("keeps a held default run held on a new reset-less limit at its 
     const context = {
       instanceId: ProviderInstanceId.make("codex"),
       model: runSelection.model,
-      route: "native" as const,
+      route: "hub" as const,
       funding: "plan-only" as const,
       generation: "first",
     };
@@ -302,8 +308,8 @@ effectIt.effect("releases a plan-only hold when its windowless backend flag expi
 );
 
 effectIt.effect.each([false, true])(
-  "restores the persisted Codex deadline across an outage (credential replaced: %s)",
-  (replaced) =>
+  "keeps a direct hold to its deadline, but releases one from the former admission (old: %s)",
+  (old) =>
     Effect.gen(function* () {
       const now = Date.parse("2026-12-02T12:00:00Z");
       const until = DateTime.makeUnsafe(now + CODEX_USAGE_RECHECK_MS);
@@ -315,44 +321,40 @@ effectIt.effect.each([false, true])(
         model: runSelection.model,
         route: "native",
         funding: "plan-only",
-        generation: "first",
-        credentialEpoch: "epoch",
+        generation: "direct",
       } as const;
+      const saved = old ? { ...stable, generation: "a1b2", credentialEpoch: "epoch" } : stable;
       const { held, read, replay, started } = yield* withHold(() =>
         Effect.sync(() =>
           unavailable
             ? {
                 status: "unknown",
-                context: replaced ? { ...stable, generation: "replacement" } : stable,
-                // A verified login is the broker's proof the credential was replaced.
-                identityVerified: replaced,
+                context: stable,
               }
-            : { status: "limited", resetAt: at, evidenceExpiresAt: at, context: stable },
+            : { status: "limited", resetAt: at, evidenceExpiresAt: at, context: saved },
         ),
       );
       const hold = held.codexUsageHold!;
-      expect(hold).toMatchObject({ admissionContext: stable, evidenceExpiresAt: at });
+      expect(hold).toMatchObject({ admissionContext: saved, evidenceExpiresAt: at });
       unavailable = true;
       yield* TestClock.setTime(DateTime.toEpochMillis(until) - 1);
       yield* replay();
-      expect(started).toHaveLength(replaced ? 1 : 0);
-      if (!replaced) expect((yield* read)?.codexUsageHold).toEqual(hold);
+      expect(started).toHaveLength(old ? 1 : 0);
+      if (!old) expect((yield* read)?.codexUsageHold).toEqual(hold);
       yield* TestClock.setTime(DateTime.toEpochMillis(until));
       yield* replay();
       expect(started).toHaveLength(1);
     }),
 );
 
-effectIt.effect("parks a waking native hold and stores a new credential at the same deadline", () =>
+effectIt.effect("parks a waking router hold and stores a new credential at the same deadline", () =>
   Effect.gen(function* () {
     const now = DateTime.makeUnsafe("2026-12-02T12:00:00Z");
     yield* TestClock.setTime(DateTime.toEpochMillis(now));
     const at = DateTime.formatIso(DateTime.add(now, { minutes: 15 }));
     let generation = "first";
-    const refreshes: boolean[] = [];
-    const { read, replay } = yield* withHold(({ refresh }) =>
+    const { read, replay } = yield* withHold(() =>
       Effect.sync(() => {
-        refreshes.push(refresh === true);
         return {
           status: "limited",
           resetAt: at,
@@ -360,7 +362,7 @@ effectIt.effect("parks a waking native hold and stores a new credential at the s
           context: {
             instanceId: ProviderInstanceId.make("codex"),
             model: runSelection.model,
-            route: "native",
+            route: "hub",
             funding: "plan-only",
             generation,
           },
@@ -370,11 +372,9 @@ effectIt.effect("parks a waking native hold and stores a new credential at the s
     generation = "replacement";
     const delayed = yield* replay(3);
     expect({
-      refreshes,
       delay: delayed,
       generation: (yield* read)?.codexUsageHold?.admissionContext?.generation,
     }).toMatchObject({
-      refreshes: [true, false],
       delay: { availableAt: DateTime.makeUnsafe(at) },
       generation: "replacement",
     });
@@ -1071,7 +1071,7 @@ effectIt.effect("holds a start the quota router limits and starts it when the li
       ThreadUsage.layer.pipe(
         Layer.provideMerge(
           Layer.mergeAll(
-            CodexAdmissionProbe.layer,
+            CodexLaunchRoutes.layer,
             Layer.effect(UsageLimitSources.UsageLimitSources, UsageLimitSources.make),
             ProviderRegistryMock.layer([
               {
@@ -1106,14 +1106,9 @@ effectIt.effect("holds a start the quota router limits and starts it when the li
       ),
     );
     const usage = yield* Effect.gen(function* () {
-      const probe = yield* CodexAdmissionProbe.CodexAdmissionProbe;
-      yield* probe.register(runSelection.instanceId, {
-        key: "codex-home",
-        configuration: "config",
-        epoch: Effect.succeed("login"),
-        route: () => Effect.succeed(config),
-        read: () => Effect.undefined,
-      });
+      yield* (yield* CodexLaunchRoutes.CodexLaunchRoutes).register(runSelection.instanceId, () =>
+        Effect.succeed(config),
+      );
       yield* (yield* UsageLimitSources.UsageLimitSources).firstRefreshDone;
       return yield* ThreadUsage.ThreadUsageCheck;
     }).pipe(Effect.provide(usageContext));
@@ -1147,6 +1142,196 @@ effectIt.effect("holds a start the quota router limits and starts it when the li
     yield* work;
     expect(yield* read).toMatchObject({ id: held.id, status: "running", codexUsageHold: null });
     expect(started.map((turn) => turn.runId)).toEqual([held.id]);
+  }),
+);
+
+const directRefusal =
+  (resetAt: string | null) => (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
+    Effect.gen(function* () {
+      yield* turn.beforeCodexSubmission!();
+      // Codex refuses the start itself; the adapter offers to park it before failing.
+      yield* turn.parkCodexSubmission!({ resetAt });
+      return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+        driver: ProviderDriverKind.make("codex"),
+        detail: "You've hit your usage limit.",
+      });
+    });
+
+effectIt.effect.each(["default", "until-reset"] as const)(
+  "parks a direct login's refused start only when the thread waits for the reset (%s)",
+  (quotaWait) =>
+    Effect.gen(function* () {
+      const now = Date.parse("2026-12-02T12:00:00Z");
+      // Within the hour a router's limit would hold a default thread too.
+      const resetAt = DateTime.formatIso(DateTime.makeUnsafe(now + 45 * 60_000));
+      yield* TestClock.setTime(now);
+      let refuse = true;
+      let attempts = 0;
+      const { start, read, replay, started } = yield* prepareStart({
+        quotaWait,
+        check: () =>
+          Effect.succeed({
+            status: "unknown",
+            route: "native",
+            nativeRoute: true,
+            context: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: runSelection.model,
+              route: "native",
+              funding: "plan-only",
+              generation: "direct",
+            },
+          }),
+        beforePrompt: (turn) => {
+          attempts++;
+          return refuse ? directRefusal(resetAt)(turn) : turn.beforeCodexSubmission!();
+        },
+      });
+      yield* start;
+      const run = yield* read;
+      if (quotaWait === "default") {
+        expect(run.status).toBe("failed");
+        expect(run.codexUsageHold ?? null).toBeNull();
+        return;
+      }
+      expect(run).toMatchObject({
+        status: "starting",
+        codexUsageHold: { reason: "usage-limit", resetAt, evidenceExpiresAt: resetAt },
+      });
+      refuse = false;
+      // Not resent every recheck interval: the refusal lasts to its reset.
+      yield* TestClock.setTime(Date.parse(resetAt) - 1);
+      expect(yield* replay(run)).toMatchObject({ availableAt: DateTime.makeUnsafe(resetAt) });
+      expect(attempts).toBe(1);
+      yield* TestClock.setTime(Date.parse(resetAt));
+      yield* replay(run);
+      expect(started).toHaveLength(1);
+    }),
+);
+
+// No router, and the account's last reading shows no plan usage left.
+effectIt.effect("runs a direct login into its limit and resumes it after the reset", () =>
+  Effect.gen(function* () {
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    const resetAt = DateTime.formatIso(DateTime.makeUnsafe(now + 2 * 60 * 60_000));
+    yield* TestClock.setTime(now);
+    const usageContext = yield* Layer.build(
+      ThreadUsage.layer.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            CodexLaunchRoutes.layer,
+            Layer.effect(UsageLimitSources.UsageLimitSources, UsageLimitSources.make),
+            ProviderRegistryMock.layer([
+              {
+                instanceId: runSelection.instanceId,
+                driver: "codex",
+                auth: { status: "authenticated", type: "chatgpt" },
+                usageLimits: {
+                  checkedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+                  windows: [
+                    {
+                      id: "primary",
+                      kind: "session",
+                      label: "5h",
+                      usedPercent: 100,
+                      resetsAt: resetAt,
+                    },
+                  ],
+                  rateLimitReached: true,
+                },
+              } as unknown as ServerProvider,
+            ]),
+          ),
+        ),
+        Layer.provide(
+          BackgroundPolicy.layer.pipe(
+            Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+          ),
+        ),
+        Layer.provide(
+          Layer.mergeAll(
+            ServerSettings.layerTest(),
+            Layer.succeed(SecretResolver.SecretResolver, {
+              label: (provider) => Effect.succeed(provider),
+              read: (references) => Effect.succeed(references.map(() => undefined)),
+              invalidate: () => Effect.void,
+            }),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() => Effect.die("a direct login asks no router")),
+            ),
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+    const usage = yield* Effect.gen(function* () {
+      yield* (yield* CodexLaunchRoutes.CodexLaunchRoutes).register(runSelection.instanceId, () =>
+        Effect.succeed({}),
+      );
+      return yield* ThreadUsage.ThreadUsageCheck;
+    }).pipe(Effect.provide(usageContext));
+    const { start, read, started, events, orchestrator, threadId, projection, runtime, settings } =
+      yield* prepareStart({
+        check: usage.check,
+        quotaWait: "default",
+        sessionOverrides: () => ({
+          codexRoute: () => Effect.succeed({ route: codexRouteKey({}) }),
+        }),
+      });
+    yield* settings.updateSettings({ autoResumeLimitedThreads: true });
+    yield* start;
+    expect(started).toHaveLength(1);
+    expect(started[0]!.runtimePolicy).toMatchObject({
+      planUsageOnly: true,
+      codexAdmission: { nativeRoute: true },
+    });
+
+    const turn = started[0]!;
+    const failed = yield* orchestrator.streamDomainEvents.pipe(
+      Stream.filter((event) => event.type === "run.updated" && event.payload.status === "failed"),
+      Stream.take(1),
+      Stream.runDrain,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* Queue.offer(events, {
+      type: "turn.terminal",
+      driver: ProviderDriverKind.make("codex"),
+      providerThreadId: turn.providerThread.id,
+      providerTurnId: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+      runOrdinal: turn.runOrdinal,
+      status: "failed",
+      failure: makeProviderFailure({
+        class: "usage_limit",
+        code: "usageLimitExceeded",
+        message: "You've hit your usage limit.",
+        resetAt,
+      }),
+      failureItemOrdinal: 1,
+      threadDisposition: "reusable",
+    });
+    yield* Fiber.join(failed);
+    expect(yield* read).toMatchObject({ status: "failed" });
+
+    yield* Layer.build(
+      UsageLimitRecoveryWorker.layer.pipe(
+        Layer.provide(Scheduler.layer),
+        Layer.provide(Layer.succeed(ThreadUsage.ThreadUsageCheck, usage)),
+        Layer.provide(Layer.succeedContext(runtime)),
+      ),
+    );
+    yield* TestClock.setTime(Date.parse(resetAt) - 60_000);
+    yield* TestClock.adjust("30 seconds");
+    expect((yield* projection).runs).toHaveLength(1);
+    expect((yield* projection).thread.limitRecovery).toMatchObject({ resetAt, autoResume: true });
+    yield* TestClock.adjust("2 minutes");
+    const resumed = (yield* projection).runs[1]!;
+    expect(resumed).toBeDefined();
+    const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2.pipe(
+      Effect.provide(runtime),
+    );
+    yield* Effect.awaitAllChildren(service.start({ threadId, runId: resumed.id }));
+    expect(started.map((entry) => entry.runId)).toEqual([turn.runId, resumed.id]);
   }),
 );
 
@@ -1210,7 +1395,7 @@ effectIt.effect.each([
 );
 
 effectIt.effect.each([
-  { name: "reopens a cached session on another login", reports: ["a", "b"], opens: 2, started: 1 },
+  { name: "reopens a cached session on another route", reports: ["a", "b"], opens: 2, started: 1 },
   {
     name: "fails visibly when the fresh runtime still differs",
     reports: ["a", "a"],
@@ -1234,14 +1419,18 @@ effectIt.effect.each([
   },
 ] as ReadonlyArray<{
   readonly name: string;
-  readonly reports: ReadonlyArray<string | ReadonlyArray<string | null>>;
+  readonly reports: ReadonlyArray<"a" | "b" | ReadonlyArray<"a" | "b" | null>>;
   readonly opens: number;
   readonly started: number;
   readonly kept?: boolean;
-}>)("checks the selected Codex session's login before starting: $name", (scenario) =>
+}>)("checks the selected Codex session's route before starting: $name", (scenario) =>
   Effect.gen(function* () {
-    // Admission checked login B; a cached runtime from before a re-login can still spend login A.
-    const route = codexRouteKey({});
+    // Admission checked route B; a runtime from before a reconfiguration can still use route A.
+    const config = { openai_base_url: "https://b.test/v1" };
+    const routes = {
+      a: codexRouteKey({ openai_base_url: "https://a.test/v1" }),
+      b: codexRouteKey(config),
+    };
 
     let opens = 0;
     let checks = 0;
@@ -1252,20 +1441,16 @@ effectIt.effect.each([
         return {
           codexRoute: () =>
             Effect.sync(() => {
-              const login = reads.length > 1 ? reads.shift() : reads[0];
-              return login == null
-                ? undefined
-                : { route, credential: { key: "/home/codex", login: login + "@example.test" } };
+              const route = reads.length > 1 ? reads.shift() : reads[0];
+              return route == null ? undefined : { route: routes[route] };
             }),
         };
       },
       check: () =>
         Effect.succeed({
           status: "available",
-          config: {},
-          route: "native",
-          nativeRoute: true,
-          credential: { key: "/home/codex", login: "b@example.test" },
+          config,
+          route: "other",
         }),
     });
 

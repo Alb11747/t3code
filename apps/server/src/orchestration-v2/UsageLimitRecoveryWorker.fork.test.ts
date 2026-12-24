@@ -407,6 +407,62 @@ describe("usage recovery checks", () => {
 });
 
 it.effect.each([
+  { name: "a router's near reset resumes", nativeRoute: false, wait: undefined, arms: true },
+  { name: "a direct login's near reset does not", nativeRoute: true, wait: undefined, arms: false },
+  { name: "a direct login that waits resumes", nativeRoute: true, wait: "until-reset", arms: true },
+] as const)("with auto-resume off, $name", ({ nativeRoute, wait, arms }) =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(nowMs);
+    const armed = yield* Ref.make(0);
+    let reads = 0;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const engine = yield* Orchestrator.OrchestratorV2;
+    const candidate = {
+      ...failedThread(60_000, -30 * 60_000),
+      codex: true,
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      ...(wait === undefined ? {} : { codexQuotaWait: wait }),
+    };
+    yield* Layer.build(
+      UsageLimitRecoveryWorker.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Scheduler.layer,
+            Layer.succeed(ThreadUsage.ThreadUsageCheck, {
+              refreshCodexCreditPolicies: Effect.void,
+              changes: Stream.never,
+              check: () =>
+                Effect.sync(() => {
+                  reads++;
+                  return { status: "unknown", nativeRoute };
+                }),
+            }),
+            Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+              ...store,
+              getLimitRecoveryCandidates: () => Effect.succeed([candidate]),
+              getLimitRecoveryWakeAt: () => Effect.succeed(nowMs),
+            }),
+            Layer.succeed(Orchestrator.OrchestratorV2, {
+              ...engine,
+              streamReactorEvents: () => Stream.never,
+              autoArmLimitRecovery: () => Ref.update(armed, (count) => count + 1),
+            }),
+            ServerSettings.layerTest({
+              autoResumeLimitedThreads: false,
+              snoozeLimitedThreads: false,
+            }),
+          ),
+        ),
+      ),
+    );
+    yield* TestClock.adjust("1 minute");
+    assert.equal((yield* Ref.get(armed)) > 0, arms);
+    // A waiting candidate must not read its launch config on every sweep.
+    if (!arms) assert.equal(reads, 1);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect.each([
   {
     name: "the credit block switch as the first change after boot wakes only holds with context",
     first: { codexCreditBlockDisabled: true },

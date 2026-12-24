@@ -23,13 +23,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
 import {
-  CodexAdmissionProbe,
-  type CodexAdmissionReading,
-} from "../../usage/CodexAdmissionProbe.fork.ts";
-import {
   makeCodexTextGeneration,
   CodexTextGenerationRoutingError,
 } from "../../textGeneration/CodexTextGeneration.ts";
+import { CodexLaunchRoutes } from "../../usage/CodexLaunchRoutes.fork.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
@@ -96,11 +93,10 @@ import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-const encodeAdmissionConfiguration = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("codex");
-// Mirrors CODEX_LAUNCH_READ_DEADLINE in CodexAdapter.ts, which this driver now loads lazily.
+// Mirrors CODEX_LAUNCH_READ_DEADLINE in CodexAdapter.ts, which this driver loads lazily.
 const CODEX_LAUNCH_READ_DEADLINE = "150 seconds";
 const CODEX_STANDALONE_HOME_PATTERN = /^(.*)\/packages\/standalone\//is;
 
@@ -233,7 +229,6 @@ export const CodexDriver: ProviderDriver<
         enabled,
         config,
       });
-    const admissionProbe = yield* CodexAdmissionProbe;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const resetCreditCoordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -309,24 +304,6 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
-    const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
-    const fileEpoch = (file: string) =>
-      fileSystem.stat(file).pipe(
-        Effect.map((info) =>
-          [info.ino.valueOrUndefined, info.size, info.mtime.valueOrUndefined?.getTime()]
-            .map(String)
-            .join(":"),
-        ),
-        Effect.orElseSucceed(() => "missing"),
-      );
-    const credentialKey = yield* fileSystem
-      .realPath(accountKey)
-      .pipe(Effect.orElseSucceed(() => accountKey));
-    const credentialEpoch = Effect.zipWith(
-      fileEpoch(pathService.join(accountKey, "auth.json")),
-      fileEpoch(pathService.join(homeLayout.sharedHomePath, "config.toml")),
-      (auth, config) => `${auth}|${config}`,
-    );
     const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
@@ -355,7 +332,6 @@ export const CodexDriver: ProviderDriver<
               Effect.map((value) => value.models),
             ),
             compatibility: installation.compatibility,
-            nativeCredentialKey: credentialKey,
             skillNamesByCwd,
           },
         ),
@@ -363,19 +339,30 @@ export const CodexDriver: ProviderDriver<
 
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory
     // manifest, so a slow or hung fetch never delays the provider check.
+    const checkProvider = modelCatalog.refreshInBackground.pipe(
+      Effect.andThen(
+        Effect.zipWith(
+          checkCodexProviderStatus(effectiveConfig, undefined, processEnv).pipe(
+            Effect.provideService(Scope.Scope, providerScope),
+          ),
+          currentCatalog,
+          (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
+          { concurrent: true },
+        ),
+      ),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, pathService),
+    );
     const codexHelper = yield* makeCodexAppServerHelper().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
-    const readQuota = (inheritedPlan?: string, inheritedIdentity?: string, nativeRoute = false) =>
-      probeCodexUsageLimits({
-        helper: codexHelper,
-        codexSettings: effectiveConfig,
-        environment: processEnv,
-        inheritedPlan,
-        inheritedIdentity,
-        nativeRoute,
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-    const readRoutingConfig = (cwd: string | undefined) =>
+    const checkUsageLimits = probeCodexUsageLimits({
+      helper: codexHelper,
+      codexSettings: effectiveConfig,
+      environment: processEnv,
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    const readRoutingConfig = (cwd: string) =>
       codexHelper
         .withClient(
           {
@@ -384,8 +371,7 @@ export const CodexDriver: ProviderDriver<
             launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
             environment: processEnv,
           },
-          ({ client }) =>
-            client.request("config/read", { ...(cwd ? { cwd } : {}), includeLayers: false }),
+          ({ client }) => client.request("config/read", { cwd, includeLayers: false }),
         )
         .pipe(
           Effect.map(({ config }) => config),
@@ -394,63 +380,11 @@ export const CodexDriver: ProviderDriver<
           Effect.mapError((cause) => new CodexTextGenerationRoutingError({ cause })),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
-    let publishReading: ((reading: CodexAdmissionReading) => Effect.Effect<void>) | undefined;
     if (effectiveConfig.enabled) {
-      yield* admissionProbe.register(instanceId, {
-        key: credentialKey,
-        configuration: yield* (yield* Digest.Digest)
-          .digestHex(
-            Digest.sha256,
-            new TextEncoder().encode(
-              yield* encodeAdmissionConfiguration([
-                effectiveConfig.binaryPath,
-                effectiveConfig.launchArgs,
-                environment,
-              ]).pipe(Effect.orDie),
-            ),
-          )
-          .pipe(Effect.orDie),
-        publishReading: (reading) => publishReading?.(reading) ?? Effect.void,
-        epoch: credentialEpoch,
-        route: (cwd) => readRoutingConfig(cwd).pipe(Effect.orElseSucceed(() => null)),
-        read: readQuota,
-      });
+      yield* (yield* CodexLaunchRoutes).register(instanceId, (cwd) =>
+        readRoutingConfig(cwd).pipe(Effect.orElseSucceed(() => null)),
+      );
     }
-    const checkUsageLimits = admissionProbe.configured
-      ? admissionProbe.read(instanceId)
-      : readQuota();
-    const checkProvider = modelCatalog.refreshInBackground.pipe(
-      Effect.andThen(
-        Effect.all(
-          [
-            checkCodexProviderStatus(
-              effectiveConfig,
-              undefined,
-              processEnv,
-              undefined,
-              admissionProbe.configured,
-            ).pipe(Effect.provideService(Scope.Scope, providerScope)),
-            currentCatalog,
-            admissionProbe.configured ? checkUsageLimits : Effect.undefined,
-          ],
-          { concurrency: "unbounded" },
-        ),
-      ),
-      Effect.map(([draft, catalog, reading]) => {
-        const result = stampIdentity(applyCodexModelCatalog(draft, catalog));
-        if (!reading) return result;
-        return "usageLimits" in reading
-          ? {
-              ...result,
-              usageLimits: reading.usageLimits,
-              auth: { ...result.auth, ...reading.auth },
-            }
-          : { ...result, usageLimits: reading };
-      }),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, pathService),
-    );
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<CodexSettings>>({
       resolveMaintenance,
@@ -498,9 +432,9 @@ export const CodexDriver: ProviderDriver<
           }),
       ),
     );
-    publishReading = snapshot.publishUsageReading;
     // The auth.json directory. Auth overlays use effectiveHomePath; the continuation key would
     // conflate them with shared homes.
+    const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
     const auth = yield* makeCodexCliAuth({
       instanceId,
       credentialKey: `codex:${accountKey}`,
