@@ -12312,20 +12312,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       heldRunsToRelease.some((run) => run.id === compactionFollowUp.id)
         ? compactionFollowUp
         : undefined;
-    // A direct send takes the slot after the released steers. Persist the whole release
-    // order so clients and later reorder commands see the same queue (rules.md#queue-order).
-    const releasePositions = new Map<RunId, number>();
-    let sendPosition: number | undefined;
-    if (releasedSteer !== undefined && command.dispatchMode.type === "start_immediately") {
-      const releasedIds = new Set(heldRunsToRelease.map((run) => run.id));
-      const released = queuedRunsInDeliveryOrder(projection).filter((run) =>
-        releasedIds.has(run.id),
-      );
-      sendPosition = released.findLastIndex((run) => run.deliveryIntent === "steer") + 2;
-      for (const [index, run] of released.entries()) {
-        releasePositions.set(run.id, index + 1 < sendPosition ? index + 1 : index + 2);
-      }
-    }
+    // A direct send that releases it goes ahead of the held messages. It takes position 2, because
+    // a /goal at position 1 would also pass the steer.
+    const sendsPastHeldQueue =
+      releasedSteer !== undefined && command.dispatchMode.type === "start_immediately";
     const queueBehindRunBeforeWork =
       activeRun ??
       worktreeMissingRun ??
@@ -12393,7 +12383,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
     const releasedAt = yield* DateTime.now;
     for (const held of heldRunsToRelease) {
-      const position = releasePositions.get(held.id);
       yield* emit(
         events,
         command,
@@ -12406,9 +12395,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: {
           ...held,
           queueHeld: false,
-          ...(position === undefined
-            ? {}
-            : { queuePosition: position, steerReleaseId: releasedSteer?.id }),
+          ...(sendsPastHeldQueue
+            ? { queuePosition: (held.queuePosition ?? held.ordinal) + 2 }
+            : {}),
         },
       });
     }
@@ -12783,18 +12772,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             sentByUserFromClient && !options?.preserveQueueHold && !worktreeSetupUnresolved
             ? { queueHeld: false }
             : {}),
-        ...(sendPosition === undefined ? {} : { steerReleaseId: releasedSteer?.id }),
         queuePosition:
           queuedRunStop !== undefined
             ? 1
-            : (sendPosition ??
-              steerFollowUpQueuePosition ??
-              Math.max(
-                0,
-                ...projection.runs
-                  .filter((candidate) => candidate.status === "queued")
-                  .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
-              ) + 1),
+            : sendsPastHeldQueue
+              ? 2
+              : (steerFollowUpQueuePosition ??
+                Math.max(
+                  0,
+                  ...projection.runs
+                    .filter((candidate) => candidate.status === "queued")
+                    .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
+                ) + 1),
         requestedAt: now,
         startedAt: null,
         completedAt: null,
@@ -18698,12 +18687,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       moving,
       ...withoutMoving.slice(beforeIndex),
     ];
-    // Only a shared steer release has automatic slots to preserve across lanes.
-    const automaticIds = new Set(automaticRuns.map((run) => run.id));
-    let messageIndex = 0;
-    const reordered = queuedRuns.some((run) => run.steerReleaseId !== undefined)
-      ? queuedRuns.map((run) => (automaticIds.has(run.id) ? run : messages[messageIndex++]!))
-      : [...automaticRuns, ...messages];
+    const reordered = [...automaticRuns, ...messages];
     if (
       reordered.some(
         (run, index) => run.boundaryOffer !== undefined && queuedRuns[index]?.id !== run.id,
@@ -24383,8 +24367,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               run.afterCompactionMessageId !== undefined
                 ? { afterCompactionMessageId: undefined, keepFullHistory: true as const }
                 : {}),
-              // Send now renumbers the message lane independently of automatic deliveries.
-              ...(selectedRun === undefined ? {} : { steerReleaseId: undefined }),
               ...(position === -1 ? {} : { queuePosition: position + 1 }),
             },
           });

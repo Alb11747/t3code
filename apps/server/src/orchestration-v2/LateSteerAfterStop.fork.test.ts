@@ -53,15 +53,16 @@ describe("Fork: a late steer after Stop", () => {
     }),
   ];
 
-  // The steer runs first and once, then the releasing send, then the earlier queue in its order.
+  // The steer runs first and once, then the releasing send ahead of the held messages. The notice
+  // has its own lane, so it runs by its age: before the newer send.
   const steerThenSendThenQueue = (t1: ThreadId, queued: ReadonlyArray<string> = []) => [
     Story.turnStarts(t1, "redirect"),
+    Story.emit(Provider.turnCompleted(t1)),
+    Story.turnStarts(t1, /background done|Background task completed/),
     Story.emit(Provider.turnCompleted(t1)),
     Story.turnStarts(t1, "back"),
     Story.emit(Provider.turnCompleted(t1)),
     Story.turnStarts(t1, "later"),
-    Story.emit(Provider.turnCompleted(t1)),
-    Story.turnStarts(t1, /background done|Background task completed/),
     Story.emit(Provider.turnCompleted(t1)),
     ...queued.flatMap((text) => [
       Story.turnStarts(t1, text),
@@ -279,7 +280,7 @@ describe("Fork: a late steer after Stop", () => {
     },
   );
 
-  it.effect("reordering after release moves later before back in display and delivery", () => {
+  it.effect("reordering after release moves later before back", () => {
     const t1 = Thread.ref("fork-steer-release-reorder");
     const positions = (expected: string[]) =>
       Story.projection(t1, (p) => {
@@ -299,13 +300,13 @@ describe("Fork: a late steer after Stop", () => {
       positions(["back", "later", "background done"]),
       // Story indexes queued runs in queue-position order: back, later, notice.
       Story.when(Thread.reorderQueued(t1, 1, 0)),
-      positions(["later", "back", "background done"]),
+      positions(["background done", "later", "back"]),
       Story.emit(Provider.turnCompleted(t1)),
       Story.turnStarts(t1, "later"),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "back"),
-      Story.emit(Provider.turnCompleted(t1)),
       Story.turnStarts(t1, /background done|Background task completed/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "back"),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["interrupted", "completed", "completed", "completed", "completed"]),
     );

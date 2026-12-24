@@ -181,18 +181,6 @@ export function queuedRunsInDeliveryOrder(
     for (const lane of lanes) {
       const run = lane.runs[lane.index];
       if (run === undefined) continue;
-      // Fork: only the same direct steer release numbered both lanes together.
-      // Ordinary Resume and Send now leave positions local to each lane.
-      if (
-        run.steerReleaseId !== undefined &&
-        run.steerReleaseId === next?.run.steerReleaseId &&
-        run.queuePosition != null &&
-        next.run.queuePosition != null &&
-        run.queuePosition !== next.run.queuePosition
-      ) {
-        if (run.queuePosition < next.run.queuePosition) next = { lane, run };
-        continue;
-      }
       const runAt = DateTime.toEpochMillis(run.requestedAt);
       const nextAt = next === undefined ? Infinity : DateTime.toEpochMillis(next.run.requestedAt);
       // Same-millisecond requests follow commit order.
