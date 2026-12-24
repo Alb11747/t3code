@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  stalledRollupLabel,
+  stalledRollupStatus,
   type SubagentWait,
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -25,14 +25,14 @@ export function useSubagentWait(
   );
 }
 
-/** Fork: "2 stalled · 1 held" for these held subagents; re-renders only when the label changes. */
+/** Fork: "2 Stalled · 1 Held" for these held subagents; re-renders only when the label changes. */
 export function useStalledRollupLabel(
   environmentId: EnvironmentId,
   threadIds: ReadonlyArray<ThreadId> | undefined,
   resolve: M,
 ): string {
   return useAtomValue(environmentThreadShells.subagentWaitsAtom(environmentId), (waits) =>
-    stalledRollupLabel(
+    stalledRollupStatus(
       (threadIds ?? []).map((id) => waits.get(id)),
       resolve,
     ),

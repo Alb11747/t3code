@@ -20,6 +20,7 @@ import {
   startWaitLabel,
   threadWait,
   stalledRollupLabel,
+  stalledRollupStatus,
   stalledSubagentsByThread,
   subagentRowWaitLabel,
   subagentWaitDetail,
@@ -150,6 +151,7 @@ describe("subagentWaitsByThread", () => {
     const ids = stalledSubagentsByThread(threads).get(rootId) ?? [];
     expect(ids.every((id) => waits.has(id))).toBe(true);
     expect(stalledRollupLabel(ids.map((id) => waits.get(id)))).toBe("1 stalled · 1 held");
+    expect(stalledRollupStatus(ids.map((id) => waits.get(id)))).toBe("1 Stalled · 1 Held");
     expect(stalledRollupLabel([undefined])).toBe("1 stalled or held");
     // A released hold stays listed until its reset and keeps the router's kind.
     const released = subagentWaitsByThread([

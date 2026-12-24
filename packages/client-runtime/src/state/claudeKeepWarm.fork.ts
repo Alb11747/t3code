@@ -275,6 +275,10 @@ export function stalledRollupLabel(
     .join(" · ");
 }
 
+/** The rollup as a thread row's status, capitalized like the other statuses: "2 Stalled · 1 Held". */
+export const stalledRollupStatus = (...args: Parameters<typeof stalledRollupLabel>): string =>
+  stalledRollupLabel(...args).replace(/\d \p{Ll}/gu, (start) => start.toUpperCase());
+
 /**
  * Whether a thread listed as Working or Waiting shows Stalling instead: its own turn is held,
  * or it is waiting while a subagent below it is held.
