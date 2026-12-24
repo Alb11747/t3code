@@ -336,9 +336,6 @@ export const make = Effect.gen(function* () {
           .state({ threadId, modelSelection })
           .pipe(Effect.mapError(failWith));
         const now = yield* Clock.currentTimeMillis;
-        const switchExplicitly =
-          "This conversation is bound to its account. Use Switch account to confirm a move that may drop earlier thinking.";
-        if (state?.owner) return yield* refuse(switchExplicitly);
         if (!hasHoldAccountAlternative(state, account, modelSelection.model, now)) {
           return yield* refuse(
             "No other account is available for automatic fallback. Choose another account or pause until reset.",
@@ -366,17 +363,7 @@ export const make = Effect.gen(function* () {
             stall: false,
             ...(resumesAt === undefined ? {} : { stallResumesAt: resumesAt }),
           })
-          .pipe(
-            // The agent's dropThinking confirmation has no place here; the picker asks for it.
-            Effect.mapError((error) =>
-              error.requiresDropThinking === true
-                ? new ClaudeKeepWarmActionError({
-                    threadId,
-                    detail: switchExplicitly,
-                  })
-                : failWith(error),
-            ),
-          );
+          .pipe(Effect.mapError(failWith));
       }
       case "pause":
         if (turn.hold.resetUnknown === true) {

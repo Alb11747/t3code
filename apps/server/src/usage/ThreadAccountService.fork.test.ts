@@ -371,7 +371,6 @@ function setAccount(input: {
   readonly owner: string | null;
   readonly account?: string | null;
   readonly stall?: boolean | undefined;
-  readonly dropThinking?: boolean;
   readonly heldRunId?: string;
   readonly heldCompletedBeforeInterrupt?: boolean;
   readonly heldByPin?: "moves";
@@ -407,7 +406,6 @@ function setAccount(input: {
         threadId,
         account: (input.account === undefined ? OTHER : input.account) as never,
         ...(stall === undefined ? {} : { stall }),
-        ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
       })
       .pipe(Effect.result);
     return { result, pins, commands, controls, shown, forgottenPins };
@@ -415,18 +413,9 @@ function setAccount(input: {
 }
 
 describe("ThreadAccountService.set", () => {
-  it.effect("refuses to move an owned conversation without dropThinking", () =>
+  it.effect("moves an owned conversation as asked and marks its thinking dropped", () =>
     Effect.gen(function* () {
       const { result, pins, commands } = yield* setAccount({ owner: OWNER });
-      expect(Result.isFailure(result) && result.failure.requiresDropThinking).toBe(true);
-      expect(pins).toEqual([]);
-      expect(commands).toEqual([]);
-    }),
-  );
-
-  it.effect("moves an owned conversation once acknowledged and marks its thinking dropped", () =>
-    Effect.gen(function* () {
-      const { result, pins, commands } = yield* setAccount({ owner: OWNER, dropThinking: true });
       expect(Result.isSuccess(result)).toBe(true);
       expect(pins).toMatchObject([
         { sessions: ["native-session"], account: OTHER, stall: true, move: true },
@@ -458,7 +447,7 @@ describe("ThreadAccountService.set", () => {
       const accounts = yield* ThreadAccountService.make;
       const choose = Effect.fnUntraced(function* (account: string | null, stall = false) {
         yield* TestClock.adjust("1 second");
-        yield* accounts.set({ threadId, account: account as never, stall, dropThinking: true });
+        yield* accounts.set({ threadId, account: account as never, stall });
         return savedAccount(commands).accountMovedAtByProviderThread["provider-thread:routed"][
           "native-session"
         ];
@@ -519,7 +508,6 @@ describe("ThreadAccountService.set", () => {
       Effect.gen(function* () {
         const { commands, result } = yield* setAccount({
           owner: OWNER,
-          dropThinking: true,
           heldRunId: "run-7",
           heldByPin: "moves",
           heldCompletedBeforeInterrupt,
@@ -940,9 +928,9 @@ describe("ThreadAccountService.move", () => {
       });
       // A change that fails leaves the waiting move in place.
       const refused = yield* service
-        .set({ threadId, account: OTHER, stall: true })
+        .set({ threadId, account: "unlisted@example.com" as never, stall: true })
         .pipe(Effect.result);
-      expect(Result.isFailure(refused) && refused.failure.requiresDropThinking).toBe(true);
+      expect(Result.isFailure(refused)).toBe(true);
       // Its run ending without its own compaction drops the move, whatever else compacted.
       first.status = "completed";
       expect(yield* service.pendingMove(threadId)).toBeNull();

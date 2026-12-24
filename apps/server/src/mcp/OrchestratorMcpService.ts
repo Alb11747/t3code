@@ -4063,7 +4063,7 @@ const make = Effect.gen(function* () {
       const mismatch = () =>
         failure(
           "invalid_request",
-          "Start the fork with a fresh request ID and omit target.account, then move it with t3_thread_configure account. That tool handles dropThinking.",
+          "Start the fork with a fresh request ID and omit target.account, then move it with t3_thread_configure account.",
         );
       if (choice === undefined) return yield* mismatch();
       const requested = yield* threadAccounts

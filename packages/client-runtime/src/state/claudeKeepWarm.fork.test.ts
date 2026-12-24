@@ -246,7 +246,7 @@ const account = (email: string, alias: string, usedPercent: number) => ({
     windows: [{ id: "five_hour", kind: "session" as const, label: "5h", usedPercent }],
   },
 });
-const accountState = (spareUsed: number | null, owner: string | null = null) => ({
+const accountState = (spareUsed: number | null) => ({
   sourceId: UsageLimitSourceId.make("hub"),
   instanceId: ProviderInstanceId.make("claude"),
   accounts: [
@@ -256,7 +256,7 @@ const accountState = (spareUsed: number | null, owner: string | null = null) => 
       : [account("spare@example.com", "account-0000000000000002", spareUsed)]),
   ],
   next: null,
-  owner: owner === null ? null : RouterAccountAlias.make(owner),
+  owner: null,
 });
 const pinHold = {
   kind: "pin" as const,

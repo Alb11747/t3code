@@ -12307,8 +12307,6 @@
   "938f94e0b8edb949": [["chosen"], " cannot take the next request, so it goes to ", ["next"], "."],
   "55f0e490d25a1d1a": ["Switch this thread to ", ["account"], "?"],
   "854f9258bd94691e": "another account",
-  "63db40b6bd86c67b": ["Earlier thinking will be dropped. It is tied to ", ["account"], " and the new account cannot read it. Messages, tool results and files stay."],
-  "f41ea53b052c8dd3": "the current account",
   "3c1689da9e4032a1": "Compacting first runs the compaction on the warm cache, so the new account writes only the summary.",
   "14384b82f3603917": "in use",
   "dcd56cb8b2a3dd75": "5h",

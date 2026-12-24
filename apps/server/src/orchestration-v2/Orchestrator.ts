@@ -1,5 +1,4 @@
 import { answersQuestionCard, isBlockingRuntimeRequest } from "./BlockingRequest.fork.ts";
-import { reminderGuard } from "./CompactReminderGuard.fork.ts";
 import {
   inboxRunFields,
   isExpiredFyi,
@@ -11484,7 +11483,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             ),
           );
-        if (!(yield* yield* reminderGuard)) return false;
         const deadline = expiry === undefined ? Number.NaN : Date.parse(expiry);
         if (!Number.isFinite(deadline))
           return route === "warmOnlyRouterWithoutDeadline"

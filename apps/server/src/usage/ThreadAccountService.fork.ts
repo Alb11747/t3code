@@ -9,7 +9,6 @@ import {
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
   MessageId,
   type UsageWindowKey,
-  THREAD_ACCOUNT_MOVE_WARNING,
   ThreadAccountError,
   type ModelSelection,
   type OrchestrationV2AppThread,
@@ -1485,7 +1484,6 @@ export const make = Effect.gen(function* () {
           threadId: input.threadId,
           account: input.account,
           stall,
-          dropThinking: true,
           ...(input.stallResumesAt === undefined ? {} : { stallResumesAt: input.stallResumesAt }),
         }),
       });
@@ -1536,12 +1534,6 @@ export const make = Effect.gen(function* () {
       return yield* fail(
         "This thread can't compact before the move now: its cache is no longer warm, its context is small, a message queued during the stall would run first, or its request is held with a cold cache. Switch accounts instead.",
       );
-    }
-    if (moved && input.dropThinking !== true) {
-      return yield* new ThreadAccountError({
-        detail: `${THREAD_ACCOUNT_MOVE_WARNING} Pass dropThinking: true to switch anyway, and say that its earlier thinking was dropped.`,
-        requiresDropThinking: true,
-      });
     }
     // Clean up while the stored choice still identifies the previous hub.
     if (previousSourceId !== undefined) {

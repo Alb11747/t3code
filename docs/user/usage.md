@@ -109,11 +109,8 @@ menu says which account has the context cached, or that none has, in which case 
 nothing extra. On web and desktop, picking another account while a large context (60,000 tokens or
 more) is cached asks first. On Claude you can also compact first there, so the new account writes
 only the summary.
-Some conversations stay bound to the account they started on; moving one asks first, because its
-earlier thinking is dropped (messages, tool results and files stay). The thread then drops that
-old thinking on every turn until it next compacts. Asking first needs quota router 0.24.0 or
-later: older routers do not report which account a conversation is bound to, so T3 Code switches
-without asking, and a bound conversation's requests then fail until you set it back.
+The new account may not be able to use the conversation's earlier thinking. Messages, tool results
+and files stay.
 
 To see every choice in one place, open **Usage** → **Limits**. Each such hub gets a **Routing**
 section listing every pinned thread with its account (**Remove** sets the thread back to
@@ -131,7 +128,7 @@ section also shows any safety-margin overrides and when each ends. **Clear…** 
 thread the normal safety margin back.
 
 Agents can manage the same routing: ask one which account has quota left, to move a thread to
-another account (it asks you first when that drops the thread's earlier thinking), to let a Claude thread use the router's spare safety margin for a while,
+another account, to let a Claude thread use the router's spare safety margin for a while,
 to record the date an account's subscription ends, or to snooze a thread until its account has
 quota again. An agent that starts a thread or a child task can also give it an account, and have
 it wait for that account when it runs out. The wait applies to that thread. A fresh child

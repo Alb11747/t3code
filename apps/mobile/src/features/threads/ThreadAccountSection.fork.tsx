@@ -60,15 +60,6 @@ function describe(account: UsageLimitSourceAccount, locale: string, resolve: Mes
     .join(" · ");
 }
 
-function isMoveRefusal(cause: unknown): boolean {
-  return (
-    typeof cause === "object" &&
-    cause !== null &&
-    "requiresDropThinking" in cause &&
-    cause.requiresDropThinking === true
-  );
-}
-
 /**
  * Fork: which CLI Proxy account the thread's requests go to, in the thread settings sheet. Shows
  * only when the provider routes through one quota-router hub with two or more accounts. A draft
@@ -121,25 +112,19 @@ export function ThreadAccountSection(props: {
   const byAlias = (alias: string | null | undefined) =>
     alias ? state.accounts.find((account) => account.routerAlias === alias) : undefined;
   const chosen = byAlias(choice?.account);
-  const owner = byAlias(state.owner);
   const driver = state.accounts[0]?.driver;
   const provider = PROVIDER_NAMES[driver ?? ""] ?? gt`Provider`;
   const canWaitForAccount = driver === "claudeAgent";
   const disabled = pending || (threadId !== null && !permitted);
 
-  async function run(
-    perform: () => Promise<AsyncResult.AsyncResult<unknown, unknown>>,
-    onMoveRefused?: () => void,
-  ) {
+  async function run(perform: () => Promise<AsyncResult.AsyncResult<unknown, unknown>>) {
     setPending(true);
     setError(null);
     const result = await perform();
     setPending(false);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
-      // The owner can change after the sheet loaded; ask instead of showing the refusal.
-      if (onMoveRefused && isMoveRefusal(cause)) onMoveRefused();
-      else setError(cause instanceof Error ? cause.message : gt`Could not change the account.`);
+      setError(cause instanceof Error ? cause.message : gt`Could not change the account.`);
     } else if (AsyncResult.isSuccess(result) && result.value === "pin-may-linger") {
       setError(
         gt`The thread’s choice was updated. The previous account pin may still be active on the router.`,
@@ -152,22 +137,7 @@ export function ThreadAccountSection(props: {
     nextPreview.refresh();
     compactionPreview.refresh();
   }
-  const confirmMove = (
-    account: UsageLimitSourceAccount,
-    alias: RouterAccountAlias,
-    stall: boolean,
-  ) =>
-    Dialog.confirm({
-      title: gt`Switch this thread to ${{ account: label(account) }}?`,
-      message: [
-        gt`Earlier thinking will be dropped. It is tied to ${{ account: owner ? label(owner) : gt`the current account` }} and the new account cannot read it. Messages, tool results and files stay.`,
-        gt`Switching re-sends the thread's context as a cold cache write.`,
-      ].join(" "),
-      confirmText: gt`Switch account`,
-      destructive: true,
-      onConfirm: () => set(alias, stall, true),
-    });
-  const set = (account: RouterAccountAlias | null, waitWhenOut: boolean, dropThinking = false) => {
+  const set = (account: RouterAccountAlias | null, waitWhenOut: boolean) => {
     const stall = canWaitForAccount && waitWhenOut;
     if (threadId !== null) noteThreadAccountChange(props.environmentId, threadId);
     if (threadId === null) {
@@ -178,33 +148,24 @@ export function ThreadAccountSection(props: {
       );
       return;
     }
-    const target = byAlias(account);
-    void run(
-      () =>
-        runSet({
-          environmentId: props.environmentId,
-          input: {
-            threadId,
-            account,
-            stall,
-            reportPinWarning: true,
-            reportBackgroundWork: true,
-            ...(dropThinking ? { dropThinking } : {}),
-          },
-        }),
-      target && account && !dropThinking ? () => confirmMove(target, account, stall) : undefined,
+    void run(() =>
+      runSet({
+        environmentId: props.environmentId,
+        input: {
+          threadId,
+          account,
+          stall,
+          reportPinWarning: true,
+          reportBackgroundWork: true,
+        },
+      }),
     );
   };
   const waits = choice ? choice.stall || stallResumed : false;
   const pick = (account: UsageLimitSourceAccount | null) => {
     const alias = account?.routerAlias ?? null;
     if (alias === (choice?.account ?? null)) return;
-    const stall = waits;
-    if (account && alias && owner && owner.routerAlias !== alias) {
-      confirmMove(account, alias, stall);
-      return;
-    }
-    set(alias, stall);
+    set(alias, waits);
   };
 
   const nextAlias = nextPreview.data ? previewAccount(nextPreview.data) : state.next;

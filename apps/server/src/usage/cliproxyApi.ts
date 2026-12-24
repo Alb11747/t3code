@@ -1674,24 +1674,6 @@ export const makeCliproxyApi = Effect.gen(function* () {
     planReadsSettled: Effect.suspend(() =>
       Effect.forEach([...planReadFibers], Fiber.await, { discard: true }),
     ),
-    reminderEvents: (hub: CliproxyHub, after?: string) =>
-      management(
-        hub,
-        "control/events" +
-          (after === undefined ? "" : "?" + new URLSearchParams({ after, wait_ms: "10000" })),
-      ),
-    reminderWait: (hub: CliproxyHub, id: string) =>
-      management(hub, "control/waits?" + new URLSearchParams({ id })),
-    reminderOutcome: (
-      hub: CliproxyHub,
-      body: {
-        id: string;
-        thread_id: string;
-        lane: string;
-        session: string;
-        outcome: "queued" | "completed" | "ineligible" | "refused";
-      },
-    ) => management(hub, "control/compact-outcome", body, { method: "PUT" }),
     routerAliasOf,
     modelAliases,
     consume,

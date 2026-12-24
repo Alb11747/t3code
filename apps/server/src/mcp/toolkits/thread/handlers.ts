@@ -710,7 +710,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             threadId: thread.id,
             account: input.account,
             ...(input.waitWhenOut === undefined ? {} : { stall: input.waitWhenOut }),
-            ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
           });
           const work = yield* (yield* ThreadAccountService.ThreadAccounts).workBlockingMove(
             thread.id,

@@ -54,13 +54,16 @@ export function upgradeCompactionArguments(input: Arguments): Arguments {
 
 const AnyArguments = Schema.Record(Schema.String, Schema.Unknown);
 
-/** Runs before `accepted`, which refuses argument names the tool does not advertise. */
-export const withOlderCompactionArguments = (accepted: typeof AnyArguments) =>
+/**
+ * Runs before `accepted`, which refuses argument names the tool does not advertise. The same older
+ * callers also send `dropThinking` with an account move, which no longer needs it.
+ */
+export const withOlderArguments = (accepted: typeof AnyArguments) =>
   AnyArguments.pipe(
     Schema.decodeTo(
       accepted,
       SchemaTransformation.transform({
-        decode: upgradeCompactionArguments,
+        decode: ({ dropThinking: _, ...input }: Arguments) => upgradeCompactionArguments(input),
         encode: (input: Arguments) => input,
       }),
     ),

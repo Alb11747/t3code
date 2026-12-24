@@ -504,7 +504,6 @@ export function keepWarmHoldActions(input: {
   const switchAccount = hasHoldAccountChoice(accounts ?? undefined, hold.account);
   const allowFallback =
     waitsForPin &&
-    !accounts?.owner &&
     model !== null &&
     hasHoldAccountAlternative(accounts ?? undefined, hold.account, model, now);
   // The router sends a warm stall's compaction past its reserves and caps, though not past the

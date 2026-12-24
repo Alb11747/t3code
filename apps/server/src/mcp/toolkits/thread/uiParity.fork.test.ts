@@ -662,6 +662,7 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         yield* call("t3_thread_configure", {
           threadId: accountThreadId,
           account: "spare@example.com",
+          // Older linked environments still send this.
           dropThinking: true,
         }),
       );

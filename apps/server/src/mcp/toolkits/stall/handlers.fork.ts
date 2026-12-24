@@ -46,7 +46,6 @@ const make = Effect.gen(function* () {
               threadId: input.threadId,
               account: input.account,
               requireCompaction: true,
-              ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
             });
             return { threadId: input.threadId, action: input.action, accountMove };
           }
@@ -59,7 +58,6 @@ const make = Effect.gen(function* () {
                 yield* threadAccounts.set({
                   threadId: input.threadId,
                   account: input.account,
-                  ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
                 })
               : yield* keepWarmActions.run(input);
           const work =

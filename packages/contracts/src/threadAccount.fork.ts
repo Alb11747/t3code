@@ -138,10 +138,6 @@ export const threadAccountChoiceFor = (
  */
 export const THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS = 60_000;
 
-/** Shown before, and returned instead of, moving a conversation its account owns. */
-export const THREAD_ACCOUNT_MOVE_WARNING =
-  "This conversation is bound to its current account, so switching drops its earlier thinking (it is tied to that account; messages, tool results and files stay) and re-sends the context as a cold cache write.";
-
 /**
  * `modelSelection` is what the thread's next message would use: the composer's unsent choice, else
  * the thread's. A draft with no server thread yet omits `threadId`.
@@ -221,8 +217,6 @@ export const ThreadAccountSetInput = Schema.Struct({
   reportBackgroundWork: Schema.optional(Schema.Literal(true)),
   /** Fork: with `stall: false`, the reset after which the thread waits when out again. */
   stallResumesAt: Schema.optional(IsoDateTime),
-  /** Acknowledges THREAD_ACCOUNT_MOVE_WARNING; required to move an owned conversation. */
-  dropThinking: Schema.optional(Schema.Boolean),
   /**
    * Opt in to compacting a large warm Claude conversation before the move. A queued compaction
    * returns "pending" and applies the move after it finishes.
@@ -458,11 +452,7 @@ export type ThreadAccountUsage = typeof ThreadAccountUsage.Type;
 
 export class ThreadAccountError extends Schema.TaggedError<ThreadAccountError>()(
   "ThreadAccountError",
-  {
-    detail: Schema.String,
-    /** Set when the request needs `dropThinking: true` to move an owned conversation. */
-    requiresDropThinking: Schema.optional(Schema.Boolean),
-  },
+  { detail: Schema.String },
 ) {
   override get message(): string {
     return this.detail;

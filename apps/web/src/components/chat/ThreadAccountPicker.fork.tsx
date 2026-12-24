@@ -182,11 +182,7 @@ function ThreadAccountPickerChip(
   const stallResumed = useDeadlinePassed(resumesAt);
   const externallyOpen = useThreadAccountPickerOpen(threadKey);
   const [open, setOpen] = useState(false);
-  const [pendingMove, setPendingMove] = useState<{
-    readonly account: UsageLimitSourceAccount;
-    /** The conversation is bound to its account, so the move drops its earlier thinking. */
-    readonly dropsThinking: boolean;
-  } | null>(null);
+  const [pendingMove, setPendingMove] = useState<UsageLimitSourceAccount | null>(null);
   const [busy, setBusy] = useState(false);
   const runSet = useAtomCommand(serverEnvironment.setThreadAccount, { reportFailure: false });
   const permitted = useAtomValue(serverEnvironment.setThreadAccount.permissionAtom(environmentId));
@@ -195,7 +191,6 @@ function ThreadAccountPickerChip(
   const byAlias = (alias: string | null) =>
     alias === null ? undefined : state.accounts.find((account) => account.routerAlias === alias);
   const chosen = byAlias(choice?.account ?? null);
-  const owner = byAlias(state.owner);
   const nextAlias = previews.next ? previewAccount(previews.next) : state.next;
   const next = byAlias(nextAlias);
   const current = previews.next?.current ?? null;
@@ -263,17 +258,16 @@ function ThreadAccountPickerChip(
     });
   };
 
-  function askBeforeMove(account: UsageLimitSourceAccount, dropsThinking: boolean) {
+  function askBeforeMove(account: UsageLimitSourceAccount) {
     // The menu floats above dialogs and would cover the question.
     setOpen(false);
     openThreadAccountPicker(null);
-    setPendingMove({ account, dropsThinking });
+    setPendingMove(account);
   }
 
   async function apply(
     account: RouterAccountAlias | null,
     waitWhenOut: boolean,
-    dropThinking = false,
     compactFirst = false,
   ): Promise<void> {
     const stall = canWaitForAccount && waitWhenOut;
@@ -298,19 +292,11 @@ function ThreadAccountPickerChip(
         stall,
         reportPinWarning: true,
         reportBackgroundWork: true,
-        ...(dropThinking ? { dropThinking } : {}),
         ...(compactFirst ? { compactFirst } : {}),
       },
     });
     setBusy(false);
     if (result._tag === "Failure") {
-      const cause = squashAtomCommandFailure(result);
-      // The owner can change after the menu opened; ask instead of failing.
-      const target = byAlias(account);
-      if (target && isMoveRefusal(cause)) {
-        askBeforeMove(target, true);
-        return;
-      }
       fail(gt`Could not switch accounts`, result);
     } else {
       accountSendGuard.noteOwnChange(threadKey);
@@ -343,27 +329,27 @@ function ThreadAccountPickerChip(
   function pick(account: UsageLimitSourceAccount | null) {
     const alias = account?.routerAlias ?? null;
     if (alias === (choice?.account ?? null)) return;
-    if (!isDraft && account && alias !== null) {
-      const dropsThinking = owner !== undefined && owner.routerAlias !== alias;
-      const large = accountMoveNeedsConfirm({
+    if (
+      !isDraft &&
+      account &&
+      alias !== null &&
+      accountMoveNeedsConfirm({
         contextTokens: props.contextTokens,
         preview: previews.nextQuery,
         account: alias,
-      });
-      if (dropsThinking || large) {
-        askBeforeMove(account, dropsThinking);
-        return;
-      }
+      })
+    ) {
+      askBeforeMove(account);
+      return;
     }
     void apply(alias, waits);
   }
 
   function confirmMove(compactFirst: boolean) {
     setPendingMove(null);
-    if (!pendingMove?.account.routerAlias) return;
-    const { account, dropsThinking } = pendingMove;
+    if (!pendingMove?.routerAlias) return;
     const stall = compactFirst ? (choice?.stall ?? false) : waits;
-    void apply(account.routerAlias ?? null, stall, dropsThinking, compactFirst);
+    void apply(pendingMove.routerAlias, stall, compactFirst);
   }
 
   const isOpen = open || externallyOpen;
@@ -506,12 +492,9 @@ function ThreadAccountPickerChip(
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {gt`Switch this thread to ${{ account: pendingMove ? accountLabel(pendingMove.account) : gt`another account` }}?`}
+              {gt`Switch this thread to ${{ account: pendingMove ? accountLabel(pendingMove) : gt`another account` }}?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {pendingMove?.dropsThinking
-                ? `${gt`Earlier thinking will be dropped. It is tied to ${{ account: owner ? accountLabel(owner) : gt`the current account` }} and the new account cannot read it. Messages, tool results and files stay.`} `
-                : null}
               {contextNote}
               {offersCompaction
                 ? ` ${gt`Compacting first runs the compaction on the warm cache, so the new account writes only the summary.`}`
@@ -534,15 +517,6 @@ function ThreadAccountPickerChip(
         </AlertDialogPopup>
       </AlertDialog>
     </>
-  );
-}
-
-function isMoveRefusal(cause: unknown): boolean {
-  return (
-    typeof cause === "object" &&
-    cause !== null &&
-    "requiresDropThinking" in cause &&
-    cause.requiresDropThinking === true
   );
 }
 

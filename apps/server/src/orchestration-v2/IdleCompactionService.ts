@@ -68,16 +68,6 @@ import { isPassiveInboxRun } from "./QueuedRunOrder.ts";
 export class IdleCompactionService extends Context.Service<
   IdleCompactionService,
   {
-    readonly reminder?: {
-      evaluate: (threadId: ThreadId) => Effect.Effect<RunId | null, Error>;
-      dispatch: (
-        threadId: ThreadId,
-        runId: RunId,
-      ) => Effect.Effect<
-        Orchestrator.OrchestratorV2DispatchResult,
-        Orchestrator.OrchestratorV2Error
-      >;
-    };
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly prepareRestart: (
       input: PrepareRestartInput,
@@ -617,18 +607,7 @@ export const make = Effect.gen(function* () {
     dispatchClaude,
   });
 
-  return IdleCompactionService.of({
-    start,
-    prepareRestart,
-    reminder: {
-      // A reminder may advance the timer, never the cost, queue, settings or warm-cache gates.
-      evaluate: (id) =>
-        evaluateClaude(id, undefined).pipe(
-          Effect.map((decision) => (decision.kind === "skip" ? null : decision.runId)),
-        ),
-      dispatch: dispatchClaude,
-    },
-  });
+  return IdleCompactionService.of({ start, prepareRestart });
 });
 
 export const layer = Layer.effect(IdleCompactionService, make);
