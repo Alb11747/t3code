@@ -151,6 +151,8 @@ interface RouterHold {
   readonly waitingForAccount?: true;
   readonly usageHoldOverride?: true;
   readonly accountSpent?: true;
+  readonly cache?: "warm" | "cold";
+  readonly cacheExpiresAt?: string;
   readonly session: string;
   readonly account?: string;
   readonly releaseAt: string;
@@ -221,6 +223,7 @@ const Control = Schema.Struct({
           kind: Schema.optional(Schema.String),
           /** Whether the session's cache is still live. Absent before router 0.51. */
           cache: Schema.optional(Schema.String),
+          cache_expires_at: Schema.optional(Schema.NullOr(Schema.String)),
           reason: Schema.optional(Schema.String),
           // Shares of the window's limit, from 0 to 1.
           hold: Schema.optional(
@@ -425,6 +428,7 @@ export function routerHolds(control: ControlState): {
     const resetAt = iso(held.reset_at);
     const since = iso(held.since);
     const pin = held.kind === "pin";
+    const cacheExpiresAt = held.cache === "warm" ? iso(held.cache_expires_at) : null;
     const waitingAccount = stallPinned.get(bare(held.session));
     const account = held.account ?? (pin ? waitingAccount : undefined);
     // A pin row dates this turn's wait only for the router's verified root request; any window
@@ -442,6 +446,8 @@ export function routerHolds(control: ControlState): {
             : {}),
         ...override,
         ...(isOnSpentAccount(held) ? { accountSpent: true as const } : {}),
+        ...(pin && (held.cache === "warm" || held.cache === "cold") ? { cache: held.cache } : {}),
+        ...(pin && cacheExpiresAt !== null ? { cacheExpiresAt } : {}),
         ...(pin &&
         waitingAccount !== undefined &&
         (held.account === undefined || waitingAccount === held.account)

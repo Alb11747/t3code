@@ -70,7 +70,7 @@ import { EventStoreV2 } from "./EventStore.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
-import { QUOTA_PIN_HOLD_GRACE_MS } from "../provider/ClaudeKeepWarm.fork.ts";
+import { heldCacheText, QUOTA_PIN_HOLD_GRACE_MS } from "../provider/ClaudeKeepWarm.fork.ts";
 import {
   claudeHoldNoticeIds,
   claudeRunHoldNoticePrefix,
@@ -134,9 +134,10 @@ export const finishedReportToNoticeMessageId = (
 
 /**
  * A reportTo notice for a Claude router wait, labeled with the router's kind and reason. A stall
- * keeps its cache warm and a move would rewrite it cold, so the notice must never suggest one. A
- * hold is cold, where moving to an account with quota costs nothing extra. A `native` subagent runs
- * in its parent's session, so nothing can move it alone.
+ * keeps its cache warm and a move would rewrite it cold, so the notice must never suggest one. The
+ * same goes for a hold whose cache still lives, as on a spent account that takes no refresh. For a
+ * cold hold, moving to an account with quota costs nothing extra. A `native` subagent runs in its
+ * parent's session, so nothing can move it alone.
  */
 export function keepWarmHoldNotice(
   hold: ClaudeKeepWarmHold,
@@ -173,10 +174,12 @@ export function keepWarmHoldNotice(
   return {
     state: "held",
     reason: wait.reason,
-    body: `It is held on ${account} ${until}.${because}${pinned} ${
+    body: `It is held on ${account} ${until}.${because}${pinned}${
       native
-        ? nativeAdvice
-        : "Its prompt cache is cold. It continues on its own when the hold ends; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure)."
+        ? ` ${nativeAdvice}`
+        : hold.cache === "warm"
+          ? `${heldCacheText(hold)} It continues on its own when the hold ends, so just wait for it. Do not move it to another account (t3_thread_configure or a stall switch) while its cache is warm: a move rewrites the whole cache.`
+          : `${heldCacheText(hold)} It continues on its own when the hold ends; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure).`
     }`,
   };
 }

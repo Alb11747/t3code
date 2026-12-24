@@ -205,7 +205,7 @@ retry and the normal snooze choices.
 If your Claude traffic goes through a CLIProxyAPI usage limit source with a quota
 router, the router can make a turn wait before its account runs out, for example to
 leave room for more important threads. A **Stalled** turn keeps its prompt cache warm
-while it waits. A **Held** turn has no warm cache to keep. The banner above the
+while it waits. A **Held** turn's cache is cold or can't be refreshed. The banner above the
 composer says why it waits and when the limit resets. **Priority** in a thread's menu makes it
 go first when Claude usage is short. For Codex it lifts the limits on agent-started work.
 

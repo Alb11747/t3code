@@ -992,6 +992,15 @@ function describeHoldQuota(hold: ClaudeKeepWarmHold): string {
     : quota;
 }
 
+/** What the router says about a held request's cache; it reports nothing before 0.51. */
+export function heldCacheText(hold: ClaudeKeepWarmHold): string {
+  if (hold.cache === undefined) return "";
+  if (hold.cache === "cold") return " Its prompt cache is cold.";
+  return hold.cacheExpiresAt === undefined
+    ? " Its prompt cache is still warm."
+    : ` Its prompt cache is still warm until ${hold.cacheExpiresAt}.`;
+}
+
 export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
   const account = hold.account ?? "the chosen account";
   const timing = hold.resetUnknown
@@ -1002,7 +1011,7 @@ export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
     return `${capitalize(wait)} on ${account}, with the prompt cache kept warm. ${timing}${describeHoldQuota(hold)}`;
   }
   const pinned = hold.waitingForAccount ? " This thread is set to wait for that account." : "";
-  return `${capitalize(wait)} on ${account}; its prompt cache is cold.${pinned} ${timing}${describeHoldQuota(hold)}`;
+  return `${capitalize(wait)} on ${account}.${heldCacheText(hold)}${pinned} ${timing}${describeHoldQuota(hold)}`;
 }
 
 export function routerHoldOutcome(
@@ -1019,15 +1028,22 @@ export function routerHoldOutcome(
         : wait.kind === "held"
           ? "account_hold"
           : "keep_warm";
+  // `switch` and `stop_waiting` move the thread, which loses a warm cache. A pause needs a reset.
   const action =
     !hold.accountSpent && (hold.usageHoldOverride || hold.kind !== "pin")
       ? "release"
-      : kind === "account_hold" && hold.waitingForAccount && hold.account !== undefined
-        ? "stop_waiting"
-        : "switch";
+      : hold.kind === "pin" && hold.cache === "warm" && !hold.resetUnknown
+        ? "pause"
+        : kind === "account_hold" && hold.waitingForAccount && hold.account !== undefined
+          ? "stop_waiting"
+          : "switch";
   const requirement = action === "switch" ? ", account: <available account>" : "";
   const fallback =
     action === "stop_waiting" ? " Fallback requires another account with quota." : "";
+  const runNow =
+    action === "release"
+      ? ` To run it now anyway, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: "release" }.`
+      : "";
   return {
     state: "held",
     reason: describeKeepWarmHold(hold),
@@ -1043,11 +1059,13 @@ export function routerHoldOutcome(
       action,
     },
     next:
-      wait.kind === "held"
-        ? `The run is held. To unblock it early, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)}${requirement} }.${fallback}`
-        : hold.accountSpent
-          ? "The run is stalled with its prompt cache kept warm and resumes on its own at the reset. Its account is at its limit, so only another account could run it sooner, and that rewrites its cache cold."
-          : `The run is stalled with its prompt cache kept warm and resumes on its own; do not move it to another account, which rewrites its cache cold. To run it now anyway, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)} }.`,
+      wait.kind === "held" && hold.cache === "warm"
+        ? `The run is held.${heldCacheText(hold)} It continues on its own when the hold ends; do not move it to another account while its cache is warm, which rewrites the whole cache.${runNow}`
+        : wait.kind === "held"
+          ? `The run is held. To unblock it early, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)}${requirement} }.${fallback}`
+          : hold.accountSpent
+            ? "The run is stalled with its prompt cache kept warm and resumes on its own at the reset. Its account is at its limit, so only another account could run it sooner, and that rewrites its cache cold."
+            : `The run is stalled with its prompt cache kept warm and resumes on its own; do not move it to another account, which rewrites its cache cold.${runNow}`,
   };
 }
 
