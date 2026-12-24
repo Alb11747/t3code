@@ -29,7 +29,10 @@ export const returnContinuedBatches = Effect.fn("ContinuedBatchDelivery.returnCo
     let runId: RunId | undefined = sourceRunId;
     while (runId !== undefined) {
       const run: OrchestrationV2Run | undefined = yield* store.getRun(threadId, runId);
-      if (run === undefined || (yield* receivingTurnAccepted(store, run))) break;
+      if (run === undefined) break;
+      const judged =
+        outcome === "fresh-session" ? { ...run, queuedBatchPromptRejected: true as const } : run;
+      if (yield* receivingTurnAccepted(store, judged)) break;
       runId = run.restartContinuationOfRunId;
       const { continuedBatchMembers: members = [], ...lead } = run;
       if (members.length === 0) continue;

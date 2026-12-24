@@ -47,6 +47,11 @@ export function providerTurnConfirmsAcceptance(turn: OrchestrationV2ProviderTurn
   );
 }
 
+/**
+ * Whether the run's prompt reached the provider for good. With `queuedBatchPromptRejected`, such as
+ * when a fresh session replaced the one that took the prompt, a native turn ID proves nothing for
+ * the next prompt, and only a finished turn or real progress counts.
+ */
 export const receivingTurnAccepted = Effect.fnUntraced(function* (
   store: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
   run: OrchestrationV2Run,
@@ -77,7 +82,11 @@ export const receivingTurnAccepted = Effect.fnUntraced(function* (
   }
   const turns = rootProviderTurns(run, [...turnsById.values()]);
   return (
-    turns.some(providerTurnConfirmsAcceptance) ||
+    turns.some((turn) =>
+      run.queuedBatchPromptRejected === true
+        ? turn.status === "completed"
+        : providerTurnConfirmsAcceptance(turn),
+    ) ||
     items.some(
       (item) => isProviderProgress(item) && turns.some((turn) => turn.id === item.providerTurnId),
     )

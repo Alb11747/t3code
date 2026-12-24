@@ -12,6 +12,7 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderTurn,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -636,7 +637,10 @@ it.effect("starts a message that began to wait just as the resume was declined",
 
 // 2026-12-11: three FYIs that Claude had received with a prompt were held as unconfirmed after a
 // restart, although the resumed turn already had them.
-const cutBatchedPrompt = Effect.fnUntraced(function* (trigger: "startup" | "shutdown") {
+const cutBatchedPrompt = Effect.fnUntraced(function* (
+  trigger: "startup" | "shutdown",
+  nativeTurnRef: OrchestrationV2ProviderTurn["nativeTurnRef"] = null,
+) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
   const threadId = ThreadId.make("thread");
@@ -656,7 +660,14 @@ const cutBatchedPrompt = Effect.fnUntraced(function* (trigger: "startup" | "shut
     dispatchMode: { type: "queue_after_active" },
   });
   const sink = yield* EventSink.EventSinkV2;
-  yield* sink.write({ events: yield* resumableTurnEvents(threadId) });
+  const events: OrchestrationV2DomainEvent[] = yield* resumableTurnEvents(threadId);
+  yield* sink.write({
+    events: events.map((event) =>
+      event.type === "provider-turn.updated"
+        ? { ...event, payload: { ...event.payload, nativeTurnRef } }
+        : event,
+    ),
+  });
   const { messages, runs } = yield* orchestrator.getThreadProjection(threadId);
   yield* prepareQueuedAgentReportDelivery({
     store: yield* ProjectionStore.ProjectionStoreV2,
@@ -737,7 +748,11 @@ it.effect("holds an FYI as unconfirmed when nothing resumes the turn that got it
 );
 
 // The summary a fresh session starts from leaves out notifications, so the FYI would be lost.
-it.effect("gives an FYI to the fresh session that replaces the one that got it", () => {
+// A native turn ID proves that the old session got it, which does not help the new one.
+it.effect.each([
+  ["no turn ID", null],
+  ["a confirmed turn", { driver: adapter.driver, nativeId: "turn", strength: "strong" }],
+] as const)("gives an FYI to the fresh session that replaces the one that got it (%s)", (row) => {
   const prompted = Deferred.makeUnsafe<void>();
   const freshSessionAdapter = {
     ...adapter,
@@ -789,7 +804,7 @@ it.effect("gives an FYI to the fresh session that replaces the one that got it",
   } as ProviderAdapter.ProviderAdapter["Service"];
   return Effect.gen(function* () {
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-    const threadId = yield* cutBatchedPrompt("startup");
+    const threadId = yield* cutBatchedPrompt("startup", row[1]);
     yield* worker.runOnce();
     assert.equal(yield* fyiState(threadId), "delivered with 0");
     yield* worker.runOnce();
