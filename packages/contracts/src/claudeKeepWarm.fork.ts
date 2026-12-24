@@ -142,6 +142,19 @@ export const canRunNow = (hold: ClaudeKeepWarmHold): boolean =>
   !waitsForPinnedAccount(hold) &&
   (hold.kind !== "pin" || hold.usageHoldOverride === true);
 
+/** The failure code of a delegate's turn the quota router refused instead of holding. */
+export const ROUTER_WORK_QUOTA_PAUSE = "router_work_quota_pause";
+
+/**
+ * Whether Run now can continue a refused turn. The router starts a refusal by its own policy with
+ * "Quota admission deferred" and one by a used-up account with "Usage limit reached".
+ */
+export const canRunRefusedNow = (
+  code: string | null | undefined,
+  message: string | null | undefined,
+): boolean =>
+  code === ROUTER_WORK_QUOTA_PAUSE && message?.startsWith("Quota admission deferred") === true;
+
 const ROUTER_REASON_TEXT: ReadonlyMap<string, string> = new Map([
   ["protected_reserve", "usage reserve"],
   ["worker_cap", "worker usage reserve"],

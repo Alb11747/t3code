@@ -283,6 +283,17 @@ export class ClaudeKeepWarm extends Context.Reference<{
     release?: import("@t3tools/contracts").ClaudeKeepWarmActionInput,
     threadSessions?: ReadonlyArray<string>,
   ) => Effect.Effect<void | string, UsageLimitSourceError>;
+  /**
+   * Releases a session with no waiting request, such as one whose turn the router refused.
+   * `sourceId` names its hub; without one, only a sole configured hub is certain.
+   */
+  readonly releaseIdleSession?: (input: {
+    readonly threadId: ThreadId;
+    readonly session: string;
+    readonly sourceId: string | undefined;
+    readonly expiresAt: string;
+    readonly release: import("@t3tools/contracts").ClaudeKeepWarmActionInput;
+  }) => Effect.Effect<void, UsageLimitSourceError>;
   /** Ends these sessions' releases on every router, and says how many there were. */
   readonly endReleases?: (
     sessions: ReadonlyArray<string>,
@@ -804,6 +815,32 @@ export const make = Effect.gen(function* () {
     return confirmed;
   }, holdChecks.withPermit);
 
+  const releaseIdleSession = Effect.fn("ClaudeKeepWarm.releaseIdleSession")(function* ({
+    threadId,
+    session,
+    sourceId,
+    expiresAt,
+    release,
+  }: Parameters<NonNullable<(typeof ClaudeKeepWarm)["Service"]["releaseIdleSession"]>>[0]) {
+    const configs = yield* sources;
+    const config =
+      sourceId === undefined && configs.length === 1
+        ? configs[0]
+        : configs.find((source) => source.sourceId === sourceId);
+    if (config === undefined) {
+      return yield* new UsageLimitSourceError({
+        detail: "Could not identify the quota router for this thread.",
+      });
+    }
+    const confirmed = yield* api.overrideUsageHold(config, session, expiresAt, threadId, release);
+    overridden.set(session, {
+      sourceId: config.sourceId,
+      url: config.url,
+      expiresAt: confirmed ?? null,
+    });
+    cached = null;
+  }, holdChecks.withPermit);
+
   // Outside `holdChecks`: a poll waiting on another, dead hub must not use up a turn's start.
   const carryRelease = Effect.fn("ClaudeKeepWarm.carryRelease")(function* ({
     threadId,
@@ -954,6 +991,7 @@ export const make = Effect.gen(function* () {
     find,
     forget,
     overrideUsageHold,
+    releaseIdleSession,
     endReleases,
     carryRelease,
     idleCompactionSupport,

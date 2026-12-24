@@ -1,5 +1,11 @@
 import { msg, T, useGT, useMessages } from "gt-react";
-import type { ClaudeKeepWarmHold, UsageLimitSourceAccount } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import type {
+  ClaudeKeepWarmHold,
+  EnvironmentId,
+  ThreadId,
+  UsageLimitSourceAccount,
+} from "@t3tools/contracts";
 import type { KeepWarmRunNow } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import {
   initialRunNowDraft,
@@ -11,12 +17,19 @@ import {
   type RunNowOptions,
   type RunNowUntil,
 } from "@t3tools/client-runtime/state/runNowOptions";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { ChevronDownIcon } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import type { MessageResolver } from "../../i18n/messages";
+import { randomUUID } from "../../lib/utils";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Group, GroupSeparator } from "../ui/group";
@@ -31,6 +44,7 @@ import {
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Switch } from "../ui/switch";
+import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { composerFloatingLayerProps } from "./composerEventScope";
@@ -112,6 +126,50 @@ export function RunNowControl(props: RunNowProps) {
         </PopoverTrigger>,
       )}
     </Group>
+  );
+}
+
+/** Fork: Run now for a turn the router refused, which ended it, so no hold banner offers it. */
+export function RefusedTurnRunNow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly resetAt: string;
+  readonly timestampFormat: TimestampFormat;
+}) {
+  const { environmentId, threadId, resetAt, timestampFormat } = props;
+  const m = useMessages();
+  const runAction = useAtomCommand(orchestrationEnvironment.claudeKeepWarmAction, {
+    reportFailure: false,
+  });
+  const permitted = useAtomValue(
+    orchestrationEnvironment.claudeKeepWarmAction.permissionAtom(environmentId),
+  );
+  const [pending, setPending] = useState(false);
+  async function runNow() {
+    setPending(true);
+    const result = await runAction({
+      environmentId,
+      input: { threadId, action: "release", untilReset: true, requestId: randomUUID() },
+    });
+    setPending(false);
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const cause = squashAtomCommandFailure(result);
+    toastManager.add({
+      type: "error",
+      title: m(msg("Could not run now")),
+      description: cause instanceof Error ? cause.message : m(msg("An error occurred.")),
+    });
+  }
+  return (
+    <RunNowControl
+      runNow={{ kind: "until_reset" }}
+      hold={{ resetAt }}
+      account={undefined}
+      accountCount={1}
+      timestampFormat={timestampFormat}
+      disabled={pending || !permitted}
+      onRun={() => void runNow()}
+    />
   );
 }
 

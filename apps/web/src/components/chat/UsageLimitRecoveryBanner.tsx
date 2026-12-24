@@ -15,7 +15,7 @@ import {
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
 import { GaugeIcon } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { OpenAI } from "../Icons";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
@@ -45,6 +45,8 @@ type RecoveryProps = {
     | { readonly name: string; readonly disabled: boolean; readonly run: () => void }
     | undefined;
   returnError?: boolean;
+  /** Fork: Run now for a turn the quota router refused by its own policy. */
+  runNow?: ReactNode;
 };
 
 export function codexUsageHoldBannerItem(
@@ -185,6 +187,7 @@ function usageLimitRecoveryBannerItem(
           {resolve(msg`Continue on ${{ name: props.continuation.name }}`)}
         </Button>
       )}
+      {canSchedule && !resetPassed ? props.runNow : null}
       {recoveryActions}
       {props.onUseCredits === undefined ? null : (
         <CodexHoldButton action="use-credits" run={props.onUseCredits} resolve={resolve} />

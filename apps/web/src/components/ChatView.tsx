@@ -56,6 +56,7 @@ import {
   useUsageLimitRecoveryBannerItem,
 } from "./chat/UsageLimitRecoveryBanner";
 import { resolveLimitContinuation } from "./chat/limitContinuation.fork";
+import { RefusedTurnRunNow } from "./chat/KeepWarmRunNow.fork";
 import { keepWarmStallBannerItem } from "./chat/KeepWarmStallBanner.fork";
 import { formatUpcomingTimestamp } from "../timestampFormat";
 import {
@@ -109,6 +110,7 @@ import { ChatBannerLane } from "./chat/ChatBannerLane";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
+  canRunRefusedNow,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
@@ -3233,6 +3235,16 @@ export default function ChatView(props: ChatViewProps) {
             activeThreadShell.source.codexQuotaWait === "return-error",
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
+          runNow:
+            limitRecoveryResetAt !== null &&
+            canRunRefusedNow(serverRuntime?.lastErrorCode, serverRuntime?.lastError) ? (
+              <RefusedTurnRunNow
+                environmentId={environmentId}
+                threadId={activeThreadShell.id}
+                resetAt={limitRecoveryResetAt}
+                timestampFormat={timestampFormat}
+              />
+            ) : undefined,
           continuation:
             limitContinuation === null
               ? undefined

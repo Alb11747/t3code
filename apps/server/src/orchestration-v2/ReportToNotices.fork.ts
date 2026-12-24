@@ -529,7 +529,7 @@ const make = Effect.gen(function* () {
       });
       return;
     }
-    if (reset !== undefined) {
+    if (failure !== null && reset !== undefined) {
       if (
         reportTo.environmentId === undefined &&
         (yield* delegatedOwner(projections, thread, run))?.ownerId === reportTo.threadId
@@ -540,7 +540,7 @@ const make = Effect.gen(function* () {
         owner: reportTo,
         key: `hold:router-quota-pause:${run.id}`,
         flush: "hold",
-        text: `[T3 Code: ${threadName(thread)}, which reports to you, ${routerWorkQuotaNotice(reset)}]`,
+        text: `[T3 Code: ${threadName(thread)}, which reports to you, ${routerWorkQuotaNotice(failure, reset, reportTo.environmentId === undefined ? thread.id : undefined)}]`,
         outcome: "updated",
         summary: `${threadName(thread)} hit a usage limit until its quota resets`,
       });

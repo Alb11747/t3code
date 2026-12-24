@@ -25,6 +25,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as ClaudeKeepWarmActions from "../orchestration-v2/ClaudeKeepWarmActions.fork.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { limitRecoveryCommand } from "../orchestration-v2/usageLimitRecovery.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { routerHolds } from "../usage/cliproxyApi.ts";
 import * as ThreadAccountService from "../usage/ThreadAccountService.fork.ts";
@@ -158,7 +159,11 @@ function fixture(
 const threadSessions = (...sessions: ReadonlyArray<string>) =>
   Layer.mock(Orchestrator.OrchestratorV2)({
     getThreadRecords: () =>
-      Effect.succeed({ attempts: sessions.map((nativeThreadId) => ({ nativeThreadId })) } as never),
+      Effect.succeed({
+        attempts: sessions.map((nativeThreadId) => ({ nativeThreadId })),
+        runs: [],
+        turnItems: [],
+      } as never),
   });
 
 function fakeSession(session: string, index: number, startedAt?: number) {
@@ -786,7 +791,8 @@ it.effect("runs keep-warm actions against the stalled turn", () => {
       Layer.merge(
         layer,
         Layer.mock(Orchestrator.OrchestratorV2)({
-          getThreadRecords: () => Effect.succeed({ attempts: [] } as never),
+          getThreadRecords: () =>
+            Effect.succeed({ attempts: [], runs: [], turnItems: [] } as never),
           dispatch: (command) =>
             Effect.sync(() => {
               dispatched.push(command);
@@ -1633,6 +1639,103 @@ it.effect("skips a thread whose hold moved to another account during an account'
 });
 
 const hubOn = (alias: string) => ({ sourceId: "hub", url: "https://hub.test", alias });
+
+// The router ends a cold delegate's turn, so no waiting request was left to release.
+it.effect.each([
+  { refusal: "Quota admission deferred", outcome: "runs" },
+  { refusal: "Quota admission deferred", outcome: "cannot resume" },
+  { refusal: "Usage limit reached", outcome: "is refused" },
+] as const)("Run now on a turn refused with '$refusal' $outcome", ({ refusal, outcome }) => {
+  const control = {
+    status: 200,
+    usageOverride: true,
+    body: { usage_override: true, held: [], keep_warm_releases: [{ session: "root" }] },
+  };
+  const { requests, layer } = fixture(control);
+  const at = DateTime.makeUnsafe(0);
+  const resetAt = "2026-11-03T15:00:00.000Z";
+  const runId = RunId.make("refused-run");
+  const thread = {
+    modelSelection: {},
+    archivedAt: null,
+    settledOverride: null,
+    snoozedUntil: DateTime.makeUnsafe("2026-11-04T15:00:00Z"),
+  };
+  const failure = {
+    class: "usage_limit",
+    code: "router_work_quota_pause",
+    message: `${refusal} (5h); resets at ${resetAt}. Retry after this reset.`,
+    resetAt,
+  };
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
+  const orchestrator = Layer.mock(Orchestrator.OrchestratorV2)({
+    getThreadRecords: () =>
+      Effect.succeed({
+        thread,
+        runs: [{ id: runId, status: "failed", rootNodeId: "node", startedAt: at, requestedAt: at }],
+        turnItems: [
+          { type: "error", status: "failed", runId, nodeId: "node", updatedAt: at, failure },
+        ],
+      } as never),
+    resolveMessageProviderThread: () =>
+      Effect.succeed({ nativeThreadRef: { nativeId: "root" } } as never),
+    dispatch: (command) =>
+      Effect.suspend(() => {
+        dispatched.push(command);
+        return outcome === "cannot resume"
+          ? Effect.fail({ message: "A question is still open." } as never)
+          : Effect.succeed({ storedEvents: [] } as never);
+      }),
+  });
+  return Effect.gen(function* () {
+    const actions = yield* ClaudeKeepWarmActions.make;
+    const run = actions.run({ threadId, action: "release", untilReset: true });
+    const posts = () => requests.filter(({ method }) => method === "POST");
+    if (outcome === "cannot resume") {
+      assert.include((yield* Effect.flip(run)).detail, "still open");
+      assert.deepInclude(requests.at(-1), { method: "DELETE", body: { sessions: ["root"] } });
+      return;
+    }
+    if (outcome === "is refused") {
+      assert.include((yield* Effect.flip(run)).detail, "at its limit");
+      assert.lengthOf(posts(), 0);
+      assert.lengthOf(dispatched, 0);
+      return;
+    }
+    yield* run;
+    // No request waits, so the router could not work out "until the reset" itself.
+    assert.lengthOf(posts(), 1);
+    assert.deepInclude(posts()[0]!.body, {
+      sessions: ["root"],
+      override: true,
+      expires_at: resetAt,
+    });
+    const [update, wake] = dispatched;
+    // The user's own snooze would hold the continuation back until it ends.
+    assert.equal(wake?.type, "thread.unsnooze");
+    assert.lengthOf(dispatched, 2);
+    if (update?.type !== "thread.metadata.update") throw new Error("Recovery was not updated");
+    // Limit recovery takes over from here: it continues this run now, and once per update.
+    const continuation = limitRecoveryCommand(
+      {
+        ...thread,
+        snoozedUntil: null,
+        id: threadId,
+        status: "failed",
+        lastErrorClass: "usage_limit",
+        latestRunId: runId,
+        latestRunCompletedAt: at,
+        usageLimitResetAt: resetAt,
+        pendingRuntimeRequest: null,
+        routerQuotaPause: true,
+        limitRecovery: update.limitRecovery,
+      } as never,
+      false,
+      0,
+    );
+    assert.equal(continuation?.type, "message.dispatch");
+  }).pipe(Effect.provide(Layer.merge(layer, orchestrator)), Effect.scoped);
+});
 
 it.effect("changes a running Run now in one step and then ends its older copies", () => {
   const running = {

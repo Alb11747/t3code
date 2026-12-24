@@ -1024,7 +1024,7 @@ it.effect.each(["live", "recovery"] as const)(
               failure: {
                 class: "usage_limit",
                 code: ROUTER_WORK_QUOTA_PAUSE,
-                message: "Quota exhausted.",
+                message: "Quota admission deferred (5h).",
                 resetAt,
                 retryable: true,
               },
@@ -1061,6 +1061,7 @@ it.effect.each(["live", "recovery"] as const)(
       const [notice] = sent;
       expect(notice?.notification?.outcome).toBe("updated");
       expect(notice?.text).toContain(`hit a usage limit that resets at ${resetAt}`);
+      expect(notice?.text).toContain(`{ threadId: "${childId}", action: "release" }`);
     }).pipe(Effect.provide(layerTest)),
 );
 
