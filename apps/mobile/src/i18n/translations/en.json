@@ -7428,8 +7428,8 @@
   "e175a5256e005834": ["Unsubscribe from ", ["title"]],
   "a08d0b24b01d7612": "No subscriptions",
   "48941b21598b4f0a": [["account"], " has no usage left. The router checks again ", ["releaseAt"], "."],
-  "e77ee05c32c62ecb": [["account"], " reached its weekly limit, which resets ", ["resetAt"], "."],
-  "64c67fefd4d681fa": [["account"], " reached its usage limit, which resets ", ["resetAt"], "."],
   "abe31aff0e6701e2": "Priority",
-  "139812926d859d81": "Priority threads go first."
+  "139812926d859d81": "Priority threads go first.",
+  "d157398efa2e0db9": [["account"], "'s weekly limit resets ", ["resetAt"], "."],
+  "034231ece0390035": [["account"], "'s limit resets ", ["resetAt"], "."]
 }

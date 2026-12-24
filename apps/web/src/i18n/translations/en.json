@@ -12766,8 +12766,6 @@
   "5fdde25b80225af0": "Let every Codex request use paid credits. No credit reserve is kept, so runs can spend all remaining paid credits. Your default and each thread's choice are kept and apply again when you turn this off. Turns already running keep their credit access.",
   "83f9c84743efdcbb": "Set by a compaction rule.",
   "48941b21598b4f0a": [["account"], " has no usage left. The router checks again ", ["releaseAt"], "."],
-  "e77ee05c32c62ecb": [["account"], " reached its weekly limit, which resets ", ["resetAt"], "."],
-  "64c67fefd4d681fa": [["account"], " reached its usage limit, which resets ", ["resetAt"], "."],
   "facfa23082bc2bd2": "Change…",
   "dca57a01f29ba6d0": "Could not change Run now",
   "42cff69864bf83a0": "Failed to update the thread's priority",
@@ -12779,5 +12777,7 @@
   "651bfbe3efb3fc52": "Clear…",
   "23acf773950b0782": "Clear the safety-margin override?",
   "543027f084c242eb": "The normal safety margin applies again. New requests from this thread may wait or start on another account sooner.",
-  "4f113bb0bc732b3d": "Clear"
+  "4f113bb0bc732b3d": "Clear",
+  "d157398efa2e0db9": [["account"], "'s weekly limit resets ", ["resetAt"], "."],
+  "034231ece0390035": [["account"], "'s limit resets ", ["resetAt"], "."]
 }

@@ -263,6 +263,13 @@ function ThreadAccountPickerChip(
     });
   };
 
+  function askBeforeMove(account: UsageLimitSourceAccount, dropsThinking: boolean) {
+    // The menu floats above dialogs and would cover the question.
+    setOpen(false);
+    openThreadAccountPicker(null);
+    setPendingMove({ account, dropsThinking });
+  }
+
   async function apply(
     account: RouterAccountAlias | null,
     waitWhenOut: boolean,
@@ -301,7 +308,7 @@ function ThreadAccountPickerChip(
       // The owner can change after the menu opened; ask instead of failing.
       const target = byAlias(account);
       if (target && isMoveRefusal(cause)) {
-        setPendingMove({ account: target, dropsThinking: true });
+        askBeforeMove(target, true);
         return;
       }
       fail(gt`Could not switch accounts`, result);
@@ -344,7 +351,7 @@ function ThreadAccountPickerChip(
         account: alias,
       });
       if (dropsThinking || large) {
-        setPendingMove({ account, dropsThinking });
+        askBeforeMove(account, dropsThinking);
         return;
       }
     }

@@ -544,12 +544,12 @@ describe("keepWarmHoldCopy", () => {
     };
     expect(keepWarmHoldCopy(spent, () => "<time>")).toEqual({
       title: "Usage limit reached",
-      description: `${HELD} reached its usage limit, which resets <time>.`,
+      description: `${HELD}'s limit resets <time>.`,
     });
     const { kind: _kind, ...warm } = spent;
     expect(keepWarmHoldCopy({ ...warm, window: "7d" }, () => "<time>")).toEqual({
       title: "Usage limit reached",
-      description: `${HELD} reached its weekly limit, which resets <time>.`,
+      description: `${HELD}'s weekly limit resets <time>.`,
     });
     expect(keepWarmHoldCopy({ ...warm, released: true }, () => "<time>").title).toBe(
       "Run now is on",

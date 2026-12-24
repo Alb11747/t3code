@@ -618,8 +618,8 @@ function holdWaitCopy(
       description: hold.resetUnknown
         ? resolve(msg`${{ account }} has no usage left. The router checks again ${{ releaseAt }}.`)
         : hold.window === "7d"
-          ? resolve(msg`${{ account }} reached its weekly limit, which resets ${{ resetAt }}.`)
-          : resolve(msg`${{ account }} reached its usage limit, which resets ${{ resetAt }}.`),
+          ? resolve(msg`${{ account }}'s weekly limit resets ${{ resetAt }}.`)
+          : resolve(msg`${{ account }}'s limit resets ${{ resetAt }}.`),
     };
   }
   // Router rule wait-reports: every surface names the router's kind and reason.
