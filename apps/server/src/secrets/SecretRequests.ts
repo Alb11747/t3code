@@ -1,7 +1,7 @@
 // Answers stay in the secret store behind one-use refs; orchestration records only request status.
 // Consuming tools keep values out of transcripts, projections, clients and model context.
 // A `file` request instead moves its value to an owner-only file for the agent's own shell.
-// A secret the user pasted in chat goes straight to such a file, with no card.
+// A secret the agent already has goes straight to such a file or behind a ref, with no card.
 import {
   CommandId,
   SecretRef,
@@ -100,6 +100,14 @@ export class SecretRequests extends Context.Service<
         readonly requestKey: string;
       } & ({ readonly value: string } | { readonly reference: SecretReference }),
     ) => Effect.Effect<string, SecretRequestError>;
+    /** Stores a secret the agent already has behind a one-use ref, for a tool that takes one. */
+    readonly savePastedRef: (input: {
+      readonly threadId: ThreadId;
+      readonly projectId: ProjectId;
+      readonly requestNamespace: string;
+      readonly requestKey: string;
+      readonly value: string;
+    }) => Effect.Effect<SecretRef, SecretRequestError>;
   }
 >()("t3/secrets/SecretRequests") {}
 
@@ -424,6 +432,35 @@ const make = Effect.gen(function* () {
     }).pipe(consumeLock.withPermits(1));
   });
 
+  const savePastedRef: SecretRequests["Service"]["savePastedRef"] = Effect.fn(
+    "SecretRequests.savePastedRef",
+  )(function* (input) {
+    const ref = yield* refFor(
+      input.threadId,
+      `pasted-ref\u0000${input.requestNamespace}\u0000${input.requestKey}`,
+    );
+    const encoded = yield* encodeStored({
+      projectId: input.projectId,
+      value: input.value,
+      savedAt: yield* Clock.currentTimeMillis,
+    }).pipe(Effect.orDie);
+    // As in savePasted, a retry leaves a value that still waits unchanged, so a ref already handed
+    // out never yields another value.
+    yield* readRef({ ref, projectId: input.projectId }).pipe(
+      Effect.catchIf(
+        (error) => error.reason === "ref_unavailable" || error.reason === "ref_expired",
+        () =>
+          store
+            .set(storeName(ref), new TextEncoder().encode(encoded))
+            .pipe(
+              Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
+            ),
+      ),
+      consumeLock.withPermits(1),
+    );
+    return ref;
+  });
+
   const sweepExpired = Effect.gen(function* () {
     if (store.directory === undefined) return;
     const now = yield* Clock.currentTimeMillis;
@@ -470,7 +507,7 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  return SecretRequests.of({ answer, savedRef, consume, saveToFile, savePasted });
+  return SecretRequests.of({ answer, savedRef, consume, saveToFile, savePasted, savePastedRef });
 });
 
 export const layer = Layer.effect(SecretRequests, make);

@@ -1662,14 +1662,14 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
   }),
   placeholder: Schema.optional(TrimmedNonEmptyString),
   delivery: Schema.optional(Schema.Literals(["secretRef", "file"])).annotate({
-    description: "secretRef (default) for a T3 tool; file for a command.",
+    description: "secretRef (default, except with `value`) for a T3 tool; file for a command.",
   }),
   fields: Schema.optional(RequestSecretFields).annotate({
     description:
       'Values only the user has, in one card, e.g. email + password, with delivery "file". Returns `files` by name.',
   }),
   value: Schema.optional(PastedSecretValue).annotate({
-    description: "Pasted in this thread; no card.",
+    description: "Already in this thread; no card.",
   }),
   /** Default 10 minutes. */
   timeoutMs: Schema.optional(
@@ -1685,7 +1685,7 @@ export const OrchestratorMcpRequestSecretResult = Schema.Union([
   Schema.Struct({
     status: Schema.Literal("saved"),
     secretRef: SecretRef.annotate({
-      description: "One-use. Pass to a tool that accepts a secretRef. You never see the value.",
+      description: "One-use. Pass to a tool that accepts a secretRef.",
     }),
   }),
   Schema.Struct({

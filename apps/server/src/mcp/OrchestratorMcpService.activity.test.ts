@@ -1629,16 +1629,15 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           }
           expect(dispatched).toEqual([]);
 
-          const asRef = yield* service
-            .requestSecret(makeScope(), {
-              label: "Pixel PIN",
-              reason: "Unlocks the test phone.",
-              value: "482916",
-              delivery: "secretRef",
-            })
-            .pipe(Effect.flip);
-          expect(asRef.code).toBe("invalid_request");
-          expect(asRef.message).not.toContain("482916");
+          const asRef = yield* service.requestSecret(makeScope(), {
+            label: "Pixel PIN",
+            reason: "Unlocks the test phone.",
+            value: "482916",
+            delivery: "secretRef",
+          });
+          expect(asRef).toEqual({ status: "saved", secretRef: expect.any(String) });
+          expect(JSON.stringify(asRef)).not.toContain("482916");
+          expect(dispatched).toEqual([]);
 
           for (const conflicting of [{ delivery: "secretRef" as const }, { value: "pw" }]) {
             const refused = yield* service

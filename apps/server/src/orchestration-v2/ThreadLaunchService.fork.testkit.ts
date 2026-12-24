@@ -328,6 +328,7 @@ export function runThreadLaunchServiceForkSuite<E>({
                 consume: noSecrets,
                 saveToFile: noSecrets,
                 savePasted: noSecrets,
+                savePastedRef: noSecrets,
               }),
             ),
           ),

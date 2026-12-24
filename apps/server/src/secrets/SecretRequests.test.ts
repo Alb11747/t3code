@@ -756,6 +756,36 @@ it.effect("a secret the card promised to keep from the agent is never written to
   ),
 );
 
+it.effect("a pasted secret can go behind a one-use ref of its thread's project, with no card", () =>
+  withService(({ service, storedValues, dispatched }) =>
+    Effect.gen(function* () {
+      const pasted = {
+        threadId,
+        projectId,
+        requestNamespace: "session-a",
+        requestKey: "key-1",
+        value: "pasted",
+      };
+      const ref = yield* service.savePastedRef(pasted);
+      assert.deepEqual(dispatched, []);
+      const elsewhere = yield* service
+        .consume({ ref, projectId: ProjectId.make("another-project") })
+        .pipe(Effect.flip);
+      assert.equal(elsewhere.reason, "ref_unavailable");
+      // A repeated call returns the same ref and keeps the first value, like a pasted file.
+      assert.equal(yield* service.savePastedRef({ ...pasted, value: "other" }), ref);
+      assert.equal(yield* service.consume({ ref, projectId }), "pasted");
+      assert.deepEqual(yield* storedValues, []);
+      const reused = yield* service.consume({ ref, projectId }).pipe(Effect.flip);
+      assert.equal(reused.reason, "ref_unavailable");
+      assert.notEqual(
+        yield* service.savePastedRef({ ...pasted, requestNamespace: "session-b" }),
+        ref,
+      );
+    }),
+  ),
+);
+
 it.effect("a pasted secret goes straight to an owner-only file, with no card", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

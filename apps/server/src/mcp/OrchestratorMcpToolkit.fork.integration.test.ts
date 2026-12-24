@@ -1398,6 +1398,24 @@ describe("orchestrator MCP toolkit", () => {
               .pipe(Effect.flip);
             expect(reused.message).toContain("already used");
 
+            // One the agent already has gets a ref too, without a card.
+            const pasted = yield* invoke("request_secret", {
+              label: "Task server secret",
+              reason: "For the task server entry.",
+              value: "pasted-secret",
+              delivery: "secretRef",
+            });
+            const pastedRef = (pasted.structuredContent as { secretRef: string }).secretRef;
+            expect(pasted.structuredContent).toEqual({ status: "saved", secretRef: pastedRef });
+            expect(yield* secretRequests.consume({ ref: pastedRef as never, projectId })).toBe(
+              "pasted-secret",
+            );
+            expect(
+              (yield* orchestrator.getThreadProjection(parentThreadId)).turnItems.filter(
+                (item) => item.type === "secret_request",
+              ),
+            ).toHaveLength(1);
+
             const delegatedOptions = [
               { id: "effort", value: "max" },
               { id: "fastMode", value: true },
