@@ -1,9 +1,10 @@
-import type {
-  ProviderInstanceId,
-  RouterAccountAlias,
-  ServerProvider,
-  ThreadAccountPreview,
-  ThreadAccountRequestKind,
+import {
+  type ProviderInstanceId,
+  type RouterAccountAlias,
+  type ServerProvider,
+  THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
+  type ThreadAccountPreview,
+  type ThreadAccountRequestKind,
 } from "@t3tools/contracts";
 import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
 import { mSource, msg, type M } from "gt-i18n";
@@ -64,6 +65,27 @@ export function previewAccount(
   preview: ThreadAccountPreview | null | undefined,
 ): RouterAccountAlias | null {
   return preview && !preview.approximate ? preview.account : null;
+}
+
+/**
+ * Whether moving the conversation to `account` asks first: its context is large and another account
+ * has it cached, so the move writes all of it again. Until the first preview arrives the warm
+ * account is not known, so it asks too. A preview read as null is a hub that cannot tell.
+ */
+export function accountMoveNeedsConfirm(input: {
+  readonly contextTokens: number | null;
+  /** The preview query, whose `data` is null both before it has read and on such a hub. */
+  readonly preview: { readonly data: ThreadAccountPreview; readonly isSuccess: boolean };
+  readonly account: RouterAccountAlias;
+}): boolean {
+  const { contextTokens, account } = input;
+  const { data, isSuccess } = input.preview;
+  if (contextTokens === null || contextTokens < THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS) {
+    return false;
+  }
+  if (data === null && !isSuccess) return true;
+  const warm = data?.current ?? null;
+  return warm !== null && warm !== account;
 }
 
 type AccountNaming = Parameters<typeof accountShortLabel>[0];

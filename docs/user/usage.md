@@ -106,7 +106,9 @@ A hub can also cap how much of an account's 5-hour limit shorter threads use, ke
 
 Switching an existing thread re-sends its context to the new account as a cold cache write. The
 menu says which account has the context cached, or that none has, in which case a switch costs
-nothing extra.
+nothing extra. On web and desktop, picking another account while a large context (60,000 tokens or
+more) is cached asks first. On Claude you can also compact first there, so the new account writes
+only the summary.
 Some conversations stay bound to the account they started on; moving one asks first, because its
 earlier thinking is dropped (messages, tool results and files stay). The thread then drops that
 old thinking on every turn until it next compacts. Asking first needs quota router 0.24.0 or

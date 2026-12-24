@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
 import {
+  accountMoveNeedsConfirm,
   accountRequestKind,
   createAccountSendGuard,
   sendJoinsRunningTurn,
@@ -53,6 +54,29 @@ function setup() {
     reads: () => reads,
   };
 }
+
+// https://github.com/Alb11747/t3code/issues/241
+describe("accountMoveNeedsConfirm", () => {
+  it("asks before a large context leaves the account that has it cached", () => {
+    const asks = (
+      account: RouterAccountAlias,
+      contextTokens: number | null = 60_000,
+      data: ThreadAccountPreview = preview(MAX),
+      isSuccess = true,
+    ) => accountMoveNeedsConfirm({ account, contextTokens, preview: { data, isSuccess } });
+    expect(asks(PRO)).toBe(true);
+    // Back to the warm account, a small or unknown context, and a cold one cost nothing extra.
+    expect(asks(MAX)).toBe(false);
+    expect(asks(PRO, 59_999)).toBe(false);
+    expect(asks(PRO, null)).toBe(false);
+    expect(asks(PRO, 60_000, { ...preview(MAX)!, current: null })).toBe(false);
+    // A hub that cannot tell which account is warm never asks; one that has not answered does.
+    expect(asks(PRO, 60_000, null)).toBe(false);
+    expect(asks(PRO, 60_000, null, false)).toBe(true);
+    // A failed refresh keeps the last answer.
+    expect(asks(MAX, 60_000, preview(MAX), false)).toBe(false);
+  });
+});
 
 describe("createAccountSendGuard", () => {
   it("stops one send when the account changed; a press soon after sends whatever the router says", async () => {

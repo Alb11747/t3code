@@ -2,7 +2,10 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { previewAccount } from "@t3tools/client-runtime/thread-account-guard";
+import {
+  accountMoveNeedsConfirm,
+  previewAccount,
+} from "@t3tools/client-runtime/thread-account-guard";
 import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
 import {
   type EnvironmentId,
@@ -124,7 +127,7 @@ export function ThreadAccountPicker(props: PickerProps) {
 function useAccountPreviews(props: PickerProps) {
   const nextAtom = threadAccountPreviewAtom(props, "next");
   const compactionAtom = threadAccountPreviewAtom(props, "compaction");
-  const next = useEnvironmentQuery<ThreadAccountPreview, unknown>(nextAtom).data;
+  const nextQuery = useEnvironmentQuery<ThreadAccountPreview, unknown>(nextAtom);
   const compaction = useEnvironmentQuery<ThreadAccountPreview, unknown>(compactionAtom).data;
   const refresh = () => refreshPreviews(nextAtom, compactionAtom);
   const refreshNow = useEffectEvent(refresh);
@@ -149,7 +152,7 @@ function useAccountPreviews(props: PickerProps) {
 
   // A context crossing the router's small-context threshold can move the pick too; the 20-second
   // refresh catches it and the check before each send reads the router fresh.
-  return { next, compaction, refresh };
+  return { next: nextQuery.data, nextQuery, compaction, refresh };
 }
 
 function refreshPreviews(...atoms: ReadonlyArray<Parameters<typeof appAtomRegistry.refresh>[0]>) {
@@ -179,7 +182,11 @@ function ThreadAccountPickerChip(
   const stallResumed = useDeadlinePassed(resumesAt);
   const externallyOpen = useThreadAccountPickerOpen(threadKey);
   const [open, setOpen] = useState(false);
-  const [pendingMove, setPendingMove] = useState<UsageLimitSourceAccount | null>(null);
+  const [pendingMove, setPendingMove] = useState<{
+    readonly account: UsageLimitSourceAccount;
+    /** The conversation is bound to its account, so the move drops its earlier thinking. */
+    readonly dropsThinking: boolean;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const runSet = useAtomCommand(serverEnvironment.setThreadAccount, { reportFailure: false });
   const permitted = useAtomValue(serverEnvironment.setThreadAccount.permissionAtom(environmentId));
@@ -294,7 +301,7 @@ function ThreadAccountPickerChip(
       // The owner can change after the menu opened; ask instead of failing.
       const target = byAlias(account);
       if (target && isMoveRefusal(cause)) {
-        setPendingMove(target);
+        setPendingMove({ account: target, dropsThinking: true });
         return;
       }
       fail(gt`Could not switch accounts`, result);
@@ -329,11 +336,27 @@ function ThreadAccountPickerChip(
   function pick(account: UsageLimitSourceAccount | null) {
     const alias = account?.routerAlias ?? null;
     if (alias === (choice?.account ?? null)) return;
-    if (!isDraft && account && owner && owner.routerAlias !== alias) {
-      setPendingMove(account);
-      return;
+    if (!isDraft && account && alias !== null) {
+      const dropsThinking = owner !== undefined && owner.routerAlias !== alias;
+      const large = accountMoveNeedsConfirm({
+        contextTokens: props.contextTokens,
+        preview: previews.nextQuery,
+        account: alias,
+      });
+      if (dropsThinking || large) {
+        setPendingMove({ account, dropsThinking });
+        return;
+      }
     }
     void apply(alias, waits);
+  }
+
+  function confirmMove(compactFirst: boolean) {
+    setPendingMove(null);
+    if (!pendingMove?.account.routerAlias) return;
+    const { account, dropsThinking } = pendingMove;
+    const stall = compactFirst ? (choice?.stall ?? false) : waits;
+    void apply(account.routerAlias ?? null, stall, dropsThinking, compactFirst);
   }
 
   const isOpen = open || externallyOpen;
@@ -476,10 +499,12 @@ function ThreadAccountPickerChip(
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {gt`Switch this thread to ${{ account: pendingMove ? accountLabel(pendingMove) : gt`another account` }}?`}
+              {gt`Switch this thread to ${{ account: pendingMove ? accountLabel(pendingMove.account) : gt`another account` }}?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {gt`Earlier thinking will be dropped. It is tied to ${{ account: owner ? accountLabel(owner) : gt`the current account` }} and the new account cannot read it. Messages, tool results and files stay.`}{" "}
+              {pendingMove?.dropsThinking
+                ? `${gt`Earlier thinking will be dropped. It is tied to ${{ account: owner ? accountLabel(owner) : gt`the current account` }} and the new account cannot read it. Messages, tool results and files stay.`} `
+                : null}
               {contextNote}
               {offersCompaction
                 ? ` ${gt`Compacting first runs the compaction on the warm cache, so the new account writes only the summary.`}`
@@ -491,26 +516,11 @@ function ThreadAccountPickerChip(
               <T>Cancel</T>
             </AlertDialogClose>
             {offersCompaction ? (
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => {
-                  const target = pendingMove?.routerAlias;
-                  setPendingMove(null);
-                  if (target) void apply(target, choice?.stall ?? false, true, true);
-                }}
-              >
+              <Button variant="outline" disabled={busy} onClick={() => confirmMove(true)}>
                 <T>Compact first</T>
               </Button>
             ) : null}
-            <Button
-              disabled={busy}
-              onClick={() => {
-                const target = pendingMove?.routerAlias;
-                setPendingMove(null);
-                if (target) void apply(target, waits, true);
-              }}
-            >
+            <Button disabled={busy} onClick={() => confirmMove(false)}>
               {offersCompaction ? <T>Switch now</T> : <T>Switch account</T>}
             </Button>
           </AlertDialogFooter>
