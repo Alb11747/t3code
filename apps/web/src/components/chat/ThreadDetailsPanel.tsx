@@ -323,15 +323,16 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             density === "full" && !props.draftId && visible.servers ? (
               <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />
             ) : null,
+          // Fork: these lists scroll and never count toward density, so a short card keeps them.
           automations:
-            density === "full" && !props.draftId && visible.automations ? (
+            !props.draftId && visible.automations ? (
               <ThreadAutomationsPanel
                 environmentId={props.environmentId}
                 threadId={props.threadId}
               />
             ) : null,
           relationships:
-            density === "full" && !props.draftId && (visible.lineage || visible.sideChats) ? (
+            !props.draftId && (visible.lineage || visible.sideChats) ? (
               <>
                 <ThreadRelationshipsPanel
                   environmentId={props.environmentId}
