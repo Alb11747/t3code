@@ -127,6 +127,7 @@ const registration = (
                     session: "native-session",
                     hold: held,
                   },
+                  hub: refresh?.turns.find((entry) => entry.threadId === threadId)?.hub,
                 }
               : null,
           ),

@@ -12,6 +12,7 @@ import {
   type ClaudeKeepWarmAccountReleaseInput,
   type ClaudeKeepWarmAccountReleaseResult,
   type ClaudeKeepWarmActionInput,
+  type ClaudeKeepWarmHold,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -396,15 +397,27 @@ export const make = Effect.gen(function* () {
       });
     // Agents name accounts by email; the routing view by the router's alias.
     const named = input.account.toLowerCase();
-    const turns = held.filter(
-      ({ hub, hold }) =>
-        hub?.sourceId === input.sourceId &&
-        (hub.alias === input.account || hold.account?.toLowerCase() === named),
-    );
+    const onAccount = ({
+      hub,
+      hold,
+    }: {
+      readonly hub?: ClaudeKeepWarm.ClaudeKeepWarmHub | undefined;
+      readonly hold: ClaudeKeepWarmHold;
+    }) =>
+      hub?.sourceId === input.sourceId &&
+      (hub.alias === input.account || hold.account?.toLowerCase() === named);
+    const turns = held.filter(onAccount);
     const released: Array<ThreadId> = [];
     const skipped: Array<{ threadId: ThreadId; reason: string }> = [];
     const failed: Array<{ threadId: ThreadId; detail: string }> = [];
-    for (const { threadId, hold } of turns) {
+    for (const { threadId } of turns) {
+      // Each release before this one waited for the router, so the hold can have moved or ended.
+      const current = yield* keepWarm.find(threadId);
+      if (current === null || !onAccount({ hub: current.hub, hold: current.turn.hold })) {
+        skipped.push({ threadId, reason: "This thread no longer waits for this account." });
+        continue;
+      }
+      const { hold } = current.turn;
       if (hold.released || hold.activeRelease) {
         skipped.push({ threadId, reason: "Already released." });
         continue;

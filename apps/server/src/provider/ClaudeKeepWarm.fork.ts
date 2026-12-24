@@ -245,6 +245,8 @@ export class ClaudeKeepWarm extends Context.Reference<{
   readonly find: (threadId: ThreadId) => Effect.Effect<{
     readonly session: ClaudeKeepWarmSession;
     readonly turn: ClaudeKeepWarmTurn & { readonly hold: ClaudeKeepWarmHold };
+    /** The hub and router alias that reported the hold, when known. */
+    readonly hub?: ClaudeKeepWarmHub | undefined;
   } | null>;
   /** Makes the next poll read the router again, after a change the hold may not survive. */
   readonly forget: Effect.Effect<void>;
@@ -671,7 +673,11 @@ export const make = Effect.gen(function* () {
     for (const session of sessions) {
       const turn = yield* session.turn;
       if (turn?.threadId === threadId && turn.hold !== null) {
-        return { session, turn: { ...turn, hold: turn.hold } };
+        return {
+          session,
+          turn: { ...turn, hold: turn.hold },
+          hub: reportedHubs.get(turn.session),
+        };
       }
     }
     return null;

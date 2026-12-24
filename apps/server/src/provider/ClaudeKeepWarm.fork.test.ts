@@ -1562,3 +1562,46 @@ it.effect("runs one hub account's held turns now and reports skips and failures"
     assert.equal(unread.detail, "Could not read this hub's held requests. Nothing was released.");
   }).pipe(Effect.provide(Layer.merge(layer, threadSessions())), Effect.scoped);
 });
+
+// https://github.com/Alb11747/t3code/issues/241
+it.effect("skips a thread whose hold moved to another account during an account's Run now", () => {
+  const held = [1, 2].map((index) => {
+    const { session } = fakeSession(`session-${index}`, index);
+    return { threadId: ThreadId.make(`${threadId}-${index}`), session, hub: hubOn("account-a") };
+  });
+  const sent: Array<string> = [];
+  return Effect.gen(function* () {
+    for (const { session } of held) {
+      yield* session.show(yield* session.turn, { ...hold, account: "a@example.com" });
+    }
+    const actions = yield* ClaudeKeepWarmActions.make;
+    const result = yield* actions.releaseAccount({ sourceId: "hub", account: "a@example.com" });
+    assert.deepEqual(sent, ["session-1"]);
+    assert.deepEqual(result.released, [held[0]!.threadId]);
+    assert.deepEqual(result.skipped, [
+      { threadId: held[1]!.threadId, reason: "This thread no longer waits for this account." },
+    ]);
+  }).pipe(
+    Effect.provide(threadSessions()),
+    Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
+      register: () => Effect.void,
+      forget: Effect.void,
+      find: Effect.fnUntraced(function* (id) {
+        const entry = held.find(({ threadId }) => threadId === id)!;
+        const turn = yield* entry.session.turn;
+        return { session: entry.session, turn: { ...turn, hold: turn.hold! }, hub: entry.hub };
+      }),
+      refresh: Effect.forEach(held, ({ threadId, session, hub }) =>
+        Effect.map(session.turn, (turn) => ({ threadId, hold: turn.hold!, hub })),
+      ).pipe(Effect.map((turns) => ({ read: ["hub"], turns }))),
+      overrideUsageHold: Effect.fnUntraced(function* (turn) {
+        sent.push(turn.session);
+        const other = held[1]!;
+        other.hub = hubOn("account-b");
+        yield* other.session.show(yield* other.session.turn, { ...hold, account: "b@example.com" });
+      }),
+    }),
+  );
+});
+
+const hubOn = (alias: string) => ({ sourceId: "hub", url: "https://hub.test", alias });
