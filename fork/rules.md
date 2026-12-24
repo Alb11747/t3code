@@ -180,7 +180,7 @@ An unenforceable wait fails before dispatch.
 
 ### work-hook
 
-The user's hook file decides whether an agent or a schedule may start work on a model. T3 has no such rules of its own and changes nothing without a file. Only the user can set the file.
+The user's hook file decides whether an agent or a schedule may start work on a model. T3 has no such rules of its own and changes nothing without a file. The user or an agent with full access sets the file.
 
 A message a person sends in the app never reaches the hook, and neither does a turn it was joined to. The CLI's thread commands and outside MCP clients count as agents, because an agent can use them too. A resume counts as the turn it goes on with. Notices are never asked: a refused notice would count as delivered, and a child's finished result would be lost. Compactions are not asked.
 
@@ -208,7 +208,7 @@ A delegated run waiting in T3's own launch queue keeps its starting status, says
 
 ### agent-settings
 
-User-only settings include secrets, credentials, tokens, authentication, pairing, commands and binaries, permissions, runtime ceilings, spending switches, remote access, deletion, retention, hiding, global auto-settle, thread aliases and anything widening agent or remote access. Agents may edit usage model aliases, which do not route messages. Any change, replacement or deletion of a protected setting invalidates the whole patch. Agents may inspect protected settings only where no secret is exposed. An unreadable secret never turns on what the user turned off for agents.
+Agents with full access may change every fork setting except those that allow spending: `agentsCanRedeemResetCredits`, `agentsCanAllowCodexCredits`, `codexCreditBlockDisabled`, `codexPlanUsageOnly` and `codexPaused`, because resuming starts held runs that may use credits. A new fork setting starts as agent-editable. Upstream's settings stay user-only where they hold secrets, credentials, tokens, authentication or pairing, name commands and binaries, or decide permissions, runtime ceilings, spending, remote access, deletion, retention, hiding or global auto-settle. Agents may also add and change usage sources, including the address and key, but not remove one. An MCP client outside a thread may change neither usage sources nor the work hook, which need provider management. A saved key is never shown, and changing a source's address clears it, so it never goes to an address it was not saved for. An agent tells the user which settings it changed. Any change, replacement or deletion of a protected setting invalidates the whole patch. Agents may inspect protected settings only where no secret is exposed. An unreadable secret never turns on what the user turned off for agents.
 
 ### prompt-cleanup
 

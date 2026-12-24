@@ -202,7 +202,7 @@ Connection traces identify clients. Startup stalls, delayed handoffs, repeated f
 
 ### Agent settings
 
-Agents can edit fork settings through MCP and service methods except user-only settings. [Protected settings](rules.md#agent-settings)
+Agents with full access can edit fork settings through MCP and service methods, except those that allow spending. That includes the work hook file, thread aliases, the MCP gateway, the Simlock device hosts switch and usage sources. [Protected settings](rules.md#agent-settings)
 
 ### Windows tray
 

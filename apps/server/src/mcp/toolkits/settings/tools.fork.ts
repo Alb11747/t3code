@@ -37,7 +37,7 @@ const SettingsReadTool = Tool.make("t3_settings_read", {
 const SettingsUpdateTool = Tool.make("t3_settings_update", {
   ...shared,
   description:
-    "Change server settings with a JSON merge patch over settings.json: objects merge, `null` removes. Credentials, commands T3 runs, permissions, remote access, and settings that delete data, hide threads or spend quota stay the user's: a patch touching them is refused whole, so ask the user. Live full-access or default caller only.",
+    "Change server settings with a JSON merge patch over settings.json: objects merge, `null` removes. Credentials except a usage source's key, commands T3 runs except the work hook, permissions, remote access, and settings that delete data, hide threads or allow spending stay the user's: a patch touching them is refused whole, so ask the user. Tell the user what you changed. Live full-access or default caller only.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     patch: Schema.Record(Schema.String, Schema.Unknown),

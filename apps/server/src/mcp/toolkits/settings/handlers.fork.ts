@@ -34,6 +34,9 @@ const failure = (error: AgentSettings.AgentSettingsError | ServerSettingsError) 
     message: error.message,
   });
 
+// Their RPC needs provider management, which an outside client's approval never includes.
+const PROVIDER_MANAGED = ["agentWorkHook", "usageLimitSources"];
+
 export const layer = McpToolAccess.toLayer(SettingsToolkit, {
   t3_settings_read: McpToolAccess.reads(({ path }) =>
     Effect.gen(function* () {
@@ -44,6 +47,12 @@ export const layer = McpToolAccess.toLayer(SettingsToolkit, {
   t3_settings_update: McpToolAccess.writesEnvironment(({ patch }, check) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (PROVIDER_MANAGED.some((key) => Object.hasOwn(patch, key))) {
+        yield* McpInvocationContext.requireThreadScope(
+          scope,
+          `Changing ${PROVIDER_MANAGED.join(" or ")}`,
+        );
+      }
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const update = Effect.gen(function* () {
         // The turn may have ended, or the thread's modes changed, while this waited for the lock.

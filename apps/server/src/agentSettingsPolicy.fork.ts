@@ -1,7 +1,7 @@
-// Fork: who may change each server setting through `t3_settings_update`. Records are exhaustive, so
-// a new key fails typecheck until classified. Credentials, executed commands, permissions, spending,
-// deletion, hiding and remote access are the user's. Gap: a field added later inside a value
-// classified "agent" (an object or record entry) becomes agent-editable without a decision here.
+// Fork: who may change each server setting through `t3_settings_update`. A new key fails typecheck
+// until classified: a fork setting is "agent" unless it allows spending. Upstream's credentials,
+// commands, permissions, spending, deletion, hiding and remote access are the user's. Gap: a field
+// added later inside an "agent" object or record becomes agent-editable without a decision here.
 import {
   type AntigravitySettings,
   type ClaudeSettings,
@@ -19,12 +19,18 @@ import {
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 
+import { SECRET_REDACTED } from "./settingsSecrets.ts";
+
 /** `internal`: maintained by T3 itself. `theme`: written by `t3_theme_set`, which validates it. */
 type Owner = "agent" | "user" | "internal" | "theme";
 type Node =
   | Owner
   | { readonly agent: (value: unknown, current: unknown) => string | undefined }
-  | { readonly fields: Readonly<Record<string, Node>> }
+  | {
+      readonly fields: Readonly<Record<string, Node>>;
+      /** Only the user removes the whole entry, even where agents may change every field. */
+      readonly removal?: "user";
+    }
   | { readonly each: (key: string, current: unknown) => Node };
 
 type Exhaustive<T> = { readonly [K in keyof T]-?: Node };
@@ -114,12 +120,21 @@ const providerInstance = (id: string, current: unknown): Node => {
   return { fields: envelope };
 };
 
+// Saving clears a kept key when `url` changes (`withoutRedirectedSecrets`), so an agent never sends
+// a saved key to a new address.
 const USAGE_LIMIT_SOURCE: Exhaustive<UsageLimitSourceConfig> = {
-  kind: "user",
+  kind: "agent",
   label: "agent",
-  url: "user",
-  managementKey: "user",
-  enabled: "user",
+  url: "agent",
+  // Part of a reference would merge into a saved one and name any secret in the user's store. The
+  // marker of a saved key would bring back one that a hand-deleted source of this id left behind.
+  managementKey: {
+    agent: (value) =>
+      value === null || (typeof value === "string" && value.trim() !== SECRET_REDACTED)
+        ? undefined
+        : "must be the key itself; leave it out to keep the saved one",
+  },
+  enabled: "agent",
 };
 
 const MODEL_PREFERENCES: Exhaustive<
@@ -182,7 +197,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   deviceHosts: "user",
   easDeviceHosts: "user",
   simlockDeviceHosts: "user",
-  simlockDeviceHostsEnabled: "user",
+  // Only the switch: the hosts and their tokens stay the user's.
+  simlockDeviceHostsEnabled: "agent",
   // Settling hides threads and starts the settled-worktree deletion clock.
   sidebarAutoSettleAfterDays: "user",
   compactIdleThreads: "agent",
@@ -197,8 +213,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   snoozeLimitedThreads: "agent",
   // Spends quota on its own after a reset.
   autoResumeLimitedThreads: "user",
-  // Spending and the user's pause switch.
   codexPlanUsageOnly: "user",
+  // Resuming starts held runs, which spend credits where a thread or setting allows them.
   codexPaused: "user",
   snoozePresets: "agent",
   // Hides threads from the user.
@@ -219,8 +235,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   dismissedMcpSignIns: "user",
   // Which MCP servers agents can reach.
   disabledAgentMcpServers: "user",
-  // Lets agents reach servers T3 signed in to.
-  mcpGatewayEnabled: "user",
+  // Reaches only servers the user has left on; tokens stay in the server.
+  mcpGatewayEnabled: "agent",
   // Starts these MCP server commands with every session.
   eagerMcpServers: "user",
   sidebarAutoSettleKeepPullRequests: "user",
@@ -268,14 +284,12 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   telemetryTierUpdatedAt: "user",
   sourceControlHosts: "user",
   offeredSourceControlProviders: "agent",
-  // Adding a source chooses where T3 sends a management key.
-  usageLimitSources: {
-    each: (_id, current) => (current === undefined ? "user" : { fields: USAGE_LIMIT_SOURCE }),
-  },
+  // Removing a source would also delete its saved key.
+  usageLimitSources: { each: () => ({ fields: USAGE_LIMIT_SOURCE, removal: "user" }) },
   agentsCanRedeemResetCredits: "user",
   agentsCanAllowCodexCredits: "user",
-  // Runs this file on the server, and it is the user's limit on agents.
-  agentWorkHook: "user",
+  // Runs this file on the server, which only a full-access caller of the tool can change.
+  agentWorkHook: "agent",
   codexCreditBlockDisabled: "user",
   // An API key and the URL it is sent to.
   textGenerators: "user",
@@ -283,8 +297,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   // Lowering it deletes usage history.
   usageHistoryRetentionDays: "user",
   usagePriceOverrides: "agent",
-  // Messages and scheduled prompts route by alias; repointing one redirects them.
-  threadAliases: "user",
+  // Each delivery still checks the thread it resolves to against its sender's or task's limits.
+  threadAliases: "agent",
   usageModelAliases: "agent",
   usageModelFilter: "agent",
   mcpServers: "user",
@@ -335,6 +349,7 @@ function onlyAgentOwned(node: Node, current: unknown): boolean {
   if ("agent" in node) return true;
   if (!isRecord(current)) return false;
   if ("fields" in node) {
+    if (node.removal === "user") return false;
     return Object.entries(current).every(([key, value]) => {
       const field = Object.hasOwn(node.fields, key) ? node.fields[key] : undefined;
       return field !== undefined && onlyAgentOwned(field, value);

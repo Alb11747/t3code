@@ -237,7 +237,7 @@ account you choose. The menu beside it has more:
 
 ## Give a thread a stable name
 
-In the fork, a host owner can add `threadAliases` to the server's `settings.json`, for example:
+In the fork, you or an agent with full access can add `threadAliases` to the server's `settings.json`, for example:
 
 ```json
 {
