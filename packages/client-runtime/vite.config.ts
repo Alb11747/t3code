@@ -4,6 +4,8 @@ import { defineConfig } from "vite-plus";
 export default defineConfig({
   test: {
     environment: "node",
+    // Fork: the repo-wide limit. The routing benchmark runs on a test clock but needs 3-5 s of CPU in CI.
+    testTimeout: 60_000,
     include: ["src/**/*.test.ts", "stories/**/*.story.ts", "benchmarks/**/*.test.ts"],
     setupFiles: [
       "../shared/src/testing/i18n.ts",
