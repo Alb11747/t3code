@@ -1,4 +1,4 @@
-import type { OrchestrationV2AppThread } from "@t3tools/contracts";
+import type { OrchestrationV2AppThread, ThreadNeedsAttentionInput } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 /**
@@ -8,13 +8,21 @@ import * as DateTime from "effect/DateTime";
  */
 export function needsAttentionUpdate(
   thread: OrchestrationV2AppThread,
-  reason: string | null | undefined,
+  input: ThreadNeedsAttentionInput | null | undefined,
   now: DateTime.Utc,
 ): Partial<OrchestrationV2AppThread> {
-  if (reason === undefined) return {};
-  if (reason === null) return { needsAttention: null };
+  if (input === undefined) return {};
+  if (input === null) return { needsAttention: null };
+  const { reason, deadline } =
+    typeof input === "string" ? { reason: input, deadline: undefined } : input;
   return {
-    needsAttention: { reason, at: thread.needsAttention?.at ?? DateTime.formatIso(now) },
+    needsAttention: {
+      reason,
+      at: thread.needsAttention?.at ?? DateTime.formatIso(now),
+      ...(deadline === undefined
+        ? {}
+        : { deadline: DateTime.formatIso(DateTime.makeUnsafe(deadline)) }),
+    },
     ...(thread.settledOverride === "settled"
       ? { settledOverride: null, settledAt: null, unsettledAt: now }
       : {}),

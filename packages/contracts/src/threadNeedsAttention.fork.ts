@@ -9,13 +9,30 @@ export const ThreadNeedsAttentionReason = TrimmedNonEmptyString.check(Schema.isM
 export const ThreadNeedsAttention = Schema.Struct({
   reason: Schema.String,
   at: IsoDateTime,
+  /** When the user must have responded. It only changes what rows show. */
+  deadline: Schema.optional(IsoDateTime),
 });
 export type ThreadNeedsAttention = typeof ThreadNeedsAttention.Type;
 
+const NeedsAttentionDeadline = Schema.String.check(
+  Schema.makeFilter(
+    (value) =>
+      (/T.*(Z|[+-]\d{2}:?\d{2})$/i.test(value) && !Number.isNaN(Date.parse(value))) ||
+      "Expected an ISO time with an offset, such as 2026-12-25T17:00:00-05:00",
+  ),
+);
+
+/** How a mark is set: a plain reason has no deadline, so it also clears an earlier one. */
+export const ThreadNeedsAttentionInput = Schema.Union([
+  ThreadNeedsAttentionReason,
+  Schema.Struct({ reason: ThreadNeedsAttentionReason, deadline: NeedsAttentionDeadline }),
+]);
+export type ThreadNeedsAttentionInput = typeof ThreadNeedsAttentionInput.Type;
+
 export const McpNeedsAttention = Schema.optional(
-  Schema.NullOr(ThreadNeedsAttentionReason).annotate({
+  Schema.NullOr(ThreadNeedsAttentionInput).annotate({
     description:
-      "Keeps the thread open and shows Needs you in the sidebar until cleared. Pass a short reason when the user must act or decide now (work waits on them, or a deadline is about two days away), not for later reminders; it notifies them once. null clears it: do that as soon as it is handled. Settling the thread or changing `autoSettle` clears it too. Setting or clearing it never changes the auto-settle choice. For a question, use the question tool instead. A subagent's mark notifies nobody: report to the parent.",
+      "Keeps the thread open and shows Needs you in the sidebar until cleared. Pass a short reason when the user must act or decide now (work waits on them, or a deadline is about two days away), not for later reminders; it notifies them once. If they must act by a set time, pass `{reason, deadline}` (ISO time with offset) and the row shows the time left; a plain reason drops the deadline. null clears it: do that as soon as it is handled. Settling the thread or changing `autoSettle` clears it too. Setting or clearing it never changes the auto-settle choice. For a question, use the question tool instead. A subagent's mark notifies nobody: report to the parent.",
   }),
 ).annotateKey({ advertiseNull: true });
 

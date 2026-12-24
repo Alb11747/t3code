@@ -37,6 +37,7 @@ import {
   resolveThreadProviderStack,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
+import { rowNeedsAttentionDeadline } from "@t3tools/client-runtime/state/needsAttentionDeadline";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import {
@@ -160,6 +161,7 @@ import { loadUsageResetSnoozeOptions, usageResetSnoozeChoice } from "../usageRes
 import type { UsageResetSnoozeOption } from "@t3tools/client-runtime/usage-reset-snooze";
 import { useQuietThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { NeedsAttentionDeadlineLine, NeedsAttentionTimeLeft } from "./NeedsAttentionDeadline.fork";
 import { SidebarReportFolderToggle } from "./SidebarReportFolderToggle.fork";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
@@ -402,6 +404,10 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
+        <NeedsAttentionDeadlineLine
+          mark={thread.source.needsAttention}
+          timestampFormat={timestampFormat}
+        />
         {thread.source.startHeld != null ? (
           <div className="text-warning-foreground">
             {startHoldLabel(
@@ -932,6 +938,7 @@ export function ThreadTopStatusLabel(props: {
   const { topStatus, thread } = props;
   // Fork: a marked thread that works keeps its working time next to the badge.
   const status = props.status === "action" ? resolveThreadListStatus(thread) : props.status;
+  const deadline = rowNeedsAttentionDeadline(props.status, thread);
   const durationStart =
     status === "preparing" || status === "working"
       ? resolveWorkingStartedAt(thread)
@@ -945,7 +952,9 @@ export function ThreadTopStatusLabel(props: {
           BackgroundThreadAnnouncer and the open thread's
           timeline speak status changes instead. */}
       {topStatus.label}
-      {durationStart !== null ? (
+      {deadline !== null ? (
+        <NeedsAttentionTimeLeft deadline={deadline} />
+      ) : durationStart !== null ? (
         <span aria-hidden>
           <WorkingDuration environmentId={thread.environmentId} startedAt={durationStart} />
         </span>

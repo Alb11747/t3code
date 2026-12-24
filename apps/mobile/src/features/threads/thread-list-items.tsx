@@ -19,6 +19,8 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { chooseUsageResetSnooze, USAGE_RESET_SNOOZE_ACTION } from "./usageResetSnooze.fork";
+import { rowNeedsAttentionDeadline } from "@t3tools/client-runtime/state/needsAttentionDeadline";
+import { NeedsAttentionTimeLeft } from "./NeedsAttentionTimeLeft.fork";
 import { ThreadContextNoteSheet } from "./ThreadContextNoteSheet.fork";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
@@ -335,6 +337,8 @@ export type ThreadRowStatusValue =
       readonly label: StatusLabel;
       /** When the timer after the label started, or null for no timer. */
       readonly timerStartedAt: string | null;
+      /** Fork: shown in the timer's place. */
+      readonly deadline?: string | null;
     };
 
 /** A thread row's run status, shared by the thread list and the Thread rows preview. */
@@ -395,7 +399,9 @@ export function ThreadRowStatus(props: {
         )}
       >
         {label.label === null ? null : m(label.label)}
-        {value.timerStartedAt === null ? null : (
+        {value.deadline ? (
+          <NeedsAttentionTimeLeft deadline={value.deadline} />
+        ) : value.timerStartedAt === null ? null : (
           <ThreadListDuration
             environmentId={props.environmentId}
             startedAt={value.timerStartedAt}
@@ -2592,6 +2598,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       value={{
         kind: "run",
         label: statusEntry,
+        deadline: rowNeedsAttentionDeadline(status, thread),
         // Fork: a marked thread that works keeps its working time next to the badge.
         timerStartedAt:
           timedStatus === "preparing" || timedStatus === "working"

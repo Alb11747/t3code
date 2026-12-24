@@ -61,7 +61,7 @@ import { ThreadReportTo } from "./threadReportTo.fork.ts";
 import { SubscribeToFields, ThreadSubscriptionFields } from "./threadSubscriptions.fork.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { ThreadContextNote, ThreadContextNoteUpdate } from "./threadContextNote.fork.ts";
-import { ThreadNeedsAttention, ThreadNeedsAttentionReason } from "./threadNeedsAttention.fork.ts";
+import { ThreadNeedsAttention, ThreadNeedsAttentionInput } from "./threadNeedsAttention.fork.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
@@ -4126,7 +4126,7 @@ export const OrchestrationV2Command = Schema.Union([
     title: Schema.optional(TrimmedNonEmptyString),
     contextNote: Schema.optional(Schema.NullOr(ThreadContextNoteUpdate)),
     /** Fork: null clears the mark. */
-    needsAttention: Schema.optional(Schema.NullOr(ThreadNeedsAttentionReason)),
+    needsAttention: Schema.optional(Schema.NullOr(ThreadNeedsAttentionInput)),
     /** "once" marks this idle spell and keeps the stored choice; the others clear the mark. */
     compactBeforeCacheExpires: Schema.optional(
       Schema.NullOr(Schema.Union([Schema.Boolean, Schema.Literal("once")])),

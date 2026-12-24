@@ -3,6 +3,7 @@ import { toServerClock } from "@t3tools/client-runtime/clock";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { startWaitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import { rowNeedsAttentionDeadline } from "@t3tools/client-runtime/state/needsAttentionDeadline";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
   formatWorkingDurationLabel,
@@ -67,6 +68,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
+import { NeedsAttentionTimeLeft } from "./NeedsAttentionTimeLeft.fork.tsx";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
@@ -618,6 +620,8 @@ function threadCardStatus(
         ? (thread.latestRun?.completedAt ?? null)
         : resolveThreadWorkingStartedAt(thread),
     showsTimer,
+    /** Fork: shown in the timer's place. */
+    deadline: rowNeedsAttentionDeadline(status, thread),
     recede,
     muteTitle:
       status === "ready" &&
@@ -924,7 +928,15 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
                 ? m(msg({ context: "thread came back from snooze" })`Woke`)
                 : m(card.entry!.label)}
             </Text>
-            {card.showsTimer ? (
+            {card.deadline !== null ? (
+              <View layout={MARGIN_LEFT_4_LAYOUT}>
+                <NeedsAttentionTimeLeft
+                  deadline={card.deadline}
+                  color={statusColor}
+                  style={fadeStyle}
+                />
+              </View>
+            ) : card.showsTimer ? (
               <View layout={MARGIN_LEFT_4_LAYOUT}>
                 <Duration
                   environmentId={thread.environmentId}
@@ -1016,7 +1028,11 @@ function renderStatusControl(input: {
             ? input.timeLabel
             : m(card.entry.label)}
       </Text>
-      {card.showsTimer ? (
+      {card.deadline !== null ? (
+        <View layout={MARGIN_LEFT_4_LAYOUT}>
+          <NeedsAttentionTimeLeft deadline={card.deadline} color={color} style={fadeStyle} />
+        </View>
+      ) : card.showsTimer ? (
         <View layout={MARGIN_LEFT_4_LAYOUT}>
           <Duration
             environmentId={input.environmentId}

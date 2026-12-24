@@ -726,6 +726,19 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         reason: "Approve the transfer",
         at: marked.needsAttention!.at,
       });
+      // A deadline is stored in UTC and read back; a plain reason clears it.
+      yield* configure({
+        needsAttention: { reason: "Approve today", deadline: "2026-12-25T12:00:00-05:00" },
+      });
+      const due = {
+        reason: "Approve today",
+        at: marked.needsAttention!.at,
+        deadline: "2026-12-25T17:00:00.000Z",
+      };
+      expect((yield* threads.getThreadShell(markedId))?.needsAttention).toEqual(due);
+      expect((yield* read).needsAttention).toEqual(due);
+      yield* configure({ needsAttention: "Approve the transfer" });
+      expect((yield* stored).needsAttention).not.toHaveProperty("deadline");
       yield* configure({ needsAttention: null });
       expect((yield* threads.getThreadShell(markedId))?.needsAttention).toBeUndefined();
       expect((yield* read).autoSettle).toBe("when_done");

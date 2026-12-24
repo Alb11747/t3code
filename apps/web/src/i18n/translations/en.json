@@ -12779,5 +12779,8 @@
   "543027f084c242eb": "The normal safety margin applies again. New requests from this thread may wait or start on another account sooner.",
   "4f113bb0bc732b3d": "Clear",
   "d157398efa2e0db9": [["account"], "'s weekly limit resets ", ["resetAt"], "."],
-  "034231ece0390035": [["account"], "'s limit resets ", ["resetAt"], "."]
+  "034231ece0390035": [["account"], "'s limit resets ", ["resetAt"], "."],
+  "753caf4cb428c4a0": "Overdue",
+  "b7fc537f481e74dd": [["time"], " left"],
+  "067dbdb09b6d76f8": ["Due ", ["time"], ": ", ["reason"]]
 }
