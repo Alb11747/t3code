@@ -408,7 +408,8 @@ interface DisabledAgentTools {
   readonly mcpServers: ReadonlyArray<string>;
 }
 
-const disabledAgentTools = (
+/** What the user turned off for agents. */
+export const disabledAgentTools = (
   settings: ServerSettings,
   projectId: ProjectId | null,
 ): DisabledAgentTools => ({
@@ -428,10 +429,8 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
-    /** What the user turned off for agents; readable when secret materialization fails. */
-    readonly getDisabledAgentTools: (
-      projectId: ProjectId | null,
-    ) => Effect.Effect<DisabledAgentTools, ServerSettingsError>;
+    /** Fork: for choices that must hold when a stored secret cannot be read; secrets may be blank. */
+    readonly getSettingsWithoutSecrets: Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
@@ -520,8 +519,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
-    getDisabledAgentTools: (projectId) =>
-      getSettings.pipe(Effect.map((settings) => disabledAgentTools(settings, projectId))),
+    getSettingsWithoutSecrets: getSettings,
     updateSettings: (patch, guard) =>
       updateTestSettings(
         (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
@@ -1873,16 +1871,11 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    getDisabledAgentTools: Effect.fn("ServerSettingsService.getDisabledAgentTools")(
-      function* (projectId) {
-        const settings = yield* getSettingsFromCache.pipe(
-          Effect.map(toEffective),
-          Effect.catch((error) =>
-            materialized === null ? Effect.fail(error) : Effect.succeed(materialized.value),
-          ),
-        );
-        return disabledAgentTools(settings, projectId);
-      },
+    getSettingsWithoutSecrets: getSettingsFromCache.pipe(
+      Effect.map(toEffective),
+      Effect.catch((error) =>
+        materialized === null ? Effect.fail(error) : Effect.succeed(materialized.value),
+      ),
     ),
     updateSettings: (patch, guard) =>
       updateAndPersistSettings(

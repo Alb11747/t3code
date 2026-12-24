@@ -18,12 +18,17 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import type * as PlatformError from "effect/PlatformError";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as MessageSearch from "../orchestration-v2/MessageSearch.fork.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { layerNoSources } from "../usage/UsageLimitSources.fork.testkit.ts";
@@ -138,8 +143,51 @@ const layerMessages = Layer.effectDiscard(
   Layer.provide(SqlitePersistence.layerMemory),
 );
 
+const providerInstances = { [instanceId]: { driver: "antigravity" as never, enabled: true } };
+
+const layerTestSettings = (path: string) =>
+  ServerSettings.layerTest({ agentWorkHook: path, providerInstances }).pipe(Layer.orDie);
+
+/** The live settings on a stored file, with a secret store that can read nothing. */
+const layerLockedSettings = (
+  save: (
+    settingsPath: string,
+  ) => Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem>,
+) =>
+  Layer.mergeAll(
+    ServerSettings.layer,
+    Layer.effectDiscard(
+      Effect.gen(function* () {
+        yield* save((yield* ServerConfig.ServerConfig).settingsPath);
+      }),
+    ),
+  ).pipe(
+    Layer.provide(
+      Layer.effect(
+        ServerSecretStore.ServerSecretStore,
+        Effect.map(ServerSecretStore.ServerSecretStore, (store) => ({
+          ...store,
+          get: (resource: string) =>
+            Effect.fail(new ServerSecretStore.SecretStoreReadError({ resource, cause: "locked" })),
+        })),
+      ).pipe(Layer.provide(ServerSecretStore.layer)),
+    ),
+    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provide(Layer.fresh(SqlitePersistence.layerMemory)),
+    Layer.provide(
+      Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "t3code-work-hook-test-" })),
+    ),
+    Layer.provide([NodeServices.layer, NodeCrypto.layer]),
+    Layer.orDie,
+  );
+
 /** The live hook over one Antigravity account with this much of its weekly quota used. */
-const layerHook = (path: string, usedPercent = 10, resetsInHours = 72) =>
+const layerHook = (
+  path: string,
+  usedPercent = 10,
+  resetsInHours = 72,
+  layerSettings: Layer.Layer<ServerSettings.ServerSettingsService> = layerTestSettings(path),
+) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const now = yield* DateTime.now;
@@ -171,10 +219,7 @@ const layerHook = (path: string, usedPercent = 10, resetsInHours = 72) =>
         Layer.provide([
           ProviderRegistryMock.layer([provider]),
           layerNoSources,
-          ServerSettings.layerTest({
-            agentWorkHook: path,
-            providerInstances: { [instanceId]: { driver: "antigravity" as never, enabled: true } },
-          }),
+          layerSettings,
           layerMessages,
           NodeServices.layer,
         ]),
@@ -285,6 +330,61 @@ describe("AgentWorkHook", () => {
         expect(yield* ask()).toEqual({ problem: expect.stringContaining("no file") });
       }).pipe(Effect.provide(layerHook(path)));
     }),
+  );
+
+  it.live("still decides when an unrelated stored secret cannot be read", () =>
+    Effect.gen(function* () {
+      const path = yield* writeHook(
+        'export default ({ thread }) => thread.title === "other" && { model: "gemini-4-flash" };',
+      );
+      const save = (settingsPath: string) =>
+        FileSystem.FileSystem.use((fs) =>
+          fs.writeFileString(
+            settingsPath,
+            JSON.stringify({
+              agentWorkHook: path,
+              providerInstances,
+              mcpServers: {
+                docs: {
+                  enabled: true,
+                  transport: {
+                    type: "stdio",
+                    command: "docs-server",
+                    args: [],
+                    env: [{ name: "DOCS_TOKEN", value: "", sensitive: true, valueRedacted: true }],
+                  },
+                },
+              },
+            }),
+          ),
+        );
+      yield* Effect.gen(function* () {
+        expect(yield* (yield* AgentWorkHook).enabled).toBe(true);
+        expect(yield* ask()).toHaveProperty("refusal");
+        expect(yield* ask({ thread: { ...question.thread, title: "other" } })).toEqual({
+          modelSelection: { instanceId, model: "gemini-4-flash" },
+        });
+      }).pipe(Effect.provide(layerHook(path, 10, 72, layerLockedSettings(save))));
+    }),
+  );
+
+  it.live("says so when the settings that name the hook cannot be read", () =>
+    Effect.gen(function* () {
+      expect(yield* (yield* AgentWorkHook).enabled).toBe(true);
+      expect(yield* ask()).toEqual({ problem: expect.stringContaining("could not read") });
+    }).pipe(
+      Effect.provide(
+        layerHook(
+          "",
+          10,
+          72,
+          // A folder in the file's place fails every read.
+          layerLockedSettings((settingsPath) =>
+            FileSystem.FileSystem.use((fs) => fs.makeDirectory(settingsPath)),
+          ),
+        ),
+      ),
+    ),
   );
 
   const example = NodeURL.fileURLToPath(

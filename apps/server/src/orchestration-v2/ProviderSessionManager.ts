@@ -774,9 +774,12 @@ export const layerWithOptions = (
                 const thread = yield* projectionStore
                   .getThread(threadId)
                   .pipe(Effect.orElseSucceed(() => undefined));
-                const off = yield* serverSettings.value
-                  .getDisabledAgentTools(thread?.projectId ?? null)
-                  .pipe(Effect.orElseSucceed(() => ({ skills: [], mcpServers: [] })));
+                const off = yield* serverSettings.value.getSettingsWithoutSecrets.pipe(
+                  Effect.map((settings) =>
+                    ServerSettings.disabledAgentTools(settings, thread?.projectId ?? null),
+                  ),
+                  Effect.orElseSucceed(() => ({ skills: [], mcpServers: [] })),
+                );
                 const tools = applyThreadToolOverrides(
                   { mcpServers: {}, disabledSkills: off.skills },
                   thread?.toolOverrides,

@@ -45,9 +45,9 @@ export const layer = Layer.effect(
     const worker = makeHookWorker();
     yield* Effect.addFinalizer(() => Effect.sync(worker.close));
 
-    const hookPath = settings.getSettings.pipe(
+    // Without secrets: one that cannot be read must not turn the hook off.
+    const hookPath = settings.getSettingsWithoutSecrets.pipe(
       Effect.map((current) => current.agentWorkHook),
-      Effect.orElseSucceed(() => ""),
     );
     /** Changes with the file; null when there is no file to run. */
     const versionOf = (path: string) =>
@@ -161,7 +161,7 @@ export const layer = Layer.effect(
       if (fields.allow === false) return refuse(reason ?? "It gave no reason.");
       if (fields.model === undefined || fields.model === null) return {};
 
-      const current = yield* settings.getSettings;
+      const current = yield* settings.getSettingsWithoutSecrets;
       const picked: ModelSelection | string = resolveScriptModel(fields.model, {
         current: question.modelSelection,
         providers: providerList,
@@ -193,9 +193,26 @@ export const layer = Layer.effect(
     });
 
     return {
-      enabled: hookPath.pipe(Effect.map((path) => path !== "")),
+      // When the settings cannot be read, `ask` reports that.
+      enabled: hookPath.pipe(
+        Effect.map((path) => path !== ""),
+        Effect.orElseSucceed(() => true),
+      ),
       ask: Effect.fn("AgentWorkHook.ask")(function* (question) {
-        const path = yield* hookPath;
+        const path = yield* hookPath.pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read the work hook setting", { cause }).pipe(
+              Effect.as(null),
+            ),
+          ),
+        );
+        if (path === null)
+          return {
+            problem:
+              "T3 could not read whether a work hook is set up, so agents start work without asking one. The server log says why.",
+          };
+        // `enabled` may have failed to read the settings just before.
+        if (path === "") return {};
         const verdict: AgentWorkVerdict = yield* decide(question, path).pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)

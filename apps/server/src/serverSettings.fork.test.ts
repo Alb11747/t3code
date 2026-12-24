@@ -231,7 +231,8 @@ it.effect("tells what the user turned off for agents while the secret store is u
     const service = yield* ServerSettings.ServerSettingsService;
     const error = yield* Effect.flip(service.getSettings);
     assert.equal(error.operation, "read-secret");
-    assert.deepEqual(yield* service.getDisabledAgentTools(null), {
+    const saved = yield* service.getSettingsWithoutSecrets;
+    assert.deepEqual(ServerSettings.disabledAgentTools(saved, null), {
       skills: ["review"],
       // T3's own "docs" is withheld when settings are unreadable, so it does not replace this one.
       mcpServers: ["docs", "figma"],
