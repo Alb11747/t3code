@@ -813,7 +813,7 @@ export function makeScriptStore(sql: SqlClient.SqlClient) {
         ),
       ),
     /**
-     * Saves the check and, after a script that finished, its state. Only for the source it ran,
+     * Saves the check and, when `stateJson` is given, its state. Only for the source it ran,
      * and the state only if nothing (such as Reset state) replaced the state the script read.
      */
     recordCheck: Effect.fn("ScheduledTaskScripts.recordCheck")(function* (input: {

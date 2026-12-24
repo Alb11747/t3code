@@ -186,7 +186,7 @@ A message a person sends in the app never reaches the hook, and neither does a t
 
 A refusal comes before anything is created and again at each turn's start. A refused turn fails with the hook's text. It is never held, never resumes by itself after a reset and never holds the messages behind it. Another model replaces the chosen one only for a new thread that is not a fork and names no account. Anywhere else the refusal names that model.
 
-A missing, broken, slow or endless hook lets the work start and says why in the first thread it happens in, once per cause until the file changes. It never blocks the server or another thread's turn. What an agent says about its work is a claim. Only T3 decides whether the quoted request exists and a person wrote it.
+A missing, broken, slow or endless hook lets the work start and says why in the first thread it happens in, once per cause until the file changes. The same applies when the settings that name the hook cannot be read. An unreadable stored secret does not turn the hook off. The hook never blocks the server or another thread's turn. What an agent says about its work is a claim. Only T3 decides whether the quoted request exists and a person wrote it.
 
 ### start-account
 
