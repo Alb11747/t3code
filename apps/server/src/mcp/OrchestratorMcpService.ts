@@ -6068,9 +6068,6 @@ const make = Effect.gen(function* () {
           text: input.message,
           attachments: [],
           ...(input.contextPolicy === undefined ? {} : { contextPolicy: input.contextPolicy }),
-          ...(input.maxPendingMessages === undefined
-            ? {}
-            : { maxPendingMessages: input.maxPendingMessages }),
           mode,
           ...(input.priority === "fyi" ? { inboxOnly: true } : {}),
           ...(input.expireAfterMinutes === undefined

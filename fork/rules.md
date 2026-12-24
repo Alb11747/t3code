@@ -100,7 +100,7 @@ Missing quota data remains visibly unavailable to scheduled checks. A skipped ch
 
 ### compact-and-send
 
-A message whose prerequisite compaction ends without success stops waiting and takes its normal place in the queue, with its full history. During a usage limit it waits like every other message. After Stop it stays held until the queue resumes. A refusal by the sender's pending-message limit holds it until someone sends or removes it. When it stays held or goes out without its compaction, the thread shows why and the sending agent gets one notice, unless its task report says so. Scheduled compaction is independent. Automatic cold wakes still run after failed preparation unless a hold prevents dispatch.
+A message whose prerequisite compaction ends without success stops waiting and takes its normal place in the queue, with its full history. During a usage limit it waits like every other message. After Stop it stays held until the queue resumes. When it stays held or goes out without its compaction, the thread shows why and the sending agent gets one notice, unless its task report says so. Scheduled compaction is independent. Automatic cold wakes still run after failed preparation unless a hold prevents dispatch.
 
 Prerequisites survive restart. A continuation starts at most once. Automatic dispatch waits while the prerequisite compaction can still succeed. Agent promotion requires its success. A person's explicit Send now can release a message from pending or failed compaction.
 

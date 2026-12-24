@@ -11,15 +11,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import { isActiveRun } from "./CommandPolicy.ts";
-import { COMPACTION_BACKLOG_FAILURE_CODE } from "./CompactionBacklog.fork.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
-/**
- * `sent` goes out with its full history. `held` waits for the queue to resume, and `refused` for
- * someone to send it, because the sender limited how many messages may wait.
- */
-type UncompactedOutcome = "sent" | "held" | "refused";
+/** `sent` goes out with its full history. `held` waits for the queue to resume. */
+type UncompactedOutcome = "sent" | "held";
 
 const endOf = (compaction: OrchestrationV2Run | undefined) =>
   compaction?.status === "failed" || compaction?.status === "completed"
@@ -35,9 +31,7 @@ function uncompactedReason(
 ) {
   if (outcome === "sent")
     return `The compaction before this message ${endOf(compaction)}, so the message goes out with the thread's full history.`;
-  return outcome === "refused"
-    ? "The compaction before this message was refused because more messages wait than its sender allowed. The message stays in the queue until someone sends or removes it."
-    : `The compaction before this message ${endOf(compaction)}. The message stays in the queue until the queue is resumed, and then goes out with the thread's full history.`;
+  return `The compaction before this message ${endOf(compaction)}. The message stays in the queue until the queue is resumed, and then goes out with the thread's full history.`;
 }
 
 /** One per compaction: a later outcome replaces the earlier one. */
@@ -114,25 +108,7 @@ export const makeUncompactedMessages = Effect.fnUntraced(function* <E, W, D>({
     if (run.status === "queued" || isActiveRun(run)) return { state: "pending" as const, run };
     if (yield* compactionSucceeded(threadId, messageId, [run]))
       return { state: "succeeded" as const, run };
-    return {
-      state: (yield* wasCompactionRefused(run)) ? ("refused" as const) : ("ended" as const),
-      run,
-    };
-  });
-
-  /** The sender's own limit on waiting messages stopped this compaction. */
-  const wasCompactionRefused = Effect.fnUntraced(function* (compaction: OrchestrationV2Run) {
-    const { id, threadId, status, maxPendingMessages } = compaction;
-    if (status !== "cancelled" || maxPendingMessages === undefined) return false;
-    const { turnItems } = yield* projectionStore
-      .getThreadRecords(threadId, ["turnItems"], {
-        turnItemRunIds: [id],
-        turnItemTypes: ["error"],
-      })
-      .pipe(Effect.mapError((cause) => projectionError(threadId, cause)));
-    return turnItems.some(
-      (item) => item.type === "error" && item.failure.code === COMPACTION_BACKLOG_FAILURE_CODE,
-    );
+    return { state: "ended" as const, run };
   });
 
   const uncompactedNotices = yield* FiberSet.make();
@@ -210,7 +186,7 @@ export const makeUncompactedMessages = Effect.fnUntraced(function* <E, W, D>({
     yield* notifyUncompactedSender(waiting, compaction, "sent");
   });
 
-  /** Stop and the sender's own limit keep a message held after its compaction ended. */
+  /** Stop keeps a message held after its compaction ended. */
   const noteHeldUncompacted = Effect.fn("UncompactedMessage.noteHeldUncompacted")(function* (
     compaction: OrchestrationV2Run,
   ) {
@@ -224,15 +200,13 @@ export const makeUncompactedMessages = Effect.fnUntraced(function* <E, W, D>({
       (yield* compactionSucceeded(threadId, compaction.userMessageId, [compaction]))
     )
       return;
-    const limited = yield* wasCompactionRefused(compaction);
-    const held = waiting.filter((run) => run.queueHeld === true || limited);
+    const held = waiting.filter((run) => run.queueHeld === true);
     if (held.length === 0) return;
-    const outcome = limited ? "refused" : "held";
-    yield* writeSystemEvents([uncompactedNotice(compaction, outcome, yield* DateTime.now)]);
+    yield* writeSystemEvents([uncompactedNotice(compaction, "held", yield* DateTime.now)]);
     for (const run of held) {
       // Stop already ended a delegated follow-up's task, and its parent was told.
-      if (!limited && run.delegatedTaskId !== undefined) continue;
-      yield* notifyUncompactedSender(run, compaction, outcome);
+      if (run.delegatedTaskId !== undefined) continue;
+      yield* notifyUncompactedSender(run, compaction, "held");
     }
   });
 

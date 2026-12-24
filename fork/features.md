@@ -106,7 +106,7 @@ On web and desktop, **Suggest next prompt** in the command palette or `mod+alt+g
 
 ### Compact and send
 
-Explicit Compact and send links one prerequisite to the immediately following message on a supported existing conversation. Both wait behind active work. MCP self-compaction with a continuation follows the active turn. Other targets must be idle. An incompatible pending request, handoff, fresh session or multi-model send precludes the action. A backlog cap counts pending steers, queued turns and held messages at acceptance and deferred start. [Continuation guarantees](rules.md#compact-and-send)
+Explicit Compact and send links one prerequisite to the immediately following message on a supported existing conversation. Both wait behind active work. MCP self-compaction with a continuation follows the active turn. Other targets must be idle. An incompatible pending request, handoff, fresh session or multi-model send precludes the action. [Continuation guarantees](rules.md#compact-and-send)
 
 ### Compaction settings
 

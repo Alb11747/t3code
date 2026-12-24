@@ -83,10 +83,6 @@ import * as Stream from "effect/Stream";
 import { isBlockingRuntimeRequest } from "./BlockingRequest.fork.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
-import {
-  COMPACTION_BACKLOG_FAILURE_CODE,
-  readCompactionBacklogError,
-} from "./CompactionBacklog.fork.ts";
 import { providerTurnCapabilities } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { isBatchableAgentText } from "./AgentMessageBatch.fork.ts";
@@ -214,7 +210,6 @@ export interface ThreadManagementSendInput {
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
   readonly contextPolicy?: "compact" | "keep";
-  readonly maxPendingMessages?: number;
   readonly mode: ThreadManagementSendMode;
   /** Start a new provider session; the orchestrator queues it instead of steering. */
   readonly freshContext?: boolean;
@@ -1105,8 +1100,7 @@ const make = Effect.gen(function* () {
         input.inboxOnly === true ||
         input.outputSchema !== undefined ||
         (input.freshContext === true && (input.mode === "steer" || input.mode === "restart"))) &&
-      input.contextPolicy !== "compact" &&
-      input.maxPendingMessages === undefined;
+      input.contextPolicy !== "compact";
     const target = queuesWithoutSteering
       ? { ...(yield* getProjectThreadRecords(input, [])), runs: [], providerTurns: [] }
       : // Only unfinished runs and running provider turns steer, block, or hold a send.
@@ -1124,7 +1118,6 @@ const make = Effect.gen(function* () {
       (!isBatchableAgentText(input.text) ||
         input.attachments.length > 0 ||
         input.contextPolicy !== undefined ||
-        input.maxPendingMessages !== undefined ||
         input.freshContext === true ||
         input.outputSchema !== undefined ||
         input.mode === "steer" ||
@@ -1153,27 +1146,6 @@ const make = Effect.gen(function* () {
       input.contextPolicy === "compact" &&
       !input.freshContext &&
       !isCompactCommand;
-    const guardedCompactCommand =
-      input.maxPendingMessages !== undefined && isCompactCommand && input.contextPolicy !== "keep";
-    if (input.maxPendingMessages !== undefined && !(yield* hasReceipt(input.commandId))) {
-      if ((!compactBeforeSend && !guardedCompactCommand) || input.freshContext) {
-        return yield* new ThreadManagementContextPolicyError({
-          threadId: input.threadId,
-          message: 'maxPendingMessages requires contextPolicy:"compact" or a /compact message.',
-        });
-      }
-      const problem = yield* readCompactionBacklogError(
-        orchestrator,
-        input.threadId,
-        input.maxPendingMessages,
-      );
-      if (problem !== undefined) {
-        return yield* new ThreadManagementContextPolicyError({
-          threadId: input.threadId,
-          message: problem,
-        });
-      }
-    }
     if (compactBeforeSend && !(yield* hasReceipt(input.commandId))) {
       const providerThread = yield* orchestrator.resolveMessageProviderThread(
         input.threadId,
@@ -1274,7 +1246,7 @@ const make = Effect.gen(function* () {
       OrchestrationV2Command,
       { readonly type: "message.dispatch" }
     >["dispatchMode"];
-    if (compactBeforeSend || guardedCompactCommand) {
+    if (compactBeforeSend) {
       dispatchMode = { type: "queue_after_active" };
     } else if (
       !startsNewTurn &&
@@ -1335,9 +1307,6 @@ const make = Effect.gen(function* () {
         ? { inboxFlushAt: input.inboxFlushAt }
         : {}),
       ...(compactBeforeSend ? { compactFirst: true } : {}),
-      ...(input.maxPendingMessages === undefined
-        ? {}
-        : { maxPendingMessages: input.maxPendingMessages }),
       ...(compactBeforeSend && restartAfterHold ? { deliveryIntent: "restart" } : {}),
       ...(input.contextPolicy === "keep" ? { keepFullHistory: true } : {}),
       ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
@@ -1372,8 +1341,7 @@ const make = Effect.gen(function* () {
       creationSource: input.creationSource,
     }).pipe(
       Effect.mapError((error) =>
-        error._tag === "OrchestratorContextPolicyRequiredError" ||
-        error._tag === "OrchestratorCompactionBacklogError"
+        error._tag === "OrchestratorContextPolicyRequiredError"
           ? new ThreadManagementContextPolicyError({
               threadId: error.threadId,
               message: error.message,
@@ -1703,33 +1671,6 @@ const make = Effect.gen(function* () {
               item.messageId === selectedRun.userMessageId &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
           );
-      }
-      if (
-        input.runId !== undefined &&
-        run.status === "queued" &&
-        run.queueHeld === true &&
-        run.afterCompactionMessageId !== undefined
-      ) {
-        // Fork: the prerequisite compaction is no restart continuation, so the named read omits it.
-        const compaction = (yield* readRunsWith(undefined)).find(
-          (candidate) => candidate.userMessageId === run.afterCompactionMessageId,
-        );
-        if (compaction?.status === "cancelled" && compaction.maxPendingMessages !== undefined) {
-          const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
-            turnItemRunIds: [compaction.id],
-            turnItemTypes: ["error"],
-          });
-          const error = turnItems.find(
-            (item) =>
-              item.type === "error" && item.failure.code === COMPACTION_BACKLOG_FAILURE_CODE,
-          );
-          if (error?.type === "error") {
-            return yield* new ThreadManagementContextPolicyError({
-              threadId: input.threadId,
-              message: `${error.failure.message} The follow-up message is held in the queue. Cancel it before sending a replacement.`,
-            });
-          }
-        }
       }
       const pending = terminal && (yield* orchestrator.restartContinuationPending(run));
       if (pending) watchContinuation(run);
