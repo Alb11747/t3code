@@ -293,6 +293,7 @@ export const make = Effect.gen(function* () {
       environmentIcon: true,
       environmentName: true,
       compactionRules: true,
+      agentWorkHook: true,
       promptCleanup: true,
       promptHelper: true,
       projectCloneTracking: true,

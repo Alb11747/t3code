@@ -196,6 +196,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   environmentName: Schema.optionalKey(Schema.Boolean),
   /** Fork: settings accept `compactionRules`. Older servers drop them without an error. */
   compactionRules: Schema.optionalKey(Schema.Boolean),
+  /** Fork: settings accept `agentWorkHook`. Older servers drop it without an error. */
+  agentWorkHook: Schema.optionalKey(Schema.Boolean),
   /** Fork: serves `promptCleanup.run`. */
   promptCleanup: Schema.optionalKey(Schema.Boolean),
   /** Fork: runs prompt helpers. Older servers would start an ordinary side chat that can write. */

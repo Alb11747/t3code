@@ -48,6 +48,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
 import { CompactionRulesSections } from "./CompactionRulesSection.fork.tsx";
+import { WorkHookRow } from "./WorkHookRow.fork.tsx";
 import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
@@ -797,6 +798,11 @@ export function ServerSettingsScreen() {
                     ),
                   ),
                 )}
+                <WorkHookRow
+                  targets={displayTargets}
+                  disabled={disabledFor("agentWorkHook")}
+                  write={write}
+                />
               </GroupedSection>
             ) : null}
             {autoSettleRef !== null ? (

@@ -29,6 +29,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { WorkHookRow } from "./WorkHookRow.fork";
 import {
   managedSettingReason,
   resolveMobileSettingsTargets,
@@ -273,6 +274,11 @@ export function AutoSettleSettingsRows(props: {
               displayTargets.some((target) => !providerAdmins.has(target.environment.environmentId))
             }
             onValueChange={(value) => writeToAll({ agentsCanAllowCodexCredits: value })}
+          />
+          <WorkHookRow
+            targets={displayTargets}
+            disabled={disabledFor("agentWorkHook")}
+            write={props.write}
           />
         </SettingsSection>
       ) : null}
