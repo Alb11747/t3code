@@ -788,6 +788,7 @@ it.effect.each([false, true])("steers after compaction (Cursor: %s)", (cursor) =
             (event) =>
               event.type === "run.updated" &&
               (event.payload.userMessageId === autoId ||
+                event.payload.userMessageId === editedId ||
                 event.payload.userMessageId === steerId ||
                 event.payload.userMessageId === unreadId ||
                 event.payload.userMessageId === attachedId) &&
@@ -796,7 +797,7 @@ it.effect.each([false, true])("steers after compaction (Cursor: %s)", (cursor) =
           Stream.takeUntil(
             (event) => event.type === "run.updated" && event.payload.userMessageId === attachedId,
           ),
-          Stream.take(3),
+          Stream.take(4),
           Stream.runDrain,
           Effect.forkScoped,
         );
@@ -810,6 +811,7 @@ it.effect.each([false, true])("steers after compaction (Cursor: %s)", (cursor) =
         assert.deepEqual(harness.steered, [
           "Unread steer",
           "Unread steer",
+          "Edited update",
           "Auto update",
           "Explicit steer",
         ]);
@@ -821,8 +823,6 @@ it.effect.each([false, true])("steers after compaction (Cursor: %s)", (cursor) =
           );
           assert.deepEqual(harness.interrupted, []);
         }
-        assert.equal(after.runs.find((run) => run.id === edited.id)?.status, "queued");
-        assert.equal(after.runs.find((run) => run.id === edited.id)?.deliveryIntent, undefined);
       }).pipe(Effect.provide(harness.layer));
     }),
   ),

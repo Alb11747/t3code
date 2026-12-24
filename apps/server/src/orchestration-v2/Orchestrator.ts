@@ -19201,7 +19201,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       steerWhenReadyRunId,
       deliveryIntent,
       startupSteerAtToolBoundary,
-      steerAfterCompactionMessageId,
+      steerAfterCompactionMessageId: _steerAfterCompactionMessageId,
       ...plainRun
     } = updatedRun;
     const { atToolBoundary, ...plainMessage } = queuedMessage;
@@ -19211,11 +19211,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       startupSteerAtToolBoundary !== undefined;
     const clearsSteer =
       (parked || atToolBoundary === true) &&
-      (steerAfterCompactionMessageId !== undefined ||
-        isSlashCommand({
-          text: command.text,
-          attachments: command.attachments ?? queuedMessage.attachments,
-        }) ||
+      (isSlashCommand({
+        text: command.text,
+        attachments: command.attachments ?? queuedMessage.attachments,
+      }) ||
         (yield* limitForbidsParkedSteer));
     if (clearsSteer && parked) updatedRun = plainRun;
     if (updatedRun !== queuedRun) {
