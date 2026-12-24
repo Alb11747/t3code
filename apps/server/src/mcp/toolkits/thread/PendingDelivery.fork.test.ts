@@ -26,13 +26,6 @@ it("keeps the next unread ID when a 77-record queue drains between pages", () =>
   expect(first.pending[0]).toMatchObject({ state: "uncertain", ageMs: 60000 });
   expect(first.pending[14]?.state).toBe("held");
   expect(first.pending[15]?.afterCompaction).toBe("compact");
-  const expiring = runs.map((run) => ({ ...run, inboxExpiresAt: now }));
-  const expired = pendingDeliveryPage(target, expiring, now, 2, 13);
-  expect(expired).toMatchObject({ pending: [], nextCursor: 15 });
-  expect(pendingDeliveryPage(target, expiring, now, 1, 1).pending[0]).toMatchObject({
-    state: "uncertain",
-    expiresAt: DateTime.formatIso(now),
-  });
   const remaining = runs.filter((run) => run.ordinal > 20);
   const next = pendingDeliveryPage(target, remaining, now, first.nextCursor!, 100);
   expect(next.nextCursor).toBeNull();

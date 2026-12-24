@@ -16,7 +16,6 @@ export const PendingDeliveryPage = Schema.Struct({
       afterCompaction: Schema.optional(MessageId),
       /** The account change needs a new process, which would end this work. */
       waitsForBackgroundWork: Schema.optional(Schema.Array(Schema.String)),
-      expiresAt: Schema.optional(IsoDateTime),
       flushAt: Schema.optional(IsoDateTime),
     }),
   ),
@@ -26,7 +25,7 @@ export const PendingDeliveryPage = Schema.Struct({
 export const MessageDeliveryReceipt = Schema.Struct({
   threadId: ThreadId,
   messageId: MessageId,
-  attachment: Schema.Literals(["attached", "pending", "expired", "uncertain", "unknown"]),
+  attachment: Schema.Literals(["attached", "pending", "uncertain", "unknown"]),
   providerDelivery: Schema.Literals(["confirmed", "unknown"]),
   acknowledgement: Schema.Literal("unknown"),
   receivingRunId: Schema.optional(RunId),

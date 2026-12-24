@@ -1,17 +1,8 @@
 import type { OrchestratorMcpThreadSendInput } from "@t3tools/contracts";
 
 export function sendOptionProblem(
-  input: Pick<
-    OrchestratorMcpThreadSendInput,
-    "priority" | "mode" | "deliverWithinMinutes" | "expireAfterMinutes"
-  >,
+  input: Pick<OrchestratorMcpThreadSendInput, "priority" | "mode" | "deliverWithinMinutes">,
 ) {
-  if (
-    input.expireAfterMinutes !== undefined &&
-    (input.priority !== "fyi" || input.deliverWithinMinutes !== undefined)
-  ) {
-    return "expireAfterMinutes requires priority:'fyi' without deliverWithinMinutes.";
-  }
   if (input.priority === "fyi") {
     if (input.mode === "steer" || input.mode === "restart") {
       return "No message sent. For a passive FYI omit mode. For immediate delivery omit priority and deliverWithinMinutes.";
