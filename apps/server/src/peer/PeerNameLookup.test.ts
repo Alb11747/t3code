@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The tests serve a plain HTTP proxy and count process starts.
-import NodeChildProcess from "node:child_process";
+import type * as NodeChildProcess from "node:child_process";
 import * as NodeHttp from "node:http";
 import * as NodeModule from "node:module";
 import type * as NodeNet from "node:net";
@@ -7,6 +7,11 @@ import type * as NodeNet from "node:net";
 import { expect, it, vi } from "@effect/vitest";
 
 import * as PeerNameLookup from "./PeerNameLookup.ts";
+
+// The mutable module object: an imported namespace can't be spied on.
+const childProcess = NodeModule.createRequire(import.meta.url)(
+  "node:child_process",
+) as typeof NodeChildProcess;
 
 const LOOPBACK = [{ address: "127.0.0.1", family: 4 }];
 
@@ -140,7 +145,7 @@ it("caps the Windows lookup worker pool to avoid committing 2 GiB of thread stac
 });
 
 it("resolves names in a worker process started off this thread, and again after it ends", async () => {
-  const spawnedHere = vi.spyOn(NodeChildProcess, "spawn");
+  const spawnedHere = vi.spyOn(childProcess, "spawn");
   NodeModule.syncBuiltinESMExports();
   const resolver = PeerNameLookup.makeWorkerResolver({
     executable: process.execPath,
@@ -169,7 +174,7 @@ it("resolves names in this process once the worker process cannot start", async 
     executable: `${process.execPath}-missing`,
     isExecutable: true,
     environment: process.env,
-    platform: process.platform,
+    platform: "linux",
   });
   await expect(resolver.lookup("localhost", { all: true })).rejects.toMatchObject({
     code: "EAI_AGAIN",

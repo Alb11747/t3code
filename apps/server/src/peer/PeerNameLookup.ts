@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- the lookup worker process is an external runtime boundary.
+// oxlint-disable effecttsgo/global-timers -- the lookup worker process is an external runtime boundary.
 import * as NodeDns from "node:dns";
 import type * as NodeNet from "node:net";
 import * as NodeReadline from "node:readline";
