@@ -15,7 +15,7 @@ export type ThreadNeedsAttention = typeof ThreadNeedsAttention.Type;
 export const McpNeedsAttention = Schema.optional(
   Schema.NullOr(ThreadNeedsAttentionReason).annotate({
     description:
-      "Keeps the thread open and shows Needs you in the sidebar until cleared. Pass a short reason when the user must do or decide something after this turn; it notifies them once. null clears it: do that as soon as it is handled. Settling the thread or changing `autoSettle` clears it too. Setting or clearing it never changes the auto-settle choice. For a question, use the question tool instead. A subagent's mark notifies nobody: report to the parent.",
+      "Keeps the thread open and shows Needs you in the sidebar until cleared. Pass a short reason when the user must act or decide now (work waits on them, or a deadline is about two days away), not for later reminders; it notifies them once. null clears it: do that as soon as it is handled. Settling the thread or changing `autoSettle` clears it too. Setting or clearing it never changes the auto-settle choice. For a question, use the question tool instead. A subagent's mark notifies nobody: report to the parent.",
   }),
 ).annotateKey({ advertiseNull: true });
 

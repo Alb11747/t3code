@@ -133,6 +133,8 @@ export function makeSubagentChildThread(input: {
     pinnedAt: null,
     pinOrderKey: null,
     autoSettleDisabledAt: null,
+    // Fork: the parent's own request to the user; a copy would never be cleared.
+    needsAttention: null,
     // A guest link belongs to the thread it was made for.
     guestShare: null,
     lastVisitedAt: null,

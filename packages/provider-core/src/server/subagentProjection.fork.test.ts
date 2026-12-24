@@ -58,13 +58,14 @@ describe("makeSubagentChildThread", () => {
     expect(child.codexFunding).toBe("inherit");
   });
 
-  it("starts a subagent without the parent's reporting relationship", () => {
+  it("starts a subagent without the parent's reporting relationship or Needs you mark", () => {
     const child = makeSubagentChildThread({
       parentThread: {
         id: "parent",
         lineage: { rootThreadId: "parent" },
         reportTo: { threadId: "grandparent", on: "turn" },
         reportToClearedAt: "2026-12-01T00:00:00.000Z",
+        needsAttention: { reason: "Approve the plan", at: "2026-12-24T06:20:45.177Z" },
       } as never,
       childThreadId: "child" as never,
       parentNodeId: "node" as never,
@@ -78,6 +79,7 @@ describe("makeSubagentChildThread", () => {
     });
     expect(child.reportTo).toBeUndefined();
     expect(child.reportToClearedAt).toBeUndefined();
+    expect(child.needsAttention).toBeNull();
     expect(child.lineage.parentThreadId).toBe("parent");
   });
 });
