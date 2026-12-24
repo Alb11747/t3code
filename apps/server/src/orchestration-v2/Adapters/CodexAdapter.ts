@@ -11737,7 +11737,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
             }),
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
-          prefersMessageReferences: true,
+          // Fork: a reference costs Codex a tool call for every report and message (CHANGES.md).
+          prefersMessageReferences: false,
           supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
           reportsSteerAcceptance: true,
           startTurn: (turnInput) => {
