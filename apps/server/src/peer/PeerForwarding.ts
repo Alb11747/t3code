@@ -15,6 +15,7 @@ import {
   type PeerLinkError,
   RuntimeMode,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -42,6 +43,9 @@ import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 
 type Scope = McpInvocationContext.McpInvocationScope;
+
+/** How long a linked machine that did not answer is left out of the reporting-thread lookup. */
+const REPORTERS_RETRY_MS = 5 * 60_000;
 
 /**
  * Runs T3 MCP tools in a linked environment for an agent here. The tool's own
@@ -403,6 +407,9 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  // Every thread read asks every linked machine, so one that is off would cost each read 2 seconds.
+  const reportersSilentUntil = new Map<EnvironmentId, number>();
+
   return PeerForwarding.of({
     call,
     requireLaunchAccount: Effect.fn("PeerForwarding.requireLaunchAccount")(
@@ -420,7 +427,10 @@ const make = Effect.gen(function* () {
     reportingThreads: Effect.fn("PeerForwarding.reportingThreads")(
       function* (scope, ownerThreadId) {
         const { limits } = yield* forwardingCaller(scope);
-        const names = yield* links.names;
+        const now = yield* Clock.currentTimeMillis;
+        const names = (yield* links.names).filter(
+          ({ environmentId }) => (reportersSilentUntil.get(environmentId) ?? 0) <= now,
+        );
         const reports = yield* Effect.forEach(
           names,
           ({ environmentId }) =>
@@ -444,7 +454,14 @@ const make = Effect.gen(function* () {
                     ),
                   })),
                 ),
-                Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.succeed([]) }),
+                Effect.timeoutOrElse({
+                  duration: "2 seconds",
+                  orElse: () =>
+                    Effect.sync(() => {
+                      reportersSilentUntil.set(environmentId, now + REPORTERS_RETRY_MS);
+                      return [];
+                    }),
+                }),
                 Effect.orElseSucceed(() => []),
               ),
           { concurrency: 4 },
