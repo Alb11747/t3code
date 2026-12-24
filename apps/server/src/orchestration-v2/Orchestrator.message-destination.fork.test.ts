@@ -21,7 +21,6 @@ import {
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -145,10 +144,8 @@ const scenarios = [
   "missing-queued-provider-thread",
   "busy-same-conversation",
   "busy-self-compact",
-  "compact-backlog-refused",
-  "compact-backlog-grew",
-  "compact-backlog-provider-failed",
-  "compact-backlog-usage-limit",
+  "busy-self-compact-provider-failed",
+  "busy-self-compact-usage-limit",
   "queued-context-policies",
   "warm",
   "small",
@@ -175,18 +172,14 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
     const brokenSessionId = ProviderSessionId.make("session:broken-destination");
     const queuedContextPolicies = scenario === "queued-context-policies";
     const busySameConversation = scenario === "busy-same-conversation";
-    const usageLimited = scenario === "compact-backlog-usage-limit";
-    const providerFailed = usageLimited || scenario === "compact-backlog-provider-failed";
-    const guardedCompact =
-      providerFailed ||
-      scenario === "compact-backlog-refused" ||
-      scenario === "compact-backlog-grew";
+    const usageLimited = scenario === "busy-self-compact-usage-limit";
+    const providerFailed = usageLimited || scenario === "busy-self-compact-provider-failed";
     const coldQueuedRoot = scenario === "cold queued root without a predecessor binding";
     const missingBindingAfterCompact =
       scenario === "missing queued binding after confirmed compaction";
     const missingQueuedProviderThread = scenario === "missing-queued-provider-thread";
     const busyQueue =
-      guardedCompact ||
+      providerFailed ||
       coldQueuedRoot ||
       scenario === "busy-queue" ||
       missingQueuedProviderThread ||
@@ -212,7 +205,7 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
         targetInstanceId,
         scenario === "small"
           ? 199_999
-          : scenario === "busy-preparing" || queuedContextPolicies || guardedCompact
+          : scenario === "busy-preparing" || queuedContextPolicies || providerFailed
             ? 1_000
             : 500_000,
         20,
@@ -560,7 +553,7 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
       ).toEqual([secondReport.message.id]);
       return;
     }
-    if (guardedCompact) {
+    if (providerFailed) {
       const enqueue = (text: string) =>
         messages.sendToThread({
           ...input,
@@ -569,101 +562,57 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
           text,
           mode: "queue",
         });
-      if (scenario === "compact-backlog-refused") {
-        const steer = yield* enqueue("Waiting at a tool boundary");
-        const held = yield* enqueue("Held after Stop");
-        yield* enqueue("Queued for a later turn");
-        const now = yield* DateTime.now;
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make("event:mark-boundary-steer"),
-              type: "message.updated",
-              threadId,
-              runId: steer.run.id,
-              occurredAt: now,
-              payload: { ...steer.message, atToolBoundary: true },
-            },
-            {
-              id: EventId.make("event:hold-queued-run"),
-              type: "run.updated",
-              threadId,
-              runId: held.run.id,
-              occurredAt: now,
-              payload: { ...held.run, queueHeld: true },
-            },
-          ],
-        });
-        const request = { ...input, contextPolicy: "compact", senderThreadId: threadId } as const;
-        const failure = yield* Effect.flip(
-          messages.sendToThread({ ...request, maxPendingMessages: 2 }),
-        );
-        expect(failure).toBeInstanceOf(ThreadManagement.ThreadManagementContextPolicyError);
-        expect(failure.message).toContain("3 pending or queued messages");
-        expect(failure.message).toContain("1 pending steers, 1 queued turns, 1 held messages");
-        expect(
-          (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages,
-        ).toHaveLength(4);
-        const sent = yield* messages.sendToThread({ ...request, maxPendingMessages: 3 });
-        expect(sent.delivery).toBe("queued");
-        return;
-      }
       const sent = yield* messages.sendToThread({
         ...input,
         senderThreadId: threadId,
         contextPolicy: "compact",
-        maxPendingMessages: 0,
       });
-      const later = yield* enqueue("Arrived after the guarded request");
+      const later = yield* enqueue("Arrived after the compaction request");
       const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
       const active = runs.find((run) => run.userMessageId === "message:busy-work")!;
       const now = yield* DateTime.now;
       yield* sink.write({
         events: [
-          ...(providerFailed
-            ? [
-                {
-                  id: EventId.make("event:calling-turn-provider-error"),
-                  type: "turn-item.updated" as const,
-                  threadId,
-                  runId: active.id,
-                  nodeId: active.rootNodeId!,
-                  occurredAt: now,
-                  payload: {
-                    id: TurnItemId.make("item:calling-turn-provider-error"),
-                    type: "error" as const,
-                    threadId,
-                    runId: active.id,
-                    nodeId: active.rootNodeId!,
-                    providerThreadId: active.providerThreadId!,
-                    providerTurnId: null,
-                    nativeItemRef: null,
-                    parentItemId: null,
-                    ordinal: 1,
-                    status: "failed" as const,
-                    title: null,
-                    startedAt: now,
-                    completedAt: now,
-                    updatedAt: now,
-                    failure: {
-                      class: usageLimited ? ("usage_limit" as const) : ("unknown" as const),
-                      code: null,
-                      message: "The provider failed during the active turn.",
-                      retryable: null,
-                    },
-                  },
-                },
-              ]
-            : []),
           {
-            id: EventId.make("event:guarded-compaction-calling-turn-ended"),
+            id: EventId.make("event:calling-turn-provider-error"),
+            type: "turn-item.updated",
+            threadId,
+            runId: active.id,
+            nodeId: active.rootNodeId!,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:calling-turn-provider-error"),
+              type: "error",
+              threadId,
+              runId: active.id,
+              nodeId: active.rootNodeId!,
+              providerThreadId: active.providerThreadId!,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "failed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: usageLimited ? "usage_limit" : "unknown",
+                code: null,
+                message: "The provider failed during the active turn.",
+                retryable: null,
+              },
+            },
+          },
+          {
+            id: EventId.make("event:compaction-calling-turn-ended"),
             type: "run.updated",
             threadId,
             runId: active.id,
             occurredAt: now,
             payload: {
               ...active,
-              status: providerFailed ? "failed" : "completed",
+              status: "failed",
               completedAt: now,
             },
           },
@@ -674,44 +623,17 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
       const compact = result.runs.find(
         (run) => run.userMessageId === sent.run.afterCompactionMessageId,
       );
-      if (providerFailed) {
-        for (const run of [
-          compact,
-          result.runs.find((run) => run.id === sent.run.id),
-          result.runs.find((run) => run.id === later.run.id),
-        ]) {
-          expect(run).toMatchObject({
-            status: "queued",
-            startedAt: null,
-            ...(usageLimited ? {} : { queueHeld: true }),
-          });
-        }
-        return;
+      for (const run of [
+        compact,
+        result.runs.find((run) => run.id === sent.run.id),
+        result.runs.find((run) => run.id === later.run.id),
+      ]) {
+        expect(run).toMatchObject({
+          status: "queued",
+          startedAt: null,
+          ...(usageLimited ? {} : { queueHeld: true }),
+        });
       }
-      expect(compact).toMatchObject({ status: "cancelled", startedAt: null });
-      expect(result.turnItems).toContainEqual(
-        expect.objectContaining({
-          type: "error",
-          runId: compact?.id,
-          failure: expect.objectContaining({
-            code: "compaction_backlog",
-            message: expect.stringContaining("0 pending steers, 1 queued turns, 0 held messages"),
-          }),
-        }),
-      );
-      expect(result.runs.find((run) => run.id === sent.run.id)).toMatchObject({
-        status: "queued",
-        queueHeld: true,
-      });
-      expect(result.runs.find((run) => run.id === later.run.id)?.queueHeld).not.toBe(true);
-      const waiting = yield* messages
-        .waitForThread({ projectId, threadId, runId: sent.run.id, timeoutMs: 100 })
-        .pipe(Effect.flip, Effect.forkChild);
-      yield* TestClock.adjust("100 millis");
-      const refusal = yield* Fiber.join(waiting);
-      expect(refusal).toBeInstanceOf(ThreadManagement.ThreadManagementContextPolicyError);
-      expect(refusal.message).toContain("exceed maxPendingMessages 0");
-      expect(refusal.message).toContain("The follow-up message is held in the queue.");
       return;
     }
     if (scenario === "busy-self-compact") {

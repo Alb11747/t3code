@@ -139,10 +139,6 @@ import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCi
 import { isShownUserMessageItem, modelSwitchSince } from "./modelSwitch.ts";
 import { sharesNativeConversation } from "./CompletionSuccession.fork.ts";
 import { needsAttentionUpdate } from "./ThreadNeedsAttention.fork.ts";
-import {
-  COMPACTION_BACKLOG_FAILURE_CODE,
-  readCompactionBacklogError,
-} from "./CompactionBacklog.fork.ts";
 import { isCompactionLimitsMove } from "./compactionLimitsMoveCommand.fork.ts";
 import { queuedRunCancellationEvents } from "./QueuedAgentReportDelivery.fork.ts";
 import {
@@ -603,15 +599,7 @@ export class OrchestratorContextPolicyRequiredError extends Schema.TaggedError<O
   { threadId: ThreadId, message: Schema.String },
 ) {}
 
-class OrchestratorCompactionBacklogError extends Schema.TaggedError<OrchestratorCompactionBacklogError>()(
-  "OrchestratorCompactionBacklogError",
-  { threadId: ThreadId, message: Schema.String },
-) {}
-
-const isCompactionBacklogError = Schema.is(OrchestratorCompactionBacklogError);
-
 export const OrchestratorV2Error = Schema.Union([
-  OrchestratorCompactionBacklogError,
   OrchestratorContextPolicyRequiredError,
   OrchestratorDispatchError,
   OrchestratorThreadAlreadyExistsError,
@@ -3743,18 +3731,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "cause" in cause
         ? cause.cause
         : cause;
-    const backlogExceeded = isCompactionBacklogError(cause);
-    // A refusal before execution must not replace the provider run that owns the queue's hold.
-    const status: OrchestrationV2Run["status"] = backlogExceeded ? "cancelled" : "failed";
+    const status = "failed" as const;
     const failure = makeProviderFailure({
       cause: failureCause,
-      ...(backlogExceeded ? { message: cause.message } : {}),
-      code: backlogExceeded
-        ? COMPACTION_BACKLOG_FAILURE_CODE
-        : handoffUnsupported
-          ? "context_handoff_unsupported"
-          : "queued_start_failed",
-      class: handoffUnsupported || backlogExceeded ? "validation_error" : "unknown",
+      code: handoffUnsupported ? "context_handoff_unsupported" : "queued_start_failed",
+      class: handoffUnsupported ? "validation_error" : "unknown",
     });
     yield* writeSystemEvents([
       ...retainedUserItems.map((item) => {
@@ -3833,7 +3814,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 parentItemId: null,
                 ordinal: yield* nextTurnItemOrdinal(projection),
                 status: "failed" as const,
-                title: backlogExceeded ? "Compaction skipped" : "Queued provider could not start",
+                title: "Queued provider could not start",
                 startedAt: now,
                 completedAt: now,
                 updatedAt: now,
@@ -3905,10 +3886,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (compaction.status === "completed" &&
             (yield* compactionSucceeded(threadId, compactionMessageId, runs))));
       if (!pending) stranded.push(run);
-      // Only unguarded requests share a compaction; a guarded request can fail at start.
-      else if (compaction?.maxPendingMessages === undefined) {
-        pendingCompactionMessageId ??= compactionMessageId;
-      }
+      else pendingCompactionMessageId ??= compactionMessageId;
     }
     return { pendingCompactionMessageId, stranded };
   });
@@ -3920,7 +3898,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
-    const { compactFirst: _compactFirst, deliveryIntent, maxPendingMessages, ...message } = command;
+    const { compactFirst: _compactFirst, deliveryIntent, ...message } = command;
     const projection = yield* getProjectionWithPendingEvents(command.threadId, events, {
       omitNodes: true,
     });
@@ -3931,10 +3909,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // After Stop, a restart compacts ahead of the held queue, so it never joins a compaction
     // that held messages wait on (held itself, or done with its message held).
     const restartsPastHold = deliveryIntent === "restart" && !projection.runs.some(isActiveRun);
-    const joinsPending =
-      pendingCompactionMessageId !== undefined &&
-      !restartsPastHold &&
-      maxPendingMessages === undefined;
+    const joinsPending = pendingCompactionMessageId !== undefined && !restartsPastHold;
     const compactionMessageId = joinsPending
       ? pendingCompactionMessageId
       : MessageId.make(`${command.messageId}:compact`);
@@ -3948,7 +3923,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           text: "/compact",
           attachments: [],
           idleCompaction: "onReturn",
-          ...(maxPendingMessages === undefined ? {} : { maxPendingMessages }),
           ...(command.modelSelection === undefined
             ? {}
             : { modelSelection: command.modelSelection }),
@@ -4592,9 +4566,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
           );
         } else if (
-          // Fork: a message whose compaction was refused is held, and the rest of the queue goes on.
+          // Fork: a message that waits for its compaction is held, and the rest of the queue goes on.
           options?.queuedRunId === undefined &&
-          ["pending", "refused"].includes((yield* prerequisiteCompaction(storedQueuedRun)).state)
+          (yield* prerequisiteCompaction(storedQueuedRun)).state === "pending"
         ) {
           yield* writeSystemEvents([
             {
@@ -4682,7 +4656,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const prerequisite = yield* prerequisiteCompaction(storedQueuedRun);
       if (prerequisite.state === "pending" && prerequisite.run.status === "queued")
         return { wakeRunId: prerequisite.run.id };
-      if (prerequisite.state === "pending" || prerequisite.state === "refused") {
+      if (prerequisite.state === "pending") {
         if (storedQueuedRun.queueHeld !== true) {
           yield* writeSystemEvents([
             {
@@ -4842,22 +4816,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (yield* compactAtTurnEnd(projection, failedRun, queuedRun))
       )
         return;
-      if (storedQueuedRun.maxPendingMessages !== undefined) {
-        const problem = yield* readCompactionBacklogError(
-          projectionStore,
-          threadId,
-          storedQueuedRun.maxPendingMessages,
-          storedQueuedRun.userMessageId,
-        );
-        if (problem !== undefined) {
-          yield* failQueuedRunStart(
-            threadId,
-            new OrchestratorCompactionBacklogError({ threadId, message: problem }),
-            storedQueuedRun.id,
-          );
-          return "compaction-refused" as const;
-        }
-      }
       // Move queued ordinals after runs that started while they waited to preserve transcript and checkpoint order.
       // Started runs have prompts; cancelled queued messages do not.
       const newerRunIds = projection.runs
@@ -5807,23 +5765,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.repeat({ while: (result) => result === "released" }),
     );
 
-  // A failed guarded compaction, or a run exempt from the provider failure hold, can leave more
-  // work to start. A second pass starts the first such run.
+  // A run exempt from the provider failure hold can leave more work to start. A second pass starts
+  // the first such run.
   const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
     startPastReleases(...args).pipe(
       Effect.flatMap((result) => {
         if (typeof result === "object") {
           const { inboxFlush: _inboxFlush, ...origin } = args[1] ?? {};
           return startPastReleases(args[0], { ...origin, queuedRunId: result.wakeRunId });
-        }
-        if (result === "compaction-refused") {
-          const {
-            queuedRunId: _queuedRunId,
-            userStarted: _userStarted,
-            inboxFlush: _inboxFlush,
-            ...origin
-          } = args[1] ?? {};
-          return startPastReleases(args[0], origin);
         }
         return result === true ? startPastReleases(args[0]) : Effect.void;
       }),
@@ -12978,9 +12927,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command.creationSource === "mcp"))
           ? { nowDelivery: true as const }
           : {}),
-        ...(command.maxPendingMessages === undefined
-          ? {}
-          : { maxPendingMessages: command.maxPendingMessages }),
         ...(command.afterCompactionMessageId === undefined
           ? {}
           : { afterCompactionMessageId: command.afterCompactionMessageId }),
@@ -24943,29 +24889,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getThreadShell(threadId)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       if (shell !== null) yield* refuseAboveDispatchModeLimit(command, threadId, shell);
-    }
-
-    if (command.type === "message.dispatch" && command.maxPendingMessages !== undefined) {
-      if (
-        command.compactFirst !== true &&
-        !isCompactionCommandMessage({ ...command, role: "user" })
-      ) {
-        return yield* new OrchestratorCompactionBacklogError({
-          threadId: command.threadId,
-          message: "maxPendingMessages requires a compaction request.",
-        });
-      }
-      const problem = yield* readCompactionBacklogError(
-        projectionStore,
-        command.threadId,
-        command.maxPendingMessages,
-      ).pipe(mapDispatchError(command));
-      if (problem !== undefined) {
-        return yield* new OrchestratorCompactionBacklogError({
-          threadId: command.threadId,
-          message: problem,
-        });
-      }
     }
 
     // The run-end release can lag behind a new send; start the queue first so the send waits behind it.

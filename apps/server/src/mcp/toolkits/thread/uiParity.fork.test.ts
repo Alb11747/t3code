@@ -193,11 +193,15 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
             ),
           );
       const first = yield* send("first");
-      const compacting = yield* send("compacting", {
+      const agentQueue = {
         createdBy: "agent",
         creationSource: "mcp",
         dispatchMode: { type: "queue_after_active" },
-        afterCompactionMessageId: first.userMessageId,
+      } as const;
+      const compaction = yield* send("compaction", agentQueue);
+      const compacting = yield* send("compacting", {
+        ...agentQueue,
+        afterCompactionMessageId: compaction.userMessageId,
       });
       const queued = yield* send("queued");
       // The turn ends with the queue paused, as after Stop, so nothing starts it on its own.
@@ -210,45 +214,9 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
             threadId,
             runId: first.id,
             occurredAt: now,
-            // Its sender's limit refused this compaction, so the message behind it stays held.
-            payload: {
-              ...first,
-              status: "cancelled",
-              maxPendingMessages: 0,
-              startedAt: now,
-              completedAt: now,
-            },
+            payload: { ...first, status: "cancelled", startedAt: now, completedAt: now },
           },
-          {
-            id: "event:ui-parity-refused" as never,
-            type: "turn-item.updated",
-            threadId,
-            runId: first.id,
-            occurredAt: now,
-            payload: {
-              id: TurnItemId.make("turn-item:ui-parity-refused"),
-              threadId,
-              runId: first.id,
-              nodeId: null,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 1,
-              type: "error",
-              status: "failed",
-              title: "Compaction refused",
-              failure: makeProviderFailure({
-                message: "Too many messages wait.",
-                code: "compaction_backlog",
-                class: "validation_error",
-              }),
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-            },
-          },
-          ...[compacting, queued].map((run) => ({
+          ...[compaction, compacting, queued].map((run) => ({
             id: `event:ui-parity-hold-${run.id}` as never,
             type: "run.updated" as const,
             threadId,
@@ -267,7 +235,7 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
       expect(pending.isError).toBe(false);
       expect(pending.value).toMatchObject({
         threadId,
-        pending: [compacting, queued].map((run) => ({
+        pending: [compaction, compacting, queued].map((run) => ({
           messageId: run.userMessageId,
           runId: run.id,
           state: "held",
@@ -351,19 +319,29 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         status: "queued",
         startOutcome: { state: "held", reason: expect.stringContaining("compaction") },
       });
-      // That start released the paused queue; pause it again so the cancel starts nothing.
-      const released = (yield* threads.getThreadProjection(threadId)).runs.find(
-        (run) => run.id === queued.id,
-      )!;
+      // That start released the paused queue and started the compaction. Stop both, so the cancel
+      // starts nothing.
+      const { runs } = yield* threads.getThreadProjection(threadId);
+      const started = runs.find((run) => run.id === compaction.id)!;
+      expect(started.status).toBe("starting");
+      const waiting = runs.filter((run) => run.status === "queued");
       yield* sink.write({
         events: [
+          ...waiting.map((run) => ({
+            id: `event:ui-parity-hold-again-${run.id}` as never,
+            type: "run.updated" as const,
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, queueHeld: true },
+          })),
           {
-            id: "event:ui-parity-hold-again" as never,
+            id: "event:ui-parity-compaction-stopped" as never,
             type: "run.updated",
             threadId,
-            runId: queued.id,
+            runId: compaction.id,
             occurredAt: now,
-            payload: { ...released, queueHeld: true },
+            payload: { ...started, status: "cancelled", completedAt: now },
           },
         ],
       });
@@ -385,10 +363,10 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         status: "starting",
         startOutcome: { state: "still-starting" },
       });
-      const started = (yield* threads.getThreadProjection(threadId)).runs.find(
+      const startedQueued = (yield* threads.getThreadProjection(threadId)).runs.find(
         (run) => run.id === queued.id,
       );
-      expect(started?.status).toBe("starting");
+      expect(startedQueued?.status).toBe("starting");
 
       // Snooze until a window resets: the window reaches the shared resolver.
       for (const resetWindow of ["5h", "7d", undefined] as const) {

@@ -29,7 +29,6 @@ function dispatchWasNotAccepted(
   switch (error._tag) {
     case "OrchestratorCommandRejectedError":
     case "OrchestratorContextPolicyRequiredError":
-    case "OrchestratorCompactionBacklogError":
     case "OrchestratorThreadAlreadyExistsError":
     case "OrchestratorProjectionError":
     case "OrchestratorProviderAdapterError":

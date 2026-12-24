@@ -4,7 +4,6 @@ import {
   AttachmentCreateUploadUrlResult,
   AttachmentDeleteInput,
   AgentMessageContextPolicy,
-  CompactionMaxPendingMessages,
   MessageId,
   RunId,
   ThreadId,
@@ -55,13 +54,12 @@ const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
   ...shared,
   dependencies: [...shared.dependencies, DocumentText.DocumentText, Digest.Digest],
   description:
-    "Send attachments to a thread within your mode limits. `contextPolicy:'compact'` compacts Claude or Codex before delivery; another thread must be idle, your own thread compacts after your turn. Set maxPendingMessages to refuse compaction above that pending and queued message count. Large cold Claude conversations require a context policy: compact or keep. Retry with the same `clientRequestId`. Success confirms T3 accepted it.",
+    "Send attachments to a thread within your mode limits. `contextPolicy:'compact'` compacts Claude or Codex before delivery; another thread must be idle, your own thread compacts after your turn. Large cold Claude conversations require a context policy: compact or keep. Retry with the same `clientRequestId`. Success confirms T3 accepted it.",
   parameters: Schema.Struct({
     threadId: Schema.optional(ThreadId),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
     message: Schema.optional(Schema.String.check(Schema.isMaxLength(120000))),
     contextPolicy: Schema.optional(AgentMessageContextPolicy),
-    maxPendingMessages: Schema.optional(CompactionMaxPendingMessages),
     attachments: Schema.Array(McpAttachmentInput).check(
       Schema.isMinLength(1),
       Schema.isMaxLength(8),

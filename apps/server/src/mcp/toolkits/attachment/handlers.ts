@@ -153,9 +153,6 @@ export const layer = McpToolAccess.toLayer(
                 : {}),
               text: input.message ?? "",
               ...(input.contextPolicy === undefined ? {} : { contextPolicy: input.contextPolicy }),
-              ...(input.maxPendingMessages === undefined
-                ? {}
-                : { maxPendingMessages: input.maxPendingMessages }),
               attachments,
               mode: "auto",
               createdBy: "agent",
