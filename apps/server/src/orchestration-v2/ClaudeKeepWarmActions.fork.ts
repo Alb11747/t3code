@@ -55,6 +55,18 @@ const releaseExpiry = Effect.fn("ClaudeKeepWarmActions.releaseExpiry")(function*
   return DateTime.formatIso(DateTime.makeUnsafe(now + minutes * 60_000));
 });
 
+/** The hold without the end and limits of the release on it. */
+const withoutRelease = ({
+  released: _released,
+  activeRelease: _active,
+  overrideUntil: _until,
+  permanent: _permanent,
+  tier: _tier,
+  maxUsedPercent: _max,
+  scope: _scope,
+  ...hold
+}: ClaudeKeepWarmHold): ClaudeKeepWarmHold => hold;
+
 /**
  * Fork: the composer actions for a turn the quota router holds, to keep Claude's cache warm,
  * because the thread's pin waits for its account, or because its account hit a short-session cap.
@@ -143,35 +155,31 @@ export const make = Effect.gen(function* () {
           detail: "The router's usage hold override is unavailable.",
         });
       }
-      if (releasedHold !== restoring) {
-        return yield* new ClaudeKeepWarmActionError({
-          threadId,
-          detail: restoring
-            ? "This usage hold has no active override."
-            : "This usage hold is already overridden.",
-        });
-      }
+      if (restoring && !releasedHold)
+        return yield* failWith({ message: "This usage hold has no active override." });
       if (restoring) {
         yield* keepWarm
           .overrideUsageHold(turn, null, undefined, yield* threadSessions)
           .pipe(Effect.mapError(failWith));
-        if (turn.hold.activeRelease) {
-          const {
-            activeRelease: _active,
-            maxUsedPercent: _max,
-            scope: _scope,
-            ...wait
-          } = turn.hold;
-          yield* session.show(turn, wait);
-        } else yield* session.restore(turn);
+        if (turn.hold.activeRelease) yield* session.show(turn, withoutRelease(turn.hold));
+        else yield* session.restore(turn);
         return;
       }
       // The router lists no row while it re-places a request, so its own check can miss this one.
       if (turn.hold.accountSpent) return yield* failWith({ message: ACCOUNT_SPENT });
+      if (releasedHold) {
+        if (!turn.hold.usageHoldOverride)
+          return yield* failWith({ message: "This router cannot change a running Run now." });
+        // A running thread often has no blocking reset, and the router then refuses one.
+        if (!input.permanent && input.expiresAt === undefined && input.forMinutes === undefined)
+          return yield* failWith({
+            message:
+              "Run now is already on for this thread. To change it, choose expiresAt, forMinutes or permanent.",
+          });
+      }
       const overrideUntil = yield* releaseExpiry(input, turn.hold);
-      // The reply can end the turn before management returns. Roll the mark back on refusal.
       const mark = {
-        ...turn.hold,
+        ...withoutRelease(turn.hold),
         released: true,
         ...(input.permanent ? { permanent: true as const } : { overrideUntil }),
         ...(turn.hold.usageHoldOverride ? { tier: input.tier ?? "full" } : {}),
@@ -179,16 +187,24 @@ export const make = Effect.gen(function* () {
           ? {}
           : { maxUsedPercent: input.maxUsedPercent, scope: input.scope ?? "account" }),
       };
+      const release = {
+        ...input,
+        requestId: input.requestId ?? (yield* ClaudeKeepWarm.newRequestId),
+      };
+      if (releasedHold) {
+        // The router replaces the release in one step, so until it confirms, the old one stands.
+        const confirmed = yield* keepWarm
+          .overrideUsageHold(turn, overrideUntil, release, yield* threadSessions)
+          .pipe(Effect.mapError(failWith));
+        yield* session.show(turn, confirmed ? { ...mark, overrideUntil: confirmed } : mark);
+        return;
+      }
+      // The reply can end the turn before management returns. Roll the mark back on refusal.
       yield* session.show(turn, mark);
-      const confirmed = yield* keepWarm
-        .overrideUsageHold(turn, overrideUntil, {
-          ...input,
-          requestId: input.requestId ?? (yield* ClaudeKeepWarm.newRequestId),
-        })
-        .pipe(
-          Effect.tapError(() => session.restore(turn, true)),
-          Effect.mapError(failWith),
-        );
+      const confirmed = yield* keepWarm.overrideUsageHold(turn, overrideUntil, release).pipe(
+        Effect.tapError(() => session.restore(turn, true)),
+        Effect.mapError(failWith),
+      );
       if (confirmed && Date.parse(confirmed) !== Date.parse(overrideUntil))
         yield* session.show(turn, { ...mark, overrideUntil: confirmed });
       return;

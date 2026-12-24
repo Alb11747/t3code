@@ -1790,6 +1790,16 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         status: "running",
       });
 
+      // Another client can change the release a turn waits under.
+      const until = { ...shortCap, releaseAt: shortCap.resetAt, activeRelease: true } as const;
+      yield* session.show(turn, { ...until, permanent: true });
+      yield* Queue.take(harness.systemNoticeReceipts);
+      yield* session.show(turn, { ...until, overrideUntil: hold.resetAt });
+      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
+        id: shortCapNotice.id,
+        keepWarm: { ...until, overrideUntil: hold.resetAt },
+      });
+
       yield* session.pause({ ...turn, hold: shortCap }, shortCap);
       const terminal = yield* Queue.take(harness.terminalReceipts);
       assert.equal(terminal.status, "failed");
@@ -1803,7 +1813,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         harness.events.filter(
           (event) => event.type === "turn_item.updated" && event.turnItem.type === "system_notice",
         ),
-        14,
+        16,
       );
     }).pipe(
       Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {

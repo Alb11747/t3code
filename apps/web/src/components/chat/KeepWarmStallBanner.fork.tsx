@@ -14,7 +14,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   type ClaudeKeepWarmAction,
-  type ClaudeKeepWarmActionInput,
   type ClaudeKeepWarmHold,
   type EnvironmentId,
   isHoldAccount,
@@ -47,7 +46,7 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
-import { RunNowControl } from "./KeepWarmRunNow.fork";
+import { ChangeRunNowControl, RunNowControl, type RunNowOptions } from "./KeepWarmRunNow.fork";
 import { accountLabel, openThreadAccountPicker } from "./threadAccountChoice.fork";
 import { useThreadAccountState } from "./ThreadAccountPicker.fork";
 import {
@@ -143,10 +142,7 @@ function StallActions({
     : null;
   const compactionNote = useCompactionAccountNote(accountTarget);
 
-  async function act(
-    action: ClaudeKeepWarmAction,
-    timing?: Omit<ClaudeKeepWarmActionInput, "action" | "threadId">,
-  ) {
+  async function act(action: ClaudeKeepWarmAction, timing?: RunNowOptions) {
     setPending(true);
     // Compacting continues the thread on whichever account the router places it.
     if (
@@ -173,7 +169,10 @@ function StallActions({
       const cause = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: m(ACTION_FAILURES[action]),
+        title:
+          action === "release" && (hold.released || hold.activeRelease)
+            ? gt`Could not change Run now`
+            : m(ACTION_FAILURES[action]),
         description: cause instanceof Error ? cause.message : m(msg("An error occurred.")),
       });
     } else if (result.value === "pin-may-linger") {
@@ -257,7 +256,6 @@ function StallActions({
       <T>Turn off</T>
     </Button>
   );
-  if (hold.released) return turnOff;
   const actions = keepWarmHoldActions({
     hold,
     accounts,
@@ -266,21 +264,27 @@ function StallActions({
     contextTokens,
     heldCompaction,
   });
+  const runNowOptions = {
+    account: accounts?.accounts.find((account) => isHoldAccount(account, hold.account)),
+    accountCount: accounts?.accounts.length ?? 0,
+    timestampFormat,
+    disabled,
+    onRun: (options: RunNowOptions) => void act("release", options),
+  };
+  const runNowIsOn = (
+    <>
+      {actions.changeRunNow ? <ChangeRunNowControl {...runNowOptions} hold={hold} /> : null}
+      {turnOff}
+    </>
+  );
+  if (hold.released) return runNowIsOn;
   const compactTargets = canSetAccount ? actions.compactAndSwitch : [];
   // A cold hold keeps Pause on the banner unless an account switch takes the spot.
   const pauseInMenu = actions.pause && (actions.compact || actions.switchAccount);
   const runNow = hold.activeRelease ? (
-    turnOff
+    runNowIsOn
   ) : actions.runNow === null ? null : (
-    <RunNowControl
-      runNow={actions.runNow}
-      hold={hold}
-      account={accounts?.accounts.find((account) => isHoldAccount(account, hold.account))}
-      accountCount={accounts?.accounts.length ?? 0}
-      timestampFormat={timestampFormat}
-      disabled={disabled}
-      onRun={(options) => void act("release", options)}
-    />
+    <RunNowControl {...runNowOptions} runNow={actions.runNow} hold={hold} />
   );
   return (
     <>

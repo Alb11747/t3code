@@ -12352,11 +12352,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const message =
             status === "running"
               ? ClaudeKeepWarm.describeKeepWarmHold(notice.hold)
-              : notice.hold.permanent
+              : notice.hold.permanent && !notice.hold.activeRelease
                 ? notice.hold.released
                   ? "Run now is on until it is turned off."
                   : "Run now was turned off."
-                : notice.hold.overrideUntil
+                : notice.hold.overrideUntil && !notice.hold.activeRelease
                   ? notice.hold.released
                     ? `Run now is on until ${notice.hold.overrideUntil}.`
                     : Date.parse(notice.hold.overrideUntil) <= DateTime.toEpochMillis(now)
@@ -12508,11 +12508,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (
                 hold?.released &&
                 state.released &&
-                (hold.overrideUntil !== state.released.hold.overrideUntil ||
-                  hold.permanent !== state.released.hold.permanent ||
-                  hold.tier !== state.released.hold.tier ||
-                  hold.maxUsedPercent !== state.released.hold.maxUsedPercent ||
-                  hold.scope !== state.released.hold.scope)
+                !ClaudeKeepWarm.sameRelease(hold, state.released.hold)
               ) {
                 state.released = { ...state.released, hold };
                 rememberKeepWarmRelease(context.nativeThreadId, hold, nowMs);
@@ -12549,7 +12545,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             shown.accountSpent === hold.accountSpent &&
             shown.window === hold.window &&
             shown.account === hold.account &&
-            shown.quotaWaitSince === hold.quotaWaitSince
+            shown.quotaWaitSince === hold.quotaWaitSince &&
+            (notice === null || ClaudeKeepWarm.sameRelease(notice.hold, hold))
           ) {
             return;
           }

@@ -1,5 +1,9 @@
 import { msg, T, useGT, useMessages } from "gt-react";
-import type { ClaudeKeepWarmActionInput, UsageLimitSourceAccount } from "@t3tools/contracts";
+import type {
+  ClaudeKeepWarmActionInput,
+  ClaudeKeepWarmHold,
+  UsageLimitSourceAccount,
+} from "@t3tools/contracts";
 import type { KeepWarmRunNow } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { ChevronDownIcon } from "lucide-react";
@@ -110,6 +114,33 @@ export function RunNowControl(props: RunNowProps) {
   );
 }
 
+/** Fork: the same choices for a Run now that is on, filled with its end and limits. */
+export function ChangeRunNowControl(
+  props: Omit<RunNowProps, "runNow" | "hold"> & { readonly hold: ClaudeKeepWarmHold },
+) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger disabled={props.disabled} render={<Button size="xs" variant="outline" />}>
+        <T>Change…</T>
+      </PopoverTrigger>
+      <PopoverPopup {...composerFloatingLayerProps} side="top" align="end" width="md">
+        <RunNowForm
+          {...props}
+          // The router refuses "until the reset" for a running thread without a blocking reset.
+          runNow={{ kind: "override", untilReset: false }}
+          resetTime=""
+          running={props.hold}
+          onRun={(options) => {
+            setOpen(false);
+            props.onRun(options);
+          }}
+        />
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
 type Until = "reset" | "hour" | "time" | "forever";
 
 /** A `datetime-local` value in the browser's own time zone. */
@@ -118,17 +149,34 @@ function localDateTime(ms: number): string {
   return new Date(ms - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-function RunNowForm(props: RunNowProps & { readonly resetTime: string }) {
+function RunNowForm(
+  props: RunNowProps & {
+    readonly resetTime: string;
+    /** The Run now in force, when this form changes it. */
+    readonly running?: ClaudeKeepWarmHold;
+  },
+) {
   const gt = useGT();
   const messages = useMessages();
-  const { runNow, hold, account, accountCount, timestampFormat, disabled, onRun } = props;
+  const { runNow, hold, account, accountCount, timestampFormat, disabled, onRun, running } = props;
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const resetKnown = runNow.kind === "override" && runNow.untilReset;
-  const [until, setUntil] = useState<Until>(resetKnown ? "reset" : "hour");
-  const [time, setTime] = useState(() => localDateTime(Date.now() + 4 * HOUR_MS));
-  const [percent, setPercent] = useState<number | null>(100);
-  const [overall, setOverall] = useState(false);
-  const [coordinatorsFirst, setCoordinatorsFirst] = useState(false);
+  const [until, setUntil] = useState<Until>(
+    running?.permanent
+      ? "forever"
+      : running?.overrideUntil
+        ? "time"
+        : resetKnown
+          ? "reset"
+          : "hour",
+  );
+  const [initialEnd] = useState(() =>
+    running?.overrideUntil ? Date.parse(running.overrideUntil) : Date.now() + 4 * HOUR_MS,
+  );
+  const [time, setTime] = useState(() => localDateTime(initialEnd));
+  const [percent, setPercent] = useState<number | null>(running?.maxUsedPercent ?? 100);
+  const [overall, setOverall] = useState(running?.scope === "overall");
+  const [coordinatorsFirst, setCoordinatorsFirst] = useState(running?.tier === "priority");
   const usageId = useId();
   const usageErrorId = useId();
   const timeErrorId = useId();
@@ -142,7 +190,8 @@ function RunNowForm(props: RunNowProps & { readonly resetTime: string }) {
       undefined,
       messages,
     );
-  const chosenAt = new Date(time).getTime();
+  // The field has no seconds, so an end left as it was keeps its own.
+  const chosenAt = time === localDateTime(initialEnd) ? initialEnd : new Date(time).getTime();
   const badTime = until === "time" && !(chosenAt > now && chosenAt <= now + MAX_RELEASE_MS);
   // 100% is the account's own limit, so it needs no ceiling of its own.
   const ceiling = percent === null || percent >= 100 ? null : percent;
@@ -169,7 +218,11 @@ function RunNowForm(props: RunNowProps & { readonly resetTime: string }) {
                     until === "hour" ? Date.now() + HOUR_MS : chosenAt,
                   ).toISOString(),
                 }),
-          ...(coordinatorsFirst ? { tier: "priority" as const } : {}),
+          ...(coordinatorsFirst
+            ? { tier: "priority" as const }
+            : running
+              ? { tier: "full" as const }
+              : {}),
           ...(ceiling === null
             ? {}
             : { maxUsedPercent: ceiling, scope: overall ? "overall" : "account" }),
@@ -295,7 +348,7 @@ function RunNowForm(props: RunNowProps & { readonly resetTime: string }) {
           <T>If the account runs out, the thread can move to another account.</T>
         </p>
         <Button type="submit" size="sm" disabled={disabled || badTime || alreadyAbove}>
-          <T>Run now</T>
+          {running ? <T>Save</T> : <T>Run now</T>}
         </Button>
       </div>
     </form>

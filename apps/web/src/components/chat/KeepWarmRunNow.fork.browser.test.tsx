@@ -5,7 +5,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import { RunNowControl } from "./KeepWarmRunNow.fork";
+import { ChangeRunNowControl, RunNowControl } from "./KeepWarmRunNow.fork";
 
 const account = {
   id: "work",
@@ -66,4 +66,50 @@ it("asks for an end when the reset is unknown, by keyboard alone", async () => {
   await userEvent.keyboard("{Enter}");
   await submit().click();
   expect(onRun).toHaveBeenLastCalledWith({ permanent: true });
+});
+
+it("changes a running Run now from its own end and limits", async () => {
+  const onRun = vi.fn();
+  vi.setSystemTime("2026-12-22T17:09:00.000Z");
+  using _clock = { [Symbol.dispose]: () => void vi.useRealTimers() };
+  // Has seconds, which the end time field cannot show.
+  const overrideUntil = "2026-12-23T19:10:42.000Z";
+  const { runNow: _runNow, hold: _hold, ...shared } = props(false, onRun);
+  await using _screen = await render(
+    <ChangeRunNowControl
+      {...shared}
+      hold={{
+        releaseAt: overrideUntil,
+        resetAt: overrideUntil,
+        released: true,
+        overrideUntil,
+        tier: "priority",
+        maxUsedPercent: 90,
+        scope: "overall",
+      }}
+    />,
+  );
+  const change = page.getByRole("button", { name: "Change…" });
+  const save = page.getByRole("button", { name: "Save" });
+  await change.click();
+  await expect.element(page.getByRole("radio", { name: /reset/ })).not.toBeInTheDocument();
+  await save.click();
+  // Every setting is sent, because the router drops what a change leaves out.
+  expect(onRun).toHaveBeenLastCalledWith({
+    expiresAt: overrideUntil,
+    tier: "priority",
+    maxUsedPercent: 90,
+    scope: "overall",
+  });
+
+  await change.click();
+  await page.getByRole("radio", { name: "You turn it off" }).click();
+  await page.getByRole("switch", { name: /Coordinators go first/ }).click();
+  await save.click();
+  expect(onRun).toHaveBeenLastCalledWith({
+    permanent: true,
+    tier: "full",
+    maxUsedPercent: 90,
+    scope: "overall",
+  });
 });

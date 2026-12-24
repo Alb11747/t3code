@@ -330,6 +330,17 @@ describe("keepWarmHoldActions", () => {
     expect(actionsFor(cold).runNow).toEqual({ kind: "override", untilReset: true });
   });
 
+  it("lets a running Run now change, except on a router without overrides or at the limit", () => {
+    const { kind: _kind, waitingForAccount: _waiting, ...warm } = pinHold;
+    const running = { ...warm, usageHoldOverride: true as const, released: true };
+    expect(actionsFor(running).changeRunNow).toBe(true);
+    const waiting = { ...running, released: false, activeRelease: true as const };
+    expect(actionsFor(waiting).changeRunNow).toBe(true);
+    expect(actionsFor({ ...waiting, accountSpent: true }).changeRunNow).toBe(false);
+    expect(actionsFor({ ...warm, released: true }).changeRunNow).toBe(false);
+    expect(actionsFor({ ...warm, usageHoldOverride: true }).changeRunNow).toBe(false);
+  });
+
   it("runs a warm stall until its reset on an older router, and only with a reset ahead", () => {
     const warm = { resetAt: pinHold.resetAt, releaseAt: pinHold.releaseAt };
     expect(actionsFor(warm).runNow).toEqual({ kind: "until_reset" });

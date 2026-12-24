@@ -12772,5 +12772,7 @@
   "83f9c84743efdcbb": "Set by a compaction rule.",
   "48941b21598b4f0a": [["account"], " has no usage left. The router checks again ", ["releaseAt"], "."],
   "e77ee05c32c62ecb": [["account"], " reached its weekly limit, which resets ", ["resetAt"], "."],
-  "64c67fefd4d681fa": [["account"], " reached its usage limit, which resets ", ["resetAt"], "."]
+  "64c67fefd4d681fa": [["account"], " reached its usage limit, which resets ", ["resetAt"], "."],
+  "facfa23082bc2bd2": "Change…",
+  "dca57a01f29ba6d0": "Could not change Run now"
 }

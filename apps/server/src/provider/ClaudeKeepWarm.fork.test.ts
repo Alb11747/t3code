@@ -1621,3 +1621,92 @@ it.effect("skips a thread whose hold moved to another account during an account'
 });
 
 const hubOn = (alias: string) => ({ sourceId: "hub", url: "https://hub.test", alias });
+
+it.effect("changes a running Run now in one step and then ends its older copies", () => {
+  const running = {
+    override: true,
+    tier: "priority",
+    max_used_percent: 60,
+    scope: "overall",
+    expires_at: hold.releaseAt,
+  };
+  const control = {
+    status: 200,
+    usageOverride: true,
+    conflict: true,
+    body: {
+      usage_override: true,
+      held: [],
+      keep_warm_releases: ["claude:root", "claude:older"].map((session) => ({
+        session,
+        ...running,
+      })),
+    },
+  };
+  const { requests, layer } = fixture(control);
+  const thread = ThreadId.make(`${threadId}-1`);
+  return Effect.gen(function* () {
+    const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const { session, shown } = fakeSession("root", 1);
+    yield* keepWarm.register(session);
+    yield* TestClock.adjust("30 seconds");
+    // No request waits, so only the release says which router has it.
+    const before = (yield* session.turn).hold;
+    assert.deepInclude(before, { released: true, maxUsedPercent: 60, tier: "priority" });
+    const actions = yield* ClaudeKeepWarmActions.make;
+    const vague = yield* Effect.flip(actions.run({ threadId: thread, action: "release" }));
+    assert.include(vague.detail, "already on");
+
+    const change = {
+      threadId: thread,
+      action: "release",
+      requestId: "00000000-0000-4000-8000-000000000006",
+      expiresAt: hold.resetAt,
+      tier: "full",
+      maxUsedPercent: 95,
+      scope: "account",
+    } as const;
+    const updates = shown.length;
+    yield* Effect.flip(actions.run(change));
+    assert.lengthOf(shown, updates);
+    assert.deepEqual((yield* session.turn).hold, before);
+
+    control.conflict = false;
+    const sent = requests.length;
+    yield* actions.run(change);
+    assert.deepEqual(
+      requests
+        .slice(sent)
+        .flatMap(({ method, body }) => (method === "GET" ? [] : [[method, body]])),
+      [
+        [
+          "POST",
+          {
+            sessions: ["root"],
+            override: true,
+            request_id: change.requestId,
+            tier: "full",
+            expires_at: hold.resetAt,
+            max_used_percent: 95,
+            scope: "account",
+          },
+        ],
+        ["DELETE", { sessions: ["older"] }],
+      ],
+    );
+    assert.lengthOf(shown, updates + 1);
+    assert.deepInclude(shown.at(-1), {
+      released: true,
+      overrideUntil: hold.resetAt,
+      tier: "full",
+      maxUsedPercent: 95,
+      scope: "account",
+    });
+    // Without a ceiling, nothing of the old one stays.
+    yield* actions.run({ threadId: thread, action: "release", permanent: true });
+    const permanent = (yield* session.turn).hold!;
+    assert.isTrue(permanent.permanent);
+    assert.isUndefined(permanent.overrideUntil);
+    assert.isUndefined(permanent.maxUsedPercent);
+  }).pipe(Effect.provide(Layer.merge(layer, threadSessions("older", "root"))), Effect.scoped);
+});

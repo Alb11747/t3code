@@ -116,6 +116,14 @@ function findSubagentWait<Row extends { readonly since?: string; readonly agentI
   return fits.find(({ named }) => named) ?? fits[0];
 }
 
+/** Whether both holds name a release with the same end, priority and limits. */
+export const sameRelease = (left: ClaudeKeepWarmHold, right: ClaudeKeepWarmHold): boolean =>
+  left.overrideUntil === right.overrideUntil &&
+  left.permanent === right.permanent &&
+  left.tier === right.tier &&
+  left.maxUsedPercent === right.maxUsedPercent &&
+  left.scope === right.scope;
+
 /** End of the current request's known quota wait, rather than the whole quota window. */
 function quotaPinHoldDeadline(
   hold: ClaudeKeepWarmHold | null | undefined,
@@ -265,8 +273,9 @@ export class ClaudeKeepWarm extends Context.Reference<{
     }>;
   }>;
   /**
-   * Overrides a hold on the router that reported it. Null removes that override, along with the
-   * copies `carryRelease` left on the thread's other sessions.
+   * Overrides a hold on the router that reported it, or replaces the override it has. Null removes
+   * that override. Both removals and replacements also end the copies `carryRelease` left on the
+   * thread's other sessions.
    */
   readonly overrideUsageHold?: (
     turn: ClaudeKeepWarmTurn,
@@ -637,6 +646,9 @@ export const make = Effect.gen(function* () {
           ? {
               ...hold,
               activeRelease: true as const,
+              ...(release.permanent ? { permanent: true as const } : {}),
+              ...(release.overrideUntil ? { overrideUntil: release.overrideUntil } : {}),
+              ...(release.tier ? { tier: release.tier } : {}),
               ...(release.maxUsedPercent === undefined
                 ? {}
                 : { maxUsedPercent: release.maxUsedPercent, scope: release.scope ?? "account" }),
@@ -742,7 +754,9 @@ export const make = Effect.gen(function* () {
         return;
       }
     }
-    const target = expiresAt === null ? override : hold && reportedHubs.get(session);
+    // A released turn may have no reported hold, so only its release still names the router.
+    const replaced = hold?.released || hold?.activeRelease ? override : undefined;
+    const target = expiresAt === null ? override : hold && (replaced ?? reportedHubs.get(session));
     const config = target
       ? (yield* sources).find(
           (source) => source.sourceId === target.sourceId && source.url === target.url,
@@ -753,12 +767,14 @@ export const make = Effect.gen(function* () {
         detail: "Could not identify the quota router for this usage hold.",
       });
     }
-    if (expiresAt === null && threadSessions.length > 0) {
-      // Before this session's own release, so a failure leaves the thread released and retryable.
+    const endCopies = Effect.gen(function* () {
+      if (threadSessions.length === 0) return;
       const known = new Set(threadSessions);
       const copies = (yield* releasedSessions(config, known)).filter((other) => other !== session);
       if (copies.length > 0) yield* api.restoreKeepWarm(config, copies);
-    }
+    });
+    // Before this session's own release, so a failure leaves the thread released and retryable.
+    if (expiresAt === null) yield* endCopies;
     const confirmed = yield* api.overrideUsageHold(
       config,
       session,
@@ -774,6 +790,16 @@ export const make = Effect.gen(function* () {
         url: config.url,
         expiresAt: confirmed ?? null,
       });
+    // The new release is in force either way; a copy that stays keeps its old limits until it ends.
+    if (expiresAt !== null)
+      yield* endCopies.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("claude hold release copies did not end after a change", {
+            cause,
+            threadId: turn.threadId,
+          }),
+        ),
+      );
     cached = null;
     return confirmed;
   }, holdChecks.withPermit);

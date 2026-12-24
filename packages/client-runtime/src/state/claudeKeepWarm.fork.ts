@@ -456,6 +456,8 @@ export type KeepWarmRunNow =
 /** The actions a stall banner or card offers for a live (not released) hold. */
 export interface KeepWarmHoldActions {
   readonly runNow: KeepWarmRunNow | null;
+  /** Whether the end and limits of a running Run now can change without turning it off. */
+  readonly changeRunNow: boolean;
   /**
    * Opens the account picker. The router's own switch waits for a new user prompt, and a waiting
    * turn is almost always between tool calls, so only a chosen account moves it.
@@ -512,6 +514,10 @@ export function keepWarmHoldActions(input: {
   const pause = hold.resetUnknown !== true;
   return {
     runNow,
+    changeRunNow:
+      (hold.released === true || hold.activeRelease === true) &&
+      hold.usageHoldOverride === true &&
+      !hold.accountSpent,
     switchAccount,
     allowFallback,
     pause,
