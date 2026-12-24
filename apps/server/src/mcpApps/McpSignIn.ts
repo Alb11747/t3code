@@ -40,6 +40,7 @@ import {
   environmentReferenceNames,
   expandEnvironmentReferences,
 } from "../mcp/mcpEnvironmentReferences.ts";
+import { wantsCallerIdentity } from "../mcp/mcpCallerIdentity.fork.ts";
 import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -519,8 +520,9 @@ const make = Effect.gen(function* () {
   ) {
     if (Option.isNone(icons) || server.transport.type !== "http") return undefined;
     // A refresh it starts must finish and save, or a rotated token could be lost.
+    // A caller-identity server's headers are for the gateway only, even if it was signed in before.
     const token =
-      holds && Option.isSome(oauth)
+      holds && Option.isSome(oauth) && !wantsCallerIdentity(server)
         ? yield* oauth.value.accessToken(server).pipe(Effect.uninterruptible)
         : undefined;
     return yield* icons.value.iconFor(
@@ -832,6 +834,7 @@ const make = Effect.gen(function* () {
     const [server] = yield* expanded([candidate]);
     if (
       server?.transport.type !== "http" ||
+      wantsCallerIdentity(server) || // its headers are its sign-in
       parseCredentialDestination(server.transport.url) === undefined ||
       (yield* oauth.value.holdsToken(server))
     ) {

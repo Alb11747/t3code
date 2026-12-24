@@ -30,6 +30,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
+import * as McpServerIcons from "../mcp/McpServerIcons.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import { agentTools } from "../mcp/resolveAgentTools.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -529,6 +530,7 @@ const withToolsHarness = <A, E, R = never>(
     readonly calls: {
       readonly serverChanged: Array<string>;
       readonly signedOut: Array<ResolvedMcpServer>;
+      readonly iconHeaders: Array<Readonly<Record<string, string>> | undefined>;
     };
     readonly readNotices: Effect.Effect<ReadonlyArray<string>>;
   }) => Effect.Effect<A, E, R>,
@@ -541,6 +543,7 @@ const withToolsHarness = <A, E, R = never>(
   const calls = {
     serverChanged: [] as Array<string>,
     signedOut: [] as Array<ResolvedMcpServer>,
+    iconHeaders: [] as Array<Readonly<Record<string, string>> | undefined>,
   };
   const layerDb = SqlitePersistence.layerMemory;
   const layerSettings = ServerSettings.ServerSettingsService.layerTest({
@@ -607,7 +610,7 @@ const withToolsHarness = <A, E, R = never>(
               ? ("signedIn" as const)
               : ("signedOut" as const),
         ),
-      accessToken: () => Effect.undefined,
+      accessToken: (server) => Effect.succeed(signedIn.has(grantOf(server)) ? "grant" : undefined),
       holdsToken: (server) => Effect.succeed(signedIn.has(grantOf(server))),
       start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
       complete: (server) => Effect.sync(() => void signedIn.add(grantOf(server))),
@@ -623,6 +626,16 @@ const withToolsHarness = <A, E, R = never>(
               calls.signedOut.push(server);
               signedIn.delete(grantOf(server));
             }),
+    }),
+  );
+  const layerIcons = Layer.succeed(
+    McpServerIcons.McpServerIcons,
+    McpServerIcons.McpServerIcons.of({
+      iconFor: (_url, headers) =>
+        Effect.sync(() => {
+          calls.iconHeaders.push(headers);
+          return undefined;
+        }),
     }),
   );
   const layerRealGateway = McpGateway.layer.pipe(Layer.provide(layerOAuth));
@@ -657,6 +670,7 @@ const withToolsHarness = <A, E, R = never>(
         layerOAuth,
         layerSettings,
         layerCore,
+        layerIcons,
       ),
     ),
   );
@@ -808,6 +822,45 @@ it.effect("asks an agent's thread to sign in to a server it adds, and forgets on
       assert.strictEqual(readded?.signIn, "signed-out");
     }),
   ),
+);
+
+it.effect(
+  "neither asks for a sign-in to a server that gets the caller, nor sends its headers",
+  () => {
+    // Signed in with OAuth before it got `callerIdentity`.
+    const headers = [{ name: "X-Api-Key", value: "caller-secret", sensitive: true }];
+    const tracker = (callerIdentity: boolean): McpServerConfig => ({
+      enabled: true,
+      transport: {
+        type: "http",
+        url: "https://tracker.example/mcp",
+        headers,
+        ...(callerIdentity ? { callerIdentity } : {}),
+      },
+    });
+    const name = McpServerName.make("tracker");
+    return Effect.gen(function* () {
+      for (const callerIdentity of [false, true]) {
+        yield* withToolsHarness(
+          true,
+          { extraServers: { tracker: tracker(callerIdentity) } },
+          ({ service, calls, readNotices }) =>
+            Effect.gen(function* () {
+              yield* service.saveServer({ threadId, name, config: tracker(callerIdentity) });
+              assert.deepStrictEqual(
+                yield* readNotices,
+                callerIdentity ? [] : ["tracker (requested)"],
+              );
+              yield* service.gatewaySignInComplete({ server: name, callbackUrl });
+              yield* service.serverIcons;
+              const sent = JSON.stringify(calls.iconHeaders);
+              if (callerIdentity) assert.notInclude(sent, "caller-secret");
+              else assert.include(sent, "caller-secret");
+            }),
+        );
+      }
+    });
+  },
 );
 
 it.effect("lists a server's saved address, never one its variables expanded", () =>
