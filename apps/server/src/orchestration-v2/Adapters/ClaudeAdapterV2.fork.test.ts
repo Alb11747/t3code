@@ -829,6 +829,7 @@ describe("ClaudeAdapterV2 fork assertions (AdapterHarness)", () => {
               Effect.ensuring(Effect.sync(() => log.push("exit"))),
             ),
           update: () => Effect.die("unused"),
+          whenIdle: () => Effect.void,
           setInstallationResolver: () => Effect.void,
         }),
       }).pipe(Effect.provideService(Scope.Scope, sessionScope));

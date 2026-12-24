@@ -1,5 +1,6 @@
 import {
   defaultInstanceIdForDriver,
+  PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   ServerProviderUpdateError,
   type ProviderInstanceId,
@@ -13,6 +14,7 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -29,6 +31,7 @@ import * as NodeUtil from "node:util";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
+import * as ProviderUpdateWait from "./providerUpdateWait.fork.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
@@ -389,6 +392,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
   const serviceScope = yield* Effect.scope;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
+  const updateWait = ProviderUpdateWait.make(installationGate);
   const runMaintenanceCommand = (
     update: ProviderMaintenanceCommandAction,
     onProgress: (line: string) => Effect.Effect<void>,
@@ -441,12 +445,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         capabilities.update?.lockKey === lockKey ||
         (installPath !== undefined && capabilities.installPath === installPath),
     );
+  const makeAlreadyRunningError = () =>
+    new ServerProviderUpdateError({
+      provider: ProviderDriverKind.make("unknown"),
+      reason: "An update is already running for this provider.",
+    });
   const commandCoordinator = yield* makeProviderMaintenanceCommandCoordinator({
-    makeAlreadyRunningError: () =>
-      new ServerProviderUpdateError({
-        provider: ProviderDriverKind.make("unknown"),
-        reason: "An update is already running for this provider.",
-      }),
+    makeAlreadyRunningError,
   });
 
   const verifyFromRefresh = (
@@ -546,6 +551,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
 
     const startedAtRef = yield* Ref.make<string | null>(null);
     const settled = yield* Ref.make(false);
+    // Fork: the instances a manual update waits for, and its reply once it starts to wait.
+    const busyInstances = yield* Ref.make<ReadonlyArray<ProviderInstanceId> | null>(null);
+    const waiting = yield* Deferred.make<ServerProviderUpdatedPayload>();
     const setUpdateState = (state: ServerProviderUpdateState | null) =>
       Ref.get(stateRecipientsRef).pipe(
         Effect.flatMap((instanceIds) =>
@@ -782,9 +790,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                       ProviderInstallationGate.installingIdentity(fresh),
                       {
                         drainTimeout: UPDATE_DRAIN_TIMEOUT,
-                        onTimeout: Effect.sync(() => {
+                        onTimeout: Effect.gen(function* () {
                           if (dropIfBusy) drainedOut = true;
-                          else postDrainFailure = UPDATE_BUSY_MESSAGE;
+                          else yield* Ref.set(busyInstances, sharingInstances);
                           return MANAGED_UPDATE_SUCCEEDED;
                         }),
                       },
@@ -797,6 +805,19 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   Effect.as(MANAGED_UPDATE_SUCCEEDED),
                 );
             if (drainedOut) return yield* finish(previousUpdateState);
+            if ((yield* Ref.get(busyInstances)) !== null) {
+              const name = PROVIDER_DISPLAY_NAMES[provider] ?? provider;
+              return {
+                providers: yield* setUpdateState(
+                  makeUpdateState({
+                    status: "queued",
+                    startedAt: null,
+                    finishedAt: null,
+                    message: `Waiting for ${name} to finish its work and for its running servers to stop. The update then starts by itself, unless T3 Code restarts first.`,
+                  }),
+                ),
+              };
+            }
             const finishedAt = yield* nowIso;
             if (postDrainFailure !== null) {
               return yield* finish(
@@ -907,12 +928,31 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     );
 
     // Installers cannot be safely killed mid-install, so the update outlives a disconnecting caller.
-    const updateFiber = yield* commandCoordinator
-      .withCommandLock({
+    const updateFiber = yield* updateWait
+      .run({
         targetKey,
-        lockKey,
-        onQueued: setQueuedState,
-        run: runProviderUpdate(),
+        attempt: commandCoordinator.withCommandLock({
+          targetKey,
+          lockKey,
+          onQueued: setQueuedState,
+          run: runProviderUpdate(),
+        }),
+        busy: busyInstances,
+        onWaiting: (result) => Deferred.succeed(waiting, result),
+        expired: Effect.gen(function* () {
+          yield* Ref.set(settled, true);
+          return {
+            providers: yield* setUpdateState(
+              makeUpdateState({
+                status: "failed",
+                startedAt: null,
+                finishedAt: yield* nowIso,
+                message: UPDATE_BUSY_MESSAGE,
+              }),
+            ),
+          };
+        }),
+        alreadyRunning: makeAlreadyRunningError(),
       })
       .pipe(
         // Server shutdown interrupts the update; a "running" state would spin until restart.
@@ -932,7 +972,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         ),
         Effect.forkIn(serviceScope),
       );
-    return yield* Fiber.join(updateFiber).pipe(
+    // Fork: a wait can last hours, so it answers at once with the queued state.
+    return yield* Effect.raceFirst(Fiber.join(updateFiber), Deferred.await(waiting)).pipe(
       Effect.mapError((error) =>
         isServerProviderUpdateError(error)
           ? new ServerProviderUpdateError({

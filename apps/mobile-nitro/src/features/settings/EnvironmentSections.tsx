@@ -401,8 +401,8 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
   const [error, setError] = useState<string | null>(null);
   if (config === null) return null;
   const providerBusy = config.providers.some(
-    (provider) =>
-      provider.updateState?.status === "running" || provider.updateState?.status === "queued",
+    // Fork: a queued update can wait for hours and holds nothing meanwhile.
+    (provider) => provider.updateState?.status === "running",
   );
   const runRefresh = async () => {
     if (refreshingRef.current || providerBusy || updatingProvidersRef.current.size > 0) return;

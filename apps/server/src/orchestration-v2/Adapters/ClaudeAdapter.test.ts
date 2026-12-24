@@ -1348,6 +1348,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
                 Effect.ensuring(Effect.sync(() => log.push("exit"))),
               ),
             update: () => Effect.die("unused"),
+            whenIdle: () => Effect.void,
             setInstallationResolver: () => Effect.void,
           }),
           query: {

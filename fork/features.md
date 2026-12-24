@@ -208,6 +208,10 @@ Agents with full access can edit fork settings through MCP and service methods, 
 
 With close-to-tray enabled, closing the main window hides it without stopping agents or the server. The tray restores the window or quits the app. Hidden startup survives updates and restarts until reopening. Explicit Quit still exits.
 
+### Provider CLI updates
+
+A provider update that someone starts while the provider is working waits up to 12 hours and starts once the provider is idle. New turns start normally during the wait. A T3 restart ends it. The version is checked again when the update starts. Automatic updates still skip a busy provider.
+
 ### Fork updates
 
 Fork Nightly versions retain their upstream base and fork revision. Release links follow the configured source. Notes distinguish upstream changes from new or revised fork patches since the previous release. The separate Android fork preserves app data and signing identity across verified APK updates. Installation remains a user choice. Fork installations update only to fork releases, even when switching tracks. [Privilege preservation](rules.md#update-privileges), [release continuity](rules.md#release-continuity)

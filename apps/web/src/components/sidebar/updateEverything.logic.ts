@@ -635,7 +635,10 @@ export function machineProviderFailure(
   outcomes: readonly ProviderUpdateRunOutcome[],
   resolve: MessageResolver = mSource,
 ): string | null {
-  const failed = outcomes.find((outcome) => outcome.status === "failed");
+  // Fork: this run can restart the server, which ends a wait, so a waiting update is not done.
+  const failed =
+    outcomes.find((outcome) => outcome.status === "failed") ??
+    outcomes.find((outcome) => outcome.status === "waiting");
   if (failed) return failed.line;
   return outcomes.some((outcome) => outcome.status === "interrupted")
     ? resolve(msg("Provider update interrupted"))
@@ -857,7 +860,7 @@ export function collectUpdateEverythingResult(
       ...input.servers.flatMap(({ label, outcome }) =>
         outcome.status === "failed" ? [`${label}: ${outcome.message}`] : [],
       ),
-      ...input.providers.flatMap((outcome) => (outcome.status === "failed" ? [outcome.line] : [])),
+      ...input.providers.flatMap((outcome) => ("line" in outcome ? [outcome.line] : [])),
     ],
   };
 }

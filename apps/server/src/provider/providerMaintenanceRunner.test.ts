@@ -1641,12 +1641,13 @@ it.effect(
   },
 );
 
-it.effect("fails a manual update and drops an auto-update when provider work stays busy", () => {
+it.effect("queues a manual update and drops an auto-update when provider work stays busy", () => {
   const calls: string[] = [];
   return Effect.gen(function* () {
     const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
     const { registry } = yield* makeRegistry();
     let waitingForDrain = Deferred.makeUnsafe<void>();
+    const finished = yield* Deferred.make<void>();
     const updater = yield* makeTestRunner({
       ...registry,
       setProviderMaintenanceActionState: (input) =>
@@ -1656,7 +1657,9 @@ it.effect("fails a manual update and drops an auto-update when provider work sta
             Effect.tap(() =>
               input.state?.message === "Waiting for running provider work to finish."
                 ? Deferred.succeed(waitingForDrain, undefined)
-                : Effect.void,
+                : input.state?.finishedAt
+                  ? Deferred.succeed(finished, undefined)
+                  : Effect.void,
             ),
           ),
     });
@@ -1684,12 +1687,18 @@ it.effect("fails a manual update and drops an auto-update when provider work sta
 
     assert.isUndefined((yield* runBusy(true)).providers[0]?.updateState);
     const manual = (yield* runBusy(false)).providers[0]?.updateState;
-    assert.strictEqual(manual?.status, "failed");
-    assert.match(manual?.message ?? "", /Active turns or a running server/);
+    assert.strictEqual(manual?.status, "queued");
+    assert.match(manual?.message ?? "", /Waiting for Codex to finish its work/);
     assert.deepStrictEqual(calls, []);
 
+    // Fork: the update waits without holding back new work, and runs once the work ends.
+    assert.strictEqual(yield* gate.execute(CODEX_INSTANCE_ID, Effect.succeed("ran")), "ran");
+    const second = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.flip);
+    assert.include(second.reason, "already running");
     yield* Deferred.succeed(releaseWork, undefined);
     yield* Fiber.join(activeWork);
+    yield* Deferred.await(finished);
+    assert.strictEqual(calls.length, 1);
   }).pipe(
     Effect.provide(
       Layer.mergeAll(

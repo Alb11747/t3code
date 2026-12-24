@@ -11,6 +11,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import { fileInstallingMarker } from "./providerMaintenanceCommandCoordinator.ts";
+import * as ProviderUpdateWait from "./providerUpdateWait.fork.ts";
 
 interface RunningSession {
   readonly scope: Scope.Scope;
@@ -65,6 +66,8 @@ export class ProviderInstallationGate extends Context.Service<
         readonly onTimeout: Effect.Effect<A, E, R>;
       },
     ) => Effect.Effect<A, E, R>;
+    /** Fork: waits until nothing uses the instances, while new work still starts. */
+    readonly whenIdle: (instanceIds: ReadonlyArray<ProviderInstanceId>) => Effect.Effect<void>;
     /** Names the installation an instance runs, so `execute` can wait for another server's update. */
     readonly setInstallationResolver: (
       resolve: (instanceId: ProviderInstanceId) => Effect.Effect<Installation | null>,
@@ -200,7 +203,12 @@ export const make = (marker: InstallingMarker) => {
       resolveInstallation = resolve;
     });
 
-  return ProviderInstallationGate.of({ execute, update, setInstallationResolver });
+  const whenIdle = (instanceIds: ReadonlyArray<ProviderInstanceId>) =>
+    Effect.forEach(instanceIds, gateFor).pipe(
+      Effect.flatMap((instanceGates) => ProviderUpdateWait.whenIdle(instanceGates, ROOM_PERMITS)),
+    );
+
+  return ProviderInstallationGate.of({ execute, update, whenIdle, setInstallationResolver });
 };
 
 export const layer = Layer.sync(ProviderInstallationGate, () => make(fileInstallingMarker()));

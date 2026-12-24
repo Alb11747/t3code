@@ -97,8 +97,8 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const running = updateState.status === "running";
   const providerBusy =
     config?.providers.some(
-      (provider) =>
-        provider.updateState?.status === "running" || provider.updateState?.status === "queued",
+      // Fork: a queued update can wait for hours and holds nothing meanwhile.
+      (provider) => provider.updateState?.status === "running",
     ) ?? false;
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);

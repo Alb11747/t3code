@@ -232,6 +232,8 @@ export interface ProviderUpdateRun {
 
 export type ProviderUpdateRunOutcome =
   | { readonly status: "interrupted" }
+  /** Fork: waits on the server until the provider is idle; Settings shows its state. */
+  | { readonly status: "waiting"; readonly line: string }
   | {
       readonly status: "updated";
       readonly driver: ProviderDriverKind;
@@ -256,6 +258,9 @@ export function getProviderUpdateRunOutcome(
     (candidate) => candidate.instanceId === run.instanceId,
   );
   const updateState = provider?.updateState;
+  if (updateState?.status === "queued") {
+    return { status: "waiting", line: `${label}: ${updateState.message ?? ""}` };
+  }
   const restartNotice = provider ? getProviderRestartNotice(provider) : null;
   return updateState?.status === "succeeded"
     ? {
@@ -285,7 +290,7 @@ export function getProviderUpdateRunToastView(
 } | null {
   const settled = runs
     .map((run) => getProviderUpdateRunOutcome(run, resolve))
-    .filter((outcome) => outcome.status !== "interrupted");
+    .filter((outcome) => outcome.status !== "interrupted" && outcome.status !== "waiting");
   if (settled.length === 0) {
     return null;
   }
@@ -396,7 +401,10 @@ export function getProviderUpdateSidebarPillView(
   resolve: MessageResolver = mSource,
 ): ProviderUpdateSidebarPillView | null {
   // Filter active instances before deduplicating drivers because update state is per instance.
-  const activeProviders = dedupeProvidersByDriver(providers.filter(isProviderUpdateActive));
+  // Fork: a queued update can wait for hours, so only a running one shows progress here.
+  const activeProviders = dedupeProvidersByDriver(
+    providers.filter((provider) => provider.updateState?.status === "running"),
+  );
   if (activeProviders.length > 0) {
     const activeProvider = activeProviders[0]!;
     const activeProviderName =
