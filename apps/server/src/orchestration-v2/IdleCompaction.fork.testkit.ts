@@ -1010,6 +1010,9 @@ export function runIdleCompactionForkSuite({
       "earlier task",
       "earlier fresh task",
       "later fresh task only",
+      "earlier script check only",
+      "earlier gate check only",
+      "earlier script check and earlier task",
     ] as const)("uses only tasks that can resume the thread for idle compaction: %s", (status) =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -1024,14 +1027,24 @@ export function runIdleCompactionForkSuite({
           };
           const base = records();
           const freshTask = { ...intervalTask, threadMode: "fresh_session" as const };
+          const scriptTask = {
+            ...intervalTask,
+            script: { source: "return ctx.skip()", state: null, lastCheck: null },
+          };
+          const checkTasks: Partial<Record<typeof status, ReadonlyArray<ScheduledTask>>> = {
+            "earlier script check only": [scriptTask],
+            "earlier gate check only": [{ ...intervalTask, gateScript: "test -f ready" }],
+            "earlier script check and earlier task": [scriptTask, intervalTask],
+          };
           const tasks =
-            status === "earlier task"
+            checkTasks[status] ??
+            (status === "earlier task"
               ? [webhook, intervalTask]
               : status === "earlier fresh task"
                 ? [webhook, freshTask]
                 : status === "later fresh task only"
                   ? [{ ...freshTask, nextRunAt: DateTime.formatIso(at(15 * MINUTE_MS)) }]
-                  : [webhook];
+                  : [webhook]);
           const dispatched = yield* serviceDispatches(
             Stream.make({
               id: EventId.make("completed-for-webhook"),
@@ -1049,7 +1062,10 @@ export function runIdleCompactionForkSuite({
             base.thread,
           );
           expect(dispatched).toEqual(
-            status === "enabled" || status === "earlier fresh task"
+            status === "enabled" ||
+              status === "earlier fresh task" ||
+              status === "earlier script check only" ||
+              status === "earlier gate check only"
               ? ["server:idle-compact:idle-thread:run-1"]
               : [],
           );

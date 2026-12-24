@@ -115,6 +115,10 @@ function canAddIdleWake(event: OrchestrationV2DomainEvent): boolean {
   }
 }
 
+/** Fork: a scheduled task whose check can end its run without a turn, so the cache may expire unused. */
+const mayStartNothing = (task: ScheduledTask) =>
+  task.script !== undefined || task.gateScript !== undefined;
+
 /**
  * Schedules a visible `/compact` turn before Claude's prompt cache expires.
  * Timers live in memory and are rearmed by thread events.
@@ -284,7 +288,7 @@ export const make = Effect.gen(function* () {
       const window = idleCompactionWindow(records, nowMs, {
         compactSnoozed,
         scheduledWakesMs: wakes.flatMap((task) =>
-          task.nextRunAt === null ? [] : [Date.parse(task.nextRunAt)],
+          task.nextRunAt === null || mayStartNothing(task) ? [] : [Date.parse(task.nextRunAt)],
         ),
       });
       if (window === null || window.runId !== runId) return skip("not_eligible");
@@ -303,7 +307,8 @@ export const make = Effect.gen(function* () {
         compactsAtTokens,
       );
       const hasWakeSignal =
-        window.hasWakeSignal || wakes.some((task) => task.schedule.type === "webhook");
+        window.hasWakeSignal ||
+        wakes.some((task) => task.schedule.type === "webhook" || task.nextRunAt !== null);
       const compacts = yield* idleCompactionCompacts(
         scope,
         tiers,
