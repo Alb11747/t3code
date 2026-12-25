@@ -19,6 +19,7 @@ import type {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { refusedBeforePrompt } from "../ProviderPromptRefusal.fork.ts";
 import type * as CodexClient from "effect-codex-app-server/client";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import type * as CodexReplay from "effect-codex-app-server/replay";
@@ -2960,6 +2961,7 @@ export function runCodexStartForkSuite<E>({
       const threadId = ThreadId.make("thread-turn-start-usage-limit");
       const providerThread = yield* session.ensureThread(threadId);
       const parked: Array<string | null> = [];
+      const offeredBefore: Array<number> = [];
       const exit = yield* session.runtime
         .startTurn({
           ...makeCodexTestTurnInput({
@@ -2969,6 +2971,7 @@ export function runCodexStartForkSuite<E>({
             attemptId: RunAttemptId.make("turn-start-usage-limit-attempt"),
             text: "Hello",
           }),
+          onPromptOffer: Effect.sync(() => void offeredBefore.push(parked.length)),
           parkCodexSubmission: ({ resetAt }) =>
             Effect.sync(() => void parked.push(resetAt)).pipe(
               Effect.andThen(
@@ -2985,7 +2988,9 @@ export function runCodexStartForkSuite<E>({
         .pipe(Effect.exit);
       assert.equal(parked.length, 1);
       assert.match(parked[0] ?? "", /^2099-05-19T/);
-      assert.isTrue(Exit.isFailure(exit));
+      assert.deepEqual(offeredBefore, [0]);
+      // Only a refusal it can recognize lets the start service take back the offered history.
+      assert.isTrue(Exit.isFailure(exit) && refusedBeforePrompt(Cause.squash(exit.cause)));
     }).pipe(
       Effect.scoped,
       Effect.provide(
