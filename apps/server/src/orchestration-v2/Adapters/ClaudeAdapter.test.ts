@@ -10570,6 +10570,143 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // Regression, 2026-12-25 (issue 310): the notice's buffered refusal failed the thread minutes after
+  // the reset, although the resume had already answered with the notice in its conversation.
+  it.effect.each([
+    { between: "a successful resume", gateway: true, outcome: "completed" },
+    { between: "a successful resume", gateway: false, outcome: "completed" },
+    { between: "a compaction", gateway: false, outcome: "failed" },
+    { between: "a failed turn", gateway: false, outcome: "failed" },
+    { between: "a rolled back turn", gateway: true, outcome: "failed" },
+  ] as const)(
+    "a wake the usage limit refused is $outcome after $between (gateway: $gateway)",
+    ({ between, gateway, outcome }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const usage = { input_tokens: 7, output_tokens: 3 };
+        // The process also spent 90 and 30 tokens on a helper model while Claude refused the wake.
+        const ledger = (inputTokens: number, outputTokens: number) => ({
+          "claude-haiku-4-5": {
+            inputTokens,
+            outputTokens,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0,
+            webSearchRequests: 0,
+            costUSD: 0,
+            contextWindow: 200_000,
+            maxOutputTokens: 32_000,
+          },
+        });
+        const refusal = Effect.gen(function* () {
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          const from = { origin: { kind: "task-notification" } } as const;
+          if (gateway) {
+            const resetAt = DateTime.formatIso(DateTime.makeUnsafe(now + 300_000));
+            return [
+              F.result({
+                result: `API Error: 503 ${encodeJsonString({ error: { type: "server_error", message: `quota_admission_limited: Usage limit reached (5h); resets at ${resetAt}. Retry after this reset.` } })}`,
+                isError: true,
+                usage,
+                modelUsage: ledger(97, 33),
+                apiErrorStatus: 503,
+                terminalReason: "api_error",
+                ...from,
+              }),
+            ];
+          }
+          const info = {
+            status: "rejected",
+            rateLimitType: "five_hour",
+            resetsAt: Math.floor(now / 1000) + 300,
+          } as const;
+          return [
+            F.rateLimit(info),
+            F.assistantError("rate_limit", { apiErrorParams: { rate_limit_info: info } }),
+            F.result({
+              result: "You've hit your session limit",
+              isError: true,
+              usage,
+              modelUsage: ledger(97, 33),
+              apiErrorStatus: 429,
+              terminalReason: "api_error",
+              ...from,
+            }),
+          ];
+        });
+        yield* h.startTurn("Run the build in the background.");
+        yield* h.claude.emitAll([
+          F.init(),
+          wakeTaskStarted,
+          F.result({ usage: { input_tokens: 0, output_tokens: 0 }, modelUsage: ledger(0, 0) }),
+        ]);
+        yield* h.awaitTerminal(1);
+        yield* h.claude.emitAll([wakeNotification, wakeTurnInit, ...(yield* refusal)]);
+        yield* h.awaitContinuation(1);
+        yield* TestClock.adjust("6 minutes");
+
+        if (between === "a rolled back turn") {
+          const rolledBack = yield* h.runtime.rollbackThread({
+            providerThread: h.lastProviderThread(),
+            target: {
+              type: "provider_turn",
+              checkpointId: CheckpointId.make("checkpoint-limited-wake"),
+              appRunOrdinal: 1,
+              providerTurn: h.lastProviderTurn(),
+            },
+            providerThreadTurns: [h.lastProviderTurn()],
+          });
+          yield* h.startTurn("Edited message.", {
+            providerTurnOrdinal: 2,
+            providerThread: rolledBack.providerThread,
+          });
+          yield* h.finishTurn();
+        } else {
+          const compacts = between === "a compaction";
+          yield* h.startTurn(compacts ? "/compact" : "Continue where you left off.", {
+            providerTurnOrdinal: 2,
+          });
+          yield* h.claude.emitAndWait(
+            F.result(
+              compacts
+                ? { localCommand: "compact" }
+                : between === "a failed turn"
+                  ? { subtype: "error_during_execution", isError: true, errors: ["Failed."] }
+                  : {},
+            ),
+          );
+          yield* h.awaitTerminal(2);
+        }
+
+        const offered = h.claude.offers().length;
+        const wake = yield* h.startWakeTurn("Background task completed.", {
+          providerTurnOrdinal: 3,
+        });
+        assert.equal((yield* h.awaitTerminal(3)).status, outcome);
+        assert.lengthOf(h.claude.offers(), offered);
+        assert.lengthOf(h.continuationRequests, 1);
+        assert.include(h.lastProviderTurn().turnTokenUsage ?? {}, {
+          inputTokens: 7,
+          outputTokens: 3,
+        });
+        assert.deepEqual(h.lastProviderTurn().turnTokenUsage?.otherUsage, {
+          inputTokens: 90,
+          outputTokens: 30,
+        });
+        if (outcome === "completed") {
+          assert.isFalse(yield* h.hasPendingBackgroundWork);
+          assert.isFalse(
+            h.harness
+              .eventsOf("turn_item.updated")
+              .some(
+                (e) =>
+                  e.turnItem.runId === wake.runId &&
+                  (e.turnItem.type === "error" || e.turnItem.type === "system_notice"),
+              ),
+          );
+        }
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "leaves buffered wake messages queued behind an intervening user turn and tracks late prompt suggestions",
     () =>

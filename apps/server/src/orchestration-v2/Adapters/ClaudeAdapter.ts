@@ -374,6 +374,7 @@ import {
   claudeOverloadRetryDelayMs,
   claudeQueryErrorFailure,
 } from "./ClaudeFailurePolicy.fork.ts";
+import { claudeModelAnswered, claudeWakeRefusalFrames } from "./ClaudeLimitedWake.fork.ts";
 import {
   claudeRouterMarksKey,
   makeClaudeRouterWorkMarks,
@@ -8509,6 +8510,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const bufferedResultArrivals = new WeakMap<SDKMessage, DateTime.Utc>();
         // A continuation can replay a wake on a later query; only the query that wrote it can finish it.
         const bufferedWakeSources = new WeakMap<SDKMessage, ClaudeAgentSdkQuerySession>();
+        // Fork: usage-limit refusals of buffered wakes whose notices a later turn answered with.
+        const answeredWakeRefusals = new WeakSet<SDKMessage>();
+        // Fork: buffered frames the conversation lost to a rollback or /clear; no turn can answer them.
+        const rewoundWakeFrames = new WeakSet<SDKMessage>();
         const wakeBuffers = yield* Ref.make(
           new Map<
             string,
@@ -9892,6 +9897,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             });
             yield* forgetAbsorbedWake(nativeThreadId);
           });
+
+        const markWakesRewound = Effect.fnUntraced(function* (nativeThreadId: string) {
+          for (const frame of (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? []) {
+            rewoundWakeFrames.add(frame);
+            answeredWakeRefusals.delete(frame);
+          }
+        });
 
         const releaseContinuationLatch = (nativeThreadId: string) =>
           Ref.update(requestedContinuations, (current) => {
@@ -13309,6 +13321,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (input.status === "completed" && input.context.appContextOffered !== undefined) {
             deliveredAppContext.set(input.context.nativeThreadId, input.context.appContextOffered);
           }
+          // Fork: this reply had every notice Claude took before it, so their refusals are stale.
+          if (
+            input.status === "completed" &&
+            !isClaudeProviderContinuationTurn(input.context.input) &&
+            claudeModelAnswered(input.result)
+          ) {
+            for (const frame of claudeWakeRefusalFrames(
+              (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [],
+              (result, rateLimited) =>
+                providerFailureFromResult(result, input.completedAt, undefined, rateLimited)
+                  ?.class === "usage_limit",
+            )) {
+              if (!rewoundWakeFrames.has(frame)) answeredWakeRefusals.add(frame);
+            }
+          }
           // A live Claude still runs a steer queued at a completed result. Any other steer it never
           // reported reading ends with a notice below instead of being sent again.
           const droppedSteers = [...input.context.pendingSteers];
@@ -13623,14 +13650,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     input.context.steeredSegmentUsage,
                     {
                       rootModels: input.context.rootModels,
-                      ...(input.result === undefined
-                        ? {}
-                        : {
-                            ledger: addClaudeLedgerUsage(
+                      // Fork: a run that ends without its own result still counts what it absorbed.
+                      ledger:
+                        input.result === undefined
+                          ? input.context.steeredLedgerUsage
+                          : addClaudeLedgerUsage(
                               input.context.steeredLedgerUsage,
                               resultLedgerUsage.get(input.result),
                             ),
-                          }),
                     },
                   ),
                 },
@@ -15704,6 +15731,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           // Every trigger discards the conversation, so reset whatever the trigger is.
           if (message.type === "conversation_reset") {
+            yield* markWakesRewound(context.nativeThreadId);
             deliveredAppContext.set(context.nativeThreadId, new Map());
             context.appContextOffered = undefined;
             if (context.streamUsage !== null) context.streamUsage.usage = null;
@@ -20753,7 +20781,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 }
                 // A root frame clears the absorbed marker, so behind a split it is the later wake's
                 // and stays; the split wake was absorbed when its end is not a result.
-                const wakeAbsorbed = leavesLaterWake
+                let wakeAbsorbed = leavesLaterWake
                   ? latch?.end?.type !== "result"
                   : (yield* Ref.get(absorbedWakes)).has(nativeThreadId);
                 if (!leavesLaterWake) yield* forgetAbsorbedWake(nativeThreadId);
@@ -20779,9 +20807,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   (entry) =>
                     entry.type === "result" && !isClaudeEmptyTaskNotificationSuccess(entry),
                 );
-                const settlingResult = newerTurnRunning
+                let settlingResult = newerTurnRunning
                   ? undefined
                   : drained[replayResultIndex === -1 ? lastResultIndex : replayResultIndex];
+                const refusalAnswered =
+                  settlingResult !== undefined && answeredWakeRefusals.has(settlingResult);
+                if (refusalAnswered) {
+                  // A notice the conversation lost has no answer, so its refusal still fails the run.
+                  settlingResult = drained.findLast(
+                    (entry) =>
+                      entry.type === "result" && entry.is_error && rewoundWakeFrames.has(entry),
+                  );
+                  // A wake that began after the refusal still sends a result of its own.
+                  wakeAbsorbed ||= !drained.slice(lastResultIndex + 1).some(isClaudeRootTurnFrame);
+                }
                 const opaqueReplayTombstones = taskIdSetForNativeThread(
                   yield* Ref.get(opaqueBackgroundTaskReplayTombstonesByNativeThread),
                   nativeThreadId,
@@ -20799,7 +20838,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     continue;
                   }
                   if (entry.type !== "result") {
-                    yield* handleSdkMessage({ query: querySession.query, message: entry });
+                    if (!answeredWakeRefusals.has(entry))
+                      yield* handleSdkMessage({ query: querySession.query, message: entry });
                   } else if (entry !== settlingResult) {
                     // Its turn is part of this run: keep its usage and release the notice it answered.
                     context.heldResult = entry;
@@ -20830,6 +20870,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
                   return;
                 }
+                // Replies of a wake the limit cut off are no check that the goal was met.
+                if (refusalAnswered && wakeAbsorbed)
+                  goalCheckedTurns.delete(context.providerTurnId);
                 const wakeStart = drained.findLast((entry) => isClaudeRootTurnFrame(entry));
                 const wakeSource =
                   wakeStart === undefined ? undefined : bufferedWakeSources.get(wakeStart);
@@ -22741,6 +22784,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
               const nativeThreadId = yield* getNativeThreadId(rollbackInput.providerThread);
               yield* closeLiveQueryForNativeThread(nativeThreadId);
+              yield* markWakesRewound(resolveAdoptedNativeThreadId(nativeThreadId));
               // The rewound history may no longer hold the turns that carried app notes.
               deliveredAppContext.set(resolveAdoptedNativeThreadId(nativeThreadId), new Map());
               const now = yield* DateTime.now;
