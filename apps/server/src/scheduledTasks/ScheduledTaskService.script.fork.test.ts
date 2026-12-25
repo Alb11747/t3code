@@ -386,7 +386,13 @@ it.effect.each([
           script: { state: failed || unsent ? null : '{"n":1}', lastCheck: { outcome: check } },
         });
         if (sends.length === 0) {
-          expect(stored).toMatchObject({ lastRunAt: task.createdAt, lastRunInProgress: true });
+          expect(stored?.lastRunAt).toBe(task.createdAt);
+          // The earlier delivery stays watched. Only a succeeded row reads as in progress.
+          expect(stored?.lastRunInProgress).toBe(failed ? undefined : true);
+          expect(
+            yield* test.sql`SELECT pending_outcome_message_id FROM scheduled_tasks
+              WHERE task_id = ${task.id}`,
+          ).toEqual([{ pending_outcome_message_id: "pending" }]);
         }
       }),
     ),

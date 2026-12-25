@@ -247,8 +247,10 @@ export function runScheduledTaskServiceScheduleForkSuite({
         };
         yield* Ref.set(occurrences, [{ run: completed, message: first!.message }]);
         yield* Deferred.succeed(settled, completed);
-        expect(yield* stored((row) => row.lastRunInProgress !== true)).toMatchObject({
-          lastRunStatus: "succeeded",
+        // A failed row never reads as in progress, so wait for the held warning to clear as well.
+        expect(
+          yield* stored((row) => row.lastRunStatus === "succeeded" && !row.lastRunInProgress),
+        ).toMatchObject({
           lastRunError: null,
           nextRunAt: "2026-07-01T09:05:00.000Z",
         });
