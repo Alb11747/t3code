@@ -1971,6 +1971,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             // Synchronous spawn throws (such as E2BIG) arrive as defects.
             Effect.catchDefect((cause) => Effect.fail(spawnError(cause))),
           );
+        // Windows starts it at Normal although the server runs at High, so it slows down games.
+        // Its own children inherit this.
+        if (hostPlatform === "win32") {
+          yield* Effect.ignore(
+            Effect.try({
+              try: () =>
+                NodeOS.setPriority(child.pid, NodeOS.constants.priority.PRIORITY_BELOW_NORMAL),
+              catch: spawnError,
+            }),
+          );
+        }
 
         // A reader that stops early leaves Git blocked on a full pipe, and an uninterruptible
         // caller cannot interrupt the exit wait. Forked so the reader's own error is reported.
