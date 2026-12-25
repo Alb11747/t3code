@@ -290,7 +290,20 @@ jobs:
       - name: Install Chromium for server browser integration tests
         run: node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
 
+      # RealCli.fork.integration.test.ts runs these against a local mock API, without an account.
+      # To raise a version, run that file with the new CLI installed locally, then change it here.
+      - name: Install provider CLIs
+        run: |
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/provider-clis" \
+            @anthropic-ai/claude-code@2.1.358 @openai/codex@0.179.0
+          echo "$RUNNER_TEMP/provider-clis/node_modules/.bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/provider-clis/node_modules/.bin/claude" --version
+          "$RUNNER_TEMP/provider-clis/node_modules/.bin/codex" --version
+
       - name: Test
+        env:
+          # A missing CLI fails its tests here; elsewhere they skip.
+          T3CODE_REQUIRE_PROVIDER_CLIS: "1"
         run: vp run --filter t3 test --shard ${{ matrix.shard }}/${{ strategy.job-total }} $ARGS
 
   record:

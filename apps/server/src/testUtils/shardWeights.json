@@ -86,6 +86,7 @@
   "src/orchestration-v2/ProviderSessionManager.test.ts": 5.8,
   "src/orchestration-v2/ProviderTurnStartWorkspace.test.ts": 10.4,
   "src/orchestration-v2/PullRequestWatchReactor.test.ts": 1,
+  "src/orchestration-v2/RealCli.fork.integration.test.ts": 30,
   "src/orchestration-v2/RunFinalizationService.test.ts": 0.6,
   "src/orchestration-v2/SecretRequestRecord.test.ts": 1,
   "src/orchestration-v2/ThreadFind.test.ts": 5.5,

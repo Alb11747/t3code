@@ -1,0 +1,333 @@
+/**
+ * T3's real adapters driving the installed Claude and Codex CLIs against a local mock API.
+ *
+ * Replay fixtures cannot notice a CLI that starts to read a steer, a queued message or a
+ * compaction differently. These tests can, and need no account and no
+ * outside access.
+ */
+// oxlint-disable effecttsgo/node-builtin-import -- vitest needs to know before the tests are collected whether a CLI is installed.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import {
+  ClaudeSettings,
+  CodexSettings,
+  CommandId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  type OrchestrationV2Command,
+} from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveCommandPath } from "@t3tools/shared/shell";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import {
+  makeProviderMockApi,
+  MOCK_API_KEY,
+  MOCK_SUMMARY,
+  mockAnswer,
+  mockPrompt,
+  type ProviderMockApi,
+} from "../../testkit/ProviderMockApi.fork.ts";
+import {
+  runOrchestratorV2Scenario,
+  type OrchestratorV2ScenarioStep,
+} from "../../testkit/OrchestratorScenario.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ServerConfig from "../config.ts";
+import * as PortScanner from "../preview/PortScanner.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as ClaudeAdapter from "./Adapters/ClaudeAdapter.ts";
+import * as CodexAdapter from "./Adapters/CodexAdapter.ts";
+import {
+  CODEX_DEFAULT_INSTANCE_ID,
+  layerAppServerClientFactory,
+} from "./Adapters/CodexAdapterSupport.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+
+const clis = {
+  claude: { instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID, model: "claude-haiku-5-5" },
+  codex: { instanceId: CODEX_DEFAULT_INSTANCE_ID, model: "gpt-astra" },
+} as const;
+type Cli = keyof typeof clis;
+
+const hostEnvironment = HostProcess.Environment.defaultValue();
+/** Set by the hosted fork checks, which install both CLIs, so a missing one fails there. */
+const required = hostEnvironment.T3CODE_REQUIRE_PROVIDER_CLIS === "1";
+const skipReason = (cli: Cli) => {
+  // Claude needs T3's packaged process helper there, which a source checkout does not have.
+  if (HostProcess.Platform.defaultValue() === "win32") return "does not run on Windows";
+  const installed = (hostEnvironment.PATH ?? "")
+    .split(NodePath.delimiter)
+    .some((directory) => NodeFS.existsSync(NodePath.join(directory, cli)));
+  return installed || required ? undefined : `${cli} is not installed`;
+};
+
+const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
+const decodeCodexSettings = Schema.decodeSync(CodexSettings);
+
+const instanceEnvironment = (values: Readonly<Record<string, string>>) =>
+  Object.entries(values).map(([name, value]) => ({ name, value, sensitive: false }));
+
+const layerAdapterServices = Layer.mergeAll(
+  Layer.effect(ServerConfig.ServerConfig, ProviderReplayHarness.makeReplayServerConfig("real-cli")),
+  Layer.succeed(
+    ProviderEventLoggers.ProviderEventLoggers,
+    ProviderEventLoggers.NoOpProviderEventLoggers,
+  ),
+  ServerSettings.layerTest(),
+  IdAllocator.layer,
+  PortScanner.layerTest,
+  ProviderInstallationGate.layer,
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Layer.orDie);
+
+const makeRegistryLayer = Effect.fnUntraced(function* (
+  cli: Cli,
+  binaryPath: string,
+  mock: ProviderMockApi,
+  home: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const cliHome = path.join(home, `.${cli}`);
+  yield* fs.makeDirectory(cliHome);
+  if (cli === "claude") {
+    return ProviderAdapterRegistry.layerFromAdaptersEffect(
+      ClaudeAdapter.createClaudeAdapter(
+        {
+          instanceId: clis.claude.instanceId,
+          displayName: undefined,
+          enabled: true,
+          config: decodeClaudeSettings({ binaryPath, homePath: cliHome }),
+          environment: instanceEnvironment({
+            ANTHROPIC_BASE_URL: mock.url,
+            ANTHROPIC_API_KEY: MOCK_API_KEY,
+            // Without these Claude Code reports usage and looks for updates.
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+            DISABLE_AUTOUPDATER: "1",
+          }),
+        },
+        {},
+      ).pipe(Effect.map((adapter) => [adapter])),
+    ).pipe(Layer.provide(ClaudeAdapter.layerQueryRunner), Layer.provide(layerAdapterServices));
+  }
+  yield* fs.writeFileString(
+    path.join(cliHome, "config.toml"),
+    // Codex fetches its plugin catalogue from GitHub unless plugins are off.
+    `model_provider = "mock"
+check_for_update_on_startup = false
+features.plugins = false
+analytics.enabled = false
+
+[model_providers.mock]
+name = "Mock"
+base_url = "${mock.url}/v1"
+wire_api = "responses"
+supports_websockets = false
+request_max_retries = 0
+stream_max_retries = 0
+`,
+  );
+  return ProviderAdapterRegistry.layerFromAdaptersEffect(
+    CodexAdapter.createCodexAdapter({
+      instanceId: clis.codex.instanceId,
+      displayName: undefined,
+      enabled: true,
+      config: decodeCodexSettings({ binaryPath, homePath: cliHome }),
+      environment: [],
+    }).pipe(Effect.map((adapter) => [adapter])),
+  ).pipe(Layer.provide(layerAppServerClientFactory), Layer.provide(layerAdapterServices));
+});
+
+/** Drives one thread the way a client does. */
+const makeThread = Effect.fnUntraced(function* (cli: Cli) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const threadId = ThreadId.make(`thread:real-${cli}`);
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make("create"),
+    threadId,
+    projectId: ProjectId.make("project:real-cli"),
+    title: "Real CLI",
+    modelSelection: clis[cli],
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const run = (step: OrchestratorV2ScenarioStep) =>
+    runOrchestratorV2Scenario({
+      name: `real-${cli}`,
+      commands: [],
+      steps: [step],
+      projectionThreadIds: [threadId],
+    }).pipe(Effect.map(({ projections }) => projections.get(threadId)!));
+  return {
+    send: (
+      name: string,
+      options: Partial<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> = {},
+    ) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`send:${name}`),
+        threadId,
+        messageId: MessageId.make(`message:${name}`),
+        text: mockPrompt(name),
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+        ...options,
+      }),
+    steerable: Effect.gen(function* () {
+      const runId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
+      yield* run({ type: "await_run_steerable", threadId, runId });
+      return runId;
+    }),
+    idle: run({ type: "await_thread_idle", threadId }),
+  };
+});
+
+const withRealCli = <E>(
+  cli: Cli,
+  test: (input: {
+    readonly mock: ProviderMockApi;
+    readonly thread: Effect.Success<ReturnType<typeof makeThread>>;
+  }) => Effect.Effect<void, E, Orchestrator.OrchestratorV2>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const host = yield* HostProcess.Environment;
+    const binaryPath = yield* resolveCommandPath(cli);
+    if (binaryPath === null) return yield* Effect.die(new Error(`${cli} is not installed`));
+
+    const mock = yield* makeProviderMockApi;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: `t3-real-${cli}-` });
+    // PATH is all a CLI inherits. The test's own environment can name a real account or proxy.
+    const environment: NodeJS.ProcessEnv = {
+      PATH: host.PATH,
+      HOME: home,
+      TMPDIR: home,
+      HTTP_PROXY: mock.url,
+      HTTPS_PROXY: mock.url,
+      ALL_PROXY: mock.url,
+      NO_PROXY: "127.0.0.1",
+    };
+    yield* Effect.gen(function* () {
+      const registry = yield* makeRegistryLayer(cli, binaryPath, mock, home);
+      yield* Effect.gen(function* () {
+        yield* test({ mock, thread: yield* makeThread(cli) });
+      }).pipe(
+        Effect.provide(ProviderReplayHarness.layerWithRegistry({ name: `real-${cli}` }, registry)),
+      );
+    }).pipe(
+      Effect.provideService(HostProcess.Environment, environment),
+      Effect.provideService(HostProcess.HomeDirectory, home),
+      // Also after a failure: a refused request can be why a CLI stalled.
+      Effect.ensuring(
+        Effect.sync(() => assert.deepEqual(mock.violations, [], "requests outside the mock")),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+describe.each(["claude", "codex"] as const)("the real %s CLI", (cli) => {
+  const skipped = skipReason(cli);
+  const test = it.live.skipIf(skipped !== undefined);
+  const name = (title: string) =>
+    skipped === undefined ? title : `${title} (skipped: ${skipped})`;
+
+  test(name("reads a steer inside the running turn"), () =>
+    withRealCli(cli, ({ mock, thread }) =>
+      Effect.gen(function* () {
+        const work = mock.hold("work");
+        yield* thread.send("work");
+        yield* work.arrived;
+        const targetRunId = yield* thread.steerable;
+        yield* thread.send("steer", { dispatchMode: { type: "steer_active", targetRunId } });
+        work.release();
+        const { runs, providerTurns, messages } = yield* thread.idle;
+        assert.deepEqual(
+          runs.map((run) => run.status),
+          ["completed"],
+        );
+        assert.lengthOf(providerTurns, 1);
+        assert.include(messages.at(-1)?.text, mockAnswer("steer"));
+        // Claude reads a steer with the next tool result; Codex drops its open request for one with
+        // the steer. Neither waits until the first message is answered.
+        const read = mock.requests.find((request) => request.prompt === "steer")?.conversation;
+        assert.include(read, mockPrompt("work"));
+        assert.notInclude(read, mockAnswer("work"));
+      }),
+    ),
+  );
+
+  test(name("answers two queued messages one after the other"), () =>
+    withRealCli(cli, ({ mock, thread }) =>
+      Effect.gen(function* () {
+        const first = mock.hold("first");
+        yield* thread.send("first");
+        yield* first.arrived;
+        yield* thread.send("second");
+        yield* thread.send("third");
+        first.release();
+        const { runs } = yield* thread.idle;
+        assert.deepEqual(
+          runs.map((run) => run.status),
+          ["completed", "completed", "completed"],
+        );
+        assert.deepEqual(
+          mock.requests.map((request) => request.prompt),
+          ["first", "second", "third"],
+        );
+        assert.include(mock.requests.at(-1)?.conversation, mockAnswer("second"));
+      }),
+    ),
+  );
+
+  test(name("sends a message after a compaction with only the summary"), () =>
+    withRealCli(cli, ({ mock, thread }) =>
+      Effect.gen(function* () {
+        yield* thread.send("before");
+        yield* thread.idle;
+        yield* thread.send("after", { compactFirst: true });
+        yield* thread.idle;
+        assert.deepEqual(
+          mock.requests.map((request) => request.prompt),
+          ["before", "compaction", "after"],
+        );
+        const after = mock.requests.at(-1)?.conversation;
+        assert.include(after, MOCK_SUMMARY);
+        assert.notInclude(after, mockAnswer("before"));
+      }),
+    ),
+  );
+
+  test(name("sends a message with the full history when its compaction fails"), () =>
+    withRealCli(cli, ({ mock, thread }) =>
+      Effect.gen(function* () {
+        mock.fail("compaction");
+        yield* thread.send("before");
+        yield* thread.idle;
+        yield* thread.send("after", { compactFirst: true });
+        const { messages } = yield* thread.idle;
+        assert.include(messages.at(-1)?.text, mockAnswer("after"));
+        assert.isTrue(mock.requests.some((request) => request.prompt === "compaction"));
+        assert.include(mock.requests.at(-1)?.conversation, mockAnswer("before"));
+      }),
+    ),
+  );
+});
