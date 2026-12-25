@@ -412,6 +412,29 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  // Whether the choice's plan is over and the session has no pin left on it. The router decides: the
+  // account list can still show an end that a renewal removed. The pin goes before the choice does,
+  // since the router refuses each request of a waiting pin on an ended account. If that fails, the
+  // stored choice makes the next turn try again, also after a restart.
+  const releaseEnded = Effect.fn("ThreadAccountRouting.releaseEnded")(
+    function* (threadId: ThreadId, choice: ThreadAccountChoice, session: string | undefined) {
+      const hub = yield* sources.hub(choice.sourceId);
+      if (hub === null) return false;
+      const { ends, pins } = yield* sources.control(choice.sourceId, hub);
+      const rename = yield* sources.routerAlias(choice.sourceId);
+      const now = yield* Clock.currentTimeMillis;
+      const chosen = (entry: { readonly account: string }) =>
+        rename(entry.account) === rename(choice.account);
+      if (!ends?.some((end) => chosen(end) && Date.parse(end.ends_at) <= now)) return false;
+      const pinned =
+        session !== undefined &&
+        pins?.some((pin) => chosen(pin) && bare(pin.session) === bare(session));
+      return !pinned || (yield* removePin(threadId, choice, session));
+    },
+    Effect.timeout(TURN_PIN_TIMEOUT),
+    Effect.orElseSucceed(() => false),
+  );
+
   const settle = Effect.fn("ThreadAccountRouting.settleMove")(function* (
     thread: Pick<OrchestrationV2AppThread, "id" | "accountChoice">,
     // Known at a turn's start: a new conversation never uses up the old one's move.
@@ -612,6 +635,23 @@ export const make = Effect.gen(function* () {
     }
     if (!stall) failedWaitingPins.delete(input.appThread.id);
     if (input.stallOnly && !stall) return drops;
+    if (stall) {
+      const rename = yield* sources.routerAlias(choice.sourceId);
+      const now = yield* Clock.currentTimeMillis;
+      const listedEnded = hubSource.accounts.some(
+        (account) =>
+          account.routerAlias !== undefined &&
+          rename(account.routerAlias) === rename(choice.account) &&
+          Date.parse(account.subscriptionEndsAt ?? "") <= now,
+      );
+      if (listedEnded && (yield* releaseEnded(input.appThread.id, choice, session ?? undefined))) {
+        failedWaitingPins.delete(input.appThread.id);
+        confirmedPins.delete(input.appThread.id);
+        // Leaves a newer choice alone, which pinned its own account when it was made.
+        yield* saveChoice(input.appThread.id, choice, null);
+        return drops;
+      }
+    }
     if (movable && (yield* sources.movesOnce(choice.sourceId))) {
       confirmedPins.delete(input.appThread.id);
       yield* moveOnce(input.appThread.id, choice, input.providerThread);

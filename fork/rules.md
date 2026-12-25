@@ -186,6 +186,8 @@ Agents that name an account for a new Claude thread get one that waits for it, a
 
 An account choice without waiting is a one-time move where the router supports it. The thread goes there with its next request and is then on Automatic. T3 stops naming that account as its choice at the next account read, or when the run ends at the latest. The move is sent once per choice, also across a restart, and never renewed. A failed write is repeated only until the turn's request goes out. T3 removes one that arrives after its turn before the next turn starts, and never a pin it did not send. T3 clears the choice only when the router no longer lists that same pin or never confirmed it, and never clears a newer choice. A conversation still pinned from before the router supported moves is not moved. Without router support the choice stays a preference that every turn renews.
 
+A wait does not outlive its account's plan. When a turn starts after the declared end and the router still lists that end, T3 removes the thread's pin, clears the choice unless a newer one replaced it, and the turn runs on Automatic. A used-up window, a failed read, a missing account or an unknown end changes nothing.
+
 An unenforceable wait fails before dispatch.
 
 ### work-hook

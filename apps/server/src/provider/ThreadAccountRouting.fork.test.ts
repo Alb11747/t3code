@@ -431,6 +431,11 @@ describe("ThreadAccountRouting.prepareTurn", () => {
     readonly pin?: Effect.Effect<undefined, UsageLimitSourceError>;
     /** The router keeps the pin even when `pin` fails. */
     readonly lands?: boolean;
+    /** The accounts T3 last read from the hub. */
+    readonly accounts?: ReadonlyArray<object>;
+    /** The plan ends the router declares now. */
+    readonly ends?: ReadonlyArray<object>;
+    readonly renamed?: Readonly<Record<string, string>>;
   }) => {
     const threadId = ThreadId.make("thread-1");
     const choice = { sourceId: "hub", account: CHOICE.account, stall: false, ...input.choice };
@@ -442,6 +447,7 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       late: null as ThreadAccountLateMove | null,
       unpinFails: false,
       readMeanwhile: Effect.void as Effect.Effect<unknown>,
+      onControl: () => {},
       pin: input.pin ?? (Effect.undefined as Effect.Effect<undefined, UsageLimitSourceError>),
     };
     const start = Effect.gen(function* () {
@@ -473,17 +479,23 @@ describe("ThreadAccountRouting.prepareTurn", () => {
           Layer.mock(UsageLimitSources.UsageLimitSources)({
             firstRefreshDone: Effect.void,
             current: Effect.succeed([
-              { id: "hub", kind: "cliproxy", origin: HUB_ORIGIN, accounts: [] } as never,
+              {
+                id: "hub",
+                kind: "cliproxy",
+                origin: HUB_ORIGIN,
+                accounts: input.accounts ?? [],
+              } as never,
             ]),
             hub: () => Effect.succeed({ url: HUB_ORIGIN, managementKey: "key" }),
-            routerAlias: () => Effect.succeed((alias) => alias),
+            routerAlias: () => Effect.succeed((alias) => input.renamed?.[alias] ?? alias),
             movesOnce: () => Effect.succeed(input.movesOnce !== false),
             control: () =>
-              Effect.suspend(() =>
-                world.listed === undefined
+              Effect.suspend(() => {
+                world.onControl();
+                return world.listed === undefined
                   ? Effect.fail(new UsageLimitSourceError({ detail: "503" }))
-                  : Effect.succeed({ pins: world.listed } as never),
-              ),
+                  : Effect.succeed({ pins: world.listed, ends: input.ends } as never);
+              }),
             pin: (_hub, pin) =>
               Effect.gen(function* () {
                 world.sent.push(pin);
@@ -515,6 +527,7 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       routing: Effect.Success<typeof start>,
       run: number,
       session = "native",
+      stallOnly?: true,
     ) {
       const fiber = yield* routing
         .prepareTurn({
@@ -530,6 +543,7 @@ describe("ThreadAccountRouting.prepareTurn", () => {
             nativeThreadRef: { nativeId: session },
             lastRunOrdinal: run,
           } as never,
+          ...(stallOnly ? { stallOnly } : {}),
           loadCompactions: Effect.succeed([]),
         })
         .pipe(Effect.forkChild);
@@ -744,6 +758,105 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       yield* turn(routing, 3);
       expect(world.unpinned).toEqual(["native"]);
       expect(world.sent.map(({ stall }) => stall)).toEqual([false, true, true]);
+    }),
+  );
+
+  // Issue 315: the router refuses a waiting pin on an account whose declared plan end has passed.
+  const NOW = "2026-12-25T12:00:00.000Z";
+  const PAST = "2026-12-25T11:00:00.000Z";
+  const FUTURE = "2026-12-26T11:00:00.000Z";
+  const CURRENT_ALIAS = "account-aaaaaaaaaaaaaaaa";
+  const waitingOn = (listedEnd: string | undefined, routerEnd: string | undefined) =>
+    oneTimeMoves({
+      choice: { stall: true, instanceId: "claude" },
+      // The stored choice still has the account's older alias.
+      renamed: { [CHOICE.account]: CURRENT_ALIAS },
+      accounts: [
+        {
+          driver: "claudeAgent",
+          routerAlias: CURRENT_ALIAS,
+          ...(listedEnd === undefined ? {} : { subscriptionEndsAt: listedEnd }),
+        },
+        { driver: "claudeAgent", routerAlias: SPARE, subscriptionEndsAt: PAST },
+      ],
+      ends: [
+        { account: SPARE, ends_at: PAST },
+        ...(routerEnd === undefined ? [] : [{ account: CURRENT_ALIAS, ends_at: routerEnd }]),
+      ],
+      pins: [{ session: "claude:native", account: CURRENT_ALIAS, stall: true }],
+    });
+
+  it.effect.each([
+    { name: "at the turn's start", session: "native", stallOnly: undefined, unpinned: ["native"] },
+    // The pin is on the lost session.
+    {
+      name: "for a recovered conversation",
+      session: "new",
+      stallOnly: true as const,
+      unpinned: [],
+    },
+  ])("returns a wait on an ended plan to Automatic $name", ({ session, stallOnly, unpinned }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const { world, start, turn, threadId } = waitingOn(PAST, PAST);
+      const routing = yield* start;
+      yield* turn(routing, 1, session, stallOnly);
+      expect(world.stored).toBeNull();
+      expect(world.unpinned).toEqual(unpinned);
+      yield* turn(routing, 2, session);
+      expect(world.sent).toEqual([]);
+      expect(yield* routing.pinFailed(threadId)).toBe(false);
+    }),
+  );
+
+  it.effect.each([
+    { name: "ends later", listed: FUTURE, router: FUTURE },
+    { name: "has no known end", listed: undefined, router: undefined },
+    { name: "was renewed since T3 read the account list", listed: PAST, router: undefined },
+  ])("keeps waiting for an account that $name", ({ listed, router }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const { world, start, turn } = waitingOn(listed, router);
+      yield* turn(yield* start, 1);
+      expect(world.stored).toMatchObject({ account: CHOICE.account, stall: true });
+      expect(world.sent).toMatchObject([{ account: CURRENT_ALIAS, stall: true }]);
+      expect(world.unpinned).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps the choice of an ended plan until the router removed its pin", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const { world, start, turn, threadId } = waitingOn(PAST, PAST);
+      world.unpinFails = true;
+      world.pin = Effect.fail(new UsageLimitSourceError({ detail: "503" }));
+      const routing = yield* start;
+      expect(yield* turn(routing, 1).pipe(Effect.flip)).toMatchObject({
+        _tag: "RouterStallPinError",
+      });
+      expect(world.stored).not.toBeNull();
+      expect(yield* routing.pinFailed(threadId)).toBe(true);
+      world.unpinFails = false;
+      yield* turn(routing, 2);
+      expect(world.stored).toBeNull();
+      expect(world.unpinned).toEqual(["native"]);
+      expect(yield* routing.pinFailed(threadId)).toBe(false);
+    }),
+  );
+
+  it.effect("leaves a newer choice and its pin alone when the old one's plan has ended", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const { world, start, turn } = waitingOn(PAST, PAST);
+      const newer = { ...CHOICE, account: "account-cccccccccccccccc" } as never;
+      world.onControl = () => {
+        world.stored = newer;
+        world.listed = [{ session: "native", account: "account-cccccccccccccccc", stall: true }];
+      };
+      yield* turn(yield* start, 1);
+      expect(world.stored).toBe(newer);
+      expect(world.unpinned).toEqual([]);
+      expect(world.sent).toEqual([]);
     }),
   );
 
