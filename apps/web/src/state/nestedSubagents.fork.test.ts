@@ -1,4 +1,4 @@
-import { EventId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import { EventId, RunId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { deriveNestedSubagentTree, descendantRunStatus } from "./nestedSubagents.fork";
@@ -102,6 +102,35 @@ describe("deriveNestedSubagentTree", () => {
 
     expect(tree.runningCount).toBe(0);
     expect(rowsOf(tree)).toEqual({ child: ["quota-grandchild@1:stalled"] });
+  });
+
+  it("lists subagents waiting for a usage limit without counting them as running", () => {
+    const limited = (id: string, parent: string, resetAt: string) => ({
+      ...shell(id, parent, { status: "failed" }),
+      latestRunId: RunId.make(id),
+      limitRecovery: { runId: RunId.make(id), resetAt, autoResume: true },
+    });
+    const late = "2026-12-26T22:15:14.000Z";
+    const early = "2026-12-25T10:00:00.000Z";
+    const tree = deriveNestedSubagentTree(root, [
+      shell("root", null),
+      shell("child", "root", { status: "completed" }),
+      shell("waits-below", "child", { status: "completed" }),
+      limited("late", "waits-below", late),
+      limited("early", "waits-below", early),
+      shell("busy-child", "root"),
+      limited("limited-parent", "busy-child", late),
+      shell("busy-grandchild", "limited-parent"),
+    ]);
+
+    expect(tree.runningCount).toBe(2);
+    expect(rowsOf(tree)).toEqual({
+      child: ["waits-below@1:limited", "late@2:limited", "early@2:limited"],
+      "busy-child": ["limited-parent@1:running", "busy-grandchild@2:running"],
+    });
+    const rows = tree.rowsByChild.get("child" as typeof root);
+    expect(rows?.[0]?.limitUntil).toBe(early);
+    expect(descendantRunStatus(rows)).toBe("limited");
   });
 
   it("shows a native subagent as stalled when only its parent's hold names it", () => {

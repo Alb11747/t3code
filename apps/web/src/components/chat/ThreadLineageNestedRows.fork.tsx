@@ -8,7 +8,9 @@ import {
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { useGT, useMessages } from "gt-react";
 
+import { useClientSettings } from "../../hooks/useSettings";
 import type { NestedSubagentRow } from "../../state/nestedSubagents.fork";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AgentElapsed } from "./AgentElapsed";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -27,6 +29,7 @@ export function ThreadLineageNestedRows(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   return props.rows?.map((row) => {
     const provider = props.providers?.find((entry) => entry.instanceId === row.providerInstanceId);
     const { status, startedAt } = row;
@@ -82,6 +85,10 @@ export function ThreadLineageNestedRows(props: {
             <span className="block font-medium">{title}</span>
             {status === "stalled" ? (
               <span className="block text-warning-foreground">{subagentWaitDetail(wait, m)}</span>
+            ) : row.limitUntil !== null ? (
+              <span className="block text-warning-foreground">
+                {gt`Usage limit · continues ${{ time: formatUpcomingTimestamp(row.limitUntil, timestampFormat, undefined, undefined, m) }}`}
+              </span>
             ) : null}
             <span className="block text-muted-foreground">
               {gt`Open nested subagent in this chat`}

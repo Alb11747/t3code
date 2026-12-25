@@ -12791,5 +12791,7 @@
   "36299d305c183c2e": "Requested prompt suggestions",
   "bc0877f934540a94": "Composer: Suggest Next Prompt",
   "de99e19089f0d7fe": "model for requested suggestions shortcut ask",
-  "27094168135f93b5": "No prompt can be suggested right now"
+  "27094168135f93b5": "No prompt can be suggested right now",
+  "1bcfe987e1282eb4": ["Usage limit · continues ", ["time"]],
+  "99acdf6653cecc6a": "Waiting for limit"
 }

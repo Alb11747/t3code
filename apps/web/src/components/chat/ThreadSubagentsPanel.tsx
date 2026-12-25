@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { textDirection } from "~/textDirection";
+import { childWait } from "@t3tools/client-runtime/state/childWait";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   sideThreadComposer,
@@ -202,9 +203,13 @@ function SubagentRowTrailing(props: {
   readonly status: ThreadSubagentOverviewRow["status"];
   readonly active: boolean;
   readonly attention?: string | null;
+  /** Shown alone, without a running timer, while the subagent only waits. */
+  readonly waitLabel?: string | null;
   readonly timing: ReturnType<typeof toSubagentElapsedInput>;
 }) {
   const m = useMessages();
+  if (props.waitLabel && !props.attention)
+    return <span className="text-muted-foreground">{props.waitLabel}</span>;
   const failed = props.status === "failed";
   const hasElapsed = deriveSubagentElapsedMs(props.timing, 0) !== null;
   const showLabel =
@@ -520,6 +525,11 @@ function SubagentRowItem(props: {
   const hasElapsed = deriveSubagentElapsedMs(timing, 0) !== null;
   // A parked agent is idle but alive; only its label and hover read as waiting.
   const shownStatus = status === "idle" && rawSubagent?.parked === true ? "waiting" : status;
+  const wait = active && workflowGroup === null ? childWait(childShell) : null;
+  const waitLabel =
+    wait === null
+      ? null
+      : threadRelationshipStatusLabel(wait.kind === "limit" ? "limited" : "queued", m);
   const stopTarget = resolvePanelSubagentStopTarget({
     subagent: rawSubagent ?? subagent,
     childThreadId,
@@ -645,7 +655,7 @@ function SubagentRowItem(props: {
               environmentId={ctx.threadRef.environmentId}
               providerInstanceId={providerInstanceId}
               driver={driver}
-              status={status}
+              status={wait === null ? status : "idle"}
             />
           ) : (
             <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted">
@@ -653,7 +663,7 @@ function SubagentRowItem(props: {
                 driver={driver}
                 provider={provider}
                 fallbackIcon={BotIcon}
-                status={status}
+                status={wait === null ? status : "idle"}
               />
             </span>
           )
@@ -675,6 +685,7 @@ function SubagentRowItem(props: {
             status={shownStatus}
             active={active}
             attention={attention}
+            waitLabel={waitLabel}
             timing={timing}
           />
         }
@@ -715,8 +726,10 @@ function SubagentRowItem(props: {
                 provider={provider}
                 providers={ctx.providers}
                 driver={driver}
-                elapsed={hasElapsed ? <AgentElapsed agent={timing} /> : null}
+                elapsed={hasElapsed && wait === null ? <AgentElapsed agent={timing} /> : null}
                 status={shownStatus}
+                stalled={waitLabel !== null}
+                stalledLabel={waitLabel ?? undefined}
                 result={subagent.result}
                 progress={subagent.progress}
                 parentThread={ctx.currentThread ?? undefined}
@@ -729,7 +742,7 @@ function SubagentRowItem(props: {
             <TooltipPopup side="left">
               <span className="block font-medium">{title}</span>
               <span className="block text-muted-foreground">
-                {attention ?? threadRelationshipStatusLabel(shownStatus, m)}
+                {attention ?? waitLabel ?? threadRelationshipStatusLabel(shownStatus, m)}
               </span>
             </TooltipPopup>
           )

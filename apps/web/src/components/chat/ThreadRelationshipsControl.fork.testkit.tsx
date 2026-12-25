@@ -3,11 +3,13 @@ import {
   EnvironmentId,
   NodeId,
   ProviderDriverKind,
+  RunId,
   ThreadId,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
@@ -98,6 +100,113 @@ export function runThreadRelationshipsControlBrowserForkSuite({
       expect(row.element().querySelector(".bg-success")).not.toBeNull();
     }
     await expect.element(screen.getByRole("button", { name: /^Superseded/ })).toBeVisible();
+  });
+
+  it("shows subagents waiting for a usage limit or a queue as waiting until they run again", async () => {
+    setup();
+    const projection = makeThreadProjectionFixture();
+    const at = (hour: number) => DateTime.makeUnsafe(`2026-12-23T${hour}:00:00Z`);
+    const task = (title: string, status: string, hour: number) => ({
+      id: NodeId.make(`${title}-${hour}`),
+      threadId: projection.thread.id,
+      childThreadId: ThreadId.make(title),
+      origin: "app_owned",
+      driver: "codex",
+      title,
+      prompt: title,
+      status,
+      startedAt: at(hour),
+      completedAt: status === "failed" ? at(hour + 1) : null,
+      updatedAt: at(hour),
+      result: null,
+    });
+    state.projection = {
+      ...projection,
+      subagents: [
+        task("Followup", "failed", 10),
+        task("Followup", "pending", 12),
+        task("Retrying", "running", 10),
+        task("Retrying", "pending", 12),
+        task("Queued", "pending", 12),
+        task("Working", "running", 10),
+      ],
+    };
+    const child = (title: string, fields: object) => ({
+      ...shell(ThreadId.make(title), title, projection.thread.id),
+      activeRunId: null,
+      activityRunStatus: null,
+      activityRunStartedAt: null,
+      latestRunStartedAt: at(10),
+      latestRunCompletedAt: at(11),
+      ...fields,
+    });
+    // A recovery outlives its run, so the working child still carries one from an older run.
+    const recovery = {
+      limitRecovery: {
+        runId: RunId.make("limited-run"),
+        resetAt: "2026-12-26T22:15:14.000Z",
+        autoResume: true,
+      },
+    };
+    const limited = { ...recovery, latestRunId: RunId.make("limited-run"), status: "failed" };
+    const working = {
+      ...recovery,
+      latestRunId: RunId.make("next-run"),
+      activeRunId: RunId.make("next-run"),
+      status: "running",
+      activityRunStatus: "running",
+      activityRunStartedAt: at(12),
+    };
+    const queued = child("Queued", { status: "queued", latestRunId: RunId.make("queued-run") });
+    const panel = (
+      <ThreadRelationshipsPanel
+        environmentId={environmentId}
+        threadId={projection.thread.id}
+        showLineage
+        showSideChats={false}
+      />
+    );
+    const timer = /^\d+(?:\.\d+)?[smh]$/;
+
+    state.relatedShells = [
+      child("Followup", limited),
+      child("Retrying", { ...limited, handoffBlocked: true }),
+      queued,
+      child("Working", working),
+    ];
+    const waiting = await render(panel);
+    expect(waiting.getByText("Lineage · 1 running").all()).toHaveLength(1);
+    for (const name of ["Followup Waiting for limit", "Retrying Waiting for limit"]) {
+      const row = waiting.getByRole("button", { name });
+      await expect.element(row).toBeVisible();
+      expect(row.element().querySelector(".bg-info")).toBeNull();
+      expect(row.getByText(timer).all()).toHaveLength(0);
+    }
+    const queuedRow = waiting.getByRole("button", { name: "Queued Queued" });
+    await expect.element(queuedRow).toBeVisible();
+    expect(queuedRow.element().querySelector(".bg-info")).toBeNull();
+    const workingRow = waiting.getByRole("button", { name: /^Working/ });
+    await expect.element(workingRow.getByText(timer)).toBeVisible();
+    expect(workingRow.element().querySelector(".bg-info")).not.toBeNull();
+    expect(
+      workingRow.element().compareDocumentPosition(queuedRow.element()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+    await waiting.getByRole("button", { name: /^Retrying/ }).hover();
+    await expect.element(page.getByText(/^Usage limit · continues .*\d/)).toBeVisible();
+    await waiting[Symbol.asyncDispose]();
+
+    state.relatedShells = [
+      child("Followup", working),
+      child("Retrying", working),
+      queued,
+      child("Working", working),
+    ];
+    await using resumed = await render(panel);
+    expect(resumed.getByText("Lineage · 3 running").all()).toHaveLength(1);
+    const resumedRow = resumed.getByRole("button", { name: /^Retrying/ });
+    await expect.element(resumedRow.getByText(timer)).toBeVisible();
+    expect(resumedRow.element().querySelector(".bg-info")).not.toBeNull();
   });
 
   it("uses agent icons, timing, and separate status counts for reporting relationships", async () => {

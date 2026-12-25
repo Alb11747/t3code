@@ -1,3 +1,4 @@
+import { childWait } from "@t3tools/client-runtime/state/childWait";
 import {
   isParentThreadRelationship,
   type ThreadRelationshipGraph,
@@ -48,6 +49,8 @@ export function reconcileLocalLineageTasks(
     const shell = childShell(id);
     if (
       !shell?.latestRunCompletedAt ||
+      // Its failed run resumes after the limit, so the task is still open.
+      childWait(shell)?.kind === "limit" ||
       shell.activeRunId != null ||
       shell.activityRunStatus != null ||
       shell.keepWarmStalled ||
@@ -127,7 +130,14 @@ function toEpochMillis(value: DateTime.Utc | string | null | undefined): number 
 
 function statusRank(status: string | null | undefined): number {
   if (status === "running") return 0;
-  if (status === "stalled" || status === "waiting" || status === "pending") return 1;
+  if (
+    status === "stalled" ||
+    status === "limited" ||
+    status === "waiting" ||
+    status === "pending" ||
+    status === "queued"
+  )
+    return 1;
   return 2;
 }
 
