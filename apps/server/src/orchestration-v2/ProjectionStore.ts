@@ -14967,12 +14967,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getThreadsWithIssueWatches = Effect.fn("ProjectionStore.getThreadsWithIssueWatches")(
       function* () {
-        const rows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_threads
+        const rows = yield* sql<ThreadPayloadRow>`
+          SELECT payload_json, updated_at FROM orchestration_v2_projection_threads
           WHERE json_array_length(payload_json, '$.issueWatches') > 0
           ORDER BY thread_id ASC
         `;
-        return yield* Effect.forEach(rows, (row) => decodeThreadPayload(row.payload_json));
+        return yield* Effect.forEach(rows, decodeThreadRow);
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );

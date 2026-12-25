@@ -269,6 +269,8 @@ interface ThreadState {
   created: boolean;
   session: CopilotSessionHandle | null;
   sessionKey: symbol;
+  /** The T3 MCP credential this session was opened with; its approval requests are kept under it. */
+  mcpSessionId: string | undefined;
   configKey: string;
   rules: CopilotUserSettings["rules"];
   companyModel: CompanyModelSettings | undefined;
@@ -2065,13 +2067,17 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               request: CopilotElicitation,
             ): Promise<CopilotElicitationResult> => {
               // T3 Code's own tools ask for approval this way, and only the user can give it.
-              const own = await runPromise(
-                mcpSessions.findApprovalRequest(
-                  state.appThreadId,
-                  request.message,
-                  input.providerSessionId,
-                ),
-              );
+              const { mcpSessionId } = state;
+              const own =
+                mcpSessionId === undefined
+                  ? undefined
+                  : await runPromise(
+                      mcpSessions.findApprovalRequest(
+                        state.appThreadId,
+                        request.message,
+                        mcpSessionId,
+                      ),
+                    );
               const { url } = request;
               const form =
                 request.mode === "url"
@@ -2121,13 +2127,13 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                     },
                   }),
                 );
-                if (own !== undefined) {
+                if (own !== undefined && mcpSessionId !== undefined) {
                   await runPromise(
                     mcpSessions.answerApprovalRequests(
                       state.appThreadId,
                       request.message,
                       result.action === "accept",
-                      input.providerSessionId,
+                      mcpSessionId,
                     ),
                   );
                 }
@@ -2301,6 +2307,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           state.providerThread.firstRunOrdinal === null && state.providerThread.forkedFrom === null;
         // Events can arrive before the call that opens the session returns.
         state.sessionKey = sessionKey;
+        state.mcpSessionId = mcp?.providerSessionId;
         state.companyRules = Deferred.makeUnsafe();
         yield* reportStartupPhase(state.created ? "resume" : "launch");
         const openNative = (user: CopilotUserSettings) => {
@@ -2474,6 +2481,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             created,
             session: null,
             sessionKey: Symbol(nativeId),
+            mcpSessionId: undefined,
             configKey: "",
             rules: undefined,
             companyModel: undefined,

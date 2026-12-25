@@ -15314,6 +15314,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (task) =>
           task.origin === "app_owned" &&
           task.childThreadId === child.id &&
+          // The original task is no follow-up, and joining it needs no child history.
+          task.id !== (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined) &&
           task.cancelledRunId === undefined &&
           task.result === null,
       );
@@ -25542,17 +25544,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           turnItemStatuses: ["pending"],
         },
       );
-      // Fork: an unread FYI starts no turn, so it does not hold the archive. The read can also
-      // return the latest started run beside the newest one.
+      // Fork: the read can also return the latest started run beside the newest one.
       const latest = runs.reduce<OrchestrationV2Run | undefined>(
         (newest, run) => (newest === undefined || run.ordinal > newest.ordinal ? run : newest),
         undefined,
       );
       if (
         latest?.id !== expectedLatestRunId ||
-        runs.some(
-          (run) => isActiveRun(run) || (run.status === "queued" && !isPassiveInboxRun(run)),
-        ) ||
+        runs.some((run) => isActiveRun(run) || run.status === "queued") ||
         // The ended run's reaction still has to requeue these.
         turnItems.some(isUnreadSteer)
       )
@@ -25631,7 +25630,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         const source = command.notification.source;
         const parent = yield* projectionStore
-          .getThreadRecords(command.threadId, ["subagents"])
+          .getThreadRecords(command.threadId, ["subagents"], { subagentIds: source.taskIds })
           .pipe(mapDispatchError(command));
         const task = parent.subagents.find(
           (candidate) =>
