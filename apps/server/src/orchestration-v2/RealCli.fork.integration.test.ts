@@ -18,6 +18,7 @@ import {
   CommandId,
   MessageId,
   ProjectId,
+  RunId,
   ThreadId,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
@@ -47,6 +48,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerConfig from "../config.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.fork.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ClaudeAdapter from "./Adapters/ClaudeAdapter.ts";
 import * as CodexAdapter from "./Adapters/CodexAdapter.ts";
@@ -121,7 +123,17 @@ const makeRegistryLayer = Effect.fnUntraced(function* (
         },
         {},
       ).pipe(Effect.map((adapter) => [adapter])),
-    ).pipe(Layer.provide(ClaudeAdapter.layerQueryRunner), Layer.provide(layerAdapterServices));
+    ).pipe(
+      Layer.provide(ClaudeAdapter.layerQueryRunner),
+      Layer.provide(layerAdapterServices),
+      // Idle compaction through a custom endpoint asks this first; the mock has no control API.
+      Layer.provide(
+        Layer.succeed(ClaudeKeepWarm.ClaudeKeepWarm, {
+          ...ClaudeKeepWarm.ClaudeKeepWarm.defaultValue(),
+          idleCompactionSupport: () => Effect.succeed("marker"),
+        }),
+      ),
+    );
   }
   yield* fs.writeFileString(
     path.join(cliHome, "config.toml"),
@@ -199,6 +211,14 @@ const makeThread = Effect.fnUntraced(function* (cli: Cli) {
       return runId;
     }),
     idle: run({ type: "await_thread_idle", threadId }),
+    /** Also waits for a run that T3 has not created yet, such as a wake. */
+    completed: (ordinal: number) =>
+      run({
+        type: "await_run_status",
+        threadId,
+        runId: RunId.make(`run:thread:${encodeURIComponent(threadId)}:ordinal:${ordinal}`),
+        status: "completed",
+      }),
   };
 });
 
@@ -206,6 +226,7 @@ const withRealCli = <E>(
   cli: Cli,
   test: (input: {
     readonly mock: ProviderMockApi;
+    readonly home: string;
     readonly thread: Effect.Success<ReturnType<typeof makeThread>>;
   }) => Effect.Effect<void, E, Orchestrator.OrchestratorV2>,
 ) =>
@@ -230,7 +251,7 @@ const withRealCli = <E>(
     yield* Effect.gen(function* () {
       const registry = yield* makeRegistryLayer(cli, binaryPath, mock, home);
       yield* Effect.gen(function* () {
-        yield* test({ mock, thread: yield* makeThread(cli) });
+        yield* test({ mock, home, thread: yield* makeThread(cli) });
       }).pipe(
         Effect.provide(ProviderReplayHarness.layerWithRegistry({ name: `real-${cli}` }, registry)),
       );
@@ -327,6 +348,45 @@ describe.each(["claude", "codex"] as const)("the real %s CLI", (cli) => {
         assert.include(messages.at(-1)?.text, mockAnswer("after"));
         assert.isTrue(mock.requests.some((request) => request.prompt === "compaction"));
         assert.include(mock.requests.at(-1)?.conversation, mockAnswer("before"));
+      }),
+    ),
+  );
+
+  // Codex has no idle compaction, and its background commands do not wake it.
+  if (cli !== "claude") return;
+  // regression: on 2026-12-24 idle compactions were refused while a command ran, and the next
+  // turns wrote up to 428k tokens to the cache again.
+  test(name("compacts an idle thread and still wakes it when its background command ends"), () =>
+    withRealCli(cli, ({ mock, home, thread }) =>
+      Effect.gen(function* () {
+        const finished = NodePath.join(home, "finished");
+        mock.runInBackground("before", `until [ -e '${finished}' ]; do sleep 0.1; done`);
+        const wake = mock.hold("wake");
+        yield* thread.send("before");
+        yield* thread.idle;
+        yield* thread.send("compact", {
+          text: "/compact",
+          idleCompaction: "beforeCacheExpires",
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        yield* thread.idle;
+        assert.deepEqual(
+          mock.requests.map((request) => request.prompt),
+          ["before", "before", "compaction"],
+        );
+
+        NodeFS.writeFileSync(finished, "");
+        yield* wake.arrived;
+        wake.release();
+        const { messages } = yield* thread.completed(3);
+        // The list puts a wake's own message behind its answer.
+        assert.include(
+          messages.map((message) => message.text),
+          mockAnswer("wake"),
+        );
+        assert.include(mock.requests.at(-1)?.conversation, MOCK_SUMMARY);
       }),
     ),
   );

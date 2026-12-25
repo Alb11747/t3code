@@ -3375,7 +3375,9 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       ),
     );
 
-    it.effect("skips an idle compaction that would replace a process running background work", () =>
+    // regression: on 2026-12-24 an idle compaction was refused twice while a command ran. The cache
+    // expired, and the next turns wrote 394k and 428k tokens again.
+    it.effect("runs an idle compaction beside background work in the same process", () =>
       Effect.gen(function* () {
         const harness = yield* makeWakeHarnessWithOptions({ environment: {} });
         const now = yield* DateTime.now;
@@ -3399,15 +3401,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           ...compactInput(harness, now, DateTime.add(now, { minutes: 2 })),
           idleCompaction: true as const,
         };
-        const skipped = yield* harness.runtime.compactThread!(idleInput).pipe(Effect.flip);
-        assert.deepInclude(skipped.cause, {
-          _tag: "ProviderAdapterProtocolError",
-          reason: "idle_compaction_skipped",
-          detail: "Claude still had background or scheduled work.",
-        });
-        assert.isTrue(refusedBeforePrompt(skipped));
-
-        // Work someone asked for keeps the plain refusal.
+        // An account move still needs its own process, and a changed policy still skips.
         const accountMove = yield* harness.runtime.compactThread!({
           ...idleInput,
           message: {
@@ -3415,10 +3409,11 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
             messageId: MessageId.make("account-move-compact:background-work:1"),
           },
         }).pipe(Effect.flip);
+        const otherPolicy = { ...CLAUDE_TEST_RUNTIME_POLICY, planUsageOnly: true };
         const sent = yield* harness.runtime
           .startTurn({
             ...turn("attempt-replacing-process", 2),
-            runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, planUsageOnly: true },
+            runtimePolicy: otherPolicy,
           })
           .pipe(Effect.flip);
         for (const refused of [accountMove, sent])
@@ -3426,10 +3421,96 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
             refused.cause,
             ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError,
           );
-
-        assert.strictEqual(harness.getOpenedOptions(), liveOptions);
+        const skipped = yield* harness.runtime.compactThread!({
+          ...idleInput,
+          runtimePolicy: otherPolicy,
+        }).pipe(Effect.flip);
+        assert.deepInclude(skipped.cause, {
+          _tag: "ProviderAdapterProtocolError",
+          reason: "idle_compaction_skipped",
+          detail: "Claude still had background or scheduled work.",
+        });
+        assert.isTrue(refusedBeforePrompt(skipped));
         assert.lengthOf(harness.offeredMessages, 1);
+
+        yield* harness.runtime.compactThread!(idleInput);
+        assert.strictEqual(harness.getOpenedOptions(), liveOptions);
+        assert.deepEqual(harness.offeredMessages[1]?.message.content, "/compact");
         assert.isTrue(yield* harness.hasPendingBackgroundWork);
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000e04", result: "" }),
+        );
+        yield* harness.awaitTerminal(2);
+
+        // The command is over and its wake comes next, so a compaction must not get ahead of it.
+        yield* harness.offerAndWait(wakeNotification);
+        const owed = yield* harness.runtime.compactThread!({
+          ...idleInput,
+          attemptId: RunAttemptId.make("attempt-compact-before-owed-wake"),
+        }).pipe(Effect.flip);
+        assert.deepInclude(owed.cause, { reason: "idle_compaction_skipped" });
+        assert.lengthOf(harness.offeredMessages, 2);
+        yield* harness.offerAndWait(wakeTurnInit);
+        yield* harness.awaitContinuation(1);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            McpProviderSessions.layer,
+          ),
+        ),
+      ),
+    );
+
+    it.effect("a pending wakeup still fires after an idle compaction", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({ environment: {} });
+        const now = yield* DateTime.now;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-wakeup-before-idle-compact"),
+            text: "Wake up in a minute.",
+            attachments: [],
+          }),
+        );
+        const liveOptions = harness.getOpenedOptions();
+        for (const frame of scheduledWakeupFrames(DateTime.toEpochMillis(now) + 60_000))
+          yield* harness.offerAndWait(frame);
+        yield* harness.offerAndWait(turnOneResult);
+        yield* harness.awaitTerminal(1);
+
+        const idleInput = {
+          ...compactInput(harness, now, DateTime.add(now, { minutes: 2 })),
+          idleCompaction: true as const,
+        };
+        // Only a new process could run this one, and that would cancel the wakeup.
+        const skipped = yield* harness.runtime.compactThread!({
+          ...idleInput,
+          runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, planUsageOnly: true },
+        }).pipe(Effect.flip);
+        assert.deepInclude(skipped.cause, { reason: "idle_compaction_skipped" });
+
+        yield* harness.runtime.compactThread!(idleInput);
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000e03", result: "" }),
+        );
+        yield* harness.awaitTerminal(2);
+        assert.strictEqual(harness.getOpenedOptions(), liveOptions);
+        assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+        yield* TestClock.adjust("60 seconds");
+        yield* harness.offerAndWait(wakeTurnInit);
+        yield* harness.awaitContinuation(1);
+        // The wakeup has fired, but its run has not started: nothing may get ahead of it.
+        const early = yield* harness.runtime.compactThread!(idleInput).pipe(Effect.flip);
+        assert.deepInclude(early.cause, { reason: "idle_compaction_skipped" });
+        assert.strictEqual(harness.getOpenedOptions(), liveOptions);
       }).pipe(
         Effect.scoped,
         Effect.provide(

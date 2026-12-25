@@ -20,13 +20,15 @@ export const mockPrompt = (name: string) => `T3TEST ${name}`;
 export const mockAnswer = (name: string) => `Mock answer to ${name}.`;
 
 export interface MockModelRequest {
-  /** The newest test message in the request, or "compaction". */
+  /** The newest test message in the request, "compaction", or "wake" for a finished command. */
   readonly prompt: string;
   /** The conversation as the CLI sent it. */
   readonly conversation: string;
 }
 
-type Reply = { readonly text: string } | { readonly toolCall: string };
+type Reply =
+  | { readonly text: string }
+  | { readonly toolCall: string; readonly background?: string };
 
 const claudeEvents = (id: string, model: unknown, reply: Reply) => {
   const isTool = "toolCall" in reply;
@@ -48,14 +50,26 @@ const claudeEvents = (id: string, model: unknown, reply: Reply) => {
       type: "content_block_start",
       index: 0,
       content_block: isTool
-        ? { type: "tool_use", id: reply.toolCall, name: "Read", input: {} }
+        ? {
+            type: "tool_use",
+            id: reply.toolCall,
+            name: reply.background === undefined ? "Read" : "Bash",
+            input: {},
+          }
         : { type: "text", text: "" },
     },
     {
       type: "content_block_delta",
       index: 0,
       delta: isTool
-        ? { type: "input_json_delta", partial_json: '{"file_path":"/t3-mock-missing-file"}' }
+        ? {
+            type: "input_json_delta",
+            partial_json: JSON.stringify(
+              reply.background === undefined
+                ? { file_path: "/t3-mock-missing-file" }
+                : { command: reply.background, run_in_background: true },
+            ),
+          }
         : { type: "text_delta", text: reply.text },
     },
     { type: "content_block_stop", index: 0 },
@@ -96,7 +110,12 @@ const codexEvents = (id: string, reply: Reply) => [
 ];
 
 function newestPrompt(conversation: ReadonlyArray<unknown>): string | undefined {
-  if (COMPACTION_REQUEST.test(JSON.stringify(conversation.at(-1)))) return "compaction";
+  // Claude can add its token count as a system message behind the message that asks for something.
+  const last = JSON.stringify(
+    conversation.findLast((item) => !Predicate.hasProperty(item, "role") || item.role !== "system"),
+  );
+  if (COMPACTION_REQUEST.test(last)) return "compaction";
+  if (last.includes("<task-notification>")) return "wake";
   return [...JSON.stringify(conversation).matchAll(PROMPT)].at(-1)?.[1];
 }
 
@@ -112,6 +131,7 @@ export const makeProviderMockApi = Effect.acquireRelease(
     const violations: string[] = [];
     const held = new Map<string, { arrived: () => void; released: Promise<void> }>();
     const failing = new Set<string>();
+    const background = new Map<string, string>();
     let toolCalls = 0;
 
     const answer = async (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
@@ -148,12 +168,16 @@ export const makeProviderMockApi = Effect.acquireRelease(
       // "work" keeps calling a tool, so its turn runs until a steer reaches the model.
       const working = prompt === "work" && ++toolCalls <= MAX_TOOL_CALLS;
       if (working) await NodeTimersPromises.setTimeout(TOOL_CALL_DELAY_MS);
+      const command = background.get(prompt);
+      background.delete(prompt);
       const reply: Reply = working
         ? { toolCall: `call_${toolCalls}` }
-        : {
-            text:
-              prompt === "compaction" ? `<summary>${MOCK_SUMMARY}</summary>` : mockAnswer(prompt),
-          };
+        : command !== undefined
+          ? { toolCall: `background_${prompt}`, background: command }
+          : {
+              text:
+                prompt === "compaction" ? `<summary>${MOCK_SUMMARY}</summary>` : mockAnswer(prompt),
+            };
       const id = `mock_${requests.length}`;
       response.writeHead(200, { "content-type": "text/event-stream" });
       for (const event of isClaude
@@ -186,6 +210,8 @@ export const makeProviderMockApi = Effect.acquireRelease(
       violations,
       /** Refuses every request whose newest message has this name. */
       fail: (prompt: string) => void failing.add(prompt),
+      /** Claude only: the first answer to a message starts this shell command in the background. */
+      runInBackground: (prompt: string, command: string) => void background.set(prompt, command),
       /** Holds the answer to a message. `arrived` ends once the CLI has asked for it. */
       hold: (prompt: string) => {
         const arrived = Promise.withResolvers<void>();

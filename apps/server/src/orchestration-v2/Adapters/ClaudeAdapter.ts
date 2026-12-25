@@ -18014,6 +18014,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? DateTime.formatIso(turnInput.promptCacheExpiresAt)
               : undefined;
           const requestedRouterMarks = yield* effectiveRouterWorkMarks(turnInput.runtimePolicy);
+          // Fork: nobody asked for an idle compaction, so it is skipped instead of failing its run.
+          const skippable =
+            idleCompaction !== undefined && !isAccountMoveCompaction(turnInput.message.messageId);
+          const skippedForBackgroundWork = () =>
+            new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: CLAUDE_PROVIDER,
+              detail: idleCompactionRefusal.backgroundWork,
+              reason: "idle_compaction_skipped",
+              // Keeps the refusal recognizable to `refusedBeforePrompt`.
+              cause: new ClaudeBackgroundWorkBlocksQueryReplacementError(),
+            });
+          let compactsInProcess = false;
           const queryPolicyKeyWith = (marks: ClaudeRouterMarks, includeWorkspace = true) =>
             claudeEffectiveQueryPolicyKey(
               queryPolicy,
@@ -18026,7 +18038,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (turnInput.recovery === "drop_thinking"
               ? `:drop-thinking:${turnInput.attemptId}`
               : "") +
-            (idleCompaction === undefined
+            (idleCompaction === undefined || compactsInProcess
               ? ""
               : `:idle-compaction:${idleDeadline ?? turnInput.message.messageId}`) +
             (turnInput.dropMismatchedThinking ? DROP_MISMATCHED_THINKING_KEY : "");
@@ -18035,6 +18047,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? undefined
               : yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
+          // Fork: a new process would end this work, so the compaction runs beside it like a manual
+          // one, without the router's warm-only header, which is fixed when a process starts.
+          if (skippable) {
+            // An owed wake is about to start its own turn, which also refreshes the cache. A due
+            // ScheduleWakeup leaves only the continuation its turn requested.
+            const continuation = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
+            if (
+              continuation?.retired === null ||
+              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0
+            ) {
+              return yield* skippedForBackgroundWork();
+            }
+            compactsInProcess =
+              existing !== null &&
+              existing.nativeThreadId === nativeThreadId &&
+              !existing.stopping &&
+              (scheduledWakeupsByNativeThread.has(nativeThreadId) ||
+                sessionCronsByNativeThread.has(nativeThreadId) ||
+                (yield* liveProcessRunsBackgroundWork(existing)));
+          }
           // Fork: a turn that differs only in its router marks keeps the process and its marks while a
           // reopen would end background work, cancel a wakeup or lose an owed wake. The first turn
           // after that sends its own marks; that warm reopen still reads the cache.
@@ -18045,7 +18077,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.nativeThreadId === nativeThreadId &&
             !existing.stopping &&
             existing.queryPolicyKey === queryPolicyKeyWith(existing.routerMarks) &&
-            (scheduledWakeupsByNativeThread.has(nativeThreadId) ||
+            (compactsInProcess ||
+              scheduledWakeupsByNativeThread.has(nativeThreadId) ||
               (yield* liveProcessRunsBackgroundWork(existing)) ||
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
           ) {
@@ -18243,6 +18276,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           }
 
+          // Fork: also for a wakeup or cron alone, which the check below does not protect.
+          if (compactsInProcess) return yield* skippedForBackgroundWork();
           // Fork: a process opened from here on sends the marks this turn asked for.
           routerWorkMarks = requestedRouterMarks;
           queryPolicyKey = queryPolicyKeyWith(requestedRouterMarks);
@@ -18262,21 +18297,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   heldTurnNotificationsByNativeThread.has(existing.nativeThreadId) ||
                   (yield* owedWakeTasksForNativeThread(existing.nativeThreadId)).length > 0)))
           ) {
-            const blocked = new ClaudeBackgroundWorkBlocksQueryReplacementError();
-            // Fork: nobody asked for an idle compaction, so it is skipped instead of failing its run.
-            if (
-              idleCompaction !== undefined &&
-              !isAccountMoveCompaction(turnInput.message.messageId)
-            ) {
-              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                driver: CLAUDE_PROVIDER,
-                detail: idleCompactionRefusal.backgroundWork,
-                reason: "idle_compaction_skipped",
-                // Keeps the refusal recognizable to `refusedBeforePrompt`.
-                cause: blocked,
-              });
-            }
-            return yield* blocked;
+            return yield* skippable
+              ? skippedForBackgroundWork()
+              : new ClaudeBackgroundWorkBlocksQueryReplacementError();
           }
 
           if (reuseLaunchSettings) {
