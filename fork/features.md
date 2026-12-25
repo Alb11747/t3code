@@ -20,7 +20,7 @@ A launch, delegation or send that starts work reports the exact run's acceptance
 
 ### Thread history
 
-Thread notes supplement or explicitly replace opening reference reads without changing history or provider input. Author and text search spans selected threads, projects or all accessible history, including archived and delegated work. Time-bounded results are resumable even after an empty page with more matches. Final answers remain visible outside progress folds.
+Thread notes supplement or explicitly replace opening reference reads without changing history or provider input. Author and text search spans selected threads, projects or all accessible history, including archived and delegated work. Text queries match all words in any order and double-quoted phrases exactly, newest first by default. Cursors preserve the search order, including insertion order for polling. When `more` is true, continue even after an empty page. Final answers remain visible outside progress folds.
 
 ### Find in thread
 

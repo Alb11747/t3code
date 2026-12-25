@@ -274,16 +274,29 @@ export const make = Effect.gen(function* () {
     payloadGuard?: ReturnType<typeof sql.literal>,
     source = timeSource,
   ) => {
+    const terms =
+      request.query === null ? [] : (request.query.match(/"[^"]+"|[^\s"]+/g) ?? [request.query]);
+    const textMatches = sql.and(
+      terms.map((term) => {
+        const value = term.length > 2 && term.startsWith('"') ? term.slice(1, -1) : term;
+        // Only existence matters. SQLite can skip counting UTF-8 characters for byte offsets.
+        return sql`instr(CAST(lower(${messageSearchText(sql)}) AS BLOB), CAST(lower(${value}) AS BLOB)) > 0`;
+      }),
+    );
+    const roleMatches = sql`messages.role IN (SELECT value FROM json_each(${request.roles}))`;
+    // Reject excluded roles before reading text, then skip author and placeholder JSON on misses.
+    const guard =
+      payloadGuard === undefined
+        ? undefined
+        : sql`${payloadGuard} AND ${roleMatches} AND ${textMatches}`;
     const matches = sql`
-      messages.role IN (SELECT value FROM json_each(${request.roles}))
-      AND ${sql.literal(authorSql)} IN (SELECT value FROM json_each(${request.authors}))
+      ${guard === undefined ? sql`${roleMatches} AND` : sql``}
+      ${sql.literal(authorSql)} IN (SELECT value FROM json_each(${request.authors}))
       AND (${request.senderThreadId} IS NULL
         OR json_extract(messages.payload_json, '$.senderThreadId') = ${request.senderThreadId})
       AND (
         ${includeUnfinished ? sql`unfinished OR` : sql`NOT unfinished AND`} (
-          (${request.query} IS NULL
-            OR instr(lower(${messageSearchText(sql)}), lower(${request.query})) > 0)
-          AND ${nonPlaceholderMessageCondition(sql)}
+          ${guard === undefined ? sql`${textMatches} AND` : sql``} ${nonPlaceholderMessageCondition(sql)}
         )
       )`;
     return sql`
@@ -313,7 +326,7 @@ export const make = Effect.gen(function* () {
           : source
       }
       WHERE ${range} AND ${scopedThreads(request)}
-        AND ${payloadGuard === undefined ? matches : sql`CASE WHEN ${payloadGuard} THEN ${matches} ELSE 0 END`}
+        AND ${guard === undefined ? matches : sql`CASE WHEN ${guard} THEN ${matches} ELSE 0 END`}
       ORDER BY ${orderBy}
       LIMIT ${request.limit}
     `;
@@ -454,12 +467,11 @@ export const make = Effect.gen(function* () {
 
   const searchByTime = Effect.fn("MessageSearch.searchByTime")(function* (
     input: MessageSearchInput,
-    order: typeof MessageSearchOrder.Type,
   ) {
     const cursor = input.cursor;
     const position =
       cursor === undefined
-        ? { order, after: null }
+        ? { order: input.order ?? (input.query === undefined ? "oldest" : "newest"), after: null }
         : yield* Effect.fromOption(
             decodeTimeCursor(
               cursor.startsWith(TIME_CURSOR_PREFIX)
@@ -469,7 +481,8 @@ export const make = Effect.gen(function* () {
           ).pipe(
             Effect.mapError((cause) => new MessageSearchError({ reason: "invalid_cursor", cause })),
           );
-    if (position.order !== order) {
+    const { order } = position;
+    if (input.order !== undefined && input.order !== order) {
       return yield* new MessageSearchError({ reason: "invalid_cursor" });
     }
     const filters = candidateFilters(input);
@@ -507,8 +520,15 @@ export const make = Effect.gen(function* () {
 
   const search: MessageSearch["Service"]["search"] = Effect.fn("MessageSearch.search")(
     function* (input) {
-      if (input.order !== undefined || input.since !== undefined || input.until !== undefined) {
-        return yield* searchByTime(input, input.order ?? "oldest");
+      if (
+        input.order !== undefined ||
+        input.since !== undefined ||
+        input.until !== undefined ||
+        (input.cursor === undefined
+          ? input.query !== undefined
+          : input.cursor.startsWith(TIME_CURSOR_PREFIX))
+      ) {
+        return yield* searchByTime(input);
       }
       const position =
         input.cursor === undefined

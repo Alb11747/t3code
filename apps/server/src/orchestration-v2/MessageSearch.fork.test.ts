@@ -136,6 +136,53 @@ const message = (
 const ids = (result: MessageSearch.MessageSearchResult) =>
   result.matches.map((match) => match.messageId);
 
+it.effect(
+  "matches all terms across archived and subagent threads and resumes in cursor order",
+  () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const messages = yield* MessageSearch.MessageSearch;
+      yield* createProject();
+      const archived = thread(coordinator);
+      const child = thread(worker);
+      yield* Effect.forEach(
+        [
+          { ...archived, payload: { ...archived.payload, archivedAt: at(4) } },
+          {
+            ...child,
+            payload: {
+              ...child.payload,
+              lineage: {
+                parentThreadId: coordinator,
+                relationshipToParent: "subagent" as const,
+                rootThreadId: coordinator,
+              },
+            },
+          },
+          message(worker, "latest", "Blue sky over water", { minute: 3, createdBy: "agent" }),
+          message(coordinator, "first", "Water under a blue sky", { minute: 1 }),
+          message(worker, "middle", "Blue water and sky", { minute: 2, role: "assistant" }),
+          message(worker, "partial", "Blue sky", { minute: 4 }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const input = { query: "water BLUE sky", limit: 1, maxChars: 100 };
+      for (const order of [undefined, "oldest"] as const) {
+        const first = yield* messages.search({ ...input, ...(order ? { order } : {}) });
+        const second = yield* messages.search({ ...input, cursor: first.nextCursor });
+        const last = yield* messages.search({ ...input, cursor: second.nextCursor });
+        assert.deepEqual(
+          [...ids(first), ...ids(second), ...ids(last)],
+          order ? ["first", "middle", "latest"] : ["latest", "middle", "first"],
+        );
+        assert.isFalse(last.more);
+      }
+      const phrase = yield* messages.search({ ...input, query: 'water "blue sky"', limit: 10 });
+      assert.deepEqual(ids(phrase), ["latest", "first"]);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("filters by author and resumes from a saved cursor with only newer messages", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -236,6 +283,25 @@ it.effect("filters by author and resumes from a saved cursor with only newer mes
     assert.deepEqual(
       ids(yield* messages.search({ cursor: pastGap, query: "SPEND", limit: 10, maxChars: 100 })),
       [MessageId.make("typed-2")],
+    );
+    const poll = yield* messages.search({
+      cursor: pastGap,
+      query: "gems spend",
+      limit: 10,
+      maxChars: 100,
+    });
+    assert.deepEqual(ids(poll), [MessageId.make("typed-2")]);
+    yield* apply([message(worker, "later", "Spend more gems", { minute: 1 })]);
+    assert.deepEqual(
+      ids(
+        yield* messages.search({
+          cursor: poll.nextCursor,
+          query: "gems spend",
+          limit: 10,
+          maxChars: 100,
+        }),
+      ),
+      [MessageId.make("later")],
     );
     const invalid = yield* Effect.flip(
       messages.search({ cursor: "not-a-cursor", limit: 10, maxChars: 100 }),
@@ -359,6 +425,7 @@ it.effect("seeks to a project time range and pages messages across selected thre
       projectId: project,
       authors: ["user"] as const,
       query: "release",
+      order: "oldest" as const,
       since: at(2),
       until: at(4),
       limit: 10,
@@ -511,8 +578,7 @@ it.effect.each([
       const input = {
         projectId: project,
         ...(authors === undefined ? {} : { authors }),
-        query: keyword,
-        order: "newest" as const,
+        query: `"${keyword}"`,
         limit: 1,
         maxChars: 100,
       };

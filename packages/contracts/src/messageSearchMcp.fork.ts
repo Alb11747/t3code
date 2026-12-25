@@ -42,7 +42,11 @@ export const MessageSearchParameters = Schema.Struct({
   projectId: Schema.optional(ProjectId),
   authors: Schema.optional(Schema.Array(MessageSearchAuthor)),
   senderThreadId: Schema.optional(ThreadId),
-  query: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500))),
+  query: Schema.optional(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)).annotate({
+      description: 'All words in any order. Use "double quotes" for an exact phrase.',
+    }),
+  ),
   since: Schema.optional(
     MessageSearchTimestamp.annotate({
       description:
@@ -57,7 +61,8 @@ export const MessageSearchParameters = Schema.Struct({
   ),
   order: Schema.optional(
     MessageSearchOrder.annotate({
-      description: "Order by message timestamp. A date bound alone defaults to oldest.",
+      description:
+        "Timestamp order. Defaults to newest with a query, oldest with dates alone. Cursors keep their order.",
     }),
   ),
   cursor: Schema.optional(Schema.String),
