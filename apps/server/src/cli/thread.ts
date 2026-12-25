@@ -53,7 +53,6 @@ import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
 /**

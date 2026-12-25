@@ -20,7 +20,6 @@ import {
 import { formatDuration, limitsNotice, poolCapacityNote } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import * as Arr from "effect/Array";
-import { groupBy } from "effect/Array";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";

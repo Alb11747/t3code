@@ -3,7 +3,6 @@ import type {
   ThreadAccountUsage,
 } from "@t3tools/contracts/threadAccount.fork";
 import { remainingPercent } from "@t3tools/shared/usageLimits";
-import { formatCodexPrimedReset } from "@t3tools/shared/usageLimitsCopy";
 import * as DateTime from "effect/DateTime";
 
 const minute = 60_000;
@@ -12,6 +11,16 @@ const shortDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
   month: "short",
   day: "numeric",
+});
+
+// The apps' translated copy (`formatCodexPrimedReset`) needs gt-i18n, which the server leaves out.
+const primedResetDate = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
 });
 
 const accountParts = (name: string) => {
@@ -94,7 +103,10 @@ export function formatUsage(usage: ThreadAccountUsage, now: number): string {
     const parts = [label, ...account.windows.map(windowText)];
     for (const reset of account.codexPrimedResets ?? []) {
       if (reset.claims_remaining > 0 && Date.parse(reset.expires_at) > now) {
-        parts.push(formatCodexPrimedReset(reset, "en-US"));
+        const claims = reset.claims_remaining;
+        parts.push(
+          `Reset primed until ${primedResetDate.format(Date.parse(reset.expires_at))}, ${claims} ${claims === 1 ? "claim" : "claims"}`,
+        );
       }
     }
     if (account.unavailable) {

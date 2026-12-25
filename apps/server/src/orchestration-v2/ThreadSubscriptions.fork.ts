@@ -15,7 +15,7 @@ import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { SqlClient } from "effect/sql/SqlClient";
+import type * as SqlClient from "effect/sql/SqlClient";
 
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import {
@@ -82,7 +82,9 @@ const decodeSubscribeTo = Schema.decodeUnknownEffect(
  * Reads every thread, so only server start, a save and an explicit read may use it. Archived
  * listeners count: unarchiving one brings its subscriptions back.
  */
-export const loadSubscriptions = Effect.fn("ThreadSubscriptions.load")(function* (sql: SqlClient) {
+export const loadSubscriptions = Effect.fn("ThreadSubscriptions.load")(function* (
+  sql: SqlClient.SqlClient,
+) {
   const rows = yield* sql<{ readonly thread_id: ThreadId; readonly subscribe_to: string }>`
     SELECT thread_id, json_extract(payload_json, '$.subscribeTo') AS subscribe_to
     FROM orchestration_v2_projection_threads

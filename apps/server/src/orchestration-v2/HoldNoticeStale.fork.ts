@@ -1,6 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { SqlClient } from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import { QUOTA_PIN_HOLD_GRACE_MS } from "../provider/ClaudeKeepWarm.fork.ts";
@@ -105,7 +105,7 @@ export const claudeHoldNoticeIsStale = Effect.fn("HoldNotice.isStale")(function*
 
 /** A range read on the message-id key; no owner filter, so the plan stays on that key. */
 export const sentClaudeWaitNoticesQuery = (
-  sql: SqlClient,
+  sql: SqlClient.SqlClient,
   childThreadId: ThreadId,
   runId: RunId,
   explain = false,
@@ -123,7 +123,7 @@ export const sentClaudeWaitNotices = Effect.fn("HoldNotice.sent")(function* (
   childThreadId: ThreadId,
   runId: RunId,
 ) {
-  const sql = yield* SqlClient;
+  const sql = yield* SqlClient.SqlClient;
   const rows = yield* sentClaudeWaitNoticesQuery(sql, childThreadId, runId).pipe(
     NodeSqliteClient.readOnly,
   );

@@ -9836,9 +9836,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly messageId: OrchestrationV2ConversationMessage["id"];
     readonly text: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
-    readonly context?:
-      | import("@t3tools/contracts/composerContext").OrchestrationMessageContext
-      | undefined;
+    readonly context?: OrchestrationMessageContext | undefined;
     readonly createdBy: OrchestrationV2ConversationMessage["createdBy"];
     readonly creationSource: OrchestrationV2ConversationMessage["creationSource"];
     readonly scheduledTaskId?: OrchestrationV2ConversationMessage["scheduledTaskId"];
@@ -9851,9 +9849,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
     readonly deliveredInProviderTurnId?: OrchestrationV2ProviderTurn["id"];
-    readonly reportBatch?:
-      | import("@t3tools/contracts/orchestrationV2").OrchestrationV2ReportBatchReceipt
-      | undefined;
+    readonly reportBatch?: OrchestrationV2ReportBatchReceipt | undefined;
   }) {
     const targetRun = input.projection.runs.find((candidate) => candidate.id === input.targetRunId);
     if (targetRun === undefined) {

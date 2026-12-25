@@ -36,7 +36,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as Duration from "effect/Duration";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { SqlClient } from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -205,7 +205,7 @@ const make = Effect.gen(function* () {
   const sink = yield* EventSinkV2;
   const eventStore = yield* EventStoreV2;
   const remote = yield* RemoteReportToDelivery;
-  const sql = yield* SqlClient;
+  const sql = yield* SqlClient.SqlClient;
   // Narrow layers without settings keep every notice immediate.
   const settings = yield* Effect.serviceOption(ServerSettingsService.ServerSettingsService);
 
@@ -420,7 +420,7 @@ const make = Effect.gen(function* () {
       message.scheduledTaskId === undefined
         ? undefined
         : yield* readScheduledTaskTitle(message.scheduledTaskId).pipe(
-            Effect.provideService(SqlClient, sql),
+            Effect.provideService(SqlClient.SqlClient, sql),
           );
     const sender =
       message.linkedSender?.title ??
@@ -816,7 +816,7 @@ const make = Effect.gen(function* () {
   }) {
     // Generations count across owners, so a new owner never reuses an earlier owner's id.
     const [latest] = yield* sentClaudeWaitNotices(thread.id, runId).pipe(
-      Effect.provideService(SqlClient, sql),
+      Effect.provideService(SqlClient.SqlClient, sql),
     );
     const linked =
       owner.environmentId === undefined ? [] : yield* linkedWaitNotices(owner, thread.id, runId);

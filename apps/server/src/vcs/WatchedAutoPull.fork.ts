@@ -7,7 +7,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { SqlClient } from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 
 /** A thread updated this recently keeps its project's background pull running. */
 const WATCHED_AUTO_PULL_RECENT_HOURS = 24;
@@ -28,7 +28,7 @@ export const watchedAutoPullProjects = Effect.fn("WatchedAutoPull.filter")(funct
   );
   if (enabled.length === 0 || !autoPullWatchedOnlyOf(settings)) return enabled;
   // Optional so the startup hook adds no requirement; servers always run with a database.
-  const sqlClient = yield* Effect.serviceOption(SqlClient);
+  const sqlClient = yield* Effect.serviceOption(SqlClient.SqlClient);
   if (Option.isNone(sqlClient)) {
     yield* Effect.logWarning("No database to tell which projects are watched; pulling all of them");
     return enabled;

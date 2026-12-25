@@ -5,14 +5,14 @@ import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 export function runNodeSqliteClientForkSuite<E>(
   withUnavailableReader: (
     run: (
-      read: Effect.Effect<unknown, SqlError, SqlClient.SqlClient>,
+      read: Effect.Effect<unknown, SqlError.SqlError, SqlClient.SqlClient>,
       workers: () => number,
       lines: Queue.Queue<ReadonlyArray<unknown>>,
-    ) => Effect.Effect<void, SqlError, SqlClient.SqlClient>,
+    ) => Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient>,
   ) => Effect.Effect<void, E>,
 ) {
   it.effect("backs off a reader that never starts without logging each retry", () =>

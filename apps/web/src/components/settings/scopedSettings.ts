@@ -16,12 +16,12 @@ import {
   type IdleCompactionTierName,
   idleCompactionTiersOf,
   storedIdleCompactionTiersOf,
-  readsIdleCompactionModes,
   resolveIdleCompaction,
 } from "@t3tools/contracts/settings";
 import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { scopedIdleCompaction as sharedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
 import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import {
@@ -259,14 +259,10 @@ export const IDLE_COMPACTION_CHOICES = [
   { value: "beforeCacheExpires", label: msg("Before the cache expires (beta)") },
 ] as const;
 
-/**
- * Servers store the idle compaction mode differently by version, so selected
- * environments are compared by the mode each resolves to, and "Never" is offered
- * only when every one of them can store it.
- */
+/** Fork: adds the reuse tiers to the shared comparison of the selected environments. */
 export function scopedIdleCompaction(targets: readonly Pick<ScopedSettingsTarget, "settings">[]) {
-  const choices = targets.map((candidate) => globalIdleCompaction(candidate.settings));
-  const mixed = choices.some((choice) => choice !== choices[0]);
+  const { mixed, neverAvailable } = sharedIdleCompaction(targets);
+  const first = targets[0];
   const beforeCacheExpires = targets.some(({ settings }) =>
     [
       globalIdleCompaction(settings),
@@ -277,8 +273,8 @@ export function scopedIdleCompaction(targets: readonly Pick<ScopedSettingsTarget
   );
   return {
     /** Null when targets differ in mode. */
-    choice: mixed ? null : (choices[0] ?? null),
-    neverAvailable: targets.every((candidate) => readsIdleCompactionModes(candidate.settings)),
+    choice: mixed || first === undefined ? null : globalIdleCompaction(first.settings),
+    neverAvailable,
     /** Servers from before reuse tiers omit them. */
     tiersAvailable:
       targets.length > 0 &&

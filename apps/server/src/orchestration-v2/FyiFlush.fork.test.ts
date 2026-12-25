@@ -36,7 +36,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { SqlClient } from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -1284,7 +1284,7 @@ it.effect("does not start anything when a flush command replays against a held q
 
 it.effect("finds a run's wait notices by a message-id range, not the owner's history", () =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient;
+    const sql = yield* SqlClient.SqlClient;
     const plan = yield* sentClaudeWaitNoticesQuery(sql, childId, RunId.make("run:plan"), true);
     const detail = plan.map((row) => String(row.detail)).join("\n");
     expect(detail).toMatch(/message_id>\? AND message_id<\?/);

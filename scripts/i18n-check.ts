@@ -7,6 +7,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
@@ -14,6 +15,15 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { englishOnlyFixHint, englishOnlyGtConfig } from "./i18n-english-only.fork.ts";
+
+const GtConfig = Schema.fromJsonString(
+  Schema.Struct({
+    defaultLocale: Schema.String,
+    locales: Schema.Array(Schema.String),
+    files: Schema.Struct({ gt: Schema.Struct({ output: Schema.String }) }),
+  }),
+);
+const decodeGtConfig = Schema.decodeEffect(GtConfig);
 
 const APPS = ["apps/web", "apps/mobile", "apps/desktop"] as const;
 
@@ -69,7 +79,9 @@ export const checkCatalogs = Effect.fn("i18nCheck")(function* (apps: ReadonlyArr
     }
 
     // The generator parses JSON, which keeps the last value of a duplicate key after a merge.
-    const config = JSON.parse(yield* fs.readFileString(path.join(cwd, "gt.config.json")));
+    const config = yield* decodeGtConfig(
+      yield* fs.readFileString(path.join(cwd, "gt.config.json")),
+    );
     for (const locale of [config.defaultLocale, ...config.locales]) {
       const file = path.join(cwd, config.files.gt.output.replace("[locale]", locale));
       const seen = new Set<string>();

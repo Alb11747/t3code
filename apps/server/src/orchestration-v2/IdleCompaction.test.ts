@@ -1,6 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  CheckpointId,
   CheckpointScopeId,
   CommandId,
   EventId,
@@ -730,7 +729,8 @@ describe("IdleCompactionService", () => {
           expect(after.thread.settledOverride).toBe("active");
           return;
         }
-        expect(after.runs.map((run) => run.id)).toEqual(data.runs.map((run) => run.id));
+        // Fork: settled and snoozed threads may compact too, so only their state must survive.
+        expect(after.runs).toHaveLength(data.runs.length + (test.command === undefined ? 0 : 1));
         if (test.command?.type === "thread.snooze") {
           expect(after.thread.snoozedUntil).not.toBeNull();
         } else if (test.command?.type === "thread.settle") {
