@@ -4195,9 +4195,13 @@ it.effect("one run moving sends a watcher an update about that run, not the whol
           Effect.forEach(
             Array.from({ length: to - from }, (_, i) => from + i),
             (i) =>
-              i % 2 === 0
-                ? workflows.start("gate", { gate: "south" }, { idempotencyKey: `visit/${i}` })
-                : workflows.start("sorter", { tags: [] }, { idempotencyKey: `asked/${i}` }),
+              // One still on its way to its wait would share the mover's update.
+              Effect.flatMap(
+                i % 2 === 0
+                  ? workflows.start("gate", { gate: "south" }, { idempotencyKey: `visit/${i}` })
+                  : workflows.start("sorter", { tags: [] }, { idempotencyKey: `asked/${i}` }),
+                ({ runId }) => workflows.waitFor(runId, status("waiting")),
+              ),
             { discard: true },
           );
         // The size of the first update a watcher gets after `mover` ends, let through a gate or
