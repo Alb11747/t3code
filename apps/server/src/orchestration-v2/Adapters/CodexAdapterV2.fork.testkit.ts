@@ -3214,10 +3214,11 @@ export function runCodexBackgroundForkSuite({
           promptTurn("unmarked-turn", "Unmarked");
           completeTurn("unmarked-turn");
           entries.push({ ...bgEntry("item/completed/command-late"), afterMs: 0 });
-          // It stays loaded after that too, also when admission could not read the config.
+          // It stays loaded after that too. When admission could not read the config, a compact limit
+          // change also waits, because a reload would drop the plan-only header.
           promptTurn("unreadable-turn", "Unreadable");
           completeTurn("unreadable-turn");
-          // A compact limit change unloads it once, without waiting for thread/closed.
+          // With the config, that change unloads it once, without waiting for thread/closed.
           hubConfig();
           reload({ ...planOnly, model_auto_compact_token_limit: 300_000 }, false);
           promptTurn("reloaded-turn", "Reloaded");
@@ -3267,6 +3268,7 @@ export function runCodexBackgroundForkSuite({
             runtimePolicy: {
               ...unreadable.runtimePolicy,
               codexAdmission: { nativeRoute: false },
+              compactionLimits: { provider: 300_000 },
             },
           });
           yield* harness.awaitTerminal(3);

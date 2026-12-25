@@ -593,8 +593,14 @@ function providerThreadLoadKey(input: {
       ? undefined
       : (input.runtime.normalizeThreadLoadModelSelection?.(input.modelSelection) ??
         input.modelSelection);
-  // Fork: Codex admission is per turn and must not reload a loaded thread by itself.
-  const { codexAdmission: _admission, ...runtimePolicy } = input.runtimePolicy ?? {};
+  // Fork: Codex admission is per turn and must not reload a loaded thread by itself. Neither must
+  // its router work marks, which Codex takes when it loads the thread (see CodexAdapter).
+  const { codexAdmission: _admission, ...runtimePolicy } = {
+    ...input.runtimePolicy,
+    ...(input.runtime.driver === "codex"
+      ? { routerDelegate: undefined, routerWorker: undefined }
+      : {}),
+  };
   return JSON.stringify({
     providerThread: providerThreadRuntimeKey(input.providerThread),
     modelSelection: modelSelection ?? null,

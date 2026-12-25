@@ -54,6 +54,7 @@ import {
 export function runProviderSessionManagerForkSuite<
   State extends {
     readonly interruptCount: number;
+    readonly resumeCount: number;
     readonly closeCount: number;
     readonly unloadedNativeThreadIds: ReadonlyArray<string>;
     readonly eventQueues: ReadonlyMap<
@@ -760,6 +761,53 @@ export function runProviderSessionManagerForkSuite<
   );
 
   // An agent may edit `customModels`, which replaces the instance under every open session.
+  it.effect.each([
+    { driver: "codex", loads: 1 },
+    { driver: "claudeAgent", loads: 2 },
+  ])("loads a $driver thread $loads time(s) when only its router marks change", (testCase) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const driver = ProviderDriverKind.make(testCase.driver);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-router-marks");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          driver,
+        });
+        for (const routerDelegate of [true, false]) {
+          yield* runtime.resumeThread({
+            providerThread,
+            runtimePolicy: {
+              ...runtimePolicy,
+              routerWorker: true,
+              ...(routerDelegate ? { routerDelegate } : {}),
+            },
+          });
+        }
+        assert.equal((yield* Ref.get(state)).resumeCount, testCase.loads);
+      }).pipe(Effect.provide(layerTest({ state, driver })));
+    }),
+  );
+
   it.effect.each(["in a turn", "after the idle close time"] as const)(
     "a model-list edit keeps a background command until its result reached the agent (ends %s)",
     (ends) =>
