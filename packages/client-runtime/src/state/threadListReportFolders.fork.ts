@@ -1,4 +1,4 @@
-import { groupThreadsByReportTo } from "./reportFolders.fork.ts";
+import { groupThreadsByReportTo, reportStaysTopLevel } from "./reportFolders.fork.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { DerivedThreadListShelves } from "./threadList.ts";
 import type {
@@ -10,7 +10,6 @@ import type {
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
-  resolveThreadListStatus,
   type ThreadListStatus,
 } from "./threadStatus.ts";
 
@@ -62,20 +61,6 @@ export function resolveThreadListV2ReportRollup(
   return ROLLUP_ORDER.find((state) => states.has(state)) ?? null;
 }
 
-/** Threads the user must see stay at the top level as well as in their folder. */
-function threadListV2ReportStaysTopLevel(
-  thread: Pick<EnvironmentThreadShell, "pinnedAt" | "source">,
-  status: ThreadListStatus,
-): boolean {
-  return (
-    thread.pinnedAt != null ||
-    thread.source.needsAttention != null ||
-    status === "approval" ||
-    status === "input" ||
-    status === "request"
-  );
-}
-
 type Threads = ReadonlyArray<EnvironmentThreadShell>;
 
 interface ThreadListSections {
@@ -114,6 +99,7 @@ export function foldThreadListReports(
     ...shelves.visibleSnoozedThreads,
     ...shelves.renderedSettledThreads,
   ]);
+  const snoozedSet = new Set(input.snoozed);
   const { nestedKeys, folderByOwnerKey } = groupThreadsByReportTo({
     threads: [
       ...input.pinned,
@@ -124,12 +110,14 @@ export function foldThreadListReports(
     ],
     reporters: input.threads.filter((thread) => thread.archivedAt === null),
     isOwnerShown: (owner) => shownOwners.has(owner),
-    staysTopLevel: (thread) =>
-      threadListV2ReportStaysTopLevel(thread, resolveThreadListStatus(thread)),
+    isOwnerSnoozed: (owner) => snoozedSet.has(owner),
+    staysTopLevel: reportStaysTopLevel,
     expandedOwnerKeys: input.reportFolders.expandedOwnerKeys,
     keepVisibleKey: input.selectedThreadKey,
   });
-  if (folderByOwnerKey.size === 0) return { ...input, place: (layout) => layout };
+  if (folderByOwnerKey.size === 0 && nestedKeys.size === 0) {
+    return { ...input, place: (layout) => layout };
+  }
 
   const unnested = (threads: Threads) =>
     nestedKeys.size === 0
@@ -142,7 +130,6 @@ export function foldThreadListReports(
   // Settled threads that are not loaded stay in the count.
   const settledCount = shelves.settledCount - (input.settled.length - settled.length);
 
-  const snoozedSet = new Set(input.snoozed);
   const settledSet = new Set(input.settled);
   const childRow = (thread: EnvironmentThreadShell): ThreadListItem => {
     const isSnoozed = snoozedSet.has(thread);

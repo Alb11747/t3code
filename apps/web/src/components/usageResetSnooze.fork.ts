@@ -57,8 +57,16 @@ export async function usageResetSnoozeChoice(
 ): Promise<{ readonly snoozedUntil: string } | undefined> {
   if (!option) return undefined;
   if (option.snoozedUntil) return { snoozedUntil: option.snoozedUntil };
-  const result = await askServer(threadRef);
-  if (!result) return undefined;
+  const asking = askServer(threadRef);
+  if (!asking) return undefined;
+  // One id, so snoozing several threads shows one notice.
+  const notice = toastManager.add({
+    id: "usage-reset-snooze",
+    type: "loading",
+    title: m(msg("Checking when usage resets…")),
+    timeout: 0,
+  });
+  const result = await asking.finally(() => toastManager.close(notice));
   if (result._tag === "Success" && result.value.resetsAt) {
     return { snoozedUntil: result.value.resetsAt };
   }

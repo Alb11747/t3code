@@ -2,13 +2,11 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   groupThreadsByReportTo,
+  reportStaysTopLevel,
   toggleReportFolderExpanded,
   type ReportFolder,
 } from "@t3tools/client-runtime/state/report-folders";
-import {
-  resolveThreadListRowStatus,
-  resolveThreadListStatus,
-} from "@t3tools/client-runtime/state/thread-status";
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 import * as Schema from "effect/Schema";
 import { useState } from "react";
 
@@ -39,13 +37,6 @@ type SidebarSectionLists = {
 
 const keyOf = (thread: EnvironmentThreadShell) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-
-// Pinned threads keep their place in Pinned; ones that need the user stay where they will see them.
-const staysTopLevel = (thread: EnvironmentThreadShell) => {
-  if (thread.pinnedAt != null || thread.source.needsAttention != null) return true;
-  const status = resolveThreadListStatus(thread);
-  return status === "approval" || status === "input" || status === "request";
-};
 
 function hasUnopenedActivity(
   thread: Pick<EnvironmentThreadShell, "latestRun"> & {
@@ -122,13 +113,14 @@ export function splitReportFolder(
 /**
  * Fork: folds threads that report to a listed thread into a folder drawn under its row. A thread
  * joins a folder from any section, but only while its owner's row is on screen: an owner in a
- * closed section leaves its threads where they are.
+ * closed section leaves its threads where they are, except that a snoozed one hides its finished
+ * threads.
  */
 export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
   partition: Partition,
   input: {
     readonly workingShelfOpen: boolean;
-    readonly snoozedShelfOpen: boolean;
+    readonly shownSnoozedOwners: ReadonlyArray<EnvironmentThreadShell>;
     readonly shownSettledOwners: ReadonlyArray<EnvironmentThreadShell>;
     readonly reporters: ReadonlyArray<EnvironmentThreadShell>;
     readonly shownActiveOwners: ReadonlyArray<EnvironmentThreadShell>;
@@ -149,9 +141,10 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
     ...partition.pinnedThreads,
     ...input.shownActiveOwners,
     ...(input.workingShelfOpen ? partition.workingThreads : []),
-    ...(input.snoozedShelfOpen ? partition.snoozedThreads : []),
+    ...input.shownSnoozedOwners,
     ...input.shownSettledOwners,
   ]);
+  const snoozedThreads = new Set(partition.snoozedThreads);
   const grouping = enabled
     ? groupThreadsByReportTo({
         threads: [
@@ -163,7 +156,8 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
         ],
         reporters: input.reporters.filter((thread) => thread.archivedAt === null),
         isOwnerShown: (owner) => shownOwners.has(owner),
-        staysTopLevel,
+        isOwnerSnoozed: (owner) => snoozedThreads.has(owner),
+        staysTopLevel: reportStaysTopLevel,
         expandedOwnerKeys: new Set(expandedOwnerKeys),
         keepVisibleKey: input.routeThreadKey,
       })

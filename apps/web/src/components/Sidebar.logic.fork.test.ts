@@ -147,6 +147,7 @@ it.each([
     groupThreadsByReportTo({
       threads: [filler, owner, reporter],
       isOwnerShown: (thread) => visible.includes(thread),
+      isOwnerSnoozed: () => false,
       staysTopLevel: () => false,
       expandedOwnerKeys: new Set(),
     });

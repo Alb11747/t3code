@@ -1,5 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "../environment/scoped.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
+import { resolveThreadListStatus } from "./threadStatus.ts";
 
 export type ReportFolderThread = Pick<
   EnvironmentThreadShell,
@@ -39,6 +40,18 @@ const EMPTY_GROUPING: ReportFolderGrouping<never> = {
 };
 
 /**
+ * Whether a reporter is drawn at the top level as well as in its folder: one the user pinned or must
+ * answer. A snoozed owner cannot show its folder's state, so its unfinished reporters stay up too.
+ */
+export function reportStaysTopLevel(thread: EnvironmentThreadShell, ownerSnoozed: boolean) {
+  if (thread.pinnedAt != null || thread.source.needsAttention != null) return true;
+  const status = resolveThreadListStatus(thread);
+  return ownerSnoozed
+    ? status !== "ready" && status !== "failed" && status !== "limited"
+    : status === "approval" || status === "input" || status === "request";
+}
+
+/**
  * Groups leaf reporters (in display order) under their owners. A thread nests only while its owner is
  * listed and shown; a thread that `staysTopLevel` is drawn at the top level as well. Folders start
  * closed; `keepVisibleKey` (the open thread) stays drawn in a closed folder.
@@ -48,8 +61,9 @@ export function groupThreadsByReportTo<T extends ReportFolderThread>(input: {
   /** All loaded reporters, including threads outside the current project or search. */
   readonly reporters?: ReadonlyArray<ReportFolderThread>;
   readonly isOwnerShown: (owner: T) => boolean;
-  /** A thread that needs the user, or one they pinned: listed in its folder and at the top. */
-  readonly staysTopLevel: (thread: T) => boolean;
+  readonly isOwnerSnoozed: (owner: T) => boolean;
+  /** Listed in its folder and at the top; see `reportStaysTopLevel`. */
+  readonly staysTopLevel: (thread: T, ownerSnoozed: boolean) => boolean;
   readonly canNest?: ((owner: T, child: T) => boolean) | undefined;
   readonly expandedOwnerKeys: ReadonlySet<string>;
   readonly keepVisibleKey?: string | null | undefined;
@@ -74,14 +88,20 @@ export function groupThreadsByReportTo<T extends ReportFolderThread>(input: {
     if (
       owner === undefined ||
       owner.foldChildren === false ||
-      !input.isOwnerShown(owner) ||
       input.canNest?.(owner, thread) === false
     )
       continue;
+    const ownerSnoozed = input.isOwnerSnoozed(owner);
+    const staysTopLevel = input.staysTopLevel(thread, ownerSnoozed);
+    if (!input.isOwnerShown(owner)) {
+      // Not for a settled owner: it never wakes to bring back a failed or limited reporter.
+      if (ownerSnoozed && !staysTopLevel && key !== input.keepVisibleKey) nestedKeys.add(key);
+      continue;
+    }
     const children = childrenByOwnerKey.get(ownerKey);
     if (children === undefined) childrenByOwnerKey.set(ownerKey, [thread]);
     else children.push(thread);
-    if (!input.staysTopLevel(thread)) nestedKeys.add(key);
+    if (!staysTopLevel) nestedKeys.add(key);
   }
   const folderByOwnerKey = new Map<string, ReportFolder<T>>();
   for (const [ownerKey, children] of childrenByOwnerKey) {

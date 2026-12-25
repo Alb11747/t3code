@@ -12802,5 +12802,6 @@
   "09e13b2e2bdd8d5b": "Saved reset",
   "0e8175709eec2eca": ["ends ", ["duration"]],
   "d8abbb2eb4134023": ["Queued for ", ["machine"], " by the agent"],
-  "3c06068be39147d1": ["Not moved to ", ["machine"], ": ", ["reason"]]
+  "3c06068be39147d1": ["Not moved to ", ["machine"], ": ", ["reason"]],
+  "45e7b7a2531ca9ed": "Checking when usage resets…"
 }

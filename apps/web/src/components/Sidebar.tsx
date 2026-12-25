@@ -652,7 +652,12 @@ function useSidebarThreads(input: {
   });
   const partition = useSidebarReportFolders(threadSections, {
     workingShelfOpen: workingShelfExpanded,
-    snoozedShelfOpen: snoozedShelfExpanded,
+    // A closed shelf still draws the open thread.
+    shownSnoozedOwners: snoozedShelfExpanded
+      ? threadSections.snoozedThreads
+      : threadSections.snoozedThreads.filter(
+          (thread) => threadShellKey(thread) === shelfRouteThreadKey,
+        ),
     shownSettledOwners: settledShelfExpanded
       ? threadSections.settledThreads
           .filter(olderSettledShelf.isListed)

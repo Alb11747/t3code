@@ -10,7 +10,10 @@ import {
 
 const environmentId = EnvironmentId.make("env");
 
-type TestThread = ReportFolderThread & { readonly needsUser?: boolean };
+type TestThread = ReportFolderThread & {
+  readonly needsUser?: boolean;
+  readonly working?: boolean;
+};
 
 const thread = (id: string, reportTo?: string, extra: Partial<TestThread> = {}): TestThread => ({
   environmentId,
@@ -25,6 +28,7 @@ const group = (
   threads: ReadonlyArray<TestThread>,
   options: {
     readonly hidden?: ReadonlyArray<string>;
+    readonly snoozed?: ReadonlyArray<string>;
     readonly expanded?: ReadonlyArray<string>;
     readonly keep?: string;
   } = {},
@@ -32,7 +36,9 @@ const group = (
   groupThreadsByReportTo({
     threads,
     isOwnerShown: (owner) => !(options.hidden ?? []).includes(owner.id),
-    staysTopLevel: (candidate) => candidate.needsUser === true,
+    isOwnerSnoozed: (owner) => (options.snoozed ?? []).includes(owner.id),
+    staysTopLevel: (candidate, ownerSnoozed) =>
+      candidate.needsUser === true || (ownerSnoozed && candidate.working === true),
     expandedOwnerKeys: new Set((options.expanded ?? []).map(key)),
     keepVisibleKey: options.keep === undefined ? null : key(options.keep),
   });
@@ -71,7 +77,7 @@ describe("groupThreadsByReportTo", () => {
     expect(grouping.nestedKeys.has(key("asking"))).toBe(false);
   });
 
-  it("leaves a thread at the top level when its owner is missing or hidden", () => {
+  it("leaves a thread at the top level when its owner is missing or settled out of view", () => {
     const missing = group([thread("orphan", "gone")]);
     expect(missing.folderByOwnerKey.size).toBe(0);
     expect(missing.nestedKeys.size).toBe(0);
@@ -79,6 +85,29 @@ describe("groupThreadsByReportTo", () => {
     const hidden = group([thread("owner"), thread("child", "owner")], { hidden: ["owner"] });
     expect(hidden.folderByOwnerKey.size).toBe(0);
     expect(hidden.nestedKeys.size).toBe(0);
+  });
+
+  it("hides a snoozed owner's finished threads with it", () => {
+    const threads = [
+      thread("owner"),
+      thread("finished", "owner"),
+      thread("open", "owner"),
+      thread("asking", "owner", { needsUser: true }),
+      thread("working", "owner", { working: true }),
+    ];
+    const closed = group(threads, { hidden: ["owner"], snoozed: ["owner"], keep: "open" });
+    expect(closed.folderByOwnerKey.size).toBe(0);
+    expect([...closed.nestedKeys]).toEqual([key("finished")]);
+
+    // With the Snoozed shelf open the folder draws the open thread.
+    const shown = group(threads, { snoozed: ["owner"], keep: "open" });
+    expect([...shown.nestedKeys]).toEqual([key("finished"), key("open")]);
+    expect(childIds(shown.folderByOwnerKey.get(key("owner")))).toEqual([
+      "finished",
+      "open",
+      "asking",
+      "working",
+    ]);
   });
 
   it("nests a lineage-only worker under the matching environment's owner", () => {
@@ -108,6 +137,7 @@ describe("groupThreadsByReportTo", () => {
       threads,
       reporters: [...threads, thread("worker", "coordinator")],
       isOwnerShown: () => true,
+      isOwnerSnoozed: () => false,
       staysTopLevel: () => false,
       expandedOwnerKeys: new Set(),
     });
@@ -147,6 +177,7 @@ describe("groupThreadsByReportTo", () => {
     const grouping = groupThreadsByReportTo({
       threads: [thread("owner"), thread("child", "owner")],
       isOwnerShown: () => true,
+      isOwnerSnoozed: () => false,
       staysTopLevel: () => false,
       canNest: () => false,
       expandedOwnerKeys: new Set(),

@@ -7,7 +7,7 @@ import {
   resolveThreadListV2ReportRollup,
   visibleThreadListThreads,
 } from "@t3tools/client-runtime/state/thread-list-report-folders";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadShellFixture } from "../../test-fixtures";
@@ -32,13 +32,20 @@ function thread(
 
 function layout(
   threads: ReadonlyArray<EnvironmentThreadShell>,
-  options: { readonly expanded?: ReadonlyArray<string>; readonly folders?: boolean } = {},
+  options: {
+    readonly expanded?: ReadonlyArray<string>;
+    readonly folders?: boolean;
+    readonly snoozedOpen?: boolean;
+    readonly selected?: string;
+  } = {},
 ) {
   return buildThreadListItems({
     threads,
     environmentId: null,
     searchQuery: "",
     now: NOW,
+    snoozedShelfExpanded: options.snoozedOpen === true,
+    selectedThreadKey: options.selected === undefined ? null : key(options.selected),
     reportFolders:
       options.folders === false
         ? null
@@ -179,6 +186,62 @@ describe("thread list reporting-thread folders", () => {
     expect(closed.settledShelfHeaderIndex).toBeNull();
     const open = layout([thread("owner"), settled], { expanded: ["owner"] });
     expect(open.items.find((item) => item.thread.id === "child")?.variant).toBe("slim");
+  });
+
+  describe("with a snoozed owner", () => {
+    const runtime = (
+      status: "running" | "failed",
+      lastErrorClass?: "usage_limit",
+    ): EnvironmentThreadShell["runtime"] => ({
+      status,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "Codex",
+      lastError: null,
+      ...(lastErrorClass === undefined ? {} : { lastErrorClass }),
+      updatedAt: "2026-06-01T12:00:00.000Z",
+    });
+    const owner = thread("owner", {
+      snoozedUntil: "2026-06-03T00:00:00.000Z",
+      snoozedAt: "2026-06-01T13:00:00.000Z",
+    });
+    const reports = [
+      thread("finished", { reportsTo: "owner" }),
+      thread("limited", { reportsTo: "owner", runtime: runtime("failed", "usage_limit") }),
+      thread("settled", {
+        reportsTo: "owner",
+        settledOverride: "settled",
+        settledAt: "2026-06-01T12:00:00.000Z",
+      }),
+      thread("working", { reportsTo: "owner", runtime: runtime("running") }),
+      thread("asking", { reportsTo: "owner", hasPendingUserInput: true }),
+      thread("pinned", { reportsTo: "owner", pinnedAt: "2026-06-01T12:00:00.000Z" }),
+    ];
+
+    it("hides finished reports with it and keeps the others at the top", () => {
+      const result = layout([owner, ...reports]);
+      expect(ids(result.items).sort()).toEqual(["asking", "pinned", "working"]);
+      expect(result.snoozedCount).toBe(1);
+      expect(result.settledCount).toBe(0);
+    });
+
+    it("lists the same reports at the top when the Snoozed shelf opens", () => {
+      const result = layout([owner, ...reports], { snoozedOpen: true });
+      expect(ids(result.items).sort()).toEqual(["asking", "owner", "pinned", "working"]);
+      const row = result.items.find((item) => item.thread.id === "owner");
+      expect(row?.reportFolder?.count).toBe(reports.length);
+    });
+
+    it("keeps the open thread listed", () => {
+      const result = layout([owner, ...reports], { selected: "finished" });
+      expect(ids(result.items)).toContain("finished");
+    });
+
+    it("folds the reports under the owner again once it wakes", () => {
+      const awake = { ...owner, snoozedUntil: "2026-06-01T23:00:00.000Z" };
+      const result = layout([awake, ...reports]);
+      expect(ids(result.items).sort()).toEqual(["asking", "owner", "pinned"]);
+    });
   });
 
   it("lists every thread at the top when folders are off", () => {
