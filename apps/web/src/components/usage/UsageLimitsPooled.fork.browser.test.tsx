@@ -254,3 +254,82 @@ it("keeps HTTP quota windows that share a label and follows Show usage consumed"
     __setClientSettingsForTests(previous);
   }
 });
+
+it("sizes slices by plan and shows a cancelled account's plan end, credits and saved reset", async () => {
+  const hubAccount = (name: string, plan: string, resetsAt: string) => ({
+    id: name,
+    driver: ProviderDriverKind.make("codex"),
+    email: `${name}@example.com`,
+    plan,
+    routerAlias: name,
+    usageLimits: {
+      checkedAt,
+      windows: [
+        { id: "weekly", label: "Weekly", kind: "weekly" as const, usedPercent: 40, resetsAt },
+      ],
+      usageCredits: { hasCredits: true, unlimited: false, balance: 1234.5 },
+    },
+  });
+  const source: UsageLimitSourceSnapshot = {
+    id: UsageLimitSourceId.make("hub"),
+    kind: "cliproxy",
+    label: "Hub",
+    checkedAt,
+    accounts: [
+      {
+        ...hubAccount("ending", "ChatGPT Pro 200 Subscription", "2026-10-28T16:00:00.000Z"),
+        subscriptionEndsAt: "2026-10-26T16:00:00.000Z",
+      },
+      hubAccount("renewing", "ChatGPT Pro 100 Subscription", "2026-10-29T16:00:00.000Z"),
+    ],
+    codexCreditPolicy: {
+      enabled: true,
+      revision: "1",
+      expected_resets: [],
+      primed_resets: [
+        {
+          account: "ending",
+          source: "ready",
+          expires_at: "2026-10-26T01:00:00.000Z",
+          claims_remaining: 1,
+        },
+        {
+          account: "ending",
+          source: "expired",
+          expires_at: "2026-10-25T01:00:00.000Z",
+          claims_remaining: 1,
+        },
+      ],
+    },
+  };
+  const presentations = new Map([
+    [
+      EnvironmentId.make("desk"),
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: { providers: [], usageLimitSources: [source] },
+      },
+    ],
+  ]);
+  await using screen = await render(
+    <div style={{ width: 1000 }}>
+      <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />
+    </div>,
+  );
+  const ending = screen.getByRole("button", { name: /60% left, ends in 1d/ });
+  const renewing = screen.getByRole("button", { name: /60% left, resets in 4d/ });
+  await expect.element(ending).toBeVisible();
+  const width = (slice: typeof ending) => slice.element().getBoundingClientRect().width;
+  // Pro 200 counts four times Pro 100.
+  expect(width(ending) / width(renewing)).toBeCloseTo(4, 1);
+
+  await ending.click();
+  const card = page.getByRole("dialog");
+  await expect.element(card.getByText("Plan ends", { exact: true })).toBeVisible();
+  await expect.element(card.getByText("Ends", { exact: true })).toBeVisible();
+  await expect.element(card.getByText("1,234.5", { exact: true })).toBeVisible();
+  await expect.element(card.getByText(/^Reset primed until Oct 25/)).toBeVisible();
+  expect(card.getByText(/^Reset primed/).elements()).toHaveLength(1);
+  expect(card.getByText("Resets", { exact: true }).elements()).toHaveLength(0);
+  expect(card.getByText(/of pool/).elements()).toHaveLength(0);
+});

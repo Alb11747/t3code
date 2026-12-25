@@ -218,6 +218,7 @@
     "./assistantInsights": "./src/assistantInsights.ts",
     "./hostRequest": "./src/hostRequest.ts",
     "./turnFoldReplies": "./src/turnFoldReplies.ts",
+    "./planEnd.fork": "./src/planEnd.fork.ts",
     "./releaseLineage.fork": "./src/releaseLineage.fork.ts",
     "./promptAssist.fork": "./src/promptAssist.fork.ts"
   },

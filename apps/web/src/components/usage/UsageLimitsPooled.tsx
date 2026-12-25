@@ -47,6 +47,12 @@ import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { CodexCreditCards, HttpQuotaControls } from "./UsageQuotaCards.fork";
+import {
+  AccountDetailRows,
+  formatWindowResetOrEnd,
+  poolColumnTemplate,
+  resetOrEndLabel,
+} from "./UsageAccountDetails.fork";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
   collectExternalUsageLinks,
@@ -215,6 +221,7 @@ function SegmentPopover({
         {account.plan ? (
           <Row label={gt({ context: "subscription plan" })`Plan`}>{account.plan}</Row>
         ) : null}
+        <AccountDetailRows account={account} now={now} Row={Row} />
         {where ? (
           <Row
             label={
@@ -238,7 +245,7 @@ function SegmentPopover({
           {displayed}%
         </Row>
         {window.resetsAt ? (
-          <Row label={gt({ context: "when the usage window resets" })`Resets`}>
+          <Row label={resetOrEndLabel(account, window, m)}>
             {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)}
             {resetsIn ? ` · ${resetsIn}` : ""}
           </Row>
@@ -420,8 +427,8 @@ function SegmentTriggers({
     timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
   );
   const m = useMessages();
-  const resetsIn = formatResetsIn(window, now, m);
-  const refillIn = formatResetsIn(window, now, m, "refill");
+  const resetsIn = formatWindowResetOrEnd(account, window, now, m);
+  const refillIn = formatWindowResetOrEnd(account, window, now, m, "refill");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   const gt = useGT();
   const name =
@@ -566,7 +573,7 @@ function LegendRow({
   const { account, window } = payload;
   const remaining = remainingPercent(window);
   const m = useMessages();
-  const resetsIn = formatResetsIn(window, now, m, "refill");
+  const resetsIn = formatWindowResetOrEnd(account, window, now, m, "refill");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   const gt = useGT();
   return (
@@ -633,7 +640,7 @@ function PoolBar({
     <div className="@container/pool min-w-0">
       <div
         className="grid gap-x-1 gap-y-1"
-        style={{ gridTemplateColumns: `repeat(${pool.columns.length}, minmax(0, 1fr))` }}
+        style={{ gridTemplateColumns: poolColumnTemplate(pool.columns) }}
       >
         {pool.columns.map((member, position) =>
           member.window ? (

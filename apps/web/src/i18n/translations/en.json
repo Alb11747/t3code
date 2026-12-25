@@ -12793,5 +12793,12 @@
   "de99e19089f0d7fe": "model for requested suggestions shortcut ask",
   "27094168135f93b5": "No prompt can be suggested right now",
   "1bcfe987e1282eb4": ["Usage limit · continues ", ["time"]],
-  "99acdf6653cecc6a": "Waiting for limit"
+  "99acdf6653cecc6a": "Waiting for limit",
+  "1cc7700c40b91aa1": "Ends",
+  "d806f7739a84cab1": ["ends in ", ["duration"]],
+  "9bfc5c696ed45b55": "ends now",
+  "ce733a6f56769149": "Plan ends",
+  "ec862d197fafa23c": "Credits",
+  "09e13b2e2bdd8d5b": "Saved reset",
+  "0e8175709eec2eca": ["ends ", ["duration"]]
 }

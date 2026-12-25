@@ -27,6 +27,7 @@ import * as DateTime from "effect/DateTime";
 
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 import { lapsedHubReadings } from "./lapsedHubAccounts.fork.ts";
+import { withoutRefillAfterPlanEnd } from "./planEnd.fork.ts";
 
 const MINUTE = 60_000;
 // An account-level flag with no reset is valid for one admission recheck interval.
@@ -1213,7 +1214,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
     const weighted = scopedAccount === undefined && supportsPlanCapacity(driver, kind);
     const capacities = readings.map(({ account }) => (weighted ? planCapacity(account, kind) : 1));
     const members = readings.map((member, index) => ({
-      ...member,
+      ...withoutRefillAfterPlanEnd(member),
       weight: capacities[index] ?? 1,
     }));
     const memberByAccount = new Map(members.map((member) => [member.account.key, member]));
