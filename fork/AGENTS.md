@@ -35,9 +35,9 @@ Check [approval requirements](../AGENTS.md#hosts-and-safety) before resolving a 
 
 ## Syncs and releases
 
-- Only Main, the T3 lead or an owner they assign runs syncs, promotions and releases, or changes signing, release feeds or webhooks. Read the [sync and release rules](README.md#sync-and-release-rules) before that work. Everyone else hands it to the T3 lead. If a stuck sync blocks your work, follow [A stuck sync](README.md#a-stuck-sync).
+- Only the Main coordinator, the T3 lead or an owner they assign runs syncs, promotions and releases, or changes signing, release feeds or webhooks. They read the [sync and release rules](sync-and-release.md) first. Everyone else hands that work to the T3 lead, with one exception: if a stuck sync blocks your work, read those rules and follow [A stuck sync](README.md#a-stuck-sync).
 - Check for open sync requests before pushing to `main`. While a sync is pinned, never start a fresh sync, rerun the original workflow or push anything the sync guard does not accept, except a workflow fix that sync needs ([waiting](README.md#waiting-for-a-sync)). Never merge a sync review PR.
 - Before landing an app change, add it to the active release batch. Pushing does not release ([release lineage](README.md#release-lineage)).
-- Preserve [features.md](features.md) and [rules.md](rules.md) through syncs and releases. Describe behavior and defaults in features and non-obvious guarantees under stable rule IDs in rules. Keep ticket references and work status out of both files and procedures in [README.md](README.md).
+- Preserve [features.md](features.md) and [rules.md](rules.md) through syncs and releases. Describe behavior and defaults in features and non-obvious guarantees under stable rule IDs in rules. Keep ticket references and work status out of both files. Put procedures in [README.md](README.md).
 - Ordinary hosted Actions jobs need no approval within 150 jobs per rolling 24 hours. Ask before exceeding or raising the limit. Actual payments require separate authorization.
-- Every T3 Code thread loads this file. Put steps that only sync or release owners need in the fork guide, not here.
+- Every T3 Code thread loads this file. Put rules that only sync or release owners need in [sync-and-release.md](sync-and-release.md), not here.
