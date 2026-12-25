@@ -97,6 +97,7 @@ minimal.
    explaining what upstream change it adapts to.
 6. Run focused package typechecks and tests for the files touched.
    In the committed candidate run `node "$FORK_RESOLVER_HOME/tools/focus.cjs" "$(git rev-parse origin/main)"` and include the selected tests in the local check. When t3ci can fetch the exact SHA, add `--run` to run the selection in a reserved Lazarus slot. Never publish an extra branch to make a SHA available. Reuse an existing focused pass only for the same inputs. A local pass never replaces the hosted candidate gate.
+   When you pick test files for the local check yourself, include `*.story.ts` files as well as `*.test.ts(x)`: `apps/server/stories`, `packages/client-runtime/stories` and `infra/relay/stories` run in the hosted check too, and `focus.cjs` does not select them. In sync #312 a selection without them let three failing upstream stories reach the hosted check.
    For the next three syncs after #186, record candidate SHA, selected files, recurring failures and hosted rerun count in the resolver summary. For a stall, keep the last start, active resource types and peer closing/closed markers in the log. Use `T3_SYNC_DIAGNOSTICS=1` to reproduce the case in isolation and with the same preceding files and shard order. Keep the timeout unchanged.
    If dependencies
    are needed, try `corepack pnpm install --frozen-lockfile`; an install failure
