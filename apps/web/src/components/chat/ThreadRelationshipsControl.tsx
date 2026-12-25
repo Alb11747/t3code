@@ -13,6 +13,7 @@ import {
   projectedSubagentsToRuntime,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import { childHasOwnWork, childWait } from "@t3tools/client-runtime/state/childWait";
 import { deriveProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
 import {
   deriveThreadRelationshipGraph,
@@ -92,7 +93,13 @@ import {
   useEnvironmentLabel,
   useEnvironmentProvidersIgnoringCheckedAt,
 } from "../../state/environments";
-import { descendantRunStatus, useNestedSubagentTree } from "../../state/nestedSubagents.fork";
+import {
+  descendantRunStatus,
+  firstLimitUntil,
+  useNestedSubagentTree,
+} from "../../state/nestedSubagents.fork";
+import { useClientSettings } from "../../hooks/useSettings";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { useSubagentWaits } from "../../state/subagentWaits.fork";
 import {
   currentLinkedTasks,
@@ -424,7 +431,10 @@ function RemoteSubagentRow(props: {
     completedAt: props.agent.completedAt ? DateTime.formatIso(props.agent.completedAt) : null,
   };
   const showElapsed =
-    status !== "stalled" && !failed && deriveSubagentElapsedMs(timing, 0) !== null;
+    status !== "stalled" &&
+    status !== "pending" &&
+    !failed &&
+    deriveSubagentElapsedMs(timing, 0) !== null;
   const title = relationshipThreadTitle({
     title: childTitle ?? titles.data?.[childRef.threadId] ?? props.agent.title ?? gt`Subagent`,
     isSubagent: true,
@@ -451,7 +461,7 @@ function RemoteSubagentRow(props: {
             provider={props.provider}
             anyInstanceBadge={props.anyInstanceBadge}
             fallbackIcon={BotIcon}
-            status={status}
+            status={status === "pending" ? "queued" : status}
           />
           <span className="min-w-0 flex-1">
             <span
@@ -614,6 +624,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const relationshipShells = useThreadRelationshipShells(ref);
   const nestedTree = useNestedSubagentTree(ref);
   const subagentWaits = useSubagentWaits(props.environmentId);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const threadHasSubagents = useThreadHasSubagents(ref);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
@@ -784,12 +795,12 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         row.edge.kind === "report"
           ? threadRelationshipRowStatus(graph, row)
           : (workflowGroup?.workflow.status ?? row.edge.status);
-      const descendantStatus =
-        row.edge.kind === "subagent" &&
-        !isParentThreadRelationship(row.edge, props.threadId) &&
-        isFinishedAgentStatus(ownStatus)
-          ? descendantRunStatus(nestedTree.rowsByChild.get(row.threadId))
-          : undefined;
+      const isChildAgent =
+        row.edge.kind === "subagent" && !isParentThreadRelationship(row.edge, props.threadId);
+      const belowStatus = isChildAgent
+        ? descendantRunStatus(nestedTree.rowsByChild.get(row.threadId))
+        : undefined;
+      const descendantStatus = isFinishedAgentStatus(ownStatus) ? belowStatus : undefined;
       const status = descendantStatus ?? ownStatus;
       // Stalled children, and children waiting on a held subagent, read as stalled, not running.
       const childThread = graph.nodes.get(row.threadId)?.thread;
@@ -802,9 +813,24 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           (status === "running" &&
             (childThread?.keepWarmStalled === true ||
               stalledSubagentIds?.includes(row.threadId) === true)));
-      return status === row.edge.status && !stalled
+      // The parent's task can stay running or pending while its child only waits.
+      const waitingStatus = () => {
+        if (!isChildAgent || workflowGroup !== undefined || isFinishedAgentStatus(status))
+          return status;
+        if (belowStatus === "running") return status === "pending" ? "running" : status;
+        const child = childShell(row.threadId) ?? childThread;
+        const wait = childWait(child);
+        if (
+          wait?.kind === "limit" ||
+          (belowStatus === "limited" && child != null && !childHasOwnWork(child))
+        )
+          return "limited";
+        return status === "pending" || wait?.kind === "queued" ? "queued" : status;
+      };
+      const shownStatus = stalled ? "stalled" : waitingStatus();
+      return shownStatus === row.edge.status
         ? row
-        : { ...row, edge: { ...row.edge, status: stalled ? "stalled" : status } };
+        : { ...row, edge: { ...row.edge, status: shownStatus } };
     });
   const canMerge = mergeTargetThreadId !== null && latestMergeBackRun !== null;
   const unlistedThreadIds = relationshipRows
@@ -1089,6 +1115,19 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         ? "stalled"
         : relationStatus;
     const stalled = rowStatus === "stalled";
+    const limited = rowStatus === "limited";
+    const ownWait = limited ? childWait(childThread) : null;
+    const limitUntil =
+      ownWait?.kind === "limit"
+        ? ownWait.until
+        : limited
+          ? firstLimitUntil(nestedTree.rowsByChild.get(threadId))
+          : null;
+    const limitDetail =
+      limitUntil === null
+        ? undefined
+        : gt`Usage limit · continues ${{ time: formatUpcomingTimestamp(limitUntil, timestampFormat, undefined, undefined, m) }}`;
+    const notWorking = stalled || limited || rowStatus === "queued";
     const stalledChildren =
       nestedTree.rowsByChild
         .get(threadId)
@@ -1178,10 +1217,18 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         modelSelection={agent.modelSelection}
         providers={providers}
         driver={providerDriver}
-        elapsed={<AgentElapsed agent={agent} />}
-        status={rowStatus === "running" || stalled ? "running" : parked ? "waiting" : agent.status}
-        stalled={stalled}
-        stalledLabel={stalled ? subagentWaitDetail(wait, m) : undefined}
+        elapsed={limited || rowStatus === "queued" ? null : <AgentElapsed agent={agent} />}
+        status={
+          rowStatus === "running" || stalled
+            ? "running"
+            : rowStatus === "queued"
+              ? "pending"
+              : parked
+                ? "waiting"
+                : agent.status
+        }
+        stalled={stalled || limited}
+        stalledLabel={stalled ? subagentWaitDetail(wait, m) : limitDetail}
         result={agent.result}
         progress={agent.progress}
         parentThread={currentThread ?? undefined}
@@ -1219,7 +1266,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         )}
         {elapsedAgent &&
         !failed &&
-        !stalled &&
+        !notWorking &&
         !parked &&
         (deriveSubagentElapsedMs(elapsedAgent, 0) !== null || canStopWorkflow) ? (
           <span
@@ -1232,10 +1279,10 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
             className={
               workflowGroup
                 ? "sr-only"
-                : `shrink-0 text-2xs ${failed ? "text-destructive" : stalled ? "text-warning-foreground" : "text-muted-foreground"} ${trailingVisibilityClass}`
+                : `shrink-0 text-2xs ${failed ? "text-destructive" : stalled || limited ? "text-warning-foreground" : "text-muted-foreground"} ${trailingVisibilityClass}`
             }
           >
-            {parked && !stalled ? threadRelationshipStatusLabel("waiting", m) : statusLabel}
+            {parked && !notWorking ? threadRelationshipStatusLabel("waiting", m) : statusLabel}
           </span>
         ) : null}
       </>

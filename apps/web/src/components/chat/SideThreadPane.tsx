@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { childWait } from "@t3tools/client-runtime/state/childWait";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -275,6 +276,9 @@ export default function SideThreadPane(props: {
           )
         : null;
   const subagentRunning = subagentStatus !== null && isOrchestrationV2WorkActive(subagentStatus);
+  const wait = subagentRunning ? childWait(shell?.source) : null;
+  const shownSubagentStatus =
+    wait === null ? subagentStatus : wait.kind === "limit" ? "limited" : "queued";
   const subagentProviderInstanceId =
     thread?.modelSelection.instanceId ?? matchedSubagent?.providerInstanceId;
   const subagentProvider = providers?.find(
@@ -398,7 +402,7 @@ export default function SideThreadPane(props: {
             <ThreadRelationshipIcon
               driver={subagentDriver}
               provider={subagentProvider}
-              status={subagentStatus}
+              status={shownSubagentStatus}
             />
           }
           trailing={
@@ -407,16 +411,16 @@ export default function SideThreadPane(props: {
                 <span className="flex shrink-0 items-center gap-1 text-2xs tabular-nums text-muted-foreground">
                   <span
                     className={
-                      subagentRunning
+                      subagentRunning && wait === null
                         ? "text-info"
                         : subagentStatus === "failed"
                           ? "text-destructive"
                           : undefined
                     }
                   >
-                    {threadRelationshipStatusLabel(subagentStatus, m)}
+                    {threadRelationshipStatusLabel(shownSubagentStatus, m)}
                   </span>
-                  {showSubagentElapsed && subagentTiming !== null ? (
+                  {showSubagentElapsed && wait === null && subagentTiming !== null ? (
                     <>
                       <span aria-hidden>·</span>
                       <AgentElapsed agent={subagentTiming} compact />

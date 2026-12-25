@@ -5,6 +5,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
+import { childHasOwnWork, childWait } from "@t3tools/client-runtime/state/childWait";
 import { subagentWaitsByThread } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import * as DateTime from "effect/DateTime";
@@ -16,8 +17,13 @@ export interface NestedSubagentRow {
   readonly threadId: ThreadId;
   readonly title: string;
   readonly providerInstanceId: ProviderInstanceId;
-  /** "stalled" when held or waiting on a held subagent, as direct lineage rows show it. */
+  /**
+   * "stalled" when held or waiting on a held subagent, "limited" when it or the subagents it waits
+   * on resume after a usage limit, as direct lineage rows show it.
+   */
   readonly status: string | null;
+  /** When a limited row continues. */
+  readonly limitUntil: string | null;
   readonly startedAt: string | null;
   /** 1 for a subagent's own subagent, 2 below that, and so on. */
   readonly depth: number;
@@ -67,21 +73,31 @@ export function deriveNestedSubagentTree(
       const below = walk(child.id, depth + 1);
       // Its parent's task stays running while its background work or its subagents run.
       const startHeld = child.codexUsageHold != null || child.startHeld != null;
+      const wait = childWait(child);
+      const ownLimit = wait?.kind === "limit" ? wait.until : null;
       const running =
+        ownLimit !== null ||
         (child.activityRunStatus ?? child.status) === "running" ||
         startHeld ||
         (child.pendingBackgroundTasks?.length ?? 0) > 0 ||
         below.length > 0;
       if (!running) continue;
       const stalled = waits.has(child.id);
-      if (!stalled) runningCount += 1;
+      const belowStatus = descendantRunStatus(below.length > 0 ? below : undefined);
+      const limited =
+        !stalled &&
+        (belowStatus === undefined
+          ? ownLimit !== null
+          : belowStatus === "limited" && !childHasOwnWork(child));
+      if (!stalled && !limited) runningCount += 1;
       const startedAt = child.activityRunStartedAt ?? child.latestRunStartedAt;
       rows.push(
         {
           threadId: child.id,
           title: child.title,
           providerInstanceId: child.providerInstanceId,
-          status: stalled ? "stalled" : "running",
+          status: stalled ? "stalled" : limited ? "limited" : "running",
+          limitUntil: limited ? (ownLimit ?? firstLimitUntil(below)) : null,
           startedAt: startedAt == null ? null : DateTime.formatIso(startedAt),
           depth,
         },
@@ -100,13 +116,24 @@ export function deriveNestedSubagentTree(
 
 /**
  * How a direct subagent reads while its own subagents work, even after its own turn ended:
- * running while any of them runs, otherwise stalled with them. Undefined when none work.
+ * running while any of them runs, otherwise stalled or limited with them. Undefined when none work.
  */
 export function descendantRunStatus(
   rows: ReadonlyArray<NestedSubagentRow> | undefined,
-): "running" | "stalled" | undefined {
+): "running" | "stalled" | "limited" | undefined {
   if (rows === undefined) return undefined;
-  return rows.some((row) => row.status === "running") ? "running" : "stalled";
+  if (rows.some((row) => row.status === "running")) return "running";
+  return rows.some((row) => row.status === "stalled") ? "stalled" : "limited";
+}
+
+/** When the first of these limited subagents continues. */
+export function firstLimitUntil(rows: ReadonlyArray<NestedSubagentRow> | undefined): string | null {
+  let first: string | null = null;
+  for (const { limitUntil } of rows ?? []) {
+    if (limitUntil !== null && (first === null || Date.parse(limitUntil) < Date.parse(first)))
+      first = limitUntil;
+  }
+  return first;
 }
 
 const sameRow = (left: NestedSubagentRow, right: NestedSubagentRow) =>
@@ -114,6 +141,7 @@ const sameRow = (left: NestedSubagentRow, right: NestedSubagentRow) =>
   left.title === right.title &&
   left.providerInstanceId === right.providerInstanceId &&
   left.status === right.status &&
+  left.limitUntil === right.limitUntil &&
   left.startedAt === right.startedAt &&
   left.depth === right.depth;
 

@@ -103,6 +103,7 @@
     "./state/compactionRules": "./src/state/compactionRules.fork.ts",
     "./state/thread-compaction-limits": "./src/state/threadCompactionLimits.fork.ts",
     "./state/runNowOptions": "./src/state/runNowOptions.fork.ts",
+    "./state/childWait": "./src/state/childWait.fork.ts",
     "./state/claudeKeepWarm": "./src/state/claudeKeepWarm.fork.ts",
     "./state/limitContinuation": "./src/state/limitContinuation.fork.ts",
     "./state/notificationLinkedTask": "./src/state/notificationLinkedTask.fork.ts",
