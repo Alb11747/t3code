@@ -28,7 +28,7 @@ import { type M, useMessages, msg } from "gt-react";
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
 import {
   buildThreadActionMenuItems,
-  canMarkLatestRunUnread,
+  hasRunToMarkUnread,
   isThreadTriageAction,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
@@ -60,6 +60,7 @@ import {
   readThreadShell,
   readThreadShells,
 } from "../state/entities";
+import { leadMenuState } from "../components/threadActionMenu.fork";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { readLocalApi } from "../localApi";
@@ -206,6 +207,7 @@ export function useThreadActionMenu(input: {
         routerCoordinator: coordinatorForMenu(thread.routerCoordinator, threadProvider),
         routerCoordinatorCodex: providerDriver === "codex",
         reportTopLevel: reportFoldMenuState(thread, readThreadShells()),
+        lead: leadMenuState(thread, readThreadShells()),
         codexFunding: providerDriver === "codex" ? thread.source.codexFunding : undefined,
         codexDefaultPlanOnly:
           appAtomRegistry
@@ -224,7 +226,7 @@ export function useThreadActionMenu(input: {
         usageResetSnoozeOptions: usageResetOptions,
         isRegeneratingTitle,
         isRunning: !threadRuntimeCanArchive(thread.runtime),
-        hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
+        hasCompletedRun: hasRunToMarkUnread(thread),
         supports,
         snoozePresets,
         canShareWithGuest,
@@ -421,6 +423,14 @@ export function useThreadActionMenu(input: {
             updateThreadMetadata({
               environmentId: threadRef.environmentId,
               input: { threadId: threadRef.threadId, routerCoordinator: !thread.routerCoordinator },
+            }),
+          );
+          return;
+        case "lead":
+          await reportFailure(m(msg("Failed to update the lead mark")), () =>
+            updateThreadMetadata({
+              environmentId: threadRef.environmentId,
+              input: { threadId: threadRef.threadId, lead: thread.lead !== true },
             }),
           );
           return;

@@ -27,6 +27,7 @@ import { onLiveThreadShellDrawn } from "../platform/startupTrace.ts";
 import { isListScrolling, waitForScrollIdle } from "../ui/uikit.ts";
 import { createImageStore } from "./imageStore.ts";
 import { createEnvironmentQueryStore } from "./queryCache.ts";
+import { reviveLatestUserMessageRun } from "./reviveLatestUserMessageRun.fork.ts";
 
 const waitUntilScrollIdle = Effect.suspend(() =>
   isListScrolling()
@@ -134,6 +135,7 @@ function reviveThreadRow(row: unknown): boolean {
     if (dt === null) return false;
     row.lastTitleRegeneration.completedAt = dt;
   }
+  if (!reviveLatestUserMessageRun(row.latestUserMessageRun, reviveUtc)) return false;
   if (row.pendingBackgroundTasks === undefined) row.pendingBackgroundTasks = [];
   if (row.providerInstanceHistory === undefined) row.providerInstanceHistory = [];
   return true;

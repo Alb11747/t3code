@@ -416,6 +416,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       input.subscriptionDeliverWithinMinutes === undefined &&
       input.reportOn === undefined &&
       input.foldChildren === undefined &&
+      input.lead === undefined &&
       input.account === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
@@ -474,6 +475,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             : { reportToEnvironmentId: thread.reportTo.environmentId }),
           ...(thread.reportTo ? { reportOn: reportOnChoiceOf(thread.reportTo) } : {}),
           foldChildren: thread.foldChildren !== false,
+          lead: thread.lead === true,
           ...(yield* readSubscriptions(shell, threads)),
           ...(accounts === null
             ? {}
@@ -657,7 +659,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           input.codexQuotaWait !== undefined ||
           input.priority !== undefined ||
           reportTo !== undefined ||
-          input.foldChildren !== undefined
+          input.foldChildren !== undefined ||
+          input.lead !== undefined
         ) {
           const result = yield* threads
             .dispatch({
@@ -683,6 +686,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               subscribeTo,
               subscriptionDeliverWithinMinutes: input.subscriptionDeliverWithinMinutes,
               ...(input.foldChildren === undefined ? {} : { foldChildren: input.foldChildren }),
+              ...(input.lead === undefined ? {} : { lead: input.lead }),
             })
             .pipe(Effect.mapError(dispatchFailure));
           sequence = result.sequence;

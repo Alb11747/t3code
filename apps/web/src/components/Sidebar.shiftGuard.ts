@@ -20,11 +20,14 @@ function editsText(event: KeyboardEvent) {
   return editable && event.key !== "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey;
 }
 
+// Fork: a lead's block holds its row and its workers' rows, which move within it.
+const NESTED_ROW = "[data-lead-block] li[data-thread-item]";
+
 function readTops(list: HTMLElement) {
   const tops = new Map<HTMLElement, number>();
   // Include list.offsetTop so hiding the empty state above the list keeps bottom-aligned rows invariant.
   const listTop = list.offsetTop;
-  for (const child of list.children) {
+  for (const child of [...list.children, ...list.querySelectorAll(NESTED_ROW)]) {
     if (child instanceof HTMLElement) tops.set(child, listTop + child.offsetTop);
   }
   return tops;
@@ -48,6 +51,8 @@ export function createSidebarShiftGuard(list: HTMLElement) {
   let releasedDrop: number | null = null;
 
   const rowOf = (target: EventTarget | null) => {
+    const nested = target instanceof Element ? target.closest(NESTED_ROW) : null;
+    if (nested !== null && list.contains(nested)) return nested;
     let node = target instanceof Node ? target : null;
     while (node !== null && node.parentNode !== list) node = node.parentNode;
     return node instanceof Element ? node : null;

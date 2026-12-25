@@ -44,6 +44,8 @@ interface Shell {
   readonly lastVisitedAt?: string | null;
   readonly opens?: { readonly openedAt: number } | null;
   readonly latestRun: { readonly completedAt: string | null } | null;
+  readonly lead?: boolean;
+  readonly latestUserMessageRun?: { readonly completedAt: string | null };
   readonly wokeAt?: string | null;
 }
 
@@ -144,6 +146,20 @@ it("sends an unseen completion without waiting for the throttle", () => {
   t.mount();
   t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
+});
+
+it("sends a lead's unseen answer at once, but not the end of a turn an agent started", () => {
+  using t = setup("lead-completion", {
+    updatedAt: at(10),
+    lastVisitedAt: at(0),
+    latestRun: null,
+    lead: true,
+  });
+  t.mount();
+  t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
+  expect(t.visits).toHaveLength(1);
+  t.update({ updatedAt: at(30), latestUserMessageRun: { completedAt: at(30) } });
+  expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(30) }]);
 });
 
 it("keeps a mark-unread on the open thread until new activity lands", () => {

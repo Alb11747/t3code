@@ -9,6 +9,7 @@ import {
   threadDropLifecycle,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
+import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
@@ -1440,11 +1441,12 @@ export async function markThreadsUnread(inputThreads: ReadonlyArray<Thread>): Pr
       failures.push(m(msg("This connection cannot change threads.")));
       continue;
     }
-    if (thread.latestRun?.completedAt == null) continue;
-    if (!threadRuntimeCanArchive(thread.runtime)) {
+    if (thread.lead !== true && thread.latestRun?.completedAt == null) continue;
+    if (thread.lead !== true && !threadRuntimeCanArchive(thread.runtime)) {
       failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
       continue;
     }
+    if (!canMarkThreadUnread(thread)) continue;
     eligible.push(thread);
   }
   if (eligible.length > 0) impactHaptic();

@@ -433,6 +433,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
   );
   const renameMetadata = early(commands.updateMetadata, ThreadShellUpdates.rename);
+  const updateLead = early(commands.updateMetadata, ThreadShellUpdates.updateLead);
   const regenerateTitle = {
     label: commands.armTitleRegeneration.label,
     run: (
@@ -503,7 +504,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     unpin: optimistic.wrap(commands.unpin, () => ThreadShellUpdates.unpin),
     reorderPin: optimistic.wrap(commands.reorderPin, ThreadShellUpdates.reorderPin),
     reorderActive: optimistic.wrap(commands.reorderActive, ThreadShellUpdates.reorderActive),
-    // A new title shows until the server publishes it; other metadata is sent as before.
+    // A new title or lead mark shows until the server publishes it; other metadata is sent as before.
     updateMetadata: {
       label: commands.updateMetadata.label,
       run: (
@@ -513,10 +514,12 @@ export function createThreadEnvironmentAtoms<R, E>(
           readonly input: UpdateThreadMetadataInput;
         },
       ) =>
-        (target.input.title === undefined ? commands.updateMetadata : renameMetadata).run(
-          registry,
-          target,
-        ),
+        (target.input.title !== undefined
+          ? renameMetadata
+          : target.input.lead !== undefined || target.input.leadOrderKey !== undefined
+            ? updateLead
+            : commands.updateMetadata
+        ).run(registry, target),
     },
     setModelSelection: optimistic.wrap(
       commands.setModelSelection,

@@ -742,6 +742,7 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(input.priority === true ? { routerCoordinator: true } : {}),
         ...(reportTo === undefined ? {} : { reportTo }),
         ...(input.foldChildren === false ? { foldChildren: false } : {}),
+        ...(input.lead === true ? { lead: true } : {}),
         // A blank message is no message: clients that fill every optional field send "".
         ...(!input.message?.trim() && attachments.length === 0
           ? {}

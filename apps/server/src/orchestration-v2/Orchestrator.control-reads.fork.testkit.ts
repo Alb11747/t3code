@@ -8,6 +8,7 @@ import {
   ProjectId,
   ProviderSessionId,
   ProviderThreadId,
+  type RunId,
   RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
@@ -22,6 +23,7 @@ import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import type { CompactionLimitsPatch } from "@t3tools/contracts/compactionLimits.fork";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
@@ -39,6 +41,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as EventStore from "./EventStore.ts";
+import * as ThreadSettlementService from "./ThreadSettlementService.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 type ControlLayer<E> = Layer.Layer<
   | Orchestrator.OrchestratorV2
@@ -586,6 +589,224 @@ export function runOrchestratorControlReadsForkSuite<E, S>({
       assert.isNull((yield* projections.getThread(threadId)).compactOnceRequestedAt);
       const refused = yield* Effect.exit(setCompaction("refused", "once"));
       assert.equal(refused._tag, "Failure");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("a lead stays unread for its answer to the user, whatever agents run after it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread:lead-answer");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-lead-answer"),
+        threadId,
+        projectId: ProjectId.make("project:lead-answer"),
+        title: "Release lead",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        lead: true,
+        branch: null,
+        worktreePath: null,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const update = (id: string, change: { lead?: boolean; leadOrderKey?: string }) =>
+        orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`lead-answer-${id}`),
+          threadId,
+          ...change,
+        });
+      const send = (id: string, createdBy: "user" | "agent") =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust("1 minute");
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`lead-answer-${id}`),
+            threadId,
+            messageId: MessageId.make(`lead-answer-${id}`),
+            text: id,
+            attachments: [],
+            dispatchMode: { type: "defer_start" },
+            createdBy,
+            creationSource: createdBy === "user" ? "web" : "mcp",
+          });
+          return (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
+        });
+      const end = (
+        run: { readonly id: RunId },
+        status: "completed" | "cancelled",
+        started = true,
+      ) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust("1 minute");
+          const now = yield* DateTime.now;
+          const { runs } = yield* projections.getThreadProjection(threadId);
+          yield* projections.apply({
+            id: EventId.make(`lead-answer-end-${run.id}`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              ...runs.find((candidate) => candidate.id === run.id)!,
+              status,
+              startedAt: started ? now : null,
+              completedAt: now,
+            },
+          });
+          return now;
+        });
+      const shells = Effect.gen(function* () {
+        const shell = (yield* projections.getThreadShell(threadId))!;
+        const { lead, leadOrderKey, latestUserMessageRun } =
+          ProjectionStore.threadShellFromProjection(
+            yield* projections.getThreadProjection(threadId),
+          );
+        assert.deepEqual(
+          { lead, leadOrderKey, latestUserMessageRun },
+          {
+            lead: shell.lead,
+            leadOrderKey: shell.leadOrderKey,
+            latestUserMessageRun: shell.latestUserMessageRun,
+          },
+        );
+        return shell;
+      });
+
+      const messageOf = Effect.fnUntraced(function* (run: { readonly userMessageId: MessageId }) {
+        const { messages } = yield* projections.getThreadProjection(threadId);
+        return messages.find((message) => message.id === run.userMessageId)!;
+      });
+
+      const report = yield* send("launch", "agent");
+      yield* end(report, "completed");
+      assert.isUndefined((yield* shells).latestUserMessageRun);
+      const refused = yield* orchestrator
+        .dispatch({
+          type: "thread.mark-unread",
+          commandId: CommandId.make("lead-answer-unread-early"),
+          threadId,
+        })
+        .pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(refused));
+
+      const question = yield* send("question", "user");
+      assert.isNull((yield* shells).latestUserMessageRun?.completedAt);
+      const answeredAt = yield* end(question, "completed");
+      const laterReport = yield* send("worker-report", "agent");
+      yield* end(laterReport, "completed");
+      const answered = yield* shells;
+      assert.deepEqual(answered.latestUserMessageRun, {
+        status: "completed",
+        sentAt: (yield* messageOf(question)).updatedAt,
+        completedAt: answeredAt,
+      });
+      assert.notDeepEqual(answered.latestRunCompletedAt, answeredAt);
+      yield* orchestrator.dispatch({
+        type: "thread.visit",
+        commandId: CommandId.make("lead-answer-visit"),
+        threadId,
+        visitedAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.mark-unread",
+        commandId: CommandId.make("lead-answer-unread"),
+        threadId,
+      });
+      assert.deepEqual(
+        (yield* shells).lastVisitedAt,
+        DateTime.subtract(answeredAt, { milliseconds: 1 }),
+      );
+
+      // Cancelling a queued message brings back the answer before it.
+      yield* TestClock.adjust("1 second");
+      const queued = yield* send("queued", "user");
+      assert.isNull((yield* shells).latestUserMessageRun?.completedAt);
+      yield* end(queued, "cancelled", false);
+      // The time goes back with it, while the thread's latest message stays the cancelled one.
+      const restored = yield* shells;
+      assert.deepEqual(restored.latestUserMessageRun, answered.latestUserMessageRun);
+      assert.notDeepEqual(
+        restored.latestUserAuthoredMessageAt,
+        restored.latestUserMessageRun?.sentAt,
+      );
+
+      // A steer belongs to the run it joined.
+      const active = yield* send("another-report", "agent");
+      const steer = yield* send("steer", "user");
+      const steerMessage = yield* messageOf(steer);
+      yield* projections.apply({
+        id: EventId.make("lead-answer-steered"),
+        type: "message.updated",
+        threadId,
+        runId: active.id,
+        occurredAt: yield* DateTime.now,
+        payload: { ...steerMessage, runId: active.id },
+      });
+      yield* end(steer, "cancelled", false);
+      assert.isNull((yield* shells).latestUserMessageRun?.completedAt);
+      const steeredAt = yield* end(active, "completed");
+      assert.deepEqual((yield* shells).latestUserMessageRun?.completedAt, steeredAt);
+
+      // Marks and order organize the sidebar, so they are not activity.
+      const { updatedAt } = yield* shells;
+      yield* TestClock.adjust("1 minute");
+      yield* update("order", { leadOrderKey: "a0" });
+      assert.deepEqual((yield* shells).updatedAt, updatedAt);
+
+      // The settlement sweep reads a slimmed payload, which has to keep the mark.
+      const inAYear = DateTime.toEpochMillis(DateTime.add(updatedAt, { days: 365 }));
+      const autoSettles = projections
+        .getSettlementCandidates(threadId)
+        .pipe(
+          Effect.map((candidates) =>
+            candidates.map((candidate) =>
+              ThreadSettlementService.isAutoSettlementCandidate(candidate, inAYear),
+            ),
+          ),
+        );
+      assert.deepEqual(yield* autoSettles, [false]);
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("lead-answer-settle"),
+        threadId,
+      });
+      const settled = yield* shells;
+      assert.deepEqual(
+        [settled.settledOverride, settled.lead, settled.leadOrderKey],
+        ["settled", true, "a0"],
+      );
+      yield* update("unmark", { lead: false });
+      const unmarked = yield* shells;
+      assert.isUndefined(unmarked.lead);
+      assert.isUndefined(unmarked.leadOrderKey);
+      assert.isUndefined(unmarked.latestUserMessageRun);
+
+      // The run read looks messages up by thread and runs by key.
+      yield* update("mark", { lead: true });
+      const reads: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
+      const observe: Statement.Transformer = (statement) => {
+        const compiled = statement.compile();
+        if (compiled[0].includes("latest_user_message_run_status")) reads.push(compiled);
+        return Effect.succeed(statement);
+      };
+      yield* projections
+        .getThreadShell(threadId)
+        .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+      assert.isNotEmpty(reads);
+      for (const [query, params] of reads) {
+        const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
+        const details = plan.map(({ detail }) => detail);
+        assert.isTrue(details.some((detail) => /^SEARCH answer .*\(run_id=\?\)/.test(detail)));
+        assert.deepEqual(
+          details.filter((detail) => /^SCAN (answer|asked|message|run)\b/.test(detail)),
+          [],
+        );
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 

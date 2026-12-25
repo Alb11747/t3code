@@ -26,7 +26,9 @@ const threadKeyOf = (thread: ReportFolderThread) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
 /** The scoped key matches an owner only when its environment is represented in the list. */
-function reportOwnerKey(thread: ReportFolderThread): string | null {
+export function reportOwnerKey(
+  thread: Pick<ReportFolderThread, "environmentId" | "reportTo">,
+): string | null {
   const reportTo = thread.reportTo;
   if (reportTo == null) return null;
   return scopedThreadKey(
@@ -64,14 +66,16 @@ export function groupThreadsByReportTo<T extends ReportFolderThread>(input: {
   readonly isOwnerSnoozed: (owner: T) => boolean;
   /** Listed in its folder and at the top; see `reportStaysTopLevel`. */
   readonly staysTopLevel: (thread: T, ownerSnoozed: boolean) => boolean;
+  /** The owner a thread folds under, when that is not simply the thread it reports to. */
+  readonly ownerKeyOf?: ((thread: ReportFolderThread) => string | null) | undefined;
   readonly canNest?: ((owner: T, child: T) => boolean) | undefined;
   readonly expandedOwnerKeys: ReadonlySet<string>;
   readonly keepVisibleKey?: string | null | undefined;
 }): ReportFolderGrouping<T> {
-  const { threads } = input;
+  const { threads, ownerKeyOf = reportOwnerKey } = input;
   const ownerKeys = new Set<string>();
   for (const thread of input.reporters ?? threads) {
-    const ownerKey = reportOwnerKey(thread);
+    const ownerKey = ownerKeyOf(thread);
     if (ownerKey !== null && ownerKey !== threadKeyOf(thread)) ownerKeys.add(ownerKey);
   }
   if (ownerKeys.size === 0) return EMPTY_GROUPING;
@@ -82,7 +86,7 @@ export function groupThreadsByReportTo<T extends ReportFolderThread>(input: {
     const key = threadKeyOf(thread);
     // Coordinators have their own folder on the main list.
     if (ownerKeys.has(key)) continue;
-    const ownerKey = reportOwnerKey(thread);
+    const ownerKey = ownerKeyOf(thread);
     if (ownerKey === null || ownerKey === key) continue;
     const owner = byKey.get(ownerKey);
     if (

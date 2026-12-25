@@ -149,6 +149,7 @@
     "./state/claudeKeepWarm": "./src/state/claudeKeepWarm.fork.ts",
     "./state/limitContinuation": "./src/state/limitContinuation.fork.ts",
     "./state/notificationLinkedTask": "./src/state/notificationLinkedTask.fork.ts",
+    "./state/thread-leads": "./src/state/threadLeads.fork.ts",
     "./state/needsAttentionDeadline": "./src/state/needsAttentionDeadline.fork.ts",
     "./state/upcomingTime": "./src/state/upcomingTime.fork.ts",
     "./state/attachments": "./src/state/attachments.ts",

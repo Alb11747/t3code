@@ -547,6 +547,7 @@ export function runWhenDonePolicy({ shell, at, DAY_MS, NOW_MS }: WhenDonePolicyF
       { ...input.thread, status: "idle" as const, latestRunId: null },
       { ...input.thread, pinnedAt: at(-DAY_MS) },
       { ...input.thread, needsAttention: { reason: "Sign in", at: NEEDS_ATTENTION_AT } },
+      { ...input.thread, lead: true as const },
     ]) {
       expect(ThreadSettlementService.resolveAutoSettlementAt({ ...input, thread })).toBeNull();
     }

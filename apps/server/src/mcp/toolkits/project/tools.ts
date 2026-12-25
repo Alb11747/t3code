@@ -27,6 +27,7 @@ import {
   OrchestratorMcpCompactAfterIdle,
   OrchestratorMcpLaunchPriority,
   OrchestratorMcpFoldChildren,
+  OrchestratorMcpLead,
   OrchestratorMcpReportOn,
   OrchestratorMcpReportTo,
   OrchestratorMcpLaunchAccountFields,
@@ -234,6 +235,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     reportTo: OrchestratorMcpReportTo,
     reportOn: OrchestratorMcpReportOn,
     foldChildren: OrchestratorMcpFoldChildren,
+    lead: OrchestratorMcpLead,
     runtimeMode: Schema.optional(RuntimeMode),
     interactionMode: Schema.optional(ProviderInteractionMode),
     workspaceStrategy: Schema.optional(

@@ -1,4 +1,6 @@
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { reportFoldMenuState } from "@t3tools/client-runtime/state/report-folders";
 import { codexDefaultFundingLabel } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-react";
 
@@ -163,6 +165,41 @@ export function buildForkThreadSettingsMenuItems(
             checked: state.reportTopLevel,
           },
         ]),
+  ];
+}
+
+export interface LeadMenuState {
+  readonly marked: boolean;
+  /** Other threads report to it, so marking it is likely what the user came for. */
+  readonly hasReporters: boolean;
+}
+
+/** The lead entry of a thread's menu. Delegated children and side chats have no row to mark. */
+export function leadMenuState(
+  thread: EnvironmentThreadShell,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): LeadMenuState | undefined {
+  if (thread.lineage.relationshipToParent === "subagent" || thread.lineage.sideChat === true)
+    return undefined;
+  return {
+    marked: thread.lead === true,
+    hasReporters: reportFoldMenuState({ ...thread, foldChildren: true }, threads) !== undefined,
+  };
+}
+
+/** First in the menu of a thread that others report to, else after Pin. */
+export function leadMenuItems(
+  state: { readonly lead?: LeadMenuState | undefined },
+  place: "first" | "after-pin",
+  resolve: MessageResolver,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  if (state.lead === undefined || state.lead.hasReporters !== (place === "first")) return [];
+  return [
+    {
+      id: "lead",
+      label: state.lead.marked ? resolve(msg("Unmark as lead")) : resolve(msg("Mark as lead")),
+      icon: "flag",
+    },
   ];
 }
 

@@ -115,6 +115,8 @@ export function makeSubagentChildThread(input: {
     compactOnceRequestedAt: null,
     // Fork: the router follows a native subagent's parent session, not this projection.
     routerCoordinator: undefined,
+    lead: undefined,
+    leadOrderKey: undefined,
     ...(inherited.codexFunding === "allow-credits" ? { codexFunding: "inherit" as const } : {}),
     lineage: {
       parentThreadId: input.parentThread.id,

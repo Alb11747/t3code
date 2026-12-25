@@ -50,6 +50,14 @@ Thread lists on web, desktop and `apps/mobile` can fold reporting threads into a
 
 On web and desktop, the header path of a thread that another thread launched shows the thread it reports to, or the launching thread if it has no owner. Subagents, side chats, forks and workflow steps keep showing where they came from.
 
+### Leads and Needs you
+
+On web and desktop, the sidebar has two sections above the ordinary threads. Each shows only when it has something in it.
+
+**Needs you** lists every thread that waits on the user, except snoozed ones: approvals, questions, steps only the user can do, guest messages and marks an agent set. A row gives the reason, the time left and the lead the thread works for. Soonest deadline first, then the longest wait. [Needs you placement](rules.md#needs-you-placement)
+
+**Leads** lists long-running owner threads. **Mark as lead** in the thread menu adds one, and agents set `lead` with `t3_thread_launch` or `t3_thread_configure`. Threads that report to a lead, directly or through another thread, fold under it with the running ones first. A lead shows how many of them run, and the section folds to one line. Leads keep the order they are dragged into, and new ones follow, oldest first. Snooze a lead to put it away with its finished threads until it wakes. Settle a lead to finish it: it moves to Settled and keeps its mark and place. A lead is unread only for its answer to the user. Default: no thread is a lead. [Lead order](rules.md#lead-order), [lead unread state](rules.md#lead-unread)
+
 ### Report subscriptions
 
 A thread can subscribe to the finished turns of up to 100 local threads without becoming their owner. Each turn arrives as one short, passive report for a quiet review. Reports wait for the thread's next turn or an optional deadline of up to 24 hours, counted from the oldest unread one. The Subscriptions section in web thread details, and **Subscriptions** in a thread's menu on mobile, adds and removes sources, sets the deadline and lists subscribers. Agents use `t3_thread_configure`. Default: no subscriptions and no deadline. [Subscription boundaries](rules.md#report-subscriptions)

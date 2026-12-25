@@ -13053,5 +13053,19 @@
   "45e7b7a2531ca9ed": "Checking when usage resets…",
   "c748d714d08a9317": "priority coordinator owner subagent scheduled thread model project",
   "42bb78fb919668df": ["Reports to ", ["title"]],
-  "c4f08ece4669604b": "Owner thread"
+  "c4f08ece4669604b": "Owner thread",
+  "c6083b5bc555974f": "Failed to reorder leads",
+  "6c0cbb43e05b3a05": "Needs you",
+  "3f9d2ec86c623b48": "Unread answer",
+  "75f16d657263dc00": [{ "i": 1, "v": "v" }, " running"],
+  "c5874dca363e4074": "Leads",
+  "17f925b37b929c9f": "Waits for your approval",
+  "06b6618cfc2df6a5": "Waits for your answer",
+  "1e535cef5859557a": "Waits for you to finish a step",
+  "36b20c81d3be7311": "A guest's message waits for you",
+  "6df1c22606e6f9af": "Waits for you",
+  "4b74814a9d59305c": "Threads",
+  "86fd6b7b7e08dd58": "Unmark as lead",
+  "2dbcc464c99f8c37": "Mark as lead",
+  "045076474aac3ec0": "Failed to update the lead mark"
 }

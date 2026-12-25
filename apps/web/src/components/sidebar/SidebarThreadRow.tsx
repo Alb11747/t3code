@@ -156,6 +156,10 @@ import {
 } from "../Sidebar.snooze";
 import { useQuietThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { NeedsAttentionDeadlineLine, NeedsAttentionTimeLeft } from "./NeedsAttentionDeadline.fork";
+import { SidebarRunningCount, SidebarUnreadAnswerDot } from "./SidebarLeadTraits.fork";
+import { SidebarNeedsYouLine } from "./SidebarNeedsYou.fork";
+import { SidebarReportFolderToggle } from "./SidebarReportFolderToggle.fork";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -170,7 +174,6 @@ import {
   SidebarThreadHostPressureIcon,
   SidebarThreadHostPressureLine,
 } from "./SidebarThreadHostPressure";
-import { SidebarReportFolderToggle } from "./SidebarReportFolderToggle.fork";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { loadUsageResetSnoozeOptions, usageResetSnoozeChoice } from "../usageResetSnooze.fork";
 import {
@@ -187,7 +190,6 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { visibleClock } from "~/lib/visibleClock";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
-import { NeedsAttentionDeadlineLine, NeedsAttentionTimeLeft } from "./NeedsAttentionDeadline.fork";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -660,7 +662,7 @@ function SnoozeMenuButton(props: {
   );
 }
 
-type SortableThreadRowBag = Pick<
+export type SortableThreadRowBag = Pick<
   ReturnType<typeof useSortable>,
   "listeners" | "setNodeRef" | "transform" | "transition" | "isDragging"
 >;
@@ -1046,6 +1048,15 @@ type SidebarThreadRowProps = {
   reportFolderExpanded?: boolean | undefined;
   reportFolderDot?: "attention" | "failed" | "unread" | "working" | undefined;
   onToggleReportFolder?: ((ownerKey: string) => void) | undefined;
+  /** Fork: a row in Needs you, with what it waits for on a second line. */
+  needsYou?: boolean | undefined;
+  /** Fork: the title of the lead a Needs you row works for. */
+  needsYouLead?: string | undefined;
+  /** Fork: a lead's row in Leads, and how many of its workers run. */
+  leadRow?: boolean | undefined;
+  leadRunningCount?: number | undefined;
+  /** Fork: the row's id in the list when the thread has another row that holds its key. */
+  rowId?: string | undefined;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
@@ -1223,13 +1234,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     props.wokeAt,
     gt,
   );
-  const shouldRecede = shouldRecedeThreadListRow({
-    status,
-    isUnread,
-    isWoke,
-    isActive: props.isActive,
-    isSelected,
-  });
+  // Fork: later agent work never hides a lead's unread answer.
+  const isUnreadLead = thread.lead === true && isUnread;
+  const shouldRecede =
+    !isUnreadLead &&
+    shouldRecedeThreadListRow({
+      status,
+      isUnread,
+      isWoke,
+      isActive: props.isActive,
+      isSelected,
+    });
   const rowWait = threadWait(thread);
   const stallingStatus = {
     label:
@@ -1623,6 +1638,25 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       />
     ) : null;
 
+  // Fork: rows in Needs you and Leads keep the title's line for the title: a status is an icon
+  // there, and a lead's folder and running count go under it.
+  const sectionRow = props.needsYou === true || props.leadRow === true;
+  const unreadAnswer =
+    isUnreadLead && topStatus?.icon !== "done" ? <SidebarUnreadAnswerDot /> : null;
+  const leadLine =
+    props.leadRow === true && (reportFolderToggle !== null || (props.leadRunningCount ?? 0) > 0) ? (
+      <div className="flex min-h-4 min-w-0 items-center gap-2">
+        {reportFolderToggle}
+        <SidebarRunningCount count={props.leadRunningCount ?? 0} />
+      </div>
+    ) : null;
+  const secondLine =
+    props.needsYou === true ? (
+      <SidebarNeedsYouLine thread={thread} lead={props.needsYouLead} />
+    ) : (
+      leadLine
+    );
+
   const prBadgeShape = useSharedThreadPullRequestBadge(
     thread.environmentId,
     thread.projectId,
@@ -1918,6 +1952,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           <>
             {reportFolderToggle}
             {title}
+            {unreadAnswer}
             {inboxBadge}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
@@ -2074,7 +2109,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     // sizes the content box, so the surface's hint leaves out its own block padding.
     const skipOffscreenClassName = cn(
       "[content-visibility:auto]",
-      metaLine !== null && multiline
+      secondLine !== null || (metaLine !== null && multiline)
         ? outline
           ? "[contain-intrinsic-size:auto_--spacing(10.5)]"
           : "[contain-intrinsic-size:auto_--spacing(13.5)]"
@@ -2092,7 +2127,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         : props.settlementSupported || (variantAction !== "unsettle" && showSnoozeButton);
     return (
       <li
-        data-thread-item={threadKey}
+        data-thread-item={props.rowId ?? threadKey}
         data-sidebar-section={props.section}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
@@ -2139,7 +2174,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               ref={rowRef}
               role="button"
               tabIndex={0}
-              data-sidebar-row={threadKey}
+              data-sidebar-row={props.rowId ?? threadKey}
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
@@ -2154,11 +2189,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               className={cn(
                 rowSurfaceClassName,
                 outline && skipOffscreenClassName,
-                multiline
+                multiline || secondLine !== null
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
-                outline ? "ps-3" : inFolder && !props.reportNested && "ps-9",
+                outline ? "ps-3" : inFolder && !props.reportNested && !sectionRow && "ps-9",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -2171,8 +2206,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           }
         >
           {/* `contents` keeps one-line rows a single flex row. */}
-          <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-            {inFolder || !shows("projectIcon") ? null : (
+          <div
+            className={
+              multiline || secondLine !== null
+                ? "flex h-6 min-w-0 items-center gap-2.5"
+                : "contents"
+            }
+          >
+            {(inFolder && !sectionRow) || !shows("projectIcon") ? null : (
               <span
                 className={cn(
                   "flex shrink-0 items-center transition-opacity",
@@ -2191,8 +2232,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {outline && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
-            {reportFolderToggle}
+            {leadLine === null ? reportFolderToggle : null}
             {title}
+            {unreadAnswer}
             {inboxBadge}
             {props.reportProjectChip && props.projectDisplayName ? (
               <span className="max-w-20 shrink truncate rounded bg-muted px-1.5 text-2xs text-muted-foreground">
@@ -2264,7 +2306,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       ) : (
                         <>
                           <TopStatusIcon icon={topStatus.icon} />
-                          {outline ? null : topStatus.label}
+                          {outline || sectionRow ? null : topStatus.label}
                         </>
                       )}
                     </span>
@@ -2365,7 +2407,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {props.sweepAction !== null ? dragDestination : null}
           </div>
-          {multiline ? metaLine : null}
+          {secondLine}
+          {multiline && !sectionRow ? metaLine : null}
         </ThreadHoverCardTrigger>
       </li>
     );

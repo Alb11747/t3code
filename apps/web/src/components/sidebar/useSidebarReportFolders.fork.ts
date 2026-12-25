@@ -1,6 +1,10 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
+  type LeadFolder,
+  ownerKeyUnderSnoozedLeads,
+} from "@t3tools/client-runtime/state/thread-leads";
+import {
   groupThreadsByReportTo,
   reportStaysTopLevel,
   toggleReportFolderExpanded,
@@ -124,6 +128,12 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
     readonly shownSettledOwners: ReadonlyArray<EnvironmentThreadShell>;
     readonly reporters: ReadonlyArray<EnvironmentThreadShell>;
     readonly shownActiveOwners: ReadonlyArray<EnvironmentThreadShell>;
+    /** Threads whose only row is in Needs you. They keep their folder and join no other. */
+    readonly needsYouThreads: ReadonlyArray<EnvironmentThreadShell>;
+    /** Each lead's workers, placed already: they fold under it from any depth. */
+    readonly leads: ReadonlyArray<LeadFolder>;
+    /** The sections before Needs you and Leads took their threads out. */
+    readonly sections: SidebarSectionLists;
     readonly routeThreadKey: string | null;
   },
 ) {
@@ -137,7 +147,9 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
   const [expandedDoneOwnerKeys, setExpandedDoneOwnerKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const needsYou = new Set(input.needsYouThreads);
   const shownOwners = new Set<EnvironmentThreadShell>([
+    ...needsYou,
     ...partition.pinnedThreads,
     ...input.shownActiveOwners,
     ...(input.workingShelfOpen ? partition.workingThreads : []),
@@ -148,6 +160,7 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
   const grouping = enabled
     ? groupThreadsByReportTo({
         threads: [
+          ...needsYou,
           ...partition.pinnedThreads,
           ...partition.activeThreads,
           ...partition.workingThreads,
@@ -158,6 +171,11 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
         isOwnerShown: (owner) => shownOwners.has(owner),
         isOwnerSnoozed: (owner) => snoozedThreads.has(owner),
         staysTopLevel: reportStaysTopLevel,
+        ownerKeyOf: ownerKeyUnderSnoozedLeads({
+          loaded: input.reporters,
+          snoozed: partition.snoozedThreads,
+        }),
+        canNest: (_owner, child) => !needsYou.has(child),
         expandedOwnerKeys: new Set(expandedOwnerKeys),
         keepVisibleKey: input.routeThreadKey,
       })
@@ -170,22 +188,37 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
   const reportChildrenByOwnerKey = new Map<
     string,
     {
-      current: EnvironmentThreadShell[];
-      done: EnvironmentThreadShell[];
-      doneExpanded: boolean;
+      readonly current: ReadonlyArray<EnvironmentThreadShell>;
+      readonly done: ReadonlyArray<EnvironmentThreadShell>;
+      readonly doneExpanded: boolean;
     }
   >();
-  if (grouping !== null && grouping.folderByOwnerKey.size > 0) {
+  const folders = new Map(grouping?.folderByOwnerKey ?? NO_FOLDERS);
+  for (const { lead, workers } of input.leads) {
+    if (workers.length === 0) continue;
+    const ownerKey = keyOf(lead);
+    const expanded = expandedOwnerKeys.includes(ownerKey);
+    folders.set(ownerKey, {
+      ownerKey,
+      children: workers,
+      expanded,
+      visibleChildren: expanded
+        ? workers
+        : workers.filter((worker) => keyOf(worker) === input.routeThreadKey),
+    });
+  }
+  if (folders.size > 0) {
+    const { sections } = input;
     for (const [threads, section] of [
-      [partition.pinnedThreads, "pinned"],
-      [partition.activeThreads, "active"],
-      [partition.workingThreads, "working"],
-      [partition.snoozedThreads, "snoozed"],
-      [partition.settledThreads, "settled"],
+      [sections.pinnedThreads, "pinned"],
+      [sections.activeThreads, "active"],
+      [sections.workingThreads, "working"],
+      [sections.snoozedThreads, "snoozed"],
+      [sections.settledThreads, "settled"],
     ] as const) {
       for (const thread of threads) reportSectionByKey.set(keyOf(thread), section);
     }
-    for (const folder of grouping.folderByOwnerKey.values()) {
+    for (const folder of folders.values()) {
       const doneExpanded = expandedDoneOwnerKeys.has(folder.ownerKey);
       const { current, done, dot } = splitReportFolder(folder, {
         sectionOf: (thread) => reportSectionByKey.get(keyOf(thread)),
@@ -209,7 +242,7 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
     workingThreads: unnested(partition.workingThreads),
     snoozedThreads: unnested(partition.snoozedThreads),
     settledThreads: unnested(partition.settledThreads),
-    reportFolders: grouping?.folderByOwnerKey ?? NO_FOLDERS,
+    reportFolders: folders.size > 0 ? folders : NO_FOLDERS,
     reportChildrenByOwnerKey,
     toggleDoneReports: (ownerKey: string) =>
       setExpandedDoneOwnerKeys(

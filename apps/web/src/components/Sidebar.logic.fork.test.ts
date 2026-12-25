@@ -11,6 +11,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import { EnvironmentId, EventId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { makeThreadFixture } from "../test-fixtures";
+import { secondRowId, sweptThreadKeys } from "./sidebar/sidebarRowId.fork";
 const localEnvironmentId = EnvironmentId.make("environment-local");
 
 describe("resolveThreadStatusPill", () => {
@@ -155,4 +156,16 @@ it.each([
   const key = scopedThreadKey(scopeThreadRef(reporter.environmentId, reporter.id));
   expect(groupWithVisibleOwners(window(false, collapsed).threads).nestedKeys.has(key)).toBe(false);
   expect(groupWithVisibleOwners(window(true, false).threads).nestedKeys.has(key)).toBe(true);
+});
+
+describe("sweptThreadKeys", () => {
+  it("sweeps the rows on screen when a thread is drawn in Needs you and in Leads", () => {
+    const rowIds = ["asking", secondRowId("lead-2"), "lead-1", "lead-2", "plain"];
+    const sweep = (originRowId: string, targetRowId: string) =>
+      sweptThreadKeys({ rowIds, originRowId, targetRowId, canApply: () => true });
+    // Lead 1 lies between the threads' main rows, but not between the rows swept.
+    expect(sweep("asking", secondRowId("lead-2"))).toEqual(["asking", "lead-2"]);
+    expect(sweep("lead-2", "plain")).toEqual(["lead-2", "plain"]);
+    expect(sweep(secondRowId("lead-2"), "lead-2")).toEqual(["lead-2", "lead-1"]);
+  });
 });

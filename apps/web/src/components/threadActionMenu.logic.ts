@@ -1,6 +1,8 @@
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import type { ThreadGroup, CodexFunding, CodexQuotaWait } from "@t3tools/contracts/orchestrationV2";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import type { UsageResetSnoozeOption } from "@t3tools/client-runtime/usage-reset-snooze";
 import { mSource, msg } from "gt-react";
@@ -9,6 +11,8 @@ import type { MessageResolver } from "../i18n/messages";
 import {
   buildForkThreadSettingsMenuItems,
   buildSidebarForkThreadSettingsItems,
+  leadMenuItems,
+  type LeadMenuState,
   type ForkThreadSettingsMenuState,
 } from "./threadActionMenu.fork";
 
@@ -42,6 +46,7 @@ export type ThreadActionMenuId =
   | "codex-quota-wait:return-error"
   | "router-coordinator"
   | "report-top-level"
+  | "lead"
   | "thread-settings"
   | "snooze"
   | `snooze:${string}`
@@ -158,6 +163,8 @@ export interface ThreadActionMenuState {
   readonly planUsageOnly?: boolean | undefined;
   /** Fork: whether reporting threads show at the top level; undefined when nothing reports here. */
   readonly reportTopLevel?: boolean | undefined;
+  /** Fork: undefined where the thread cannot be a lead. */
+  readonly lead?: LeadMenuState | undefined;
   readonly codexFunding?: CodexFunding | undefined;
   readonly codexDefaultPlanOnly?: boolean | undefined;
   readonly codexQuotaWait?: CodexQuotaWait | undefined;
@@ -246,7 +253,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
  * The server marks unread against the latest run's completion, but a stopped run and a scheduled
  * check that said nothing never read as unread, so neither can be marked unread.
  */
-export function canMarkLatestRunUnread(
+function canMarkLatestRunUnread(
   run: { readonly status: string; readonly completedAt?: string | null } | null | undefined,
   source?: { readonly latestRunQuiet?: boolean | undefined } | undefined,
 ): boolean {
@@ -257,6 +264,12 @@ export function canMarkLatestRunUnread(
     source?.latestRunQuiet !== true
   );
 }
+
+/** Fork: a lead is marked unread at its answer to the user, whatever runs after it. */
+export const hasRunToMarkUnread = (thread: EnvironmentThreadShell): boolean =>
+  thread.lead === true
+    ? canMarkThreadUnread(thread)
+    : canMarkLatestRunUnread(thread.latestRun, thread.source);
 
 export function isThreadTriageAction(action: string): boolean {
   return (
@@ -443,6 +456,7 @@ export function buildSidebarThreadMenuItems(
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const status: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
+    ...leadMenuItems(state, "first", resolve).map(({ icon: _icon, ...item }) => item),
     ...(state.supports.pinning
       ? [
           state.isPinned
@@ -453,6 +467,7 @@ export function buildSidebarThreadMenuItems(
             : { id: "pin" as const, label: resolve(msg({ context: "verb, pin the thread" })`Pin`) },
         ]
       : []),
+    ...leadMenuItems(state, "after-pin", resolve).map(({ icon: _icon, ...item }) => item),
     ...(state.supports.snooze
       ? [
           state.isSnoozed
@@ -485,7 +500,7 @@ export function buildSidebarThreadMenuItems(
               },
         ]
       : []),
-    ...(state.hasCompletedRun && !state.isRunning
+    ...(state.hasCompletedRun && (!state.isRunning || state.lead?.marked)
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")) }]
       : []),
   ];
@@ -613,6 +628,7 @@ export function buildThreadActionMenuItems(
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const menuItems: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
+    ...leadMenuItems(state, "first", resolve),
     // The way back leads a popped-out thread's menu.
     ...(state.canPopout && state.isPoppedOut
       ? [
@@ -651,6 +667,7 @@ export function buildThreadActionMenuItems(
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
         ]
       : []),
+    ...leadMenuItems(state, "after-pin", resolve),
     ...(state.supports.settlement
       ? [
           state.isSettled
@@ -702,7 +719,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.hasCompletedRun && !state.isRunning
+    ...(state.hasCompletedRun && (!state.isRunning || state.lead?.marked)
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
       : []),
     ...(state.canShareWithGuest

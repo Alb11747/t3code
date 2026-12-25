@@ -187,6 +187,9 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly routerCoordinator?: boolean;
   /** Fork: false lists this thread's reporting threads at the top level; null resets it. */
   readonly foldChildren?: boolean | null;
+  /** Fork: moves the thread into or out of the sidebar's Leads section. */
+  readonly lead?: boolean;
+  readonly leadOrderKey?: string;
   readonly subscribeTo?: ReadonlyArray<ThreadSubscription>;
   readonly subscriptionDeliverWithinMinutes?: number | null;
   readonly planUsageOnly?: boolean;
@@ -896,6 +899,8 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.compactBeforeCacheExpires !== undefined ||
       input.routerCoordinator !== undefined ||
       input.foldChildren !== undefined ||
+      input.lead !== undefined ||
+      input.leadOrderKey !== undefined ||
       input.subscribeTo !== undefined ||
       input.subscriptionDeliverWithinMinutes !== undefined ||
       input.planUsageOnly !== undefined ||
@@ -918,6 +923,8 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
           ? {}
           : { routerCoordinator: input.routerCoordinator }),
         ...(input.foldChildren === undefined ? {} : { foldChildren: input.foldChildren }),
+        ...(input.lead === undefined ? {} : { lead: input.lead }),
+        ...(input.leadOrderKey === undefined ? {} : { leadOrderKey: input.leadOrderKey }),
         subscribeTo: input.subscribeTo,
         subscriptionDeliverWithinMinutes: input.subscriptionDeliverWithinMinutes,
         ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),

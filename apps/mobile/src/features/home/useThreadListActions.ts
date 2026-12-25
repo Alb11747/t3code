@@ -2,6 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -1517,11 +1518,12 @@ export function useThreadListActions(): {
         failures.push(m(msg("This connection cannot change threads.")));
         continue;
       }
-      if (thread.latestRun?.completedAt == null) continue;
-      if (!threadCanArchive(thread.runtime)) {
+      if (thread.lead !== true && thread.latestRun?.completedAt == null) continue;
+      if (thread.lead !== true && !threadCanArchive(thread.runtime)) {
         failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
         continue;
       }
+      if (!canMarkThreadUnread(thread)) continue;
       eligible.push(thread);
     }
     if (eligible.length > 0) selectionHaptic();

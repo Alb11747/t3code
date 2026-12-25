@@ -200,6 +200,7 @@ import {
 } from "./threadPathUse.fork.ts";
 import { ROUTER_WORK_QUOTA_PAUSE, routerWorkQuotaReset } from "./RouterQuotaPause.fork.ts";
 import { ATTACHED_FYI_ITEM_SQL } from "./FyiTimeline.fork.ts";
+import { latestUserMessageRun, leadShellFields } from "./ThreadLead.fork.ts";
 import { activeStartHold } from "./StartHold.fork.ts";
 import { deriveKeepWarmHold, keepWarmShellFields } from "./claudeKeepWarmShell.fork.ts";
 import { compactOnceApplies } from "./IdleCompaction.ts";
@@ -339,6 +340,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "autoSettleDisabledAt"
   | "autoSettleAlwaysAt"
   | "needsAttention"
+  | "lead"
   | "snoozedUntil"
   | "snoozedAt"
   | "latestRunId"
@@ -2106,6 +2108,10 @@ type ShellThreadRow = {
   readonly pending_link_request_payload_json: string | null;
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
+  /** Null unless the thread is a lead or marked as needing the user. */
+  readonly latest_user_message_run_status: OrchestrationV2Run["status"] | null;
+  readonly latest_user_message_run_sent_at: string | null;
+  readonly latest_user_message_run_completed_at: string | null;
   readonly has_actionable_proposed_plan: number;
   /** Null unless the thread holds a one-shot compaction mark. */
   readonly compact_once_latest_started_at: string | null;
@@ -2310,7 +2316,8 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   guestShare: fields.guestShare,
   pinnedAt: fields.pinnedAt,
   autoSettleDisabledAt: fields.autoSettleDisabledAt,
-  // Fork: the settlement service also reads these three.
+  // Fork: the settlement service also reads these four. A field missing here is always undefined there.
+  lead: fields.lead,
   autoSettleAlwaysAt: fields.autoSettleAlwaysAt,
   needsAttention: fields.needsAttention,
   issueWatches: fields.issueWatches,
@@ -2935,6 +2942,10 @@ export function threadShellFromProjection(
     ...(projection.thread.reportTo ? { reportTo: projection.thread.reportTo } : {}),
     ...ThreadSubscriptions.subscriptionShellFields(projection.thread),
     ...(projection.thread.foldChildren === false ? { foldChildren: false } : {}),
+    ...leadShellFields(
+      projection.thread,
+      latestUserMessageRun(projection.thread, userMessages, projection.runs),
+    ),
     providerInstanceId: projection.thread.providerInstanceId,
     modelSelection: projection.thread.modelSelection,
     runtimeMode: projection.thread.runtimeMode,
@@ -3230,6 +3241,7 @@ type ShellThreadState = {
   readonly pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
+  readonly latestUserMessageRun: OrchestrationV2ThreadShell["latestUserMessageRun"];
   readonly hasActionableProposedPlan: boolean;
   readonly compactOnce: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
@@ -3291,6 +3303,7 @@ function shellFromState(input: {
     ...(input.state.thread.reportTo ? { reportTo: input.state.thread.reportTo } : {}),
     ...ThreadSubscriptions.subscriptionShellFields(input.state.thread),
     ...(input.state.thread.foldChildren === false ? { foldChildren: false } : {}),
+    ...leadShellFields(input.state.thread, input.state.latestUserMessageRun),
     providerInstanceId: input.state.thread.providerInstanceId,
     modelSelection: input.state.thread.modelSelection,
     runtimeMode: input.state.thread.runtimeMode,
@@ -14108,6 +14121,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     )`;
     const latestUserMessageAt = latestUserMessage(false);
     const latestUserAuthoredMessageAt = latestUserMessage(true);
+    // Mirrors latestUserMessageRun, and reads messages only for the threads that show it. Like
+    // latestUserAuthoredMessageAt it passes over agents' messages; skipping them needs a new index.
+    const latestAnsweredMessageId = sql`CASE
+      WHEN json_extract(t.payload_json, '$.lead') IS 1
+        OR json_extract(t.payload_json, '$.needsAttention') IS NOT NULL
+      THEN (
+        SELECT message.message_id
+        FROM orchestration_v2_projection_messages message
+        WHERE message.thread_id = t.thread_id
+          AND message.role = 'user'
+          AND json_extract(message.payload_json, '$.createdBy') = 'user'
+          AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+          AND NOT ${isIdleCompactionMessage("message")}
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs run
+            WHERE run.run_id = message.run_id
+              AND run.status <> 'rolled_back'
+              AND NOT (
+                run.status = 'cancelled' AND json_extract(run.payload_json, '$.startedAt') IS NULL
+              )
+          )
+        ORDER BY message.updated_at DESC, message.message_id DESC
+        LIMIT 1
+      )
+    END`;
     const linkReplyAt = sql`CASE WHEN EXISTS (
       SELECT 1 FROM orchestration_v2_projection_turn_items link
         INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
@@ -14308,6 +14346,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS pending_link_request_payload_json,
               ${awarenessOnly ? sql`NULL` : latestUserMessageAt} AS latest_user_message_at,
               ${awarenessOnly ? linkReplyAt : latestUserAuthoredMessageAt} AS latest_user_authored_message_at,
+              ${awarenessOnly ? sql`NULL` : sql`answer.status`} AS latest_user_message_run_status,
+              ${awarenessOnly ? sql`NULL` : sql`asked.updated_at`} AS latest_user_message_run_sent_at,
+              ${awarenessOnly ? sql`NULL` : sql`answer.completed_at`} AS latest_user_message_run_completed_at,
               ${hasActionableProposedPlan(sql`t.thread_id`)} AS has_actionable_proposed_plan,
               CASE WHEN json_extract(t.payload_json, '$.compactOnceRequestedAt') IS NULL THEN NULL ELSE (
                 -- A steer can start ahead of an earlier queued run, so take the latest start.
@@ -14353,6 +14394,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 candidate.ordinal DESC, candidate.run_id DESC
               LIMIT 1
             ) AND blocked.status = 'failed'
+            ${
+              awarenessOnly
+                ? sql``
+                : sql`LEFT JOIN orchestration_v2_projection_messages asked
+                    ON asked.message_id = ${latestAnsweredMessageId}
+                  LEFT JOIN orchestration_v2_projection_runs answer
+                    ON answer.run_id = asked.run_id`
+            }
             WHERE t.deleted_at IS NULL${
               listedOnly
                 ? sql` AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
@@ -15441,6 +15490,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? null
               : DateTime.makeUnsafe(row.latest_user_message_at),
           latestUserAuthoredMessageAt,
+          latestUserMessageRun:
+            row.latest_user_message_run_status === null ||
+            row.latest_user_message_run_sent_at === null
+              ? undefined
+              : {
+                  status: row.latest_user_message_run_status,
+                  sentAt: DateTime.makeUnsafe(row.latest_user_message_run_sent_at),
+                  completedAt:
+                    row.latest_user_message_run_completed_at === null
+                      ? null
+                      : DateTime.makeUnsafe(row.latest_user_message_run_completed_at),
+                },
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
           compactOnce: compactOnceApplies(
             thread.compactOnceRequestedAt,

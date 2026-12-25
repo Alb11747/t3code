@@ -78,6 +78,18 @@ A reporting relationship alone never counts as work. A wait lasts through the co
 
 Failure, Stop, pending requests, background work, snoozes and pins prevent automatic settlement.
 
+### needs-you-placement
+
+A thread that waits on the user is listed in Needs you from every section except Snoozed. A lead, or a thread under one, also keeps its row in Leads. Any other thread shows only in Needs you. An approval or question leaves when answered. A mark steps aside only while the user's own later message has no finished turn, and returns when that turn ends if it is still set. The sidebar never changes the mark. A mark set after the message shows at once. A message cancelled before its turn started counts as unsent.
+
+### lead-order
+
+Activity never moves a lead. Dragged leads come first in their dragged order, then the others, oldest first. Settling, reopening and pinning keep the place. Unmarking drops it and returns the thread to the ordinary order. Leads and the threads under them are neither drawn nor counted in the sections below. A thread belongs to the nearest lead up its chain of owners. Marking and ordering are not activity in the thread and never change its priority for the quota router. Snoozing a lead hides the finished threads under it at any depth until it wakes. The ones that need the user, are pinned or still work, and the open thread, keep showing. Automatic settling skips leads, and a fork or subagent of a lead is not one.
+
+### lead-unread
+
+A lead is unread when the turn that answered the user's latest message ended after their last visit. A message steered into a turn belongs to that turn. Turns that agents, schedules or wakes start never make a lead unread and never hide an unread answer. Mark unread returns to that answer, on the server and in the client's early update, and is not offered without a finished one. Failures show as on any thread.
+
 ### restart-delivery
 
 Interrupted agents remain visible after a crash or restart. Safe work resumes automatically. Otherwise the owner receives an alert or the thread shows an error. Undelivered queued messages resume in order, including those in a delegated thread. A turn started during a restart is not cancelled as leftover work. Each result found by then is sent once, after the turn the restart interrupted in that thread has resumed. Every other message that no person sent waits for that turn too, unless it asks to interrupt. A person's message replaces the resume. Stop, usage, provider failure and uncertain provider acceptance holds remain in force. An answer to a question card that the agent had not confirmed is the exception to the last one: it goes out again. Stop, usage and provider failure still apply to it.

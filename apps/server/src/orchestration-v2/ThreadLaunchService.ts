@@ -153,6 +153,7 @@ export interface ThreadLaunchInput {
   readonly reportTo?: ThreadReportTo;
   /** Fork: false shows the threads that report to this one at top level in the sidebar. */
   readonly foldChildren?: boolean;
+  readonly lead?: boolean;
   readonly compactAfterIdle?: OrchestrationV2AppThread["compactAfterIdle"];
   readonly compactionLimits?: CompactionLimits;
   readonly planUsageOnly?: boolean;
@@ -1855,6 +1856,7 @@ const make = Effect.gen(function* () {
               ...(input.routerCoordinator === true ? { routerCoordinator: true } : {}),
               ...(input.reportTo === undefined ? {} : { reportTo: input.reportTo }),
               ...(input.foldChildren === false ? { foldChildren: false } : {}),
+              ...(input.lead === true ? { lead: true } : {}),
               ...(input.compactAfterIdle === undefined
                 ? {}
                 : { compactAfterIdle: input.compactAfterIdle }),
@@ -1878,6 +1880,7 @@ const make = Effect.gen(function* () {
               ...(input.routerCoordinator === true ? { routerCoordinator: true } : {}),
               ...(input.reportTo === undefined ? {} : { reportTo: input.reportTo }),
               ...(input.foldChildren === false ? { foldChildren: false } : {}),
+              ...(input.lead === true ? { lead: true } : {}),
               ...(input.compactAfterIdle === undefined
                 ? {}
                 : { compactAfterIdle: input.compactAfterIdle }),

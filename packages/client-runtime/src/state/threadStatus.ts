@@ -1,4 +1,5 @@
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
+import { unreadRun } from "./threadLeadUnread.fork.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
 export type ThreadListStatus =
@@ -36,7 +37,10 @@ export type ThreadListStatusInput = Pick<
     | undefined;
 };
 
-export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
+export type ThreadUnseenCompletionInput = Pick<
+  EnvironmentThreadShell,
+  "latestRun" | "lead" | "latestUserMessageRun"
+> & {
   readonly lastVisitedAt?: string | null | undefined;
   readonly source?: Pick<EnvironmentThreadShell["source"], "latestRunQuiet"> | undefined;
 };
@@ -44,13 +48,14 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
-  const completedAt = thread.latestRun?.completedAt;
+  const run = unreadRun(thread);
+  const completedAt = run?.completedAt;
   if (!completedAt) return false;
-  if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {
+  if (run?.status === "interrupted" || run?.status === "cancelled") {
     return false;
   }
   // A scheduled check that said nothing has no result to mark Done.
-  if (thread.source?.latestRunQuiet === true) return false;
+  if (thread.lead !== true && thread.source?.latestRunQuiet === true) return false;
   const completedAtMs = Date.parse(completedAt);
   if (Number.isNaN(completedAtMs)) return false;
   if (!thread.lastVisitedAt) return false;

@@ -29,6 +29,7 @@ import {
   OrchestratorMcpCompactAfterIdle,
   OrchestratorMcpConfigurePriority,
   OrchestratorMcpFoldChildren,
+  OrchestratorMcpLead,
   OrchestratorMcpReportOn,
   OrchestratorMcpReportOnChoice,
   OrchestratorMcpReportToUpdate,
@@ -270,6 +271,7 @@ const threadConfiguration = Schema.Struct({
   reportOn: Schema.optional(OrchestratorMcpReportOnChoice),
   ...ThreadSubscriptionReadFields,
   foldChildren: Schema.optional(Schema.Boolean),
+  lead: Schema.optional(Schema.Boolean),
   // Fork: CLI Proxy quota-router accounts, present when the provider routes through one.
   account: Schema.optional(
     Schema.NullOr(Schema.Struct({ account: AccountName, waitWhenOut: Schema.Boolean })),
@@ -332,6 +334,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
     reportOn: OrchestratorMcpReportOn,
     ...SubscribeToFields,
     foldChildren: OrchestratorMcpFoldChildren,
+    lead: OrchestratorMcpLead,
     account: Schema.optional(
       Schema.Union([
         TrimmedNonEmptyString,

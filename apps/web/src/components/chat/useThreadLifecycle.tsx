@@ -7,7 +7,6 @@ import {
 } from "@t3tools/client-runtime/errors";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
@@ -42,7 +41,7 @@ import { settleAndAdvance } from "../../settleAndAdvance";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
-import { canMarkLatestRunUnread } from "../threadActionMenu.logic";
+import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type SetStateAction, useRef, useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
@@ -785,9 +784,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         !thread ||
         (thread.lastVisitedAt !== undefined &&
           !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) ||
-        !canMarkLatestRunUnread(thread.latestRun) ||
-        !threadRuntimeCanArchive(thread.runtime) ||
-        thread.source.latestRunQuiet === true
+        !canMarkThreadUnread(thread)
       ) {
         return false;
       }

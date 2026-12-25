@@ -1692,6 +1692,7 @@ function threadDetail(
     ...threadReportTo(scope, shell.reportTo, report.ownerTitles, report.reportToInactive),
     ...threadAgentInbox(shell, nowMs),
     ...(projection.thread.foldChildren === false ? { foldChildren: false as const } : {}),
+    ...(projection.thread.lead === true ? { lead: true as const } : {}),
     ...(report.reporting.length === 0
       ? {}
       : {

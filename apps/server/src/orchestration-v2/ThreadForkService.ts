@@ -183,6 +183,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         subscribeTo: undefined,
         subscriptionDeliverWithinMinutes: undefined,
         foldChildren: true,
+        lead: undefined,
+        leadOrderKey: undefined,
         createdBy: input.createdBy,
         creationSource: input.creationSource,
         id: input.targetThreadId,

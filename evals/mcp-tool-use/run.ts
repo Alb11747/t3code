@@ -2127,6 +2127,7 @@ export const t3Default = (
             },
             reportTo: null,
             foldChildren: true,
+            lead: false,
           }
         : { ok: true };
     default:

@@ -249,6 +249,13 @@ export const OrchestratorMcpFoldChildren = Schema.optional(
       "Sidebar: false shows threads that report to this one as top-level rows (for a main coordinator). Default true.",
   }),
 );
+/** Fork: lists the thread among the sidebar's leads. */
+export const OrchestratorMcpLead = Schema.optional(
+  Schema.Boolean.annotate({
+    description:
+      "Sidebar: true lists the thread under Leads with those reporting to it. For a long-running owner that starts workers, never a worker or one-off task. Leads never auto-settle; false unmarks.",
+  }),
+);
 /** Fork: a thread's reportTo owner as thread reads show it. */
 export const OrchestratorMcpThreadReportTo = Schema.Struct({
   threadId: ThreadId,
@@ -1013,6 +1020,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   promptHelpers: Schema.optional(Schema.Array(OrchestratorMcpReportingThread)),
   /** Fork: false when this thread's reporting threads show at top level. */
   foldChildren: Schema.optional(Schema.Literal(false)),
+  /** Fork: true when the sidebar lists this thread under Leads. */
+  lead: Schema.optional(Schema.Literal(true)),
   /** Fork: the CLI Proxy account chosen for the thread's requests; absent or null is automatic. */
   account: Schema.optional(
     Schema.NullOr(

@@ -19,6 +19,7 @@ import { parseThreadKey, threadKey } from "./entities.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { type AtomCommand, runAtomCommand } from "./runtime.ts";
+import { unreadRun } from "./threadLeadUnread.fork.ts";
 import { selectThreadShell } from "./threadShell.ts";
 import { type ThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 
@@ -39,6 +40,8 @@ interface VisitedShell {
   readonly lastVisitedAt?: string | null | undefined;
   readonly opens?: { readonly openedAt: number } | null | undefined;
   readonly latestRun: { readonly completedAt: string | null } | null;
+  readonly lead?: boolean | undefined;
+  readonly latestUserMessageRun?: { readonly completedAt: string | null } | undefined;
   /**
    * When a wake the user is looking at took effect. Any wake newer than
    * `lastVisitedAt` bypasses the streaming throttle (and advances the watermark
@@ -135,7 +138,7 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
   // A lost-ack open followed by a mark-unread looks like another device's open of an
   // older shell; only the server's rewind to 1ms before the latest completion tells them apart.
   const markedUnread = (currentShell: VisitedShell | null) => {
-    const completedAt = currentShell?.latestRun?.completedAt;
+    const completedAt = currentShell === null ? null : unreadRun(currentShell)?.completedAt;
     const lastVisitedAt = currentShell?.lastVisitedAt;
     return (
       completedAt != null &&
@@ -302,9 +305,8 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     )
       return;
 
-    const completedAtMs = shell.latestRun?.completedAt
-      ? Date.parse(shell.latestRun.completedAt)
-      : NaN;
+    const completedAt = unreadRun(shell)?.completedAt;
+    const completedAtMs = completedAt ? Date.parse(completedAt) : NaN;
     const hasUnseenCompletion =
       !Number.isNaN(completedAtMs) &&
       (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);

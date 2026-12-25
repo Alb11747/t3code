@@ -827,6 +827,42 @@ describe("bulk thread actions", () => {
     expect(state.alerts.at(-1)?.title).toBe("Could not mark thread unread");
   });
 
+  it("marks a working lead's answer unread, and refuses another working thread", async () => {
+    const actions = useThreadListActions();
+    const run = {
+      runId: RunId.make("run-working"),
+      status: "running" as const,
+      requestedAt: "2026-06-01T23:50:00.000Z",
+      startedAt: "2026-06-01T23:50:00.000Z",
+      completedAt: null,
+      assistantMessageId: null,
+    };
+    const working = { runtime: { status: "running" as const, activeRunId: run.runId } } as Partial<
+      Parameters<typeof makeThread>[0]
+    >;
+    const lead = makeThread({
+      ...working,
+      id: ThreadId.make("lead"),
+      latestRun: run,
+      lead: true,
+      latestUserMessageRun: {
+        status: "completed",
+        sentAt: "2026-06-01T23:40:00.000Z",
+        completedAt: "2026-06-01T23:45:00.000Z",
+      },
+    });
+    const other = makeThread({
+      ...working,
+      id: ThreadId.make("other"),
+      latestRun: { ...run, completedAt: "2026-06-01T23:55:00.000Z" },
+    });
+    expect(await actions.markThreadsUnread([lead, other])).toBe(1);
+    expect(state.requests).toEqual([
+      expect.objectContaining({ action: "markUnread", input: { threadId: lead.id } }),
+    ]);
+    expect(state.alerts.at(-1)?.title).toBe("Could not mark thread unread");
+  });
+
   it("ignores concurrent bulk delete while confirmation or deletion is in flight", async () => {
     const actions = useThreadListActions();
     const first = makeThread({ id: ThreadId.make("dup-1"), title: "One" });

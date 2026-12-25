@@ -293,6 +293,15 @@ export interface EnvironmentThreadShell {
   readonly reportTo?: import("@t3tools/contracts/threadReportTo.fork").ThreadReportTo | null;
   /** Fork: false shows the threads that report to this one at top level, not folded under it. */
   readonly foldChildren?: boolean;
+  /** Fork: listed in the sidebar's Leads section, and its dragged place there. */
+  readonly lead?: boolean;
+  readonly leadOrderKey?: string;
+  /** Fork: the run of the latest user-written message; sent for leads and marked threads. */
+  readonly latestUserMessageRun?: {
+    readonly status: OrchestrationV2RunStatus;
+    readonly sentAt: string;
+    readonly completedAt: string | null;
+  };
   readonly branchPullRequest?: ThreadLinkedPullRequest | null;
   /** Absent from rows built before issue linking; the server sends an empty list. */
   readonly issues?: ReadonlyArray<import("@t3tools/contracts/issue").ThreadIssueLink>;
@@ -442,6 +451,17 @@ export function presentThreadShell(
     ...(thread.planUsageOnly === undefined ? {} : { planUsageOnly: thread.planUsageOnly }),
     ...(thread.reportTo ? { reportTo: thread.reportTo } : {}),
     ...(thread.foldChildren === false ? { foldChildren: false } : {}),
+    ...(thread.lead === true ? { lead: true } : {}),
+    ...(thread.leadOrderKey === undefined ? {} : { leadOrderKey: thread.leadOrderKey }),
+    ...(thread.latestUserMessageRun === undefined
+      ? {}
+      : {
+          latestUserMessageRun: {
+            status: thread.latestUserMessageRun.status,
+            sentAt: DateTime.formatIso(thread.latestUserMessageRun.sentAt),
+            completedAt: nullableIso(thread.latestUserMessageRun.completedAt),
+          },
+        }),
     branchPullRequest:
       branchPullRequest && !isThreadPullRequestDismissed(pullRequests, branchPullRequest.url)
         ? branchPullRequest

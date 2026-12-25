@@ -1,3 +1,4 @@
+import { markUnreadCompletedAt } from "@t3tools/contracts/threadLead.fork";
 import * as DateTime from "effect/DateTime";
 
 import type {
@@ -134,16 +135,28 @@ export const rename =
 
 // As the server does it: seen just before the latest completion, and a snooze that is over ends,
 // or the row would say "Woke" again.
-export const markUnread: ThreadShellUpdate = (thread, now) =>
-  thread.lastVisitedAt === undefined || thread.latestRunCompletedAt == null
+export const markUnread: ThreadShellUpdate = (thread, now) => {
+  const completedAt = markUnreadCompletedAt(thread);
+  return thread.lastVisitedAt === undefined || completedAt === null
     ? thread
     : {
         ...thread,
-        lastVisitedAt: DateTime.subtract(thread.latestRunCompletedAt, { milliseconds: 1 }),
+        lastVisitedAt: DateTime.subtract(completedAt, { milliseconds: 1 }),
         ...(thread.snoozedUntil != null && DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now)
           ? { snoozedUntil: null, snoozedAt: null }
           : {}),
       };
+};
+
+/** Marking or dragging a lead shows at once; other metadata waits for the server. */
+export const updateLead =
+  (input: Pick<UpdateThreadMetadataInput, "lead" | "leadOrderKey">): ThreadShellUpdate =>
+  (thread) => {
+    const { lead: marked, leadOrderKey, ...rest } = thread;
+    if (!(input.lead ?? marked === true)) return rest;
+    const orderKey = input.leadOrderKey ?? leadOrderKey;
+    return { ...rest, lead: true, ...(orderKey === undefined ? {} : { leadOrderKey: orderKey }) };
+  };
 
 export const setGroup =
   (input: Pick<SetThreadGroupInput, "group">): ThreadShellUpdate =>

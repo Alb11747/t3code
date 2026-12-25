@@ -77,6 +77,7 @@ it.effect.each([
         title: "Fork compact source",
         modelSelection: sourceSelection,
         routerCoordinator: true,
+        lead: true,
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
@@ -203,6 +204,8 @@ it.effect.each([
 
       assert.isTrue((yield* orchestrator.getThreadShell(sourceThreadId))?.routerCoordinator);
       assert.isFalse((yield* orchestrator.getThreadShell(targetThreadId))?.routerCoordinator);
+      assert.isTrue((yield* orchestrator.getThreadShell(sourceThreadId))?.lead);
+      assert.isUndefined((yield* orchestrator.getThreadShell(targetThreadId))?.lead);
       yield* orchestrator.dispatch({
         type: "thread.metadata.update",
         commandId: CommandId.make("fork-compact-clear-coordinator"),

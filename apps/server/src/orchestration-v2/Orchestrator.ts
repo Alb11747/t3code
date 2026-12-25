@@ -107,6 +107,7 @@ import {
   type PullRequestWatchUntil,
   ThreadLinkedPullRequest,
 } from "@t3tools/contracts/threadPullRequest";
+import { markUnreadCompletedAt } from "@t3tools/contracts/threadLead.fork";
 import { DEFAULT_THREAD_REPORT_ON } from "@t3tools/contracts/threadReportTo.fork";
 import { sameThreadAccountChoice } from "@t3tools/contracts/threadAccount.fork";
 import { patchCompactionLimits } from "@t3tools/contracts/resolveCompactionLimits.fork";
@@ -133,6 +134,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince, isShownUserMessageItem } from "./modelSwitch.ts";
+import { leadUpdate, onlyUpdatesLead } from "./ThreadLead.fork.ts";
 import {
   contextBoundaryOrdinal,
   isScheduledFreshRun,
@@ -6798,6 +6800,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           }),
       ...(command.foldChildren === false ? { foldChildren: false } : {}),
+      ...(command.lead === true ? { lead: true as const } : {}),
       ...(command.compactAfterIdle === undefined
         ? {}
         : { compactAfterIdle: command.compactAfterIdle }),
@@ -7991,7 +7994,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
         );
-      const latestRunCompletedAt = shell?.latestRunCompletedAt ?? null;
+      const latestRunCompletedAt = shell === null ? null : markUnreadCompletedAt(shell);
       if (latestRunCompletedAt === null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -8282,6 +8285,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.foldChildren === undefined
               ? {}
               : { foldChildren: command.foldChildren ?? true }),
+            ...leadUpdate(thread, command),
             ...(command.limitRecovery === undefined && command.codexQuotaWait !== "return-error"
               ? {}
               : { limitRecovery }),
@@ -8337,7 +8341,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : command.regenerateTitle === false || command.title !== undefined
                 ? { titleRegeneration: null }
                 : {}),
-            updatedAt: now,
+            updatedAt: onlyUpdatesLead(command) ? thread.updatedAt : now,
           };
         }
         case "thread.pull-request.link":

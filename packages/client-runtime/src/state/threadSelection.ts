@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { threadRuntimeCanArchive } from "./models.ts";
 import type { EnvironmentThreadShell } from "./shell.ts";
+import { unreadRun } from "./threadLeadUnread.fork.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 
 export type ThreadSelectionState =
@@ -128,18 +129,21 @@ export interface BulkThreadActionsPlan {
 /**
  * Mark unread rewinds the visit to just before the latest run ended, and a stopped or cancelled
  * run or a scheduled check that said nothing never reads as unread, so none of those can be
- * marked unread.
+ * marked unread. A lead rewinds to its answer instead, whatever runs after it.
  */
 export function canMarkThreadUnread(
-  thread: Pick<EnvironmentThreadShell, "latestRun" | "runtime" | "source">,
+  thread: Pick<
+    EnvironmentThreadShell,
+    "latestRun" | "runtime" | "source" | "lead" | "latestUserMessageRun"
+  >,
 ): boolean {
-  const run = thread.latestRun;
+  const run = unreadRun(thread);
   return (
     run?.completedAt != null &&
     run.status !== "interrupted" &&
     run.status !== "cancelled" &&
-    thread.source.latestRunQuiet !== true &&
-    threadRuntimeCanArchive(thread.runtime)
+    (thread.lead === true ||
+      (thread.source.latestRunQuiet !== true && threadRuntimeCanArchive(thread.runtime)))
   );
 }
 

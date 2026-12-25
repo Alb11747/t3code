@@ -677,6 +677,12 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+/** Fork: a long-running owner thread, listed in the sidebar's Leads section, and its place there. */
+const ThreadLeadFields = {
+  lead: Schema.optional(Schema.Literal(true)),
+  leadOrderKey: Schema.optional(TrimmedNonEmptyString),
+};
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -699,6 +705,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   reportToClearedAt: Schema.optional(IsoDateTime),
   /** Fork: false keeps reporting threads out of this thread's sidebar folder. Absent: true. */
   foldChildren: Schema.optional(Schema.Boolean),
+  ...ThreadLeadFields,
   planUsageOnly: Schema.optional(Schema.Boolean),
   ...CodexUsagePolicy,
   /** Legacy timestamp kept to decode existing account moves. */
@@ -3088,6 +3095,19 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
   ...ThreadSubscriptionFields,
   foldChildren: Schema.optional(Schema.Boolean),
+  ...ThreadLeadFields,
+  /**
+   * Fork: the run the latest user-written message belongs to, `completedAt` null until it ends.
+   * Sent only for a lead or a thread with `needsAttention`.
+   */
+  latestUserMessageRun: Schema.optional(
+    Schema.Struct({
+      status: OrchestrationV2RunStatus,
+      /** The time of that message, which can be older than `latestUserAuthoredMessageAt`. */
+      sentAt: Schema.DateTimeUtc,
+      completedAt: Schema.NullOr(Schema.DateTimeUtc),
+    }),
+  ),
   planUsageOnly: Schema.optional(Schema.Boolean),
   ...CodexUsagePolicy,
   codexUsageHold: Schema.optional(Schema.NullOr(CodexUsageHold)),
@@ -3205,6 +3225,8 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   reportTo: OrchestrationV2ThreadShell.fields.reportTo,
   ...ThreadSubscriptionFields,
   foldChildren: OrchestrationV2ThreadShell.fields.foldChildren,
+  ...ThreadLeadFields,
+  latestUserMessageRun: OrchestrationV2ThreadShell.fields.latestUserMessageRun,
   planUsageOnly: OrchestrationV2ThreadShell.fields.planUsageOnly,
   codexFunding: OrchestrationV2ThreadShell.fields.codexFunding,
   codexQuotaWait: OrchestrationV2ThreadShell.fields.codexQuotaWait,
@@ -3739,6 +3761,13 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummaryJson),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   latestUserAuthoredMessageAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  latestUserMessageRun: Schema.optional(
+    Schema.Struct({
+      status: OrchestrationV2RunStatus,
+      sentAt: Schema.DateTimeUtcFromString,
+      completedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+    }),
+  ),
   createdAt: Schema.DateTimeUtcFromString,
   updatedAt: Schema.DateTimeUtcFromString,
   archivedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
@@ -3974,6 +4003,8 @@ export const OrchestrationV2Command = Schema.Union([
     routerCoordinator: Schema.optional(Schema.Boolean),
     reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
     foldChildren: Schema.optional(Schema.Boolean),
+    /** Fork: starts the thread in the sidebar's Leads section. */
+    lead: Schema.optional(Schema.Boolean),
     /** Fork: makes this a prompt helper for a draft, by the id the draft's thread will get. */
     promptHelperFor: Schema.optional(ThreadId),
     planUsageOnly: Schema.optional(Schema.Boolean),
@@ -4179,6 +4210,10 @@ export const OrchestrationV2Command = Schema.Union([
     ...SubscribeToFields,
     /** Fork: false shows the threads that report to this one at top level; null resets. */
     foldChildren: Schema.optional(Schema.NullOr(Schema.Boolean)),
+    /** Fork: moves the thread into or out of the sidebar's Leads section. */
+    lead: Schema.optional(Schema.Boolean),
+    /** Fork: the thread's dragged place among leads. */
+    leadOrderKey: Schema.optional(TrimmedNonEmptyString),
     planUsageOnly: Schema.optional(Schema.Boolean),
     ...CodexUsagePolicy,
     allowCodexCreditsForRunId: Schema.optional(RunId),
@@ -5151,6 +5186,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   /** Fork: the thread this one reports to; it gets lifecycle notices. */
   reportTo: Schema.optional(ThreadReportTo),
   foldChildren: Schema.optional(Schema.Boolean),
+  lead: Schema.optional(Schema.Boolean),
   planUsageOnly: Schema.optional(Schema.Boolean),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),

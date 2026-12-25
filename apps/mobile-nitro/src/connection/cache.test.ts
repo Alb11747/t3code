@@ -1,10 +1,36 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import { createImageStore } from "./imageStore.ts";
 import { createEnvironmentQueryStore, hashQueryKey } from "./queryCache.ts";
+import { reviveLatestUserMessageRun } from "./reviveLatestUserMessageRun.fork.ts";
+
+describe("reviveLatestUserMessageRun", () => {
+  const at = "2026-12-25T10:00:00.000Z";
+  const date = DateTime.makeUnsafe(at);
+  const reviveUtc = (value: unknown) =>
+    typeof value === "string" ? Option.getOrNull(DateTime.make(value)) : null;
+
+  it("turns cached dates back into dates and refuses malformed ones", () => {
+    const answered = { status: "completed", sentAt: at, completedAt: at };
+    expect(reviveLatestUserMessageRun(answered, reviveUtc)).toBe(true);
+    expect(answered).toEqual({ status: "completed", sentAt: date, completedAt: date });
+    const running = { status: "running", sentAt: at, completedAt: null };
+    expect(reviveLatestUserMessageRun(running, reviveUtc)).toBe(true);
+    expect(running).toEqual({ status: "running", sentAt: date, completedAt: null });
+    expect(reviveLatestUserMessageRun(undefined, reviveUtc)).toBe(true);
+    for (const malformed of [
+      null,
+      { status: "completed", completedAt: at },
+      { status: "completed", sentAt: at },
+      { status: "completed", sentAt: at, completedAt: "soon" },
+    ])
+      expect(reviveLatestUserMessageRun(malformed, reviveUtc)).toBe(false);
+  });
+});
 
 describe("createEnvironmentQueryStore", () => {
   const envA = EnvironmentId.make("env-a");
