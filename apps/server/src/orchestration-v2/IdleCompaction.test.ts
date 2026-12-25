@@ -683,6 +683,8 @@ describe("IdleCompactionService", () => {
         driver: ProviderDriverKind.make(driver),
         getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
         planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+        // Fork: without a route the compaction is refused, so no case would reach its check.
+        idleCompactionRouting: () => Effect.succeed("direct" as const),
         openSession: () => Effect.die("no provider session expected"),
       });
       const adapters = [adapterFor("claudeAgent"), adapterFor("codex")] as unknown as Parameters<

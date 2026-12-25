@@ -735,6 +735,7 @@ it.effect("a run's delegated work excludes an earlier run's tasks, not a later r
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
+          recoveredQuestionPending: () => Effect.succeed(false),
           restartContinuationPending: (pendingRun) =>
             Effect.sync(() => pendingRun.id === monitorRunId && monitorContinuationPending),
           streamStoredEventsFrom: () => Stream.never,

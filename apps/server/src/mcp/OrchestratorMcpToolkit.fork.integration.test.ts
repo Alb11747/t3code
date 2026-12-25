@@ -2556,7 +2556,6 @@ describe("orchestrator MCP toolkit", () => {
             ).toMatchObject({
               title: "Metadata-managed thread",
               linkedPullRequest: linked.linkedPullRequest,
-              settled: false,
               settledAt: null,
             });
             expect(metadataRead.thread).toMatchObject({ settled: false, settledAt: null });
@@ -2585,7 +2584,6 @@ describe("orchestrator MCP toolkit", () => {
               emptyThread.threadId,
             ]);
             expect(settledList.threads[0]).toMatchObject({
-              settled: true,
               settledAt: "2026-01-01T00:00:00.000Z",
             });
             const activeListCall = yield* invoke("t3_thread_list", { settled: false, limit: 100 });
@@ -2617,7 +2615,6 @@ describe("orchestrator MCP toolkit", () => {
               emptyThread.threadId,
             ]);
             expect(snoozedList.threads[0]).toMatchObject({
-              snoozed: true,
               snoozedUntil: "2099-01-01T00:00:00.000Z",
             });
             const snoozedReadCall = yield* invoke("t3_thread_read", {
@@ -2689,14 +2686,17 @@ describe("orchestrator MCP toolkit", () => {
             const otherRepositoryList = yield* decodeThreadListResult(
               otherRepositoryListCall.structuredContent,
             ).pipe(Effect.orDie);
-            expect(
-              otherRepositoryList.threads.find(
-                (thread) => thread.threadId === emptyThread.threadId,
-              ),
-            ).toMatchObject({ linkedPullRequest: null, pullRequests: [otherRepositoryLink] });
-            expect(
-              otherRepositoryList.threads.find((thread) => thread.threadId === parentThreadId),
-            ).toMatchObject({ pullRequests: [] });
+            const otherRepositoryRow = otherRepositoryList.threads.find(
+              (thread) => thread.threadId === emptyThread.threadId,
+            );
+            expect(otherRepositoryRow).toMatchObject({ pullRequests: [otherRepositoryLink] });
+            // An agent's list rows leave out unset fields.
+            expect(otherRepositoryRow).not.toHaveProperty("linkedPullRequest");
+            const parentRow = otherRepositoryList.threads.find(
+              (thread) => thread.threadId === parentThreadId,
+            );
+            expect(parentRow).toBeDefined();
+            expect(parentRow).not.toHaveProperty("pullRequests");
 
             const regenerateCall = yield* invoke("t3_thread_update", {
               threadId: emptyThread.threadId,

@@ -47,6 +47,9 @@ for await (const line of input) {
         nextCursor: null,
       };
       break;
+    case "plugin/installed":
+      result = { marketplaces: [], marketplaceLoadErrors: [] };
+      break;
     case "skills/list":
       result = { data: [] };
       break;

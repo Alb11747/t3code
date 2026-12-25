@@ -254,7 +254,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(DesktopTelemetryPublisher.DesktopTelemetryPublisher, {}),
           Layer.mock(DesktopTray.DesktopTray, { initialize: stub.record("tray") }),
           Layer.mock(DesktopWebLinks.DesktopWebLinks, {}),
-          Layer.mock(DesktopWslEnvironment.DesktopWslEnvironment, {}),
+          Layer.mock(DesktopWslEnvironment.DesktopWslEnvironment, {
+            isAvailable: Effect.succeed(stub.wslOnly ?? false),
+          }),
           Layer.mock(ElectronMenu.ElectronMenu, {}),
           Layer.mock(ElectronShell.ElectronShell, {}),
           Layer.mock(ElectronTheme.ElectronTheme, {}),

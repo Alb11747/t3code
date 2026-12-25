@@ -11794,7 +11794,8 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       yield* h.startTurn("Start an agent.");
       yield* h.claude.emitAll([
         subagentStarted({ taskId: TASK_ID, toolUseId: TOOL_USE_ID }),
-        F.result({ result: "API Error: 500", isError: true, terminalReason: "api_error" }),
+        // Fork: T3 retries a 500 itself, so only a permanent error ends the turn at once.
+        F.result({ result: "API Error: 400", isError: true, terminalReason: "api_error" }),
       ]);
       const terminal = yield* h.awaitTerminal(1);
       assert.equal(terminal.status, "failed");
