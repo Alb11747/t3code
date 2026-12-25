@@ -184,11 +184,10 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.turnStarts(parent),
         Story.when(Thread.delegate(parent, "tests", { remoteChild })),
 
-        // Both follow-ups landed in one remote turn. The second caller claims its reply first.
-        Story.when(Thread.completeRemoteDelegated(parent, 1, answer, "BOTH_DONE")),
+        // Fork: the second request joins the open task of that remote thread, so one reply is owed.
+        Story.when(Thread.completeRemoteDelegated(parent, 0, answer, "BOTH_DONE")),
         Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
         Story.fail(Provider.steerTurn, Provider.steerDeclined()),
-        Story.when(Thread.completeRemoteDelegated(parent, 0, answer, "BOTH_DONE")),
         Story.when(Thread.interrupt(parent, { holdQueue: stop })),
         Story.turnInterrupts(parent),
         ...(stop
@@ -197,7 +196,7 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.projection(parent, ({ subagents }) => {
           assert.deepEqual(
             subagents.map((task) => task.completionDelivery?.state),
-            [stop ? "disposed" : "delivered", "disposed"],
+            [stop ? "disposed" : "delivered"],
           );
         }),
       );
@@ -212,7 +211,11 @@ describe("Spec: Delegated Completion Delivery", () => {
       return story(
         Story.runningTurn(parent, "ask about docs and build"),
         Story.when(Thread.delegate(parent, "docs", { remoteChild })),
-        Story.when(Thread.delegate(parent, "build", { remoteChild })),
+        Story.when(
+          Thread.delegate(parent, "build", {
+            remoteChild: { ...remoteChild, threadId: Thread.ref("remote-build") },
+          }),
+        ),
         Story.emit(Provider.turnCompleted(parent)),
         Story.when(
           Thread.completeRemoteDelegated(parent, 1, RunId.make("run:build"), "BUILD_DONE"),
@@ -220,10 +223,8 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.turnStarts(parent, /BUILD_DONE/),
         Story.when(Thread.delegate(parent, "tests", { remoteChild })),
 
-        // The wake's own follow-up claims the reply that the first run also waits for.
-        Story.when(Thread.completeRemoteDelegated(parent, 2, answer, "BOTH_DONE")),
-        Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
-        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        // Fork: the wake's own follow-up joins the task the first run still waits for. The wake holds
+        // that run's delivery, so the reply is not steered in and waits for the wake to end.
         Story.when(Thread.completeRemoteDelegated(parent, 0, answer, "BOTH_DONE")),
         Story.when(Thread.interrupt(parent, { holdQueue: false })),
         Story.turnInterrupts(parent),
