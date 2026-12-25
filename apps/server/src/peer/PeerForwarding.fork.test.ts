@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
+import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -57,6 +58,28 @@ it.effect.each([true, undefined])(
       else expect(answer).toContain("would ignore compactionLimits");
       expect(called).toEqual(["orchestrator_capabilities"]);
     }),
+);
+
+it.effect("sends the Priority mark under the name an older linked environment knows", () =>
+  Effect.gen(function* () {
+    const sent: Array<unknown> = [];
+    const forwarding = yield* PeerForwarding.PeerForwarding.pipe(
+      Effect.provide(
+        layerForwarding({
+          call: (input) => {
+            sent.push(input.arguments);
+            return Effect.succeed({ sequence: 1 } as never);
+          },
+        }),
+      ),
+    );
+    yield* forwarding.call(scope, ThreadToolkit.tools.t3_thread_configure, box.environmentId, {
+      environmentId: box.environmentId,
+      threadId: boxThread,
+      priority: true,
+    });
+    expect(sent).toEqual([{ threadId: boxThread, coordinator: true }]);
+  }),
 );
 
 it.effect("names a retry key when a link loses the answer to a send that may have run", () =>

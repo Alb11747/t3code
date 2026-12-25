@@ -755,7 +755,7 @@ const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
   Toolkit.make(
     ...Object.values(toolkit.tools).map((tool) =>
       tool.setParameters(
-        withOlderArguments(advertisedArgumentsOnly(tool)).pipe(
+        withOlderArguments(tool.name, advertisedArgumentsOnly(tool)).pipe(
           Schema.decodeTo(Schema.toCodecJson(tool.parametersSchema)),
         ),
       ),

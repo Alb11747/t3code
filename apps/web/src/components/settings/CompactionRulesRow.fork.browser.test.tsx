@@ -29,7 +29,7 @@ it("adds a rule, and refuses one that would cover the same threads as another", 
   };
   await choose("Auto-compact", "At");
   await userEvent.type(page.getByRole("textbox", { name: "Auto-compact in tokens" }), "350,000");
-  await choose("Threads", "Coordinators");
+  await choose("Threads", "Priority");
   await userEvent.click(page.getByRole("button", { name: "Save" }));
   await expect.element(page.getByText(/already covers exactly these threads/)).toBeVisible();
   expect(saved).toEqual([]);

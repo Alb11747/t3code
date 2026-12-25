@@ -653,7 +653,7 @@ const launchesThread = McpToolAccess.startsThreads(
                   instanceId: modelSelection.instanceId,
                   account: requestedAccount,
                   stall: input.waitWhenOut,
-                  coordinator: input.coordinator,
+                  coordinator: input.priority,
                 }),
               ),
               Effect.mapError(
@@ -706,7 +706,7 @@ const launchesThread = McpToolAccess.startsThreads(
           ? {}
           : { compactionLimits: input.compactionLimits }),
         ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
-        ...(input.coordinator === true ? { routerCoordinator: true } : {}),
+        ...(input.priority === true ? { routerCoordinator: true } : {}),
         ...(reportTo === undefined ? {} : { reportTo }),
         ...(input.foldChildren === false ? { foldChildren: false } : {}),
         // A blank message is no message: clients that fill every optional field send "".

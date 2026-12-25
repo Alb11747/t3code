@@ -1518,7 +1518,7 @@ describe("ThreadAccountService.launchChoice", () => {
       coordinator: true,
       account: OTHER,
       error:
-        "A coordinator never waits for an account. Omit waitWhenOut to start it there and leave it free to move.",
+        "A priority thread never waits for an account. Omit waitWhenOut to start it there and leave it free to move.",
     },
     {
       name: "starts a Codex thread that names no wait",

@@ -401,7 +401,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       input.planUsageOnly === undefined &&
       input.codexFunding === undefined &&
       input.codexQuotaWait === undefined &&
-      input.coordinator === undefined &&
+      input.priority === undefined &&
       input.autoSettle === undefined &&
       input.needsAttention === undefined &&
       input.reportTo === undefined &&
@@ -458,8 +458,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           planUsageOnly: shell.planUsageOnly ?? false,
           ...(shell.codexFunding === undefined ? {} : { codexFunding: shell.codexFunding }),
           ...(shell.codexQuotaWait === undefined ? {} : { codexQuotaWait: shell.codexQuotaWait }),
-          coordinator: thread.routerCoordinator === true,
-          ...((yield* routerCoordinatorPending(projection)) ? { coordinatorPending: true } : {}),
+          priority: thread.routerCoordinator === true,
+          ...((yield* routerCoordinatorPending(projection)) ? { priorityPending: true } : {}),
           autoSettle: autoSettleChoiceOf(thread),
           ...(thread.needsAttention ? { needsAttention: thread.needsAttention } : {}),
           reportTo: thread.reportTo?.threadId ?? null,
@@ -649,7 +649,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           input.planUsageOnly !== undefined ||
           input.codexFunding !== undefined ||
           input.codexQuotaWait !== undefined ||
-          input.coordinator !== undefined ||
+          input.priority !== undefined ||
           reportTo !== undefined ||
           input.foldChildren !== undefined
         ) {
@@ -672,7 +672,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ...(input.codexQuotaWait === undefined
                 ? {}
                 : { codexQuotaWait: input.codexQuotaWait }),
-              ...(input.coordinator === undefined ? {} : { routerCoordinator: input.coordinator }),
+              ...(input.priority === undefined ? {} : { routerCoordinator: input.priority }),
               ...(reportTo === undefined ? {} : { reportTo }),
               subscribeTo,
               subscriptionDeliverWithinMinutes: input.subscriptionDeliverWithinMinutes,
@@ -736,7 +736,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return {
           sequence: yield* required(
             sequence,
-            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `compactionLimits`, `coordinator`, `autoSettle`, `needsAttention`, `reportTo`, `subscribeTo` or `account",
+            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `compactionLimits`, `priority`, `autoSettle`, `needsAttention`, `reportTo`, `subscribeTo` or `account",
           ),
           ...(modelSelection === undefined ? {} : { modelSelection }),
           ...(accountWarning === undefined ? {} : { accountWarning }),

@@ -6,6 +6,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { priorityMarkConflict, upgradePriorityMark } from "./priorityArgument.fork.ts";
 
 type Arguments = Record<string, unknown>;
 
@@ -58,12 +59,13 @@ const AnyArguments = Schema.Record(Schema.String, Schema.Unknown);
  * Runs before `accepted`, which refuses argument names the tool does not advertise. The same older
  * callers also send `dropThinking` with an account move, which no longer needs it.
  */
-export const withOlderArguments = (accepted: typeof AnyArguments) =>
-  AnyArguments.pipe(
+export const withOlderArguments = (toolName: string, accepted: typeof AnyArguments) =>
+  AnyArguments.check(Schema.makeFilter((input) => priorityMarkConflict(toolName, input))).pipe(
     Schema.decodeTo(
       accepted,
       SchemaTransformation.transform({
-        decode: ({ dropThinking: _, ...input }: Arguments) => upgradeCompactionArguments(input),
+        decode: ({ dropThinking: _, ...input }: Arguments) =>
+          upgradePriorityMark(toolName, upgradeCompactionArguments(input)),
         encode: (input: Arguments) => input,
       }),
     ),

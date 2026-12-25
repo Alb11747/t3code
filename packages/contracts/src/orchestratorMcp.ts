@@ -139,7 +139,7 @@ export const OrchestratorMcpLaunchAccountFields = {
   waitWhenOut: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "With `account`: wait while it is out, up to its weekly reset. Default true on Claude, except coordinators. false: only start there.",
+        "With `account`: wait while it is out, up to its weekly reset. Default true on Claude, except priority threads. false: only start there.",
     }),
   ),
 };
@@ -170,19 +170,22 @@ export const OrchestratorMcpCompactAfterIdle = Schema.optional(
 );
 
 /**
- * Fork: marks the thread a coordinator for the quota router (`X-T3-Router-Coordinator`), which
- * replaces its Worker and Delegate marks. Agents must not mark themselves to escape a hold.
+ * Fork: the thread's Priority mark, stored as `routerCoordinator` and sent to the quota router as
+ * `X-T3-Router-Coordinator`, which replaces its Worker and Delegate marks. Agents must not mark
+ * themselves to escape a hold.
  */
-const coordinatorGuard =
-  "only for a thread that coordinates other agents. Never set it to get past a hold, pause or worker limit.";
-export const OrchestratorMcpLaunchCoordinator = Schema.optional(
+const priorityMark =
+  "Priority mark (was `coordinator`; not message priority): the quota router puts this thread first";
+const priorityGuard =
+  "Only for a thread that coordinates other agents. Never set it to get past a hold, pause or worker limit.";
+export const OrchestratorMcpLaunchPriority = Schema.optional(
   Schema.Boolean.annotate({
-    description: `Quota router coordinator tier from the first turn, ${coordinatorGuard}`,
+    description: `${priorityMark}, from its first turn. ${priorityGuard}`,
   }),
 );
-export const OrchestratorMcpConfigureCoordinator = Schema.optional(
+export const OrchestratorMcpConfigurePriority = Schema.optional(
   Schema.Boolean.annotate({
-    description: `Quota router coordinator tier, ${coordinatorGuard} Set it on a coordinator, its standby or one taking over; false clears it, as on an outgoing coordinator. It can move a warm thread to another account instead of waiting. A live Claude process applies it at its next turn (after any background work ends); the read's coordinatorPending is true until then.`,
+    description: `${priorityMark}. ${priorityGuard} Set it on a coordinator, its standby or one taking over; false clears it, as on an outgoing coordinator. It can move a warm thread to another account instead of waiting. A live Claude process applies it at its next turn (after any background work ends); the read's priorityPending is true until then.`,
   }),
 );
 

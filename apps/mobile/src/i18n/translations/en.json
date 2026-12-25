@@ -7378,7 +7378,6 @@
   "52547b3a651b45b0": "No rules. Agents still get a reminder, and Claude Code and Codex compact at their own limits.",
   "edeb64e1cef74027": "The provider limit is reached before auto-compact, so these threads can compact in the middle of a turn.",
   "e749f35c34d05941": "The rule covers threads that match everything you choose here.",
-  "d894cde1498c46ea": "Coordinators",
   "20df50cb586eaf35": "Long-running owners",
   "123dba683f3d3d0b": "Scheduled threads",
   "c4dbb6883ec24931": "Other threads",

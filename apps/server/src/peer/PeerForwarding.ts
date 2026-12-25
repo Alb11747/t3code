@@ -30,6 +30,7 @@ import type * as Tool from "effect/ai/Tool";
 import { PeerReportersTool } from "./reportToProtocol.fork.ts";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
+import { downgradePriorityMark } from "../mcp/priorityArgument.fork.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import {
   DEFAULT_WAIT_TIMEOUT_MS,
@@ -243,7 +244,7 @@ const make = Effect.gen(function* () {
         environmentId,
         tool: toolName,
         questionCursor,
-        arguments: args,
+        arguments: downgradePriorityMark(toolName, args),
         limits,
         ...(sender === undefined ? {} : { sender }),
         success: success as Schema.Decoder<A>,

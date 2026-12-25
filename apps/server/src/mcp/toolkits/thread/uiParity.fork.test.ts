@@ -570,6 +570,31 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
     }),
   );
 
+  it.effect("sets the Priority mark under its new and older name", () =>
+    Effect.gen(function* () {
+      const marked = () =>
+        call("t3_thread_configure", {}).pipe(
+          Effect.map((result) => resultOf(result).value.priority),
+        );
+      expect(yield* marked()).toBe(false);
+      for (const [name, value] of [
+        ["priority", true],
+        ["coordinator", false],
+        ["coordinator", true],
+        ["priority", false],
+      ] as const) {
+        expect(succeeded(yield* call("t3_thread_configure", { [name]: value }))).toBe("ok");
+        expect(yield* marked()).toBe(value);
+      }
+      const refused = yield* call("t3_thread_configure", {
+        priority: true,
+        coordinator: false,
+      }).pipe(Effect.flip);
+      expect(refused.message).toContain("Pass only `priority`.");
+      expect(yield* marked()).toBe(false);
+    }),
+  );
+
   it.effect("saves subscriptions on the listener and reads them back from both sides", () =>
     Effect.gen(function* () {
       const threads = yield* ThreadManagement.ThreadManagementService;

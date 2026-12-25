@@ -203,7 +203,7 @@ export function runHandlersForkSuite({ clientLaunchHarness }: HandlersFixtures) 
       });
       // Left out, the account service decides whether the thread waits.
       yield* launch({ account: "spare@example.com" });
-      yield* launch({ account: "spare@example.com", coordinator: true });
+      yield* launch({ account: "spare@example.com", priority: true });
       expect(launched.splice(1).map((input) => input.accountChoice?.stall)).toEqual([true, false]);
       hub.renamed = true;
       yield* launch(asked);

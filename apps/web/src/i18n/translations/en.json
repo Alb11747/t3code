@@ -12537,7 +12537,6 @@
   "1394b25c29afae17": "Set by a compaction rule in provider settings.",
   "bd5246587a13a8ba": "This is reached before auto-compact, so the thread can compact in the middle of a turn.",
   "371f9d1072bbbf6e": "This model compacts by itself before this size, even during a turn. Set a lower limit to compact between turns.",
-  "d894cde1498c46ea": "Coordinators",
   "20df50cb586eaf35": "Long-running owners",
   "123dba683f3d3d0b": "Scheduled threads",
   "c4dbb6883ec24931": "Other threads",
@@ -12577,7 +12576,6 @@
   "2092e5cbaa2e35a4": "Provider limit",
   "afb6197d38727716": "Compaction limits",
   "1e0b69f632b42481": "claude codex context tokens reminder auto-compact provider limit rules",
-  "a7176b526d3e8c1e": "coordinator owner subagent scheduled thread model project",
   "9c93f6060a638de2": ["5-hour ", ["percent"], "%"],
   "abe2f8cddae4b973": ["weekly ", ["percent"], "%"],
   "9913ab0bad356a22": "Counts both the 5-hour and weekly limit.",
@@ -12803,5 +12801,6 @@
   "0e8175709eec2eca": ["ends ", ["duration"]],
   "d8abbb2eb4134023": ["Queued for ", ["machine"], " by the agent"],
   "3c06068be39147d1": ["Not moved to ", ["machine"], ": ", ["reason"]],
-  "45e7b7a2531ca9ed": "Checking when usage resets…"
+  "45e7b7a2531ca9ed": "Checking when usage resets…",
+  "c748d714d08a9317": "priority coordinator owner subagent scheduled thread model project"
 }

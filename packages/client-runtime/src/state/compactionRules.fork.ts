@@ -13,12 +13,13 @@ import {
   ThreadType,
 } from "@t3tools/contracts";
 import { mSource, msg } from "gt-i18n";
-import type { M } from "gt-i18n";
+import type { M, Msg } from "gt-i18n";
 
 import { resolveProviderInstanceDisplayName } from "./providerInstanceDisplay.ts";
 
-const COMPACTION_THREAD_TYPE_LABELS: Readonly<Record<ThreadType, string>> = {
-  coordinator: msg("Coordinators"),
+const COMPACTION_THREAD_TYPE_LABELS: Readonly<Record<ThreadType, string | Msg>> = {
+  // The threads with the thread menu's Priority mark, whatever else they are.
+  coordinator: msg({ context: "this thread goes before others when usage is short" })`Priority`,
   owner: msg("Long-running owners"),
   scheduled: msg("Scheduled threads"),
   subagent: msg("Subagents"),

@@ -91,7 +91,7 @@ const isRouterAccountAlias = Schema.is(RouterAccountAlias);
 const NOT_ROUTED =
   "This thread's provider does not route through one CLI Proxy quota router with several accounts.";
 const COORDINATOR_WAIT =
-  "A coordinator never waits for an account. Omit waitWhenOut to start it there and leave it free to move.";
+  "A priority thread never waits for an account. Omit waitWhenOut to start it there and leave it free to move.";
 const unsupportedWait = (instanceId: ProviderInstanceId) =>
   fail(
     `waitWhenOut works only for Claude threads; ${instanceId} would look hung while it waits. Omit waitWhenOut.`,

@@ -921,7 +921,7 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     searchTerms: [
       msg("claude codex context tokens reminder auto-compact provider limit rules"),
-      msg("coordinator owner subagent scheduled thread model project"),
+      msg("priority coordinator owner subagent scheduled thread model project"),
     ],
   },
   {
