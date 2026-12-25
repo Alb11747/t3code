@@ -25,6 +25,7 @@ import * as Stream from "effect/Stream";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { readInFull, StepArchive } from "./StepArchive.fork.ts";
 
 /** Output bypasses orchestration events; expanded rows receive tails, coalesced appends, then persisted output. */
 
@@ -115,6 +116,7 @@ export const make = Effect.gen(function* () {
   const observeRead = yield* HistoryReads.HistoryReads;
   const eventSink = yield* EventSink.EventSinkV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const stepArchive = yield* StepArchive;
   const tails = new Map<string, TerminalOutputState>();
   const finished = new Map<string, TerminalOutputState>();
   const subscribers = new Map<string, Set<Subscriber>>();
@@ -232,7 +234,9 @@ export const make = Effect.gen(function* () {
             ),
             Effect.forkScoped,
           );
-        const item = yield* projections.getTurnItem(target);
+        const item = yield* projections
+          .getTurnItem(target)
+          .pipe(Effect.flatMap((stored) => readInFull(stepArchive, target, stored)));
         // Non-command rows would hold output subscriptions open forever.
         if (item === null || item.type !== "command_execution") {
           return yield* new OrchestrationV2CommandOutputError({

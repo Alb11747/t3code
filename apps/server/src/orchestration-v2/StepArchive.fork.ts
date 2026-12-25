@@ -124,7 +124,7 @@ export interface StepArchiveShape {
   readonly restore: (threadId: ThreadId) => Effect.Effect<void>;
   /** Whether `restore` is running or ran recently, so the thread must keep its steps. */
   readonly keepsOpen: (threadId: string) => Effect.Effect<boolean>;
-  /** The full form of a step the database no longer has. */
+  /** The full form of a step the database no longer has. Most readers want `readInFull`. */
   readonly find: (input: {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
@@ -137,6 +137,21 @@ export class StepArchive extends Context.Reference<StepArchiveShape | null>(
   "t3/orchestration-v2/StepArchive",
   { defaultValue: () => null },
 ) {}
+
+/** The step as stored, or its saved copy where the cleanup deleted or shortened it. */
+export const readInFull = (
+  archive: StepArchiveShape | null,
+  source: { readonly threadId: ThreadId; readonly itemId: TurnItemId },
+  stored: OrchestrationV2TurnItem | null,
+): Effect.Effect<OrchestrationV2TurnItem | null> =>
+  archive === null || (stored !== null && !mayBeShortened(stored))
+    ? Effect.succeed(stored)
+    : archive.find(source).pipe(
+        Effect.map((saved) => saved ?? stored),
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not read a saved tool call", { cause }).pipe(Effect.as(stored)),
+        ),
+      );
 
 const threadKey = (threadId: string) =>
   NodeCrypto.createHash("sha256").update(threadId).digest("hex").slice(0, 32);
@@ -279,7 +294,6 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
       all.filter(({ kind }) => kind === "steps").map(({ file }) => readSegment(file)),
     );
 
-  /** Returns whether the thread had any saved steps. */
   const putBack = Effect.fnUntraced(function* (threadId: string) {
     const saved = yield* savedSteps(threadId);
     // Newest first: a step saved twice changed in between, and the first insert wins.
@@ -317,14 +331,14 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
         yield* Effect.yieldNow;
       }
     }
-    return saved.length > 0;
   });
 
   // Holds a thread from the moment its restore starts. The cleanup checks it inside each delete,
-  // so a step is either deleted before the restore looks for it or not at all.
+  // so a step is either deleted before the restore looks for it or not at all. A thread without
+  // files is held too: its first one may be on its way.
   const opened = yield* Cache.makeWith(putBack, {
     capacity: Number.POSITIVE_INFINITY,
-    timeToLive: (exit) => (Exit.isSuccess(exit) && exit.value ? OPENED_FOR : 0),
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? OPENED_FOR : 0),
   });
 
   const restore: StepArchiveShape["restore"] = Effect.fn("StepArchive.restore")(
@@ -358,7 +372,7 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
     itemId,
   }) {
     let newest: OrchestrationV2TurnItem | null = null;
-    for (const { file } of (yield* segments(threadId)).toReversed()) {
+    for (const { kind, file } of (yield* segments(threadId)).toReversed()) {
       const step = (yield* readSegment(file)).find(
         ({ item }) => item.turn_item_id === itemId && item.thread_id === threadId,
       );
@@ -367,8 +381,9 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
         try: () => decodeItem(step.item.payload_json),
         catch: failed(`Could not decode the saved tool call ${itemId}`),
       });
-      // A step shortened before it was deleted has its full output in an older file.
-      if (!mayBeShortened(item)) return item;
+      // A step shortened before it was deleted has its full output in an older file. The copy there
+      // can look shortened as well, because `capToolItemForStorage` leaves the same marks.
+      if (kind === "output" || !mayBeShortened(item)) return item;
       newest ??= item;
     }
     return newest;

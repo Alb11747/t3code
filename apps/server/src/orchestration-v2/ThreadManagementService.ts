@@ -93,7 +93,6 @@ import {
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { StepArchive } from "./StepArchive.fork.ts";
-import { mayBeShortened } from "./toolItemStorage.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { isToolOutputExpired, projectTurnItemForDetail } from "./WireProjection.ts";
@@ -3044,20 +3043,6 @@ const make = Effect.gen(function* () {
             : openTranscript(threadId)
         ).pipe(
           Effect.andThen(orchestrator.getTimelinePage(threadId, options)),
-          Effect.flatMap((page) => {
-            const [row] = page.items;
-            // One step asked for by id is read in full, also after its output was shortened.
-            return options.itemId === undefined || row === undefined || !mayBeShortened(row.item)
-              ? Effect.succeed(page)
-              : orchestrator
-                  .getTurnItem({ threadId: row.sourceThreadId, itemId: row.sourceItemId })
-                  .pipe(
-                    Effect.map((item) => ({
-                      ...page,
-                      items: [{ ...row, item: item ?? row.item }],
-                    })),
-                  );
-          }),
           Effect.flatMap((page) =>
             withLiveRows(page.items).pipe(Effect.map((items) => ({ ...page, items }))),
           ),

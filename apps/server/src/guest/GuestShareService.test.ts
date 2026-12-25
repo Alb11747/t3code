@@ -49,6 +49,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
+import { StepArchive, type StepArchiveShape } from "../orchestration-v2/StepArchive.fork.ts";
 import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -535,9 +536,10 @@ const writeItem = (
         Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
         "type" | "status" | "toolName" | "input" | "output"
       >,
+  inRun?: RunId,
 ) =>
   Effect.gen(function* () {
-    const runId = yield* ownerRun;
+    const runId = inRun ?? (yield* ownerRun);
     const eventSink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
     yield* eventSink.write({
@@ -1135,6 +1137,111 @@ it.effect("serves the shared thread's files to its guest, never another thread's
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
+/** Finishes the shared thread's first run and forks the thread there. */
+const forkAfterFirstRun = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const run = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs[0]!;
+  const now = yield* DateTime.now;
+  yield* (yield* EventSink.EventSinkV2).write({
+    events: [
+      {
+        id: EventId.make("event:run-done"),
+        type: "run.updated",
+        threadId,
+        runId: run.id,
+        providerInstanceId: instanceId,
+        occurredAt: now,
+        payload: { ...run, status: "completed", completedAt: now },
+      },
+    ],
+  });
+  const forkId = ThreadId.make("thread:guest-share-fork");
+  yield* orchestrator.dispatch({
+    type: "thread.fork",
+    commandId: CommandId.make("fork"),
+    sourceThreadId: threadId,
+    targetThreadId: forkId,
+    sourcePoint: { type: "run", runId: run.id },
+    createdBy: "user",
+    creationSource: "web",
+  });
+  return forkId;
+});
+
+const joinAsGuest = Effect.fn(function* (threadId: ThreadId) {
+  const guestShares = yield* GuestShareService.GuestShareService;
+  const { url } = yield* guestShares.create({ threadId });
+  const { token } = yield* guestShares.redeem({
+    credential: url.slice(url.indexOf("#") + 1),
+    name: "Sam",
+  });
+  return token;
+});
+
+it.effect("gives a fork's guest the full output of a source command that was shortened", () => {
+  const saved = new Map<TurnItemId, OrchestrationV2TurnItem>();
+  const unused = () => Effect.die("Guest reads do not need this");
+  const archive: StepArchiveShape = {
+    read: unused,
+    save: unused,
+    savedSteps: unused,
+    keepsOpen: unused,
+    remove: unused,
+    restore: () => Effect.void,
+    find: ({ threadId: source, itemId }) =>
+      Effect.succeed(source === threadId ? (saved.get(itemId) ?? null) : null),
+  };
+  return Effect.gen(function* () {
+    const { orchestrator, guestShares } = yield* shareThread;
+    const command = Effect.fn(function* (id: string, runId?: RunId) {
+      const itemId = yield* writeItem(
+        id,
+        {
+          type: "command_execution",
+          status: "completed",
+          input: "make",
+          output: "[truncated]\nend\n",
+        },
+        runId,
+      );
+      const item = yield* orchestrator.getTurnItem({ threadId, itemId });
+      assert(item?.type === "command_execution");
+      saved.set(itemId, { ...item, output: "start\nend\n" });
+      return itemId;
+    });
+    const inherited = yield* command("item:before-fork");
+    const forkId = yield* forkAfterFirstRun;
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("owner-message-after-fork"),
+      threadId,
+      messageId: MessageId.make("message:after-fork"),
+      text: "Build it again",
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+    const later = yield* command("item:after-fork", runs.find((run) => run.ordinal === 2)!.id);
+
+    const session = yield* joinAsGuest(forkId);
+    const { item } = yield* guestShares.item(session, inherited);
+    const frames = yield* Stream.runCollect(yield* guestShares.commandOutput(session, inherited));
+    assert.deepEqual(
+      {
+        detail: item?.type === "command_execution" ? item.output : null,
+        frames: Array.from(frames, (frame) => frame.text),
+      },
+      { detail: "start\nend\n", frames: ["start\nend\n"] },
+    );
+    // A saved copy opens nothing the fork does not show.
+    const detail = yield* Effect.flip(guestShares.item(session, later));
+    const output = yield* Effect.flip(guestShares.commandOutput(session, later));
+    assert.deepEqual([detail.reason, output.reason], ["unavailable", "unavailable"]);
+  }).pipe(Effect.provide(layerTest.pipe(Layer.provide(Layer.succeed(StepArchive, archive)))));
+});
+
 it.effect("gives a fork's guest the files on messages the fork shows from its source", () =>
   Effect.gen(function* () {
     const { orchestrator } = yield* shareThread;
@@ -1167,37 +1274,9 @@ it.effect("gives a fork's guest the files on messages the fork shows from its so
       return image;
     });
     const inherited = yield* ownerImage("before.png");
-    const run = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs[0]!;
-    const now = yield* DateTime.now;
-    yield* (yield* EventSink.EventSinkV2).write({
-      events: [
-        {
-          id: EventId.make("event:run-done"),
-          type: "run.updated",
-          threadId,
-          runId: run.id,
-          providerInstanceId: instanceId,
-          occurredAt: now,
-          payload: { ...run, status: "completed", completedAt: now },
-        },
-      ],
-    });
-    const forkId = ThreadId.make("thread:guest-share-fork");
-    yield* orchestrator.dispatch({
-      type: "thread.fork",
-      commandId: CommandId.make("fork"),
-      sourceThreadId: threadId,
-      targetThreadId: forkId,
-      sourcePoint: { type: "run", runId: run.id },
-      createdBy: "user",
-      creationSource: "web",
-    });
+    const forkId = yield* forkAfterFirstRun;
     const later = yield* ownerImage("after.png");
-    const { url } = yield* guestShares.create({ threadId: forkId });
-    const { token: session } = yield* guestShares.redeem({
-      credential: url.slice(url.indexOf("#") + 1),
-      name: "Sam",
-    });
+    const session = yield* joinAsGuest(forkId);
 
     assert.equal(
       (yield* guestShares.attachment(session, inherited.id)).attachment.id,

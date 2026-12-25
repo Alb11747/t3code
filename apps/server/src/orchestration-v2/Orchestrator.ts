@@ -294,7 +294,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { StepArchive } from "./StepArchive.fork.ts";
+import { readInFull, StepArchive } from "./StepArchive.fork.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
   DispatchModeLimit,
@@ -392,7 +392,6 @@ import {
   contextTokensAtRunEnd,
   TURN_END_WINDOW,
 } from "./TurnEndCompaction.fork.ts";
-import { mayBeShortened } from "./toolItemStorage.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -27114,9 +27113,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ),
     getTimelinePage: Effect.fn("OrchestratorV2.getTimelinePage")(function (threadId, options) {
-      return projectionStore
+      const stored = projectionStore
         .getTimelinePage(threadId, options)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      // Only a step asked for by id is worth reading files for.
+      if (options.itemId === undefined) return stored;
+      return Effect.flatMap(stored, (page) =>
+        Effect.forEach(page.items, (row) =>
+          readInFull(
+            stepArchive,
+            { threadId: row.sourceThreadId, itemId: row.sourceItemId },
+            row.item,
+          ).pipe(Effect.map((item) => ({ ...row, item: item ?? row.item }))),
+        ).pipe(Effect.map((items) => ({ ...page, items }))),
+      );
     }),
     getMessageCount: Effect.fn("OrchestratorV2.getMessageCount")(function (threadId) {
       return projectionStore
@@ -27145,20 +27155,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
         ),
-        Effect.filterOrElse(
-          (item) => item !== null && !mayBeShortened(item),
-          (item) =>
-            stepArchive === null
-              ? Effect.succeed(item)
-              : stepArchive.find(input).pipe(
-                  Effect.map((saved) => saved ?? item),
-                  Effect.catch((cause) =>
-                    Effect.logWarning("Could not read a saved tool call", { cause }).pipe(
-                      Effect.as(item),
-                    ),
-                  ),
-                ),
-        ),
+        Effect.flatMap((item) => readInFull(stepArchive, input, item)),
       );
     }),
     getThreadRecords: Effect.fn("OrchestratorV2.getThreadRecords")(

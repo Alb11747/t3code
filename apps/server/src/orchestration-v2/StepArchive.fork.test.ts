@@ -30,6 +30,7 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as StepArchive from "./StepArchive.fork.ts";
+import { capToolItemForStorage } from "./toolItemStorage.ts";
 
 const database = SqlitePersistence.layerMemory;
 const stores = Layer.mergeAll(
@@ -44,6 +45,7 @@ interface Disk {
   freeBytes: number;
   failWrites: boolean;
   failFlushes: boolean;
+  onSaving: Effect.Effect<void>;
   onSaved: Effect.Effect<void>;
   onRead: Effect.Effect<void>;
   readonly directory: string;
@@ -57,6 +59,7 @@ const setup = Effect.gen(function* () {
     freeBytes: 100 * GIB,
     failWrites: false,
     failFlushes: false,
+    onSaving: Effect.void,
     onSaved: Effect.void,
     onRead: Effect.void,
     directory: path.join(directory, "tool-call-archive"),
@@ -95,9 +98,9 @@ const setup = Effect.gen(function* () {
         real.readFile(file),
       ),
     rename: (from, to) =>
-      Effect.andThen(
-        real.rename(from, to),
-        Effect.suspend(() => disk.onSaved),
+      Effect.suspend(() => disk.onSaving).pipe(
+        Effect.andThen(real.rename(from, to)),
+        Effect.andThen(Effect.suspend(() => disk.onSaved)),
       ),
   });
   const files = real.exists(disk.directory).pipe(
@@ -217,6 +220,20 @@ const step = (thread: ThreadId, name: string, ordinal: number, now: DateTime.Utc
     makeDynamicToolItem(thread, TurnItemId.make(name), now, { ordinal, output }),
   );
 
+const compaction = (now: DateTime.Utc) => {
+  const {
+    toolName: _toolName,
+    input: _input,
+    output: _output,
+    ...base
+  } = makeDynamicToolItem(threadId, TurnItemId.make("compaction"), now, { ordinal: 2 });
+  return turnItemUpdatedEvent("event:compaction", {
+    ...base,
+    type: "compaction",
+    driver: TEST_PROVIDER_DRIVER,
+  } as OrchestrationV2TurnItem);
+};
+
 it.effect("deleted steps come back exactly when their thread opens, and go again later", () =>
   withArchive((_disk, files) =>
     Effect.gen(function* () {
@@ -333,20 +350,10 @@ it.effect("output shortened after a compaction can still be read in full", () =>
         ordinal: 1,
         output: log,
       });
-      const {
-        toolName: _toolName,
-        input: _input,
-        output: _output,
-        ...base
-      } = makeDynamicToolItem(threadId, TurnItemId.make("compaction"), now, { ordinal: 2 });
       yield* ingest([
         threadCreatedEvent("event:thread", makeThread(threadId, now)),
         turnItemUpdatedEvent("event:tool", tool),
-        turnItemUpdatedEvent("event:compaction", {
-          ...base,
-          type: "compaction",
-          driver: TEST_PROVIDER_DRIVER,
-        } as OrchestrationV2TurnItem),
+        compaction(now),
       ]);
       yield* TestClock.adjust("2 days");
       disk.failWrites = true;
@@ -369,6 +376,44 @@ it.effect("output shortened after a compaction can still be read in full", () =>
       assert.equal((yield* prune).deletedStepCount, 1);
       assert.equal(yield* files, 2);
       assert.deepEqual(yield* find({ threadId, itemId: tool.id }), tool);
+    }),
+  ),
+);
+
+it.effect("a command cut down when it was stored is still found with the output it had then", () =>
+  withArchive(() =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const itemId = TurnItemId.make("command");
+      const {
+        toolName: _toolName,
+        output: _output,
+        ...base
+      } = makeDynamicToolItem(threadId, itemId, now, { ordinal: 1 });
+      yield* ingest([
+        threadCreatedEvent("event:thread", makeThread(threadId, now)),
+        turnItemUpdatedEvent(
+          "event:command",
+          capToolItemForStorage({
+            ...base,
+            type: "command_execution",
+            input: "x".repeat(200 * 1024),
+            output: `first line\n${"line\n".repeat(8_000)}`,
+            exitCode: 0,
+          }),
+        ),
+        compaction(now),
+      ]);
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const stored = yield* store.getTurnItem({ threadId, itemId });
+      assert.include(JSON.stringify(stored), "characters removed");
+      yield* TestClock.adjust("2 days");
+      assert.equal((yield* prune).expiredOutputCount, 1);
+      yield* TestClock.adjust("30 days");
+      assert.equal((yield* prune).deletedStepCount, 1);
+      const found = yield* (yield* archive).find({ threadId, itemId });
+      assert.isTrue(JSON.stringify(found).includes("first line"), "found the shortened copy");
+      assert.deepEqual(found, stored);
     }),
   ),
 );
@@ -458,20 +503,10 @@ it.effect("a step that changes while its output is shortened is found as it beca
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const now = yield* DateTime.now;
-      const {
-        toolName: _toolName,
-        input: _input,
-        output: _output,
-        ...base
-      } = makeDynamicToolItem(threadId, TurnItemId.make("compaction"), now, { ordinal: 2 });
       yield* ingest([
         threadCreatedEvent("event:thread", makeThread(threadId, now)),
         step(threadId, "tool", 1, now, "old ".repeat(5_000)),
-        turnItemUpdatedEvent("event:compaction", {
-          ...base,
-          type: "compaction",
-          driver: TEST_PROVIDER_DRIVER,
-        } as OrchestrationV2TurnItem),
+        compaction(now),
       ]);
       yield* TestClock.adjust("2 days");
       let changed = false;
@@ -507,14 +542,16 @@ it.effect("an unreadable file does not hide the readable ones", () =>
   ),
 );
 
-it.effect("a thread that opens while it is being cleaned up keeps its steps", () =>
+it.effect.each([
+  { moment: "before its first file is there", hook: "onSaving" },
+  { moment: "before the first delete", hook: "onSaved" },
+] as const)("a thread that opens $moment keeps its steps", ({ hook }) =>
   withArchive((disk) =>
     Effect.gen(function* () {
       yield* idleThread;
       const before = yield* storedRows;
       const { restore } = yield* archive;
-      // The steps are on disk by now, and the first delete comes next.
-      disk.onSaved = restore(threadId);
+      disk[hook] = restore(threadId);
       assert.equal((yield* prune).deletedStepCount, 0);
       assert.deepEqual((yield* storedRows).items, before.items);
     }),
