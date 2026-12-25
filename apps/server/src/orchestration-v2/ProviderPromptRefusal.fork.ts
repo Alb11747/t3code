@@ -23,8 +23,19 @@ const PROMPT_REFUSAL_TAGS = [
   "ClaudeMcpRegistrationTimeoutError",
 ] as const;
 
+/** The usage limit a provider refused this start with, if it did so before accepting the prompt. */
+export const refusedUsageLimit = (
+  error: unknown,
+): ProviderAdapter.ProviderAdapterProtocolError["usageLimit"] =>
+  isProviderAdapterProtocolError(error)
+    ? error.usageLimit
+    : Predicate.hasProperty(error, "cause")
+      ? refusedUsageLimit(error.cause)
+      : undefined;
+
 export const refusedBeforePrompt = (error: unknown): boolean =>
   PROMPT_REFUSAL_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
+  refusedUsageLimit(error) !== undefined ||
   (isProviderAdapterTurnStartError(error) && error.refusedBeforePrompt === true) ||
   (isProviderAdapterProtocolError(error) &&
     ((error.driver === "claudeAgent" && error.detail === CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL) ||

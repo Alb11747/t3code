@@ -4093,6 +4093,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     "late-reset",
     "expired-reset",
     "expired-late-reset",
+    "reset-before-handling",
   ] as const)(
     "resolves a direct login's usage-limit resetAt from rate-limit snapshots (%s)",
     (mode) =>
@@ -4105,10 +4106,15 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         // The window of an earlier limit; Codex has sent nothing newer yet.
         const expired = {
           ...allowance,
-          primary: { ...allowance.primary, resetsAt: 1_782_622_000 },
+          primary: {
+            ...allowance.primary,
+            resetsAt: mode === "reset-before-handling" ? 1_782_622_500 : 1_782_622_000,
+          },
         };
-        // The fake client ends its turns at this time.
-        yield* TestClock.setTime(1_782_622_442_000);
+        // The fake client ends its turns at 1_782_622_442.
+        yield* TestClock.setTime(
+          mode === "reset-before-handling" ? 1_782_622_560_000 : 1_782_622_442_000,
+        );
         const readStarted = yield* Deferred.make<void>();
         const releaseRead = yield* Deferred.make<void>();
         const { harness, thread, controller } = yield* openCodexHarness({
@@ -4117,7 +4123,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
-                if (mode.startsWith("expired")) {
+                if (mode.startsWith("expired") || mode === "reset-before-handling") {
                   yield* controller.emitNotification("account/rateLimits/updated", {
                     rateLimits: expired,
                   });
@@ -4170,8 +4176,10 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             "late-reset": null,
             "expired-reset": allowanceResetAt,
             "expired-late-reset": null,
+            "reset-before-handling": allowanceResetAt,
           }[mode],
         );
+        assert.isTrue(terminal.failure.directLogin);
         if (mode === "expired-late-reset") {
           // A repeat of the old window must not fill the reset in, or the real one is ignored.
           yield* controller.emitNotification("account/rateLimits/updated", { rateLimits: expired });

@@ -5,7 +5,7 @@ import {
   codexCreditBlockDisabledOf,
   type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts/settings";
-import { CommandId, type RunId } from "@t3tools/contracts/baseSchemas";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -67,23 +67,8 @@ const makeSweep = Effect.gen(function* () {
   const policy = usage.routerPolicy
     ? yield* makePolicyWake(usage.routerPolicy, due.invalidate)
     : undefined;
-  // Runs that failed on a direct login, so a waiting candidate reads its launch config only once.
-  const directRuns = new Set<RunId>();
   let lastHolds = "";
   let usageChanged = false;
-  const failedOnDirectLogin = Effect.fnUntraced(function* (
-    thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
-  ) {
-    if (thread.modelSelection === undefined) return false;
-    const reading = yield* usage
-      .check({
-        modelSelection: thread.modelSelection,
-        accountChoice: thread.accountChoice,
-        cwd: yield* recoveryCwd(thread.id),
-      })
-      .pipe(Effect.timeoutOption("15 seconds"));
-    return Option.isSome(reading) && reading.value.nativeRoute === true;
-  });
   yield* forkParked(
     Stream.runForEach(usage.changes, () =>
       Effect.sync(() => {
@@ -114,8 +99,6 @@ const makeSweep = Effect.gen(function* () {
       snooze: preferences.snoozeLimitedThreads,
     });
     const refreshStartedAt = new Map<string, number>();
-    const candidateRuns = new Set(candidates.map((thread) => thread.latestRunId));
-    for (const runId of directRuns) if (!candidateRuns.has(runId)) directRuns.delete(runId);
     let acted = false;
     for (const candidate of candidates) {
       let thread = candidate;
@@ -134,13 +117,10 @@ const makeSweep = Effect.gen(function* () {
       // decides like upstream, unless the thread asked to wait.
       if (
         codexHold &&
+        thread.codexDirectLogin === true &&
         thread.codexQuotaWait !== "until-reset" &&
-        thread.latestRunId !== null &&
-        thread.limitRecovery?.runId !== thread.latestRunId &&
-        (!preferences.autoResumeLimitedThreads || thread.usageLimitResetAt == null) &&
-        (directRuns.has(thread.latestRunId) || (yield* failedOnDirectLogin(thread)))
+        thread.limitRecovery?.runId !== thread.latestRunId
       ) {
-        directRuns.add(thread.latestRunId);
         codexHold = false;
         thread = { ...thread, planUsageOnly: false };
       }

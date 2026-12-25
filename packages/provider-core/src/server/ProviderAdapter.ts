@@ -669,6 +669,10 @@ export class ProviderAdapterProtocolError extends Schema.TaggedError<ProviderAda
     driver: ProviderDriverKind,
     detail: Schema.String,
     reason: Schema.optional(ProviderAdapterFailureReason),
+    /** Fork: the provider refused the turn at its usage limit before it accepted the prompt. */
+    usageLimit: Schema.optional(
+      Schema.Struct({ resetAt: Schema.NullOr(Schema.String), directLogin: Schema.Boolean }),
+    ),
     cause: Schema.optional(Schema.Defect()),
     payload: Schema.optional(Schema.Unknown),
   },

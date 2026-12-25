@@ -48,7 +48,6 @@ import {
 import {
   codexRateLimitsToUpdate,
   mergeCodexRateLimits,
-  activeCodexUsageLimit,
   codexUsageLimitResetAt,
   codexMessageResetAt,
   codexTimeZone,
@@ -1622,15 +1621,12 @@ function withCodexManagedFailure(
 function failureResetAt(
   failure: OrchestrationV2ProviderFailure,
   text: { readonly failedAt: DateTime.Utc; readonly zone: DateTime.TimeZone },
-  /** The session's allowance; only a direct login's, because a router's can be another account's. */
-  directSnapshot?: CodexRateLimitSnapshot,
+  /** From the session's allowance; only a direct login's, because a router's can be another account's. */
+  directResetAt: string | null = null,
 ) {
   if (failure.code === "quota_admission_limited") return failure.resetAt ?? null;
   if (!codexUsageLimitError(failure.code)) return null;
-  return (
-    activeCodexUsageLimit(directSnapshot, text.failedAt)?.resetAt ??
-    codexMessageResetAt(failure.message, text.failedAt, text.zone)
-  );
+  return directResetAt ?? codexMessageResetAt(failure.message, text.failedAt, text.zone);
 }
 
 /** Whether admission found this turn spends its own Codex login, with no router in between. */
@@ -8896,12 +8892,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const terminalStatus = providerTurnStatusToTerminal(input.status);
             if (terminalStatus === "failed") {
               const failure = resolveRootFailure(input);
+              const directLogin = spendsDirectLogin(input.context.input);
               const resetAt = failureResetAt(
                 failure,
                 { failedAt: input.completedAt, zone: codexZone },
-                spendsDirectLogin(input.context.input)
-                  ? yield* Ref.get(rateLimitSnapshot)
-                  : undefined,
+                // The window can reset between the end of the turn and this event.
+                directLogin
+                  ? codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot), yield* DateTime.now)
+                  : null,
               );
               const failureItemId = codexFailureItemId(input.context);
               const previousFailure = input.context.latestProviderFailure ?? input.providerRetry;
@@ -8940,6 +8938,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ? {
                         ...failure,
                         resetAt,
+                        ...(directLogin ? { directLogin } : {}),
                       }
                     : failure,
                 ...(input.providerRetry === undefined
@@ -10903,6 +10902,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     );
                   }
                   yield* park({ resetAt });
+                  // Not parked: the run ends, and recovery and the unsent history need to know why.
+                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CODEX_PROVIDER,
+                    detail: "Codex refused the turn with a usage limit before accepting it.",
+                    usageLimit: { resetAt, directLogin: spendsDirectLogin(acceptance!.input) },
+                    cause: result.failure,
+                  });
                 }
               }
               return yield* result.failure;

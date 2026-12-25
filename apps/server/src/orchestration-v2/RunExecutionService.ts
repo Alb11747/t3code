@@ -64,7 +64,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
-import { refusedBeforePrompt } from "./ProviderPromptRefusal.fork.ts";
+import { refusedBeforePrompt, refusedUsageLimit } from "./ProviderPromptRefusal.fork.ts";
 import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMediaSizes.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -3031,6 +3031,7 @@ export const layer: Layer.Layer<
           Effect.catchCause((cause) => {
             const error = Cause.squash(cause);
             const refusal = isProviderTurnStartError(error) ? error.cause : error;
+            const usageLimit = refusedUsageLimit(error);
             const skippedIdleCompaction =
               compact &&
               turnInput.idleCompaction === true &&
@@ -3085,15 +3086,24 @@ export const layer: Layer.Layer<
                               }
                             : {
                                 ...makeFailedTerminalEvent(
-                                  makeProviderFailure({
-                                    cause: error,
-                                    ...(isRouterStallPinError(refusal)
-                                      ? { message: refusal.message, code: refusal._tag }
-                                      : {}),
-                                    class: Exit.isFailure(shouldStart)
-                                      ? "unknown"
-                                      : "provider_error",
-                                  }),
+                                  usageLimit === undefined
+                                    ? makeProviderFailure({
+                                        cause: error,
+                                        ...(isRouterStallPinError(refusal)
+                                          ? { message: refusal.message, code: refusal._tag }
+                                          : {}),
+                                        class: Exit.isFailure(shouldStart)
+                                          ? "unknown"
+                                          : "provider_error",
+                                      })
+                                    : {
+                                        ...makeProviderFailure({
+                                          class: "usage_limit",
+                                          message: "Usage limit reached.",
+                                          resetAt: usageLimit.resetAt,
+                                        }),
+                                        ...(usageLimit.directLogin ? { directLogin: true } : {}),
+                                      },
                                   latestItemOrdinal + 1,
                                 ),
                                 ...(refusedBeforePrompt(error)

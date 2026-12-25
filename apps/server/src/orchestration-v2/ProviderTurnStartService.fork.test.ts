@@ -76,7 +76,7 @@ const prepareStart = Effect.fn("prepareStart")(function* ({
   messageId?: MessageId;
   prepareTurn?: (typeof ThreadAccountRouting.ThreadAccountRouting.Service)["prepareTurn"];
   check?: (typeof ThreadUsage.ThreadUsageCheck.Service)["check"];
-  quotaWait?: "default" | "until-reset";
+  quotaWait?: "default" | "until-reset" | "return-error";
   text?: string;
 } = {}) {
   const routing = yield* ThreadAccountRouting.ThreadAccountRouting;
@@ -1148,12 +1148,12 @@ effectIt.effect("holds a start the quota router limits and starts it when the li
 const directRefusal =
   (resetAt: string | null) => (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
     Effect.gen(function* () {
-      yield* turn.beforeCodexSubmission!();
       // Codex refuses the start itself; the adapter offers to park it before failing.
       yield* turn.parkCodexSubmission!({ resetAt });
       return yield* new ProviderAdapter.ProviderAdapterProtocolError({
         driver: ProviderDriverKind.make("codex"),
-        detail: "You've hit your usage limit.",
+        detail: "Codex refused the turn with a usage limit before accepting it.",
+        usageLimit: { resetAt, directLogin: true },
       });
     });
 
@@ -1184,7 +1184,9 @@ effectIt.effect.each(["default", "until-reset"] as const)(
           }),
         beforePrompt: (turn) => {
           attempts++;
-          return refuse ? directRefusal(resetAt)(turn) : turn.beforeCodexSubmission!();
+          return turn.beforeCodexSubmission!().pipe(
+            Effect.andThen(refuse ? directRefusal(resetAt)(turn) : Effect.void),
+          );
         },
       });
       yield* start;
@@ -1211,115 +1213,163 @@ effectIt.effect.each(["default", "until-reset"] as const)(
 
 // The history of another provider's run goes inside the prompt, so its handoff is marked as offered
 // before Codex answers. A mark left by a refusal would move the thread to a new Codex conversation.
-effectIt.effect("sends a refused direct start's history exactly once when the limit ends", () =>
-  Effect.gen(function* () {
-    const now = Date.parse("2026-12-02T12:00:00Z");
-    const resetAt = DateTime.formatIso(DateTime.makeUnsafe(now + 45 * 60_000));
-    yield* TestClock.setTime(now);
-    const codex = { ...runSelection, instanceId: ProviderInstanceId.make("codex-direct") };
-    const firstText = "Written before the switch.";
-    let refuse = true;
-    const attempts: Array<ProviderAdapter.ProviderAdapterTurnInput> = [];
-    const offers: Array<string | undefined> = [];
-    let handoffStatus: Effect.Effect<string | undefined> = Effect.undefined;
-    const { orchestrator, threadId, projection, started, events, runtime } = yield* prepareStart({
-      text: firstText,
-      providerDriver: ProviderDriverKind.make("claudeAgent"),
-      switchTargets: [{ instanceId: codex.instanceId, driver: ProviderDriverKind.make("codex") }],
-      replacementNativeThreadId: "replacement-thread",
-      check: () =>
-        Effect.succeed({
-          status: "unknown",
-          route: "native",
-          nativeRoute: true,
-          context: {
-            instanceId: codex.instanceId,
-            model: codex.model,
+effectIt.effect.each(["until-reset", "default", "return-error"] as const)(
+  "sends a refused direct start's history exactly once when the limit ends (%s)",
+  (quotaWait) =>
+    Effect.gen(function* () {
+      const now = Date.parse("2026-12-02T12:00:00Z");
+      const resetAt = DateTime.formatIso(DateTime.makeUnsafe(now + 45 * 60_000));
+      yield* TestClock.setTime(now);
+      const codex = { ...runSelection, instanceId: ProviderInstanceId.make("codex-direct") };
+      const firstText = "Written before the switch.";
+      let refuse = true;
+      const attempts: Array<ProviderAdapter.ProviderAdapterTurnInput> = [];
+      const offers: Array<string | undefined> = [];
+      let handoffStatus: Effect.Effect<string | undefined> = Effect.undefined;
+      const { orchestrator, threadId, projection, started, events, runtime } = yield* prepareStart({
+        text: firstText,
+        quotaWait,
+        providerDriver: ProviderDriverKind.make("claudeAgent"),
+        switchTargets: [{ instanceId: codex.instanceId, driver: ProviderDriverKind.make("codex") }],
+        replacementNativeThreadId: "replacement-thread",
+        check: () =>
+          Effect.succeed({
+            status: "unknown",
             route: "native",
-            funding: "plan-only",
-            generation: "direct",
-          },
+            nativeRoute: true,
+            context: {
+              instanceId: codex.instanceId,
+              model: codex.model,
+              route: "native",
+              funding: "plan-only",
+              generation: "direct",
+            },
+          }),
+        beforePrompt: (turn) =>
+          Effect.gen(function* () {
+            if (turn.providerThread.driver !== "codex") return;
+            attempts.push(turn);
+            // The adapter's order: the submission gate, the offer, then Codex's answer.
+            yield* turn.beforeCodexSubmission!();
+            yield* turn.onPromptOffer!;
+            offers.push(yield* handoffStatus);
+            if (!refuse) return;
+            return yield* directRefusal(resetAt)(turn);
+          }),
+      });
+      handoffStatus = projection.pipe(
+        // Every run prepares its own handoff; the held run keeps the one it has.
+        Effect.map(({ contextHandoffs, runs }) => {
+          expect(contextHandoffs).toHaveLength(runs.length - 1);
+          return contextHandoffs.find((handoff) => handoff.targetRunId === runs.at(-1)!.id)!
+            .delivery?.status;
         }),
-      beforePrompt: (turn) =>
-        Effect.gen(function* () {
-          if (turn.providerThread.driver !== "codex") return;
-          attempts.push(turn);
-          // The adapter's order: the submission gate, the offer, then Codex's answer.
-          yield* turn.beforeCodexSubmission!();
-          yield* turn.onPromptOffer!;
-          offers.push(yield* handoffStatus);
-          if (!refuse) return;
-          yield* turn.parkCodexSubmission!({ resetAt });
-          return yield* Effect.die("the refused start was not parked");
-        }),
-    });
-    handoffStatus = projection.pipe(
-      Effect.map(({ contextHandoffs }) => {
-        expect(contextHandoffs).toHaveLength(1);
-        return contextHandoffs[0]!.delivery?.status;
-      }),
-      Effect.orDie,
-    );
-    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(Effect.provide(runtime));
-    const work = Effect.awaitAllChildren(worker.drain());
+        Effect.orDie,
+      );
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(Effect.provide(runtime));
+      const work = Effect.awaitAllChildren(worker.drain());
 
-    yield* work;
-    const first = started[0]!;
-    const completed = yield* orchestrator.streamDomainEvents.pipe(
-      Stream.filter(
-        (event) => event.type === "run.updated" && event.payload.status === "completed",
-      ),
-      Stream.take(1),
-      Stream.runDrain,
-      Effect.forkScoped({ startImmediately: true }),
-    );
-    yield* Queue.offer(events, {
-      type: "turn.terminal",
-      driver: first.providerThread.driver,
-      providerThreadId: first.providerThread.id,
-      providerTurnId: ProviderTurnId.make(`provider-turn:${first.attemptId}`),
-      runOrdinal: first.runOrdinal,
-      status: "completed",
-      failure: null,
-      threadDisposition: "reusable",
-    });
-    yield* Fiber.join(completed);
-    yield* work;
+      yield* work;
+      const first = started[0]!;
+      const completed = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) => event.type === "run.updated" && event.payload.status === "completed",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Queue.offer(events, {
+        type: "turn.terminal",
+        driver: first.providerThread.driver,
+        providerThreadId: first.providerThread.id,
+        providerTurnId: ProviderTurnId.make(`provider-turn:${first.attemptId}`),
+        runOrdinal: first.runOrdinal,
+        status: "completed",
+        failure: null,
+        threadDisposition: "reusable",
+      });
+      yield* Fiber.join(completed);
+      yield* work;
 
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      threadId,
-      commandId: CommandId.make("switch-to-codex"),
-      messageId: MessageId.make("message:codex"),
-      text: "Continue on Codex.",
-      attachments: [],
-      modelSelection: codex,
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const codexRun = projection.pipe(Effect.map(({ runs }) => runs[1]!));
-    yield* work;
-    const held = yield* codexRun;
-    expect(held).toMatchObject({ status: "starting", codexUsageHold: { resetAt } });
-    expect(offers).toEqual(["pending"]);
-    expect(yield* handoffStatus).toBeUndefined();
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        threadId,
+        commandId: CommandId.make("switch-to-codex"),
+        messageId: MessageId.make("message:codex"),
+        text: "Continue on Codex.",
+        attachments: [],
+        modelSelection: codex,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const codexRun = projection.pipe(Effect.map(({ runs }) => runs[1]!));
+      yield* work;
+      const held = yield* codexRun;
+      if (quotaWait !== "until-reset") {
+        // Nothing waits here: the run ends with the limit, and recovery reads its reset.
+        expect(held).toMatchObject({ status: "failed" });
+        expect(held.codexUsageHold ?? null).toBeNull();
+        expect(
+          (yield* projection).turnItems.find(
+            (item) => item.type === "error" && item.runId === held.id,
+          ),
+        ).toMatchObject({ failure: { class: "usage_limit", resetAt, directLogin: true } });
+        expect(offers).toEqual(["pending"]);
+        expect(yield* handoffStatus).toBeUndefined();
+        const store = yield* ProjectionStore.ProjectionStoreV2.pipe(Effect.provide(runtime));
+        const candidates = yield* store.getLimitRecoveryCandidates({
+          now: yield* DateTime.now,
+          autoResume: true,
+          snooze: false,
+        });
+        expect(candidates).toMatchObject(
+          quotaWait === "default"
+            ? [{ latestRunId: held.id, usageLimitResetAt: resetAt, codexDirectLogin: true }]
+            : [],
+        );
 
-    refuse = false;
-    yield* TestClock.setTime(Date.parse(resetAt) - 1);
-    yield* work;
-    expect(attempts).toHaveLength(1);
-    yield* TestClock.setTime(Date.parse(resetAt));
-    yield* work;
-    yield* work;
-    expect(yield* codexRun).toMatchObject({ status: "running", codexUsageHold: null });
-    expect(started.map((turn) => turn.runId)).toEqual([first.runId, held.id]);
-    expect(attempts).toHaveLength(2);
-    expect(attempts[1]!.providerThread.nativeThreadRef?.nativeId).toBe("native-thread");
-    expect(attempts[1]!.message.text).toBe(attempts[0]!.message.text);
-    expect(attempts[1]!.message.text.split(firstText)).toHaveLength(2);
-    expect(yield* handoffStatus).toBe("inline");
-  }),
+        refuse = false;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          threadId,
+          commandId: CommandId.make("next-turn"),
+          messageId: MessageId.make("message:next"),
+          text: "Try again.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* work;
+        expect(attempts).toHaveLength(2);
+        expect(attempts[1]!.providerThread.nativeThreadRef?.nativeId).toBe("native-thread");
+        expect(attempts[1]!.message.text.split(firstText)).toHaveLength(2);
+        // The refused message was never sent either.
+        expect(attempts[1]!.message.text.split("Continue on Codex.")).toHaveLength(2);
+        expect(yield* handoffStatus).toBe("inline");
+        return;
+      }
+      expect(held).toMatchObject({ status: "starting", codexUsageHold: { resetAt } });
+      expect(offers).toEqual(["pending"]);
+      expect(yield* handoffStatus).toBeUndefined();
+
+      refuse = false;
+      yield* TestClock.setTime(Date.parse(resetAt) - 1);
+      yield* work;
+      expect(attempts).toHaveLength(1);
+      yield* TestClock.setTime(Date.parse(resetAt));
+      yield* work;
+      yield* work;
+      expect(yield* codexRun).toMatchObject({ status: "running", codexUsageHold: null });
+      expect(started.map((turn) => turn.runId)).toEqual([first.runId, held.id]);
+      expect(attempts).toHaveLength(2);
+      expect(attempts[1]!.providerThread.nativeThreadRef?.nativeId).toBe("native-thread");
+      expect(attempts[1]!.message.text).toBe(attempts[0]!.message.text);
+      expect(attempts[1]!.message.text.split(firstText)).toHaveLength(2);
+      expect(yield* handoffStatus).toBe("inline");
+    }),
 );
 
 // No router, and the account's last reading shows no plan usage left.

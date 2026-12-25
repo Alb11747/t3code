@@ -299,6 +299,8 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   readonly codexFunding?: OrchestrationV2AppThread["codexFunding"];
   readonly codexQuotaWait?: OrchestrationV2AppThread["codexQuotaWait"];
   readonly codex?: boolean;
+  /** Fork: Codex's own login hit the limit, not a quota router. Unset on older failures. */
+  readonly codexDirectLogin?: boolean;
   readonly allowCodexCredits?: boolean;
   readonly nativeSession?: string | undefined;
   /** Fork: the user paused a held Claude turn until its reset, which resumes it then. */
@@ -8283,6 +8285,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? {}
               : {
                   codex: true,
+                  ...(item.type === "error" && item.failure.directLogin === true
+                    ? { codexDirectLogin: true }
+                    : {}),
                   codexFunding: thread.codexFunding,
                   codexQuotaWait: thread.codexQuotaWait,
                   allowCodexCredits: row.allow_codex_credits === 1,

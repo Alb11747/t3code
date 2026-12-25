@@ -407,19 +407,29 @@ describe("usage recovery checks", () => {
 });
 
 it.effect.each([
-  { name: "a router's near reset resumes", nativeRoute: false, wait: undefined, arms: true },
-  { name: "a direct login's near reset does not", nativeRoute: true, wait: undefined, arms: false },
-  { name: "a direct login that waits resumes", nativeRoute: true, wait: "until-reset", arms: true },
-] as const)("with auto-resume off, $name", ({ nativeRoute, wait, arms }) =>
+  { name: "a router's near reset resumes", codexDirectLogin: false, wait: undefined, arms: true },
+  {
+    name: "a direct login's near reset does not",
+    codexDirectLogin: true,
+    wait: undefined,
+    arms: false,
+  },
+  {
+    name: "a direct login that waits resumes",
+    codexDirectLogin: true,
+    wait: "until-reset",
+    arms: true,
+  },
+] as const)("with auto-resume off, $name", ({ codexDirectLogin, wait, arms }) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(nowMs);
     const armed = yield* Ref.make(0);
-    let reads = 0;
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const engine = yield* Orchestrator.OrchestratorV2;
     const candidate = {
       ...failedThread(60_000, -30 * 60_000),
       codex: true,
+      codexDirectLogin,
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
       ...(wait === undefined ? {} : { codexQuotaWait: wait }),
     };
@@ -431,11 +441,8 @@ it.effect.each([
             Layer.succeed(ThreadUsage.ThreadUsageCheck, {
               refreshCodexCreditPolicies: Effect.void,
               changes: Stream.never,
-              check: () =>
-                Effect.sync(() => {
-                  reads++;
-                  return { status: "unknown", nativeRoute };
-                }),
+              // The failure names its route, which a launch config read could no longer prove.
+              check: () => Effect.die("arming reads no launch config"),
             }),
             Layer.succeed(ProjectionStore.ProjectionStoreV2, {
               ...store,
@@ -457,8 +464,6 @@ it.effect.each([
     );
     yield* TestClock.adjust("1 minute");
     assert.equal((yield* Ref.get(armed)) > 0, arms);
-    // A waiting candidate must not read its launch config on every sweep.
-    if (!arms) assert.equal(reads, 1);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 

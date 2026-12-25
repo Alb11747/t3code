@@ -19,7 +19,7 @@ import type {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { refusedBeforePrompt } from "../ProviderPromptRefusal.fork.ts";
+import { refusedBeforePrompt, refusedUsageLimit } from "../ProviderPromptRefusal.fork.ts";
 import type * as CodexClient from "effect-codex-app-server/client";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import type * as CodexReplay from "effect-codex-app-server/replay";
@@ -203,6 +203,10 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         );
         if (!Exit.isFailure(exit)) return assert.fail("Expected gateway refusal");
         assert.deepEqual(parked, [resetAt], Cause.pretty(exit.cause));
+        assert.deepEqual(refusedUsageLimit(Cause.squash(exit.cause)), {
+          resetAt,
+          directLogin: false,
+        });
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -4259,8 +4263,12 @@ export function runCodexCancellationForkSuite(
                 }),
             }),
           );
-          assert.isTrue(Exit.isFailure(exit));
           assert.deepEqual(parked, [resetAt]);
+          // The run service did not park it, so the failure itself carries the limit.
+          if (!Exit.isFailure(exit)) return assert.fail("Expected the start to fail");
+          const error = Cause.squash(exit.cause);
+          assert.deepEqual(refusedUsageLimit(error), { resetAt, directLogin: true });
+          assert.isTrue(refusedBeforePrompt(error));
         }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
     );
 
