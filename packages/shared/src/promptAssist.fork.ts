@@ -351,7 +351,7 @@ export function buildPromptHelperMessage(input: {
 
 ${input.instructions || DEFAULT_PROMPT_WRITING_INSTRUCTIONS}
 
-You can read files, and run one plain ls, cat, head, tail, wc, grep, rg, git log or git show command at a time, without pipes, && or redirects. Everything else is blocked. If you have questions, ask them with your question tool in a single call of at most three questions, with the option you recommend first. When a question is skipped or gets no answer, use your best guess and do not ask again. The message is sent in the user's name, so write it as the user ("I", never "the user") and leave out that you helped, asked or guessed on their behalf. State an assumption as an assumption.
+You can read files, and run one plain ls, cat, head, tail, wc, grep, rg, git log or git show command at a time, without pipes, && or redirects. Everything else is blocked. If you have questions, ask them with your question tool in a single call of at most three questions, with the option you recommend first. When a question is skipped or gets no answer, leave that point as the draft has it and do not ask again. The message is sent in the user's name, so write it as the user ("I", never "the user") and leave out that you helped or asked.
 ${promptObjectRules(input.objects)}
 ${
   input.text.trim() === ""
