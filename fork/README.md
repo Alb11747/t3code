@@ -977,8 +977,9 @@ On the fork issue, share a link to the scoped patch or to your own public review
 
 Current setup (2026-11-01), on the Lazarus T3 environment: the webhook Scheduled
 Task **"Fork sync conflict resolver"** lives in the main **"t3code"** project
-(workspace `/srv/Sync/Repos/t3code`). It starts a fresh thread per delivery and
-skips deliveries held longer than 60 minutes. The fixed prompt directs each run
+(workspace `/srv/Sync/Repos/t3code`). It runs every delivery in one shared
+thread, each as a fresh session without earlier context, and skips deliveries
+held longer than 60 minutes. The fixed prompt directs each run
 to the dedicated blobless clone at `/root/Local/Agents/Work/t3code-fork-resolver/repo`.
 
 Its check script, [`t3-resolver/model-pick.js`](scripts/t3-resolver/model-pick.js)

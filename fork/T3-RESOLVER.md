@@ -38,7 +38,8 @@ minimal.
 2. Run `bash "$FORK_RESOLVER_HOME/tools/claim-request.sh"`, saving stdout to
    `$FORK_RESOLVER_HOME/request.json`. The helper reads the request from GitHub Actions' `sync-request` artifact. That artifact is the authoritative request and you are meant to use it; only the webhook's own payload is off limits. Exit 3 means no work or a superseded or
    published request; exit 4 means another resolver is working. Stop quietly in
-   either case. Exit 0 claims the request; read `request_run_id` from that JSON
+   either case. After exit 4, leave the checkout and the thread alone: runs share both,
+   and an earlier one may still be waiting for checks. Exit 0 claims the request; read `request_run_id` from that JSON
    with `jq -r .request_run_id`. Other exits are errors: stop and report them;
    do not invent request metadata when claiming fails.
 3. Run `bash "$FORK_RESOLVER_HOME/tools/prepare-sync.sh" "$run_id"`. It checks
@@ -182,6 +183,6 @@ Before ending, hand off and tidy up:
   `git checkout -B main origin/main`, then delete `resolve/<run_id>`. Leave a
   failed or review-needed run's branch checked out for inspection.
 - Then settle this thread with `t3_thread_organize` (action `settle`). Its
-  outcome is either finished (promotion dispatched, or a quiet stop in step 2)
+  outcome is either finished (promotion dispatched, or a stop on exit 3 in step 2)
   or handed to the maintainer. If the message could not be sent, do not
   settle; report the error instead.
