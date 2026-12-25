@@ -77,6 +77,25 @@ export function PromptCleanupSettings() {
   );
 }
 
+/** The model for suggestions the user asks for. Automatic ones come from the thread's provider. */
+export function PromptSuggestionModelRow() {
+  const gt = useGT();
+  const { connectedEnvironments } = useSettingsScope();
+  const supported = connectedEnvironments.some(
+    ({ serverConfig }) => serverConfig?.environment.capabilities.promptSuggestionRequest === true,
+  );
+  if (!supported) return null;
+  return (
+    <ModelOverrideRow
+      settingKey="promptSuggestionModelSelection"
+      title={gt`Model for requested suggestions`}
+      description={gt`Reads the last few messages when you ask for a suggestion with the shortcut or command palette. When disabled, use the model for thread titles.`}
+      switchLabel={gt`Use a separate model for requested suggestions`}
+      notSavedTitle={gt`Suggestion model not saved`}
+    />
+  );
+}
+
 function PromptCleanupRows() {
   const gt = useGT();
   const settings = useScopedSettings();

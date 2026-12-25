@@ -89,6 +89,7 @@
     "promptCleanupModelSelection": { "value": null, "locked": true },
     "promptCleanupProtectsCode": { "value": true, "locked": true },
     "promptCleanupUsesChat": { "value": true, "locked": true },
+    "promptSuggestionModelSelection": { "value": null, "locked": true },
     "promptSuggestionsEnabled": { "value": true, "locked": true },
     "promptWritingInstructions": { "value": "", "locked": true },
     "providerDisplayNamesMigrated": { "value": false, "locked": true },

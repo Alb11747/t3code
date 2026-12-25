@@ -200,6 +200,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   agentWorkHook: Schema.optionalKey(Schema.Boolean),
   /** Fork: serves `promptCleanup.run`. */
   promptCleanup: Schema.optionalKey(Schema.Boolean),
+  /** Fork: serves `promptSuggestion.request`. */
+  promptSuggestionRequest: Schema.optionalKey(Schema.Boolean),
   /** Fork: runs prompt helpers. Older servers would start an ordinary side chat that can write. */
   promptHelper: Schema.optionalKey(Schema.Boolean),
   desktopAppUpdate: Schema.optionalKey(Schema.Boolean),

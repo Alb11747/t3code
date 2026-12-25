@@ -12780,5 +12780,16 @@
   "034231ece0390035": [["account"], "'s limit resets ", ["resetAt"], "."],
   "753caf4cb428c4a0": "Overdue",
   "b7fc537f481e74dd": [["time"], " left"],
-  "067dbdb09b6d76f8": ["Due ", ["time"], ": ", ["reason"]]
+  "067dbdb09b6d76f8": ["Due ", ["time"], ": ", ["reason"]],
+  "c9c6654f0674eaad": "Suggesting a prompt…",
+  "ff27c317546d068a": "Model for requested suggestions",
+  "8c6060c955106ddc": "Reads the last few messages when you ask for a suggestion with the shortcut or command palette. When disabled, use the model for thread titles.",
+  "59ff150dd2c0d4f7": "Use a separate model for requested suggestions",
+  "8b87bace491cd54a": "Suggestion model not saved",
+  "6f317e6facd47ded": "Could not suggest a prompt",
+  "29ee72221dec78cb": "No suggestion for the next prompt",
+  "36299d305c183c2e": "Requested prompt suggestions",
+  "bc0877f934540a94": "Composer: Suggest Next Prompt",
+  "de99e19089f0d7fe": "model for requested suggestions shortcut ask",
+  "27094168135f93b5": "No prompt can be suggested right now"
 }

@@ -56,6 +56,8 @@ export function usePromptAssist(
   input: PromptAssistInput & {
     readonly agent: PromptHelperAgent;
     readonly keybindings: ResolvedKeybindingsConfig;
+    /** Asks for a next prompt; null where this server or user cannot. */
+    readonly suggestPrompt: (() => void) | null;
   },
 ) {
   const gt = useGT();
@@ -68,6 +70,7 @@ export function usePromptAssist(
   const stop = cleanup.stop ?? helper.stop;
   const isEmpty = input.draft.prompt.trim() === "";
   const enabled = cleanup.start !== null || helper.start !== null;
+  const canSuggest = input.suggestPrompt !== null;
 
   // One at a time, because both write the same draft.
   const cleanUp = useStableCallback(() => {
@@ -76,9 +79,10 @@ export function usePromptAssist(
   const helpMeWrite = useStableCallback(() => {
     if (!running) helper.start?.();
   });
+  const suggestPrompt = useStableCallback(() => input.suggestPrompt?.());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this composer with the shortcut dispatcher while it is on screen
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled && !canSuggest) return;
     const command = (run: () => void) => (event: KeyboardEvent) => {
       if (isCommandPaletteOpen(view) || view.document.querySelector(OPEN_MODAL_DIALOG_SELECTOR))
         return false;
@@ -87,10 +91,16 @@ export function usePromptAssist(
       if (!event.repeat) run();
     };
     return registerCommands(
-      { "composer.cleanUp": command(cleanUp), "composer.helpMeWrite": command(helpMeWrite) },
+      {
+        ...(enabled && {
+          "composer.cleanUp": command(cleanUp),
+          "composer.helpMeWrite": command(helpMeWrite),
+        }),
+        ...(canSuggest && { "composer.suggestPrompt": command(suggestPrompt) }),
+      },
       { view, when: (event) => isSideChatShortcutTarget(event.target) === embedded },
     );
-  }, [enabled, cleanUp, helpMeWrite, view, embedded]);
+  }, [enabled, canSuggest, cleanUp, helpMeWrite, suggestPrompt, view, embedded]);
 
   const label = !running
     ? gt`Improve draft`

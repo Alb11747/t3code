@@ -96,6 +96,8 @@ The executing provider and model reflect actual execution, including proxy subst
 
 Free Codex suggestions predict the next prompt after a direct human turn completes in a root thread with ChatGPT sign-in. It excludes agent messages, automated wakes, schedules and delegations and respects attachment safeguards.
 
+On web and desktop, **Suggest next prompt** in the command palette or `mod+alt+g` asks for a suggestion in any idle thread, also after a scheduled wake or an agent's report. It appears in the empty composer, where `Tab` accepts it and `Escape` dismisses it, and never replaces typed text or shows in another thread. The model reads each turn's prompt and final answer, at most the last 20 messages and 24,000 characters. A new fork uses the turn it was made from, and nothing before a fresh start counts. A short message says when there is no suggestion, the request failed or the composer is busy. Settings > Threads > **Model for requested suggestions** picks the model (default: the text generation model), and agents can change it ([quota](rules.md#routing-and-funding)).
+
 ## Context
 
 ### Compact and send

@@ -41,7 +41,7 @@ const RECENT_MESSAGES = 20;
 const ERROR_MAX_CHARS = 300;
 
 /** A failing CLI repeats the whole prompt and its warnings first, and names the error last. */
-const errorSummary = (detail: string) =>
+export const errorSummary = (detail: string) =>
   detail.length <= ERROR_MAX_CHARS
     ? detail
     : (detail.split("ERROR: ").at(-1) ?? detail).slice(-ERROR_MAX_CHARS);

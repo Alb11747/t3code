@@ -272,6 +272,7 @@ const TASKS = [
   },
   { key: "speechPostProcessingModelSelection", label: msg("Voice transcript cleanup") },
   { key: "promptCleanupModelSelection", label: msg("Draft cleanup") },
+  { key: "promptSuggestionModelSelection", label: msg("Requested prompt suggestions") },
 ] as const;
 
 /**

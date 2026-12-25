@@ -1994,6 +1994,9 @@ export const ServerSettings = Schema.Struct({
   promptWritingInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   promptCleanupUsesChat: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   promptCleanupProtectsCode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  promptSuggestionModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   branchNamingMode: BranchNamingMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("static" as const)),
   ),
@@ -2833,6 +2836,7 @@ export const ServerSettingsPatch = Schema.Struct({
   promptWritingInstructions: Schema.optionalKey(TrimmedString),
   promptCleanupUsesChat: Schema.optionalKey(Schema.Boolean),
   promptCleanupProtectsCode: Schema.optionalKey(Schema.Boolean),
+  promptSuggestionModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   branchNamingMode: Schema.optionalKey(BranchNamingMode),
   branchNamePrefix: Schema.optionalKey(TrimmedString),
   branchNameInstructions: Schema.optionalKey(TrimmedString),

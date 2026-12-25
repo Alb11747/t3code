@@ -595,7 +595,10 @@ export function ModelOverrideRow({
   readonly id?: string;
   readonly title: string;
   readonly description: string;
-  readonly settingKey: "speechPostProcessingModelSelection" | "promptCleanupModelSelection";
+  readonly settingKey:
+    | "speechPostProcessingModelSelection"
+    | "promptCleanupModelSelection"
+    | "promptSuggestionModelSelection";
   readonly switchLabel: string;
   readonly notSavedTitle: string;
 }) {

@@ -84,7 +84,11 @@ import {
   scopedIdleCompactionTier,
 } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
-import { PROMPT_CLEANUP_DEFAULTS, PromptCleanupSettings } from "./PromptCleanupSettings.fork";
+import {
+  PROMPT_CLEANUP_DEFAULTS,
+  PromptCleanupSettings,
+  PromptSuggestionModelRow,
+} from "./PromptCleanupSettings.fork";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
@@ -694,6 +698,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     )
       ? [gt`Prompt cleanup`]
       : []),
+    ...(settings.promptSuggestionModelSelection !== null
+      ? [gt`Model for requested suggestions`]
+      : []),
     ...getChangedBrowserSettingLabels(settings, messages),
     ...(settings.enableAgentBrowserAccess !== DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess
       ? [gt`Agent browser access`]
@@ -820,6 +827,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       ...PROMPT_CLEANUP_DEFAULTS,
+      promptSuggestionModelSelection: DEFAULT_UNIFIED_SETTINGS.promptSuggestionModelSelection,
       sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
       sidebarRowLayoutSetAt: localSidebarRowLayoutSetAt(),
       ...RESET_THREAD_DETAILS_ITEMS,
@@ -2854,6 +2862,7 @@ export function ThreadsSettingsPanel() {
           }
         />
         <PromptSuggestionsRow />
+        <PromptSuggestionModelRow />
         <AdvancedSettings
           targetIds={[
             setting("thread-title-instructions").id,

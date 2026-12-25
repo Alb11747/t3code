@@ -902,6 +902,74 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
   await expect.element(editor).toHaveTextContent("Check the touch composer tests");
 });
 
+/** Holds each request until the test answers it. */
+function holdSuggestionRequests() {
+  const answers: Array<(text: string | null) => void> = [];
+  const rpc = answerRpc(WS_METHODS.promptSuggestionRequest, () =>
+    Effect.promise(
+      () =>
+        new Promise<{ readonly text: string | null }>((resolve) => {
+          answers.push((text) => resolve({ text }));
+        }),
+    ),
+  );
+  const answer = async (index: number, text: string | null) => {
+    await vi.waitFor(() => expect(answers.length).toBeGreaterThan(index));
+    answers[index]!(text);
+  };
+  return { answers, answer, [Symbol.dispose]: () => rpc[Symbol.dispose]() };
+}
+
+// Fork: a suggestion the user asks for.
+it("offers a requested prompt, and leaves typed text and other threads alone", async () => {
+  const asked = threadWithHistory("suggestion-asked", 1);
+  const other = threadWithHistory("suggestion-other", 1);
+  using _environment = installFakeEnvironment([asked, other]);
+  using requests = holdSuggestionRequests();
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${asked.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${asked.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  const hint = page.getByRole("button", { name: "Use suggested prompt" });
+
+  await userEvent.keyboard("{Control>}{Alt>}g{/Alt}{/Control}");
+  await expect.element(page.getByText("Suggesting a prompt…")).toBeVisible();
+  await expect.element(editor).toHaveFocus();
+  await requests.answer(0, "Run the checks");
+  await expect.element(page.getByText(/Run the checks/)).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(hint).not.toBeInTheDocument();
+
+  // The answer lands after the user has typed.
+  await userEvent.keyboard("{Control>}{Alt>}g{/Alt}{/Control}");
+  await expect.element(page.getByText("Suggesting a prompt…")).toBeVisible();
+  await userEvent.keyboard("My own words");
+  await requests.answer(1, "Late answer");
+  await userEvent.keyboard("{Tab}");
+  await expect.element(editor).toHaveTextContent("My own words");
+
+  // A composer with text asks for nothing.
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Control>}{Alt>}g{/Alt}{/Control}");
+  expect(requests.answers).toHaveLength(2);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await expect.element(page.getByText(/Late answer/)).toBeVisible();
+
+  // The answer lands while another thread is open.
+  await userEvent.keyboard("{Control>}{Alt>}g{/Alt}{/Control}");
+  await expect.element(page.getByText("Suggesting a prompt…")).toBeVisible();
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
+  await expect.element(page.getByText(`Answer 0 for ${other.id}.`)).toBeVisible();
+  await requests.answer(2, "For the first thread");
+  await userEvent.keyboard("{Control>}{Alt>}g{/Alt}{/Control}");
+  await requests.answer(3, null);
+  await expect.element(page.getByText("No suggestion for the next prompt")).toBeVisible();
+  await expect.element(hint).not.toBeInTheDocument();
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${asked.id}` });
+  await expect.element(page.getByText(/For the first thread/)).toBeVisible();
+  await hint.click();
+  await expect.element(editor).toHaveTextContent("For the first thread");
+});
+
 it("pastes oversized local files as path chips in full access and keeps the limit error otherwise", async () => {
   const thread = threadWithHistory("oversized-local-paste", 1);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });

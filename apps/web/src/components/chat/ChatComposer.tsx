@@ -420,6 +420,7 @@ import {
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
+import { useRequestedPromptSuggestion } from "./requestedPromptSuggestion.fork";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
 
@@ -437,6 +438,8 @@ export interface ChatComposerHandle {
   readonly cleanUpDraft: (() => void) | null;
   /** Fork: starts Help me write; null where this composer does not offer it. */
   readonly helpMeWrite: (() => void) | null;
+  /** Fork: asks for a next prompt; null where this server or user cannot. */
+  readonly suggestPrompt: (() => void) | null;
   readonly acceptsNewAttachments: boolean;
   /**
    * Stages files only when this composer belongs to `threadRef`: null for another thread, else
@@ -3310,15 +3313,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const expandMobileComposerStable = useStableCallback(expandMobileComposer);
 
   // Escape dismisses the suggestion so Tab moves focus again.
-  const { suggestion: promptSuggestion, dismiss: dismissPromptSuggestion } = usePromptSuggestion(
-    environmentId,
-    activeThread,
-    activeThreadRuns,
-  );
+  const { suggestion: automaticSuggestion, dismiss: dismissAutomaticSuggestion } =
+    usePromptSuggestion(environmentId, activeThread, activeThreadRuns);
   // After /clear the next message starts a fresh session that cannot see what the suggestion refers to.
   const freshSessionArmed = useFreshSessionArmed(scopedThreadKey(routeThreadRef));
   // Offered only where the default placeholder would show, so it never hides a pending question.
-  const offeredPromptSuggestion =
+  const canOfferPromptSuggestion =
     phase !== "running" &&
     !isSendBusy &&
     !freshSessionArmed &&
@@ -3327,9 +3327,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !isComposerApprovalState &&
     !activePendingProgress &&
     !projectSelectionRequired &&
-    !showProviderUnavailable
-      ? promptSuggestion
+    !showProviderUnavailable;
+  const requestedSuggestion = useRequestedPromptSuggestion({
+    threadRef: routeThreadRef,
+    latestRun: activeThread?.latestRun,
+    hidden: hiddenThread || !canOperateThread,
+    canOffer: canOfferPromptSuggestion,
+    hasDraft: () => promptRef.current.length > 0 || composerContextRecords.size > 0,
+    focusComposer: () => composerEditorRef.current?.focusAtEnd(),
+  });
+  const offeredPromptSuggestion =
+    canOfferPromptSuggestion && !requestedSuggestion.pending
+      ? (requestedSuggestion.suggestion ?? automaticSuggestion)
       : null;
+  const dismissPromptSuggestion = () => {
+    requestedSuggestion.dismiss();
+    dismissAutomaticSuggestion();
+  };
+  const isSuggestingPrompt = requestedSuggestion.pending && prompt.length === 0;
 
   const canRecallPromptHistory = useStableCallback(
     (targetKey: string, edge: "start" | "end") =>
@@ -3346,6 +3361,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const onComposerCommandKey = (key: string, event: KeyboardEvent, isTaskItem?: boolean) => {
     if (key === "Escape" && composerSendHeld && !event.isComposing) {
       cancelHeldSend();
+      return true;
+    }
+    if (key === "Escape" && isSuggestingPrompt && !event.isComposing) {
+      requestedSuggestion.dismiss();
       return true;
     }
     return composerCommandKeyHandler({
@@ -3466,6 +3485,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       previewAnnotations: composerPreviewAnnotations,
     },
     keybindings,
+    suggestPrompt: requestedSuggestion.request,
     agent: {
       driver: selectedProvider,
       modelSelection: selectedModelSelection,
@@ -4682,6 +4702,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       addDroppedFiles: addComposerAttachmentsAndFocus,
       cleanUpDraft: promptAssist.cleanUp,
       helpMeWrite: promptAssist.helpMeWrite,
+      suggestPrompt: requestedSuggestion.request,
       acceptsNewAttachments: !speechInput.freezesEditor,
       attachFilesToThread: (threadRef, files, options) => {
         if (!composerBelongsToThread(threadRef)) return null;
@@ -4994,6 +5015,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     [
       promptAssist.cleanUp,
       promptAssist.helpMeWrite,
+      requestedSuggestion.request,
       activeThread,
       activeThreadId,
       addComposerAttachments,
@@ -5286,6 +5308,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     />
                   ) : showProviderUnavailable ? (
                     gt`Enable a provider in Settings`
+                  ) : isSuggestingPrompt ? (
+                    gt`Suggesting a prompt…`
                   ) : prompt.length === 0 && offeredPromptSuggestion !== null ? (
                     <span dir="auto" className="block truncate text-start">
                       {offeredPromptSuggestion}
@@ -5495,7 +5519,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
                               ? gt`Enable a provider in Settings to send a message`
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                              : isSuggestingPrompt
+                                ? gt`Suggesting a prompt…`
+                                : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (

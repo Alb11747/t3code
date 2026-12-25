@@ -295,6 +295,7 @@ export const make = Effect.gen(function* () {
       compactionRules: true,
       agentWorkHook: true,
       promptCleanup: true,
+      promptSuggestionRequest: true,
       promptHelper: true,
       projectCloneTracking: true,
       projectOrganization: true,

@@ -1,6 +1,6 @@
 # Text generation models
 
-T3 Code uses an LLM for lightweight background text tasks: thread titles, branch names, commit messages, PR titles/descriptions, voice transcript cleanup, and [draft cleanup](./composer.md#clean-up-a-draft). Configure the default in **Settings → Threads → Text generation model** (overridable separately in **Settings → Source control & issues**, **Settings → Voice** and **Prompt cleanup** under **Advanced**).
+T3 Code uses an LLM for lightweight background text tasks: thread titles, branch names, commit messages, PR titles/descriptions, voice transcript cleanup, [draft cleanup](./composer.md#clean-up-a-draft), and [suggestions you ask for](./composer.md#suggested-next-prompt). Configure the default in **Settings → Threads → Text generation model** (overridable separately in **Settings → Source control & issues**, **Settings → Voice**, **Model for requested suggestions** and **Prompt cleanup** under **Advanced**).
 
 By default, a coding agent handles these tasks by starting a session per request. Adding a dedicated **text generator** API is usually much faster and cheaper.
 

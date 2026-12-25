@@ -99,6 +99,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "composer.stash",
   "composer.cleanUp",
   "composer.helpMeWrite",
+  "composer.suggestPrompt",
   "composer.sendAlternate",
   "composer.sendBackground",
   "composer.sendAndNewThread",

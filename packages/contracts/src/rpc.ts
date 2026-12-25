@@ -541,6 +541,9 @@ import {
   PromptCleanupError,
   PromptCleanupInput,
   PromptCleanupResult,
+  PromptSuggestionError,
+  PromptSuggestionInput,
+  PromptSuggestionResult,
 } from "./promptAssist.fork.ts";
 import {
   SecretRequestAnswerInput,
@@ -780,6 +783,7 @@ export const WS_METHODS = {
   secretsAnswerRequest: "secrets.answerRequest",
   secretsStorePasted: "secrets.storePasted",
   promptCleanupRun: "promptCleanup.run",
+  promptSuggestionRequest: "promptSuggestion.request",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
@@ -2878,6 +2882,12 @@ const WsPromptCleanupRunRpc = Rpc.make(WS_METHODS.promptCleanupRun, {
   error: Schema.Union([PromptCleanupError, EnvironmentAuthorizationError]),
 });
 
+const WsPromptSuggestionRequestRpc = Rpc.make(WS_METHODS.promptSuggestionRequest, {
+  payload: PromptSuggestionInput,
+  success: PromptSuggestionResult,
+  error: Schema.Union([PromptSuggestionError, EnvironmentAuthorizationError]),
+});
+
 const WsAgentFeedbackAnswerRequestRpc = Rpc.make(WS_METHODS.agentFeedbackAnswerRequest, {
   payload: AgentFeedbackAnswerInput,
   error: Schema.Union([AgentFeedbackRequestError, EnvironmentAuthorizationError]),
@@ -3045,6 +3055,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSecretsAnswerRequestRpc,
   WsSecretsStorePastedRpc,
   WsPromptCleanupRunRpc,
+  WsPromptSuggestionRequestRpc,
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,

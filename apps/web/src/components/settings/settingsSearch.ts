@@ -1263,6 +1263,7 @@ const SETTINGS_SEARCH_ITEMS = [
       msg(
         "tab complete autocomplete completion predict next prompt message claude codex ghost text",
       ),
+      msg("model for requested suggestions shortcut ask"),
     ],
   },
   {

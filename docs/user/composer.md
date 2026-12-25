@@ -91,6 +91,8 @@ After a turn completes, the empty composer shows a predicted next message (tab c
 - Each suggestion uses one cached request against your plan's usage. Predictions never run tools.
 - Open threads may need a restart to pick up a change to the setting. Codex needs CLI version 0.165+ (update in **Settings → Providers**).
 
+On web and desktop you can also ask for one: press `Cmd+Option+G` (macOS) or `Ctrl+Alt+G` (Windows/Linux) in an empty composer, or choose **Suggest next prompt** in the command palette. It works in any thread while the agent is idle, even with automatic suggestions off. It sends the last few prompts and answers to your [text generation model](./text-generation.md), without waking the agent. Pick another model in **Settings → Threads → Model for requested suggestions**.
+
 ## Edit an earlier prompt
 
 On web and desktop, select **Edit from here** under a sent message to rewind the conversation to before that message and return it to the composer:

@@ -84,6 +84,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  LightbulbIcon,
   MessageCircleQuestionMarkIcon,
   SpellCheckIcon,
   SquarePenIcon,
@@ -980,6 +981,7 @@ function OpenCommandPaletteDialog(props: {
       title: gt`Help me write needs a Claude thread with no open question.`,
     });
   });
+  const suggestPrompt = useStableCallback(() => composerHandleRef?.current?.suggestPrompt?.());
   const promptCapabilities = environments.find(
     (environment) => environment.environmentId === currentProjectEnvironmentId,
   )?.serverConfig?.environment.capabilities;
@@ -1767,6 +1769,18 @@ function OpenCommandPaletteDialog(props: {
       icon: <MessageCircleQuestionMarkIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "composer.helpMeWrite",
       run: async () => helpMeWrite(),
+    });
+  }
+
+  if (previewPanelThreadRef !== null && promptCapabilities?.promptSuggestionRequest) {
+    actionItems.push({
+      kind: "action",
+      value: "action:suggest-prompt",
+      title: gt`Suggest next prompt`,
+      searchTerms: ["suggest", "suggestion", "next prompt", "predict", "message", "reply"],
+      icon: <LightbulbIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "composer.suggestPrompt",
+      run: async () => suggestPrompt(),
     });
   }
 

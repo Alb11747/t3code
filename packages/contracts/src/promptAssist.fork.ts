@@ -76,3 +76,19 @@ export class PromptCleanupError extends Schema.TaggedError<PromptCleanupError>()
     return this.detail;
   }
 }
+
+export const PromptSuggestionInput = Schema.Struct({ threadId: ThreadId });
+export type PromptSuggestionInput = typeof PromptSuggestionInput.Type;
+
+/** Null when the model sees no clear next message. */
+export const PromptSuggestionResult = Schema.Struct({ text: Schema.NullOr(Schema.String) });
+export type PromptSuggestionResult = typeof PromptSuggestionResult.Type;
+
+export class PromptSuggestionError extends Schema.TaggedError<PromptSuggestionError>()(
+  "PromptSuggestionError",
+  { detail: Schema.String, cause: Schema.optionalKey(Schema.Defect()) },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}

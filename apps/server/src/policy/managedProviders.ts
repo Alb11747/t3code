@@ -427,6 +427,12 @@ export function makeManagedProviders(
       promptCleanupModelSelection: allowedSelection(settings, settings.promptCleanupModelSelection)
         ? settings.promptCleanupModelSelection
         : null,
+      promptSuggestionModelSelection: allowedSelection(
+        settings,
+        settings.promptSuggestionModelSelection,
+      )
+        ? settings.promptSuggestionModelSelection
+        : null,
     };
     cache.set(settings, result);
     return result;

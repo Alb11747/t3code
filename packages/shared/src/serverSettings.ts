@@ -204,6 +204,17 @@ export function resolvePromptCleanupModelSelection(
   );
 }
 
+/** Fork: requested prompt suggestions follow the text generation model unless their own is set. */
+export function resolvePromptSuggestionModelSelection(
+  settings: ServerSettings,
+  providers?: ReadonlyArray<ServerProvider>,
+): ModelSelection {
+  return resolveSpeechPostProcessingModelSelection(
+    { ...settings, speechPostProcessingModelSelection: settings.promptSuggestionModelSelection },
+    providers,
+  );
+}
+
 export interface PersistedServerObservabilitySettings {
   readonly otlpTracesUrl: string | undefined;
   readonly otlpMetricsUrl: string | undefined;
@@ -733,6 +744,9 @@ export function applyServerSettingsPatch(
       : {}),
     ...(patch.promptCleanupModelSelection !== undefined
       ? { promptCleanupModelSelection: patch.promptCleanupModelSelection }
+      : {}),
+    ...(patch.promptSuggestionModelSelection !== undefined
+      ? { promptSuggestionModelSelection: patch.promptSuggestionModelSelection }
       : {}),
     ...(patch.defaultProjectScripts !== undefined
       ? { defaultProjectScripts: patch.defaultProjectScripts }

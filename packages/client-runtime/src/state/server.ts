@@ -2233,6 +2233,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:prompt-cleanup:run",
       tag: WS_METHODS.promptCleanupRun,
     }),
+    requestPromptSuggestion: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:prompt-suggestion:request",
+      tag: WS_METHODS.promptSuggestionRequest,
+    }),
     answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agent-feedback:answer-request",
       tag: WS_METHODS.agentFeedbackAnswerRequest,

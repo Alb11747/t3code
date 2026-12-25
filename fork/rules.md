@@ -148,7 +148,7 @@ Agent-started work carries Worker, delegated work Delegate and coordinator work 
 
 When the quota router refuses or holds one Claude request, or the proxy passes on one account's 429, other Claude work on that provider still starts and the router judges each request itself. It waits only when the proxy says the model is out on every account, or when a failure names no reset and T3 reads every account that serves the model as used up. Then only runs on that model wait. A refusal slows further starts only if the refused run had itself just started. Once a refusal's reset passes, starts ramp up again, because refused runs resume together.
 
-Free prompt suggestions never fall back to quota-consuming sampling.
+Free prompt suggestions never fall back to quota-consuming sampling. A suggestion a person asks for uses the quota of the model chosen for it. It reads saved history alone and never wakes, resumes or changes the thread.
 
 ### quota-recovery
 

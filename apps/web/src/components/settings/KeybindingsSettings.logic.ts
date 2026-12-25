@@ -609,6 +609,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "composer.stash": msg("Composer: Stash"),
   "composer.cleanUp": msg("Composer: Clean Up Draft"),
   "composer.helpMeWrite": msg("Composer: Help Me Write"),
+  "composer.suggestPrompt": msg("Composer: Suggest Next Prompt"),
   "composer.host": msg("Composer: Host"),
   "composer.cycleHost": msg("Composer: Cycle Host"),
   "composer.effort": msg("Composer: Effort"),
