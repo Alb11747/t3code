@@ -711,9 +711,6 @@ export const OrchestrationV2AppThread = Schema.Struct({
   compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
   /** Fork: the limits this thread sets itself; read them with `resolveCompactionLimits`. */
   compactionLimits: Schema.optional(CompactionLimits),
-  /** Fork: only read, by `savedCompactionLimits`, on threads saved before `compactionLimits`. */
-  autoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
-  codexNativeAutoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
   /** Fork: the schedule that created the thread, not one that only posts to it. */
   scheduledTaskId: Schema.optional(ScheduledTaskId),
   modelSelection: ModelSelection,

@@ -120,15 +120,6 @@ it.layer(layer)("RuntimePolicyV2 compaction limits", (it) => {
     }),
   );
 
-  it.effect("carries an older thread's one number to Claude as its provider limit too", () =>
-    Effect.gen(function* () {
-      const older = (autoCompactLimit: number | null) =>
-        resolve(thread(claude, { autoCompactLimit, routerCoordinator: true }));
-      assert.deepEqual(yield* older(250_000), [250_000, "off", 250_000]);
-      assert.deepEqual(yield* older(null), [200_000, 300_000, 400_000]);
-    }),
-  );
-
   // Incident: a Codex thread's 200k reminder became Claude's 200k compaction limit when the thread
   // moved to Claude, which compacted it three times in 50 minutes, each in the middle of a turn.
   it.effect("keeps all three limits from Codex to Claude and back", () =>
@@ -139,10 +130,6 @@ it.layer(layer)("RuntimePolicyV2 compaction limits", (it) => {
           yield* resolve(thread(instance, { compactionLimits: saved })),
           [200_000, 300_000, 400_000],
         );
-      }
-      const older = { autoCompactLimit: 200_000, codexNativeAutoCompactLimit: 300_000 };
-      for (const instance of [codex, claude]) {
-        assert.deepEqual(yield* resolve(thread(instance, older)), [200_000, "off", 300_000]);
       }
     }),
   );

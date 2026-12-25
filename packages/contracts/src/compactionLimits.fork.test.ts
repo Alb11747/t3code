@@ -14,7 +14,6 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import {
   patchCompactionLimits,
   resolveCompactionLimits,
-  savedCompactionLimits,
   threadTypeOf,
   type CompactionLimitsThread,
 } from "./resolveCompactionLimits.fork.ts";
@@ -176,58 +175,11 @@ describe("other providers", () => {
   });
 });
 
-describe("threads saved before the three limits", () => {
-  it("keeps what each saved number did on its provider", () => {
-    const old = thread({ routerCoordinator: true, autoCompactLimit: 200_000 });
-    // Claude also compacted at the number; Codex only reminded.
-    expect(effective({ thread: old, rules: DEFAULT_COMPACTION_RULES, ...claude })).toEqual([
-      200_000,
-      "off",
-      200_000,
-    ]);
-    expect(effective({ thread: old, rules: DEFAULT_COMPACTION_RULES, ...codex })).toEqual([
-      200_000,
-      "off",
-      "off",
-    ]);
-  });
-
-  // Incident: a long-running Codex thread with a 200k reminder and a 300k native limit moved to
-  // Claude, which then compacted at 200k in the middle of three turns within 50 minutes.
-  it("never reads a reminder as a provider limit when both numbers are saved", () => {
-    const both = thread({ autoCompactLimit: 200_000, codexNativeAutoCompactLimit: 300_000 });
-    for (const provider of [codex, claude]) {
-      expect(effective({ thread: both, rules: [], ...provider })).toEqual([
-        200_000,
-        "off",
-        300_000,
-      ]);
-    }
-  });
-
-  it("follows the rules once nothing is saved", () => {
-    const cleared = thread({ autoCompactLimit: null, codexNativeAutoCompactLimit: null });
-    expect(savedCompactionLimits(cleared, "claudeAgent")).toEqual({});
-  });
-});
-
 describe("patchCompactionLimits", () => {
   it("sets, clears and keeps each limit on its own", () => {
     const saved = thread({ compactionLimits: { reminder: 200_000, provider: 400_000 } });
-    expect(patchCompactionLimits(saved, "codex", { autoCompact: 300_000, provider: null })).toEqual(
-      { compactionLimits: { reminder: 200_000, autoCompact: 300_000 } },
-    );
-  });
-
-  it("writes an old thread's other limits down with the meaning they had", () => {
-    expect(
-      patchCompactionLimits(thread({ autoCompactLimit: 200_000 }), "claudeAgent", {
-        autoCompact: 150_000,
-      }),
-    ).toEqual({
-      compactionLimits: { reminder: 200_000, autoCompact: 150_000, provider: 200_000 },
-      autoCompactLimit: null,
-      codexNativeAutoCompactLimit: null,
+    expect(patchCompactionLimits(saved, { autoCompact: 300_000, provider: null })).toEqual({
+      compactionLimits: { reminder: 200_000, autoCompact: 300_000 },
     });
   });
 });

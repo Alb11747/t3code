@@ -12,16 +12,16 @@ import {
 } from "./compactionLimits.fork.ts";
 import { isDelegatedAppThread, type OrchestrationV2AppThread } from "./orchestrationV2.ts";
 
-type SavedLimitFields = Pick<
+export type CompactionLimitsThread = Pick<
   OrchestrationV2AppThread,
-  "compactionLimits" | "autoCompactLimit" | "codexNativeAutoCompactLimit"
+  | "compactionLimits"
+  | "projectId"
+  | "lineage"
+  | "delegatedFrom"
+  | "reportTo"
+  | "routerCoordinator"
+  | "scheduledTaskId"
 >;
-
-export type CompactionLimitsThread = SavedLimitFields &
-  Pick<
-    OrchestrationV2AppThread,
-    "projectId" | "lineage" | "delegatedFrom" | "reportTo" | "routerCoordinator" | "scheduledTaskId"
-  >;
 
 /** The first type that fits, so a coordinator that reports to another stays a coordinator. */
 export function threadTypeOf(thread: Omit<CompactionLimitsThread, "projectId">): ThreadType {
@@ -32,48 +32,19 @@ export function threadTypeOf(thread: Omit<CompactionLimitsThread, "projectId">):
   return "regular";
 }
 
-/**
- * The limits a thread saves itself. A thread saved before the three limits keeps what its numbers
- * did: the first was the reminder, and Claude also compacted at it unless the thread had a Codex
- * limit of its own, which is the only number that ever meant "the provider compacts here".
- */
-export function savedCompactionLimits(thread: SavedLimitFields, driver: string): CompactionLimits {
-  if (thread.compactionLimits !== undefined) return thread.compactionLimits;
-  const reminder = thread.autoCompactLimit ?? undefined;
-  const native = thread.codexNativeAutoCompactLimit ?? undefined;
-  if (reminder === undefined && native === undefined) return {};
-  return {
-    ...(reminder === undefined ? {} : { reminder }),
-    autoCompact: "off",
-    provider: native ?? (driver === "claudeAgent" ? reminder : undefined) ?? "off",
-  };
-}
-
-const hasOldLimits = (thread: SavedLimitFields): boolean =>
-  thread.autoCompactLimit != null || thread.codexNativeAutoCompactLimit != null;
-
-/** The thread fields to write for a change. An old thread's numbers move to the new shape. */
+/** The thread field to write for a change. */
 export function patchCompactionLimits(
-  thread: SavedLimitFields,
-  driver: string,
+  thread: Pick<OrchestrationV2AppThread, "compactionLimits">,
   patch: CompactionLimitsPatch,
 ) {
-  const saved = savedCompactionLimits(thread, driver);
   const next: CompactionLimits = Object.fromEntries(
     COMPACTION_LIMIT_NAMES.flatMap((name) => {
-      const limit = patch[name] === undefined ? saved[name] : patch[name];
+      const limit = patch[name] === undefined ? thread.compactionLimits?.[name] : patch[name];
       return limit == null ? [] : [[name, limit]];
     }),
   );
-  return {
-    compactionLimits: next,
-    ...(hasOldLimits(thread) ? { autoCompactLimit: null, codexNativeAutoCompactLimit: null } : {}),
-  };
+  return { compactionLimits: next };
 }
-
-/** Written before a thread moves to another driver, where its old numbers would change meaning. */
-export const keepCompactionLimitsMeaning = (thread: SavedLimitFields, driver: string) =>
-  hasOldLimits(thread) ? patchCompactionLimits(thread, driver, {}) : {};
 
 /** What a rule can match. A model counts under its slug and each alias the instance lists. */
 export interface CompactionRuleTarget {
@@ -173,7 +144,7 @@ export function applyCompactionRules(
 
 export const resolveCompactionLimits = ({ thread, rules, ...provider }: CompactionLimitsInput) =>
   applyCompactionRules(
-    savedCompactionLimits(thread, provider.driver),
+    thread.compactionLimits ?? {},
     { ...provider, projectId: thread.projectId, threadType: threadTypeOf(thread) },
     rules,
   );

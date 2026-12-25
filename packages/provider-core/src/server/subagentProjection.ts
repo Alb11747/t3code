@@ -105,8 +105,6 @@ export function makeSubagentChildThread(input: {
     accountMovedAtByProviderThread: undefined,
     // Fork: a thread's own compaction limits stay with it; a child follows the rules unless asked.
     compactionLimits: undefined,
-    autoCompactLimit: null,
-    codexNativeAutoCompactLimit: null,
     scheduledTaskId: undefined,
     // Fork: so are its idle-compaction overrides; a child follows the tiers unless asked.
     compactBeforeCacheExpires: null,

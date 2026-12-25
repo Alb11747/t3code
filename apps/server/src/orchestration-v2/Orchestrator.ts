@@ -54,7 +54,6 @@ import {
   type GuestMessageId,
   isCompactionCommandMessage,
   TIMED_IDLE_COMPACTION_MESSAGE_PREFIX,
-  keepCompactionLimitsMeaning,
   patchCompactionLimits,
   isDelegatedAppThread,
   IDLE_COMPACTION_TEXT,
@@ -137,7 +136,6 @@ import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCi
 import { isShownUserMessageItem, modelSwitchSince } from "./modelSwitch.ts";
 import { sharesNativeConversation } from "./CompletionSuccession.fork.ts";
 import { needsAttentionUpdate } from "./ThreadNeedsAttention.fork.ts";
-import { isCompactionLimitsMove } from "./compactionLimitsMoveCommand.fork.ts";
 import { queuedRunCancellationEvents } from "./QueuedAgentReportDelivery.fork.ts";
 import {
   accountMoveDropsThinking,
@@ -2440,11 +2438,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.orElseSucceed(() => undefined),
       Effect.map((driver): string => driver ?? instanceId),
-    );
-  /** Fork: what a thread's older compaction limits do depends on the provider it leaves. */
-  const beforeProviderSwitch = (thread: OrchestrationV2AppThread) =>
-    driverOf(thread.providerInstanceId).pipe(
-      Effect.map((driver) => ({ ...thread, ...keepCompactionLimitsMeaning(thread, driver) })),
     );
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -5407,7 +5400,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   providerInstanceId: queuedRun.providerInstanceId,
                   occurredAt: now,
                   payload: {
-                    ...(yield* beforeProviderSwitch(projection.thread)),
+                    ...projection.thread,
                     providerInstanceId: queuedRun.providerInstanceId,
                     modelSelection: queuedRun.modelSelection,
                     updatedAt: now,
@@ -7934,22 +7927,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
     const threadDriver = yield* driverOf(thread.providerInstanceId);
-    // Fork: not activity, so it keeps `updatedAt` and uses the event that wakes no worker.
-    if (isCompactionLimitsMove(command)) {
-      const moved = keepCompactionLimitsMeaning(thread, threadDriver);
-      if (!("compactionLimits" in moved)) return;
-      yield* emit(
-        events,
-        command,
-      )({
-        type: "thread.tags-updated",
-        threadId: command.threadId,
-        providerInstanceId: thread.providerInstanceId,
-        occurredAt: now,
-        payload: { ...thread, ...moved },
-      });
-      return;
-    }
     const codexUsageAlias =
       command.type === "thread.metadata.update" &&
       command.planUsageOnly !== undefined &&
@@ -8187,7 +8164,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : { compactAfterIdle: command.compactAfterIdle }),
             ...(command.compactionLimits === undefined
               ? {}
-              : patchCompactionLimits(thread, threadDriver, command.compactionLimits)),
+              : patchCompactionLimits(thread, command.compactionLimits)),
             ...(command.planUsageOnly === undefined || codexUsageAlias
               ? {}
               : { planUsageOnly: command.planUsageOnly }),
@@ -8642,7 +8619,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "provider.switch":
           return {
             ...thread,
-            ...keepCompactionLimitsMeaning(thread, threadDriver),
             providerInstanceId: command.modelSelection.instanceId,
             modelSelection: command.modelSelection,
             updatedAt: now,
@@ -10128,7 +10104,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: input.modelSelection.instanceId,
           occurredAt: now,
           payload: {
-            ...(yield* beforeProviderSwitch(input.projection.thread)),
+            ...input.projection.thread,
             providerInstanceId: input.modelSelection.instanceId,
             modelSelection: input.modelSelection,
             updatedAt: now,
@@ -10506,7 +10482,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: input.modelSelection.instanceId,
         occurredAt: now,
         payload: {
-          ...(yield* beforeProviderSwitch(input.projection.thread)),
+          ...input.projection.thread,
           providerInstanceId: input.modelSelection.instanceId,
           modelSelection: input.modelSelection,
           updatedAt: now,
@@ -13086,7 +13062,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
         payload: {
-          ...(yield* beforeProviderSwitch(projection.thread)),
+          ...projection.thread,
           providerInstanceId: modelSelection.instanceId,
           modelSelection,
           updatedAt: now,
@@ -24749,8 +24725,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.group.set" ||
           // Another account choice replaced the expected one, and it stays.
           (command.type === "thread.account-choice.set" && command.replaces !== undefined) ||
-          // Fork: a thread without older limits, or whose limits just changed, has none to move.
-          isCompactionLimitsMove(command) ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({
