@@ -10361,6 +10361,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             !(yield* keepsLoadedHeaders(threadId, loadedFunding.get(threadId), nextKey));
           const loadedLimit = loadedNativeCompactLimit.get(threadId);
           const limitChanged =
+            // Without the config a reload would drop the funding header, so it waits.
+            config !== undefined &&
             loadedLimit !== undefined &&
             loadedLimit !== (codexNativeCompactLimit(turnInput.runtimePolicy) ?? null) &&
             !(yield* nativeThreadBusy(threadId));

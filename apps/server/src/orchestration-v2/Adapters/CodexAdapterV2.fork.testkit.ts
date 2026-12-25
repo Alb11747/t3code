@@ -3449,6 +3449,145 @@ export function runCodexBackgroundForkSuite({
     ),
   );
 
+  // Fork: without the config a reload cannot name the provider that carries the plan-only header.
+  it.effect(
+    "keeps the plan-only header when a compact limit changes while config is unreadable",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const preamble = (nativeTurnId: string, prompt: string) =>
+            codexReplayPreamble({ nativeThreadId: BG_NATIVE_THREAD, nativeTurnId, prompt });
+          const initial = preamble("first-turn", "First");
+          const entries = initial.slice(0, 3);
+          let id = 2;
+          const exchange = (method: string, params: unknown, result: unknown) => {
+            entries.push(
+              { type: "expect_outbound", label: method, frame: { id, method, params } },
+              { type: "emit_inbound", label: method, frame: { id, result } },
+            );
+            id += 1;
+          };
+          const readConfig = () =>
+            exchange(
+              "config/read",
+              { cwd: CODEX_TEST_RUNTIME_POLICY.cwd, includeLayers: false },
+              {
+                config: {
+                  model_provider: "fixture",
+                  model_providers: { fixture: { base_url: "http://127.0.0.1:8899/v1" } },
+                },
+                origins: {},
+              },
+            );
+          const reload = (limit: Record<string, unknown>, closes: boolean) => {
+            exchange(
+              "thread/unsubscribe",
+              { threadId: BG_NATIVE_THREAD },
+              { status: "unsubscribed" },
+            );
+            if (closes)
+              entries.push({
+                type: "emit_inbound",
+                label: "thread/closed",
+                frame: { method: "thread/closed", params: { threadId: BG_NATIVE_THREAD } },
+              });
+            exchange(
+              "thread/resume",
+              {
+                threadId: BG_NATIVE_THREAD,
+                excludeTurns: true,
+                config: {
+                  ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                  "model_providers.fixture.http_headers.X-T3-Plan-Only": "1",
+                  ...limit,
+                },
+              },
+              codexReplayThreadResult({ nativeThreadId: BG_NATIVE_THREAD, forkedFromId: null }),
+            );
+          };
+          const runTurn = (turnId: string, prompt: string) => {
+            const [request, response, started] = preamble(turnId, prompt).slice(5);
+            entries.push(
+              withReplayRequestId(request!, id),
+              withReplayRequestId(response!, id),
+              started!,
+              {
+                type: "emit_inbound",
+                label: `${turnId} turn/completed`,
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: BG_NATIVE_THREAD,
+                    turn: makeCodexReplayTurn({ id: turnId, status: "completed" }),
+                  },
+                },
+              },
+            );
+            id += 1;
+          };
+
+          readConfig();
+          entries.push(withReplayRequestId(initial[3]!, id), withReplayRequestId(initial[4]!, id));
+          id += 1;
+          exchange(
+            "thread/name/set",
+            { threadId: BG_NATIVE_THREAD, name: CODEX_TEST_THREAD_TITLE },
+            {},
+          );
+          readConfig();
+          reload({}, true);
+          runTurn("first-turn", "First");
+          // Admission could not read the config, so the new limit waits and the thread stays loaded.
+          runTurn("unreadable-turn", "Unreadable");
+          readConfig();
+          reload({ model_auto_compact_token_limit: 300_000 }, false);
+          runTurn("limited-turn", "Limited");
+
+          const harness = yield* makeCodexReplayHarness({
+            ...makeCodexReplayTranscript({ scenario: "codex-limit-unreadable-config", entries }),
+            exactRequests: true,
+          });
+          const start = (
+            text: string,
+            policy: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>,
+          ) => {
+            const turn = makeCodexTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: DateTime.makeUnsafe("2026-12-24T12:00:00Z"),
+              attemptId: RunAttemptId.make(text),
+              text,
+            });
+            return harness.runtime.startTurn({
+              ...turn,
+              runtimePolicy: { ...turn.runtimePolicy, planUsageOnly: true, ...policy },
+            });
+          };
+          const compactionLimits = { provider: 300_000 };
+          yield* start("First", {});
+          yield* harness.awaitTerminal(1);
+          yield* start("Unreadable", { compactionLimits, codexAdmission: { nativeRoute: false } });
+          yield* harness.awaitTerminal(2);
+          yield* start("Limited", { compactionLimits });
+          yield* harness.awaitTerminal(3);
+          assert.deepEqual(
+            harness.terminalEvents().map((event) => event.status),
+            ["completed", "completed", "completed"],
+          );
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              ServerSettings.layerTest(),
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
+      ),
+  );
+
   // Fork: pinned Codex 0.177.4 reports notLoaded within milliseconds of a limit reload's
   // thread/unsubscribe, the immediate resume succeeds, and no thread/closed follows (offline CLI
   // probe, Dec 13, 2026). A closing left pending by that reload made keepsLoadedHeaders treat the
