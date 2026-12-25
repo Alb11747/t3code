@@ -133,11 +133,8 @@ export const finishedReportToNoticeMessageId = (
 ) => reportToNoticeIds(childThreadId, `${runId}:finished`).messageId;
 
 /**
- * A reportTo notice for a Claude router wait, labeled with the router's kind and reason. A stall
- * keeps its cache warm and a move would rewrite it cold, so the notice must never suggest one. The
- * same goes for a hold whose cache still lives, as on a spent account that takes no refresh. For a
- * cold hold, moving to an account with quota costs nothing extra. A `native` subagent runs in its
- * parent's session, so nothing can move it alone.
+ * Never suggest moving a wait whose cache still lives (a stall, or a hold on a spent account): the
+ * move rewrites it cold. A `native` subagent runs in its parent's session, so it can't move alone.
  */
 export function keepWarmHoldNotice(
   hold: ClaudeKeepWarmHold,

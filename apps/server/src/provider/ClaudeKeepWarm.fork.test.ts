@@ -481,7 +481,7 @@ it.effect.each([
     // A pin keeps its cache until it expires, so nothing may call it cold or advise a move.
     const outcome = ClaudeKeepWarm.routerHoldOutcome(threadId, shown);
     const { reason: told, next } = outcome;
-    assert.equal(outcome.hold.action, "pause");
+    assert.equal(outcome.hold?.action, "pause");
     assert.include(told, "still warm until 2026-11-03T14:00:00.500Z");
     assert.notInclude(told + next, "cold");
     assert.include(next, "do not move it");
