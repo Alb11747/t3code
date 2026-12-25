@@ -3038,7 +3038,7 @@ const make = Effect.gen(function* () {
     getTimelinePage: Effect.fn("ThreadManagementService.getTimelinePage")(
       function (threadId, options) {
         return (
-          options.view === "messages"
+          options.view === "messages" && options.itemId === undefined
             ? ensureProjectionTranscript(threadId)
             : openTranscript(threadId)
         ).pipe(

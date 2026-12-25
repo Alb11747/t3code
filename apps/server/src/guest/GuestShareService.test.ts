@@ -1184,6 +1184,7 @@ it.effect("gives a fork's guest the full output of a source command that was sho
   const archive: StepArchiveShape = {
     read: unused,
     save: unused,
+    flushSaved: unused,
     savedSteps: unused,
     keepsOpen: unused,
     remove: unused,

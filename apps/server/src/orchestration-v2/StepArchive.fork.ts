@@ -113,6 +113,11 @@ export interface StepArchiveShape {
     kind: SegmentKind,
     steps: ReadonlyArray<SavedStep>,
   ) => Effect.Effect<void, StepArchiveError>;
+  /**
+   * Puts the files of an earlier `save` on disk, which a crash or a failed flush can leave unsure.
+   * Nothing may leave the database because of them before that.
+   */
+  readonly flushSaved: (threadId: string) => Effect.Effect<void, StepArchiveError>;
   /** Reads the files of steps deleted from this thread, oldest first. */
   readonly savedSteps: (
     threadId: string,
@@ -223,11 +228,20 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
     });
   });
 
+  const sync = (target: string, flag: "r" | "r+") =>
+    Effect.scoped(Effect.flatMap(fs.open(target, { flag }), (handle) => handle.sync));
+  // Windows cannot open a directory.
   const syncDirectory = (directory: string) =>
-    // Windows cannot open a directory; NTFS orders the rename before later flushed writes.
+    platform === "win32" ? Effect.void : sync(directory, "r");
+  /**
+   * Makes the names of renamed files last. Microsoft documents that flushing a file writes its
+   * metadata changes, but does not name renames, so for a power loss on Windows this is likely
+   * rather than certain.
+   */
+  const syncNames = (directory: string, files: ReadonlyArray<string>) =>
     platform === "win32"
-      ? Effect.void
-      : Effect.scoped(Effect.flatMap(fs.open(directory, { flag: "r" }), (handle) => handle.sync));
+      ? Effect.forEach(files, (file) => sync(file, "r+"), { discard: true })
+      : syncDirectory(directory);
 
   const save: StepArchiveShape["save"] = Effect.fnUntraced(
     function* (threadId, kind, steps) {
@@ -262,7 +276,7 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
         Effect.andThen(fs.rename(temporary, file)),
         Effect.onError(() => fs.remove(temporary, { force: true }).pipe(Effect.ignore)),
       );
-      yield* syncDirectory(directory);
+      yield* syncNames(directory, [file]);
     },
     Effect.mapError((cause) =>
       cause._tag === "StepArchiveError"
@@ -270,6 +284,15 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
         : failed("Could not save old tool calls, so none were deleted")(cause),
     ),
   );
+
+  const flushSaved: StepArchiveShape["flushSaved"] = Effect.fnUntraced(function* (threadId) {
+    const files = (yield* segments(threadId)).filter(({ kind }) => kind === "steps");
+    if (files.length === 0) return;
+    yield* syncNames(
+      directoryOf(threadId),
+      files.map(({ file }) => file),
+    ).pipe(Effect.mapError(failed("Could not flush saved tool calls, so none were deleted")));
+  });
 
   const read: StepArchiveShape["read"] = Effect.fnUntraced(function* (turnItemIds) {
     const items = yield* sql<typeof ItemRow.Type>`
@@ -392,6 +415,7 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
   const shape: StepArchiveShape = {
     read,
     save,
+    flushSaved,
     savedSteps,
     restore,
     find,

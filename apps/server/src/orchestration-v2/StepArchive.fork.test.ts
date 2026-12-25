@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { NodeId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -310,6 +311,29 @@ it.effect("a crash between saving and deleting loses nothing", () =>
       assert.deepEqual((yield* storedRows).items, before.items);
     }),
   ),
+);
+
+it.effect.each(["linux", "win32"] as const)(
+  "a file that may not have reached the disk deletes nothing until it is flushed (%s)",
+  (platform) =>
+    withArchive((disk, files) =>
+      Effect.gen(function* () {
+        yield* idleThread;
+        const before = yield* storedRows;
+        disk.onSaved = Effect.sync(() => {
+          disk.failFlushes = true;
+        });
+        yield* Effect.flip(prune);
+        assert.equal(yield* files, 1);
+        // This pass finds the renamed file, but not that its name is on disk.
+        const error = yield* Effect.flip(prune);
+        assert.match(String((error.cause as Error).message), /none were deleted/);
+        assert.deepEqual(yield* storedRows, before);
+        disk.failFlushes = false;
+        assert.equal((yield* prune).deletedStepCount, 60);
+        assert.equal(yield* files, 1);
+      }),
+    ).pipe(Effect.provideService(HostProcess.Platform, platform)),
 );
 
 it.effect("a step that changes after it was saved is saved again before it goes", () =>

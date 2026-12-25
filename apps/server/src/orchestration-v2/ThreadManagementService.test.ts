@@ -76,6 +76,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { runOutcome } from "./RestartBackgroundNote.ts";
+import { StepArchive, type StepArchiveShape } from "./StepArchive.fork.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -1691,4 +1692,42 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
       getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:live-output")),
     }),
   );
+});
+
+it.effect("a deleted step asked for by id comes back in the messages view too", () => {
+  const threadId = ThreadId.make("thread:thread-management:deleted-step");
+  const itemId = TurnItemId.make("item:thread-management:deleted-step");
+  const unused = () => Effect.die("Timeline reads do not need this");
+  let putBack: Effect.Effect<void> = Effect.void;
+  const archive: StepArchiveShape = {
+    read: unused,
+    save: unused,
+    flushSaved: unused,
+    savedSteps: unused,
+    keepsOpen: unused,
+    remove: unused,
+    find: () => Effect.succeed(null),
+    restore: () => Effect.suspend(() => putBack),
+  };
+
+  return Effect.gen(function* () {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const now = yield* DateTime.now;
+    yield* eventSink.write({
+      events: [threadCreatedEvent("event:deleted-step:thread", makeThread(threadId, now))],
+    });
+    putBack = eventSink
+      .write({
+        events: [
+          turnItemUpdatedEvent(
+            "event:deleted-step:item",
+            makeDynamicToolItem(threadId, itemId, now, { ordinal: 1, output: "done" }),
+          ),
+        ],
+      })
+      .pipe(Effect.orDie, Effect.asVoid);
+    const page = yield* threads.getTimelinePage(threadId, { view: "messages", itemId, limit: 1 });
+    expect(page.items.map((row) => row.sourceItemId)).toEqual([itemId]);
+  }).pipe(Effect.provide(makeLayer().pipe(Layer.provide(Layer.succeed(StepArchive, archive)))));
 });

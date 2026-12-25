@@ -158,7 +158,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient, archive: StepArchive
 
   /** As `deleteSteps` until none are left, but each step is on disk before it goes. */
   const archiveSteps = Effect.fnUntraced(function* (
-    { read, save, savedSteps, keepsOpen }: StepArchiveShape,
+    { read, save, flushSaved, savedSteps, keepsOpen }: StepArchiveShape,
     thread: IdleThread,
     betweenPages: Effect.Effect<void>,
   ) {
@@ -185,7 +185,8 @@ export const makeStepRetention = (sql: SqlClient.SqlClient, archive: StepArchive
       yield* betweenPages;
       if (page.length === 0) return deleted;
       if (first) {
-        // Steps put back for a reader, or left by a crash after the save, are on disk already.
+        // Steps put back for a reader, or left by a crash after the save, have a file already.
+        yield* flushSaved(thread.thread_id);
         let known = 0;
         for (const segment of yield* savedSteps(thread.thread_id)) {
           known += yield* deleteSaved(yield* segment);
