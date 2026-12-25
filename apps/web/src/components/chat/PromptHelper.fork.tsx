@@ -1,22 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  CommandId,
-  type ModelSelection,
   PROMPT_CLEANUP_MAX_CHARS,
   PROMPT_HELPER_DRIVERS,
-  type ProviderDriverKind,
-  type RuntimeMode,
-  type ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/promptAssist.fork";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   buildPromptHelperMessage,
   parsePromptReply,
   promptHelperRetryMessage,
   promptObjectLegend,
 } from "@t3tools/shared/promptAssist.fork";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, ChevronDownIcon, MessageCircleQuestionMarkIcon } from "lucide-react";
 import { useEffect, useState } from "react";

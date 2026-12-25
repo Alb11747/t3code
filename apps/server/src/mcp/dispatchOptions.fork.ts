@@ -1,4 +1,4 @@
-import type { OrchestratorMcpThreadSendInput } from "@t3tools/contracts";
+import type { OrchestratorMcpThreadSendInput } from "@t3tools/contracts/orchestratorMcp";
 
 export function sendOptionProblem(
   input: Pick<OrchestratorMcpThreadSendInput, "priority" | "mode" | "deliverWithinMinutes">,

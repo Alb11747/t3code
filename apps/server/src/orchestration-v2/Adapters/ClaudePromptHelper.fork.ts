@@ -10,7 +10,7 @@ import type {
   HookCallback,
   Settings,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { RuntimeMode } from "@t3tools/contracts";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 const READ_TOOLS = new Set([
   "AskUserQuestion",

@@ -1,4 +1,5 @@
-import { EnvironmentId, type ServerSelfUpdateCapability } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "vite-plus/test";
 import {
   collectChannelSwitchTargets,
@@ -155,7 +156,7 @@ describe("fork fleets and npm releases", () => {
 describe("countRestartingThreads", () => {
   it("separates stalling threads from running threads", async () => {
     const { countRestartingThreads } = await import("./updateEverything.logic");
-    const { RunId, ThreadId } = await import("@t3tools/contracts");
+    const { RunId, ThreadId } = await import("@t3tools/contracts/baseSchemas");
     const rootLineage = (id: string) => ({
       rootThreadId: ThreadId.make(id),
       parentThreadId: null,

@@ -8,25 +8,27 @@ import {
   claudeWaitOf,
   type ClaudeKeepWarmHold,
   type ClaudeWaitKind,
-  DEFAULT_THREAD_REPORT_ON,
   routerReasonText,
-  type FyiFlushKind,
-  resolveFyiFlushDelayMs,
-  CommandId,
-  MessageId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Notification,
-  type OrchestrationV2Run,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
-  type RunId,
-  type ThreadId,
+} from "@t3tools/contracts/claudeKeepWarm.fork";
+import {
+  DEFAULT_THREAD_REPORT_ON,
   type ThreadReportTo,
+} from "@t3tools/contracts/threadReportTo.fork";
+import { type FyiFlushKind, resolveFyiFlushDelayMs } from "@t3tools/contracts/fyiFlush.fork";
+import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Notification,
+  OrchestrationV2Run,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   compactedForMessageId,
   isIdleCompactionMessageId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/idleCompactionRun.fork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

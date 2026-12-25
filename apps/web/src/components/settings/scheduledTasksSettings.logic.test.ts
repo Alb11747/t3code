@@ -1,17 +1,13 @@
 import {
-  runForkRetiredModel,
-  runForkTimeZones,
-} from "./scheduledTasksSettings.logic.fork.testkit.ts";
-import {
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
-  ProviderInstanceId,
   ScheduledTaskId,
   ThreadId,
-  type ScheduledTask,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -22,15 +18,19 @@ import type {
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import {
   changeDraftProject,
-  scheduledTaskDefaultProjectId,
-  scheduledTaskProjectChoices,
-  defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
   scheduleFromDraft,
   taskToDraft,
+  scheduledTaskDefaultProjectId,
+  scheduledTaskProjectChoices,
+  defaultScheduledTaskProjectId,
   workspaceStrategyFromDraft,
   unbindDraftFromThread,
 } from "./scheduledTasksSettings.logic";
+import {
+  runForkRetiredModel,
+  runForkTimeZones,
+} from "./scheduledTasksSettings.logic.fork.testkit.ts";
 
 const laptopId = EnvironmentId.make("laptop");
 const serverId = EnvironmentId.make("server");

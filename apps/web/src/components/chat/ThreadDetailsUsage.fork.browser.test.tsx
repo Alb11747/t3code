@@ -1,5 +1,5 @@
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-import type { ResolvedCompactionLimits } from "@t3tools/contracts";
+import type { ResolvedCompactionLimits } from "@t3tools/contracts/compactionLimits.fork";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

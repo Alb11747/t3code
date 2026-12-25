@@ -2,26 +2,23 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   ClaudeKeepWarmActionError,
-  MessageId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderTurnId,
-  RouterAccountAlias,
-  RunId,
-  SecretProviderId,
-  ThreadId,
-  UsageLimitSourceId,
   type ClaudeKeepWarmHold,
-  type OrchestrationV2ServerCommand,
-  type SettingsSecretValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/claudeKeepWarm.fork";
+import { MessageId, ProviderTurnId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
+import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ClaudeKeepWarmActions from "../orchestration-v2/ClaudeKeepWarmActions.fork.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";

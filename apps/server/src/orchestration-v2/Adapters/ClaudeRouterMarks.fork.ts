@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type { OrchestrationV2ProviderThread } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 
 import { customClaudeApiEndpointHost } from "../../provider/Drivers/ClaudeSkills.ts";
 import type * as ServerSettings from "../../serverSettings.ts";

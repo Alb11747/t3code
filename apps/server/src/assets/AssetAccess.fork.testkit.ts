@@ -1,12 +1,13 @@
 import type * as Scope from "effect/Scope";
-import { AssetPreviewTypeValidationError, ThreadId } from "@t3tools/contracts";
+import { AssetPreviewTypeValidationError } from "@t3tools/contracts/assets";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { HttpServerResponse } from "effect/http";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { assetFileResponse } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, resolveAsset } from "./AssetAccess.ts";
 

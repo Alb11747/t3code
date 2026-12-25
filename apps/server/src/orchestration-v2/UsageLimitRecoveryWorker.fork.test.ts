@@ -1,10 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type OrchestrationV2ServerCommand,
-} from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -48,7 +45,8 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
 };
 
 import { makePolicyWake } from "./RouterPolicyWake.fork.ts";
-import { CommandId, ProjectId, UsageLimitSourceId } from "@t3tools/contracts";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { layerTest } from "./ThreadStop.fork.testkit.ts";
 describe("limitRecoveryCommand arming", () => {
   it("arms Until Reset without inventing a reset and leaves Return Error disarmed", () => {

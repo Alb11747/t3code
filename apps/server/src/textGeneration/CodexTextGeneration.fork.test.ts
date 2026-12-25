@@ -1,13 +1,10 @@
 // Fork: TextGeneration's preflight across Codex plan-only, credits, admission and fallback states.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import {
-  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ModelSelection,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

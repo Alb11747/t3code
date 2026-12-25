@@ -1,5 +1,6 @@
 import type { ProviderInstanceEntry } from "../../providerInstances";
-import type { ServerProvider, ThreadId } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
   type SubagentWait,

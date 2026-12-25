@@ -1,6 +1,6 @@
 import { layerTest } from "../orchestration-v2/ThreadStop.fork.testkit.ts";
 import { expect, it } from "@effect/vitest";
-import { NodeId, ThreadId } from "@t3tools/contracts";
+import { NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

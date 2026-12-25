@@ -1,24 +1,24 @@
 // Fork: upstream retired the worker harness the fork's settlement cases run on;
 // this keeps that harness (and copies of upstream's shell fixtures) out of the upstream test file.
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import {
   DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  EventId,
-  ProviderInstanceId,
-  ThreadId,
-  type OrchestrationProjectShell,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Command,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadShell,
-  type PullRequestSummary,
   type ServerSettings as ContractServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { ProjectId, EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Command,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -34,7 +34,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as GitManager from "../git/GitManager.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -49,7 +49,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
-import { RunId } from "@t3tools/contracts";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 
 export const NOW_MS = Date.parse("2026-06-10T12:00:00.000Z");
 export const DAY_MS = 24 * 60 * 60 * 1_000;

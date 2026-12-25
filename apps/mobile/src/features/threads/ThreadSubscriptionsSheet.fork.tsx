@@ -15,12 +15,10 @@ import {
   type ThreadSubscriptionEdit,
   type ThreadSubscriptionRow,
 } from "@t3tools/client-runtime/state/thread-subscriptions";
-import {
-  AuthOrchestrationOperateScope,
-  type ScopedThreadRef,
-  type ThreadId,
-  type ThreadSubscription,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadSubscription } from "@t3tools/contracts/threadSubscriptions.fork";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { ScrollView, type TextInputInstance, View } from "react-native";

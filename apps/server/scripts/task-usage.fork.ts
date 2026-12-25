@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { TurnTokenUsage } from "@t3tools/contracts";
+import { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
-import { Command, Flag } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 import * as NodeSqlite from "node:sqlite";
 
 const id = Schema.NonEmptyString;

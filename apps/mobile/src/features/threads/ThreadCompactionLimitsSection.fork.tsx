@@ -1,6 +1,6 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { threadLimitRows } from "@t3tools/client-runtime/state/thread-compaction-limits";
-import type { ServerConfig } from "@t3tools/contracts";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { T, useLocale, useMessages } from "gt-react-native";
 import { View } from "react-native";

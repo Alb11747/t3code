@@ -1,13 +1,10 @@
-import type {
-  ModelSelection,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ServerProvider,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import { resolveModelShortName } from "../providerClients.ts";
-import type { EnvironmentThreadShell, ThreadStructure } from "./models.ts";
+import type { EnvironmentThreadShell, ThreadOutline } from "./models.ts";
 import { threadHandoffClosesComposer } from "./peerLinks.ts";
 import {
   isProviderSnapshotPickerReady,
@@ -68,7 +65,7 @@ const continuationProvider = (provider: ServerProvider): LimitContinuationProvid
  */
 export function threadLimitContinuation(input: {
   readonly thread: Pick<EnvironmentThreadShell, "runtime" | "latestRun" | "handoff">;
-  readonly projection: ThreadStructure;
+  readonly projection: ThreadOutline;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly selection: ModelSelection | null | undefined;
 }): { readonly runId: RunId; readonly name: string } | null {

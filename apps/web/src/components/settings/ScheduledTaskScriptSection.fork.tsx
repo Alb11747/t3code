@@ -5,16 +5,18 @@ import {
   SCHEDULED_TASK_SCRIPT_EXAMPLES,
   type ScheduledTaskScriptDraft,
 } from "@t3tools/client-runtime/scheduled-task-script";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   MAX_SCHEDULED_TASK_SCRIPT_CHARS,
-  type ModelSelection,
-  type ProjectId,
-  type ScheduledTaskId,
   type ScheduledTaskScript,
   type ScheduledTaskTestScriptResult,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTaskScript.fork";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { BookOpenIcon, ChevronDownIcon, FlaskConicalIcon } from "lucide-react";
 import { useState } from "react";
 

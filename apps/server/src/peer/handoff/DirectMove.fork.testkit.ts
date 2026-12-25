@@ -7,10 +7,12 @@ import {
   ProjectId,
   ThreadId,
   TurnItemId,
-  type AuthMcpClientAccess,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type {
+  OrchestrationV2ServerCommand,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

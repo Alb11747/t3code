@@ -1,11 +1,6 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import type {
-  EnvironmentId,
-  MessageId,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   linkMentionedFiles,
   type MentionChange,

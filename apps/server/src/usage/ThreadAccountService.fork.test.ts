@@ -1,12 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
+import { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
-  type OrchestrationV2ServerCommand,
-  ProviderThreadId,
-  type ServerProvider,
   UsageLimitSourceError,
   type UsageLimitSourceSnapshot,
-  UsageLimitSourceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

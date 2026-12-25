@@ -1,11 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RouterAccountAlias,
-  UsageLimitSourceId,
-} from "@t3tools/contracts";
-import type { ServerProviderUsageLimits, UsageLimitSourceSnapshot } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import type {
+  ServerProviderUsageLimits,
+  UsageLimitSourceSnapshot,
+} from "@t3tools/contracts/providerUsageLimits";
 
 import { readTurnUsageSnapshot } from "./turnUsageReminder.fork.ts";
 

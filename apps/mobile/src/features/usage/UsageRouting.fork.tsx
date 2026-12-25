@@ -8,13 +8,10 @@ import {
 } from "@t3tools/client-runtime/state/accountHolds";
 import { waitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  RouterProvider,
-  ThreadAccountRouting,
-  UsageLimitSourceSnapshot,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { RouterProvider, ThreadAccountRouting } from "@t3tools/contracts/threadAccount.fork";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 

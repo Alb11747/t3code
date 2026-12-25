@@ -1,20 +1,24 @@
-import { runThreadRelationshipsControlBrowserForkSuite } from "./ThreadRelationshipsControl.fork.testkit.tsx";
 import "~/index.css";
-import {
-  EnvironmentId,
-  NodeId,
-  ThreadId,
-  type OrchestrationV2ThreadFamily,
-  type ServerProvider,
-  type SideThreadOpenTarget,
-} from "@t3tools/contracts";
+import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadFamily } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { SideThreadOpenTarget } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult } from "effect/reactivity";
-import { useSyncExternalStore } from "react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 
+import { render } from "../../../test/render";
+import { isMacPlatform } from "../../lib/utils";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { makeThreadProjectionFixture } from "../../test-fixtures";
+import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
+import { ToastProvider } from "../ui/toast";
+import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
+import { runThreadRelationshipsControlBrowserForkSuite } from "./ThreadRelationshipsControl.fork.testkit.tsx";
+import { useSyncExternalStore } from "react";
 const state = vi.hoisted(() => ({
   projection: null as unknown,
   commandSucceeds: false,
@@ -131,16 +135,6 @@ vi.mock(import("../../state/use-atom-command"), () => ({
       ? AsyncResult.success(undefined)
       : AsyncResult.failure(Cause.fail(new Error("Connection lost")))) as never,
 }));
-
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-
-import { render } from "../../../test/render";
-import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
-import { isMacPlatform } from "../../lib/utils";
-import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
-import { makeThreadProjectionFixture } from "../../test-fixtures";
-import { ToastProvider } from "../ui/toast";
-import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("fork");

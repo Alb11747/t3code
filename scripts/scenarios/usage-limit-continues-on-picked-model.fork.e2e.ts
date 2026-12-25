@@ -2,7 +2,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceMutation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

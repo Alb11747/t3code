@@ -1,13 +1,14 @@
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ThreadId,
-} from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  deriveLatestContextWindowSnapshot,
+  latestProviderTurnTokenUsage,
+} from "@t3tools/client-runtime/state/context-window";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -15,10 +16,7 @@ import {
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
-import {
-  deriveLatestContextWindowSnapshot,
-  latestProviderTurnTokenUsage,
-} from "@t3tools/client-runtime/state/context-window";
+import * as DateTime from "effect/DateTime";
 
 function providerSupportsManualCompaction(
   provider: ProviderInstanceEntry | null | undefined,

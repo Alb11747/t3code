@@ -1,9 +1,7 @@
-import {
-  type OrchestrationV2ThreadShell,
-  type ScheduledTask,
-  type ServerProvider,
-  type CompactionLimits,
-} from "@t3tools/contracts";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { CompactionLimits } from "@t3tools/contracts/compactionLimits.fork";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -11,21 +9,20 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   ScheduledTaskId,
-  type OrchestratorMcpListScheduledTasksInput,
   MessageId,
   NodeId,
-  type ScheduledTaskUpsertInput,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RouterAccountAlias,
   RunId,
-  ThreadAccountError,
   ThreadId,
   TurnItemId,
-  UsageLimitSourceId,
-  type OrchestrationV2ServerCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestratorMcpListScheduledTasksInput } from "@t3tools/contracts/orchestratorMcp";
+import type { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits";
+import { ThreadAccountError } from "@t3tools/contracts/threadAccount.fork";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -47,7 +44,7 @@ import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.t
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 import type { ProviderResolutionFixtures } from "./OrchestratorMcpService.test.ts";
 import { layerTest as layerRuntime } from "../orchestration-v2/ThreadStop.fork.testkit.ts";
 import { completedDelegatedTask } from "./McpToolAccess.testkit.ts";

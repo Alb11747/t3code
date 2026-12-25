@@ -3,14 +3,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type CompactionLimitsThread,
-  DEFAULT_COMPACTION_RULES,
-  DEFAULT_SERVER_SETTINGS,
-  type McpHttpTransport,
-  ProjectId,
   resolveCompactionLimits,
-  resolveFyiFlushDelayMs,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resolveCompactionLimits.fork";
+import { DEFAULT_COMPACTION_RULES } from "@t3tools/contracts/compactionLimits.fork";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { McpHttpTransport } from "@t3tools/contracts/agentTools";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { resolveFyiFlushDelayMs } from "@t3tools/contracts/fyiFlush.fork";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -59,7 +58,7 @@ it.effect.each([
         },
       }),
     );
-    assert.isTrue((yield* ServerSettings.readServerSettingsFileFailure)._tag === "None");
+    assert.isTrue((yield* ServerSettings.readServerSettingsFileReport)._tag === "None");
     const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
     assert.equal(settings.defaultRuntimeMode, "full-access");
     assert.isTrue(settings.continueThreadsAfterServerUpdate);
@@ -176,7 +175,7 @@ it.effect("converts the older compaction defaults to rules with the same effect"
       );
     });
 
-    assert.isTrue((yield* ServerSettings.readServerSettingsFileFailure)._tag === "None");
+    assert.isTrue((yield* ServerSettings.readServerSettingsFileReport)._tag === "None");
     yield* check;
     yield* service.updateSettings({ defaultAutoPull: true });
     const written = yield* fs.readFileString(settingsPath);

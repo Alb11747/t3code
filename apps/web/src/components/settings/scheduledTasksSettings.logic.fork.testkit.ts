@@ -1,9 +1,7 @@
-import {
-  ProjectId,
-  ProviderInstanceId,
-  type ScheduledTask,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { expect, it } from "vite-plus/test";
 import { scheduleFromDraft, taskToDraft } from "./scheduledTasksSettings.logic";
 export function runForkTimeZones({ legacyTask }: { legacyTask: ScheduledTask }) {

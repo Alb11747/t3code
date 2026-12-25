@@ -1,11 +1,11 @@
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
-  type ProviderInstanceId,
-  type RouterAccountAlias,
-  type ServerProvider,
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
   type ThreadAccountPreview,
   type ThreadAccountRequestKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadAccount.fork";
 import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
 import { mSource, msg, type M } from "gt-i18n";
 

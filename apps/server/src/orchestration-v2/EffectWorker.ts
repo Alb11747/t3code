@@ -1,4 +1,4 @@
-import { CommandId, type RunId } from "@t3tools/contracts";
+import { CommandId, type RunId } from "@t3tools/contracts/baseSchemas";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -435,6 +435,9 @@ export const layerExecutor: Layer.Layer<
                           threadId: effect.threadId,
                           providerThreadId: request.providerThreadId,
                           providerTurnId: request.providerTurnId,
+                          ...(request.keepDelegatedTasks === undefined
+                            ? {}
+                            : { keepDelegatedTasks: request.keepDelegatedTasks }),
                         }),
                 ),
                 Effect.mapError(
@@ -501,6 +504,8 @@ export const layerExecutor: Layer.Layer<
                     const message = projection.messages.find((item) => item.id === messageId);
                     const run = projection.runs.find((item) => item.id === message?.runId);
                     if (message === undefined || run === undefined) return yield* error;
+                    // The end of the turn already requeued this steer as its own run.
+                    if (run.userMessageId === message.id) return;
                     // Fork: once Stop reached the run, the late steer queues behind it and the
                     // orchestrator holds it with the stopped queue (rules.md#steer-delivery).
                     const afterStop = yield* projectionStore.hasRunInterruptRequest(

@@ -2,8 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { notificationLinkedTask } from "@t3tools/client-runtime/state/notificationLinkedTask";
 import { subagentThreadTarget } from "@t3tools/client-runtime/state/thread-subagents";
-import type { EnvironmentId, OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";

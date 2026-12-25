@@ -1,4 +1,5 @@
-import type { MessageId, OrchestrationV2RuntimeRequest } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2RuntimeRequest } from "@t3tools/contracts/orchestrationV2";
 
 /** A pending request the turn waits on. An async question stays open while the agent works on. */
 export const isBlockingRuntimeRequest = (

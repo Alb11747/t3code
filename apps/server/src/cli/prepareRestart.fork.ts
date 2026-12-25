@@ -1,12 +1,12 @@
+import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
 import {
-  AuthEnvironmentMaintainScope,
   DEFAULT_PREPARE_RESTART_BUDGET_MS,
   DEFAULT_PREPARE_RESTART_DOWNTIME_MS,
   DEFAULT_PREPARE_RESTART_MARGIN_MS,
-  EnvironmentHttpCommonError,
   type PrepareRestartInput,
   type PrepareRestartResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/prepareRestart.fork";
+import { EnvironmentHttpCommonError } from "@t3tools/contracts/environmentHttp";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
@@ -15,8 +15,10 @@ import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
-import { Command, Flag, GlobalFlag } from "effect/cli";
-import { HttpClientError } from "effect/http";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as HttpClientError from "effect/http/HttpClientError";
 
 import * as ServerConfig from "../config.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";

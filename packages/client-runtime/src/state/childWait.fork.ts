@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 
 /** Why a subagent with open work is not working: a usage limit it resumes after, or its queue. */
 export type ChildWait =

@@ -1,22 +1,18 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { isWebhookDedupeTemplate } from "@t3tools/contracts";
+import { EnvironmentId, ScheduledTaskId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode, ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import {
-  EnvironmentId,
+  isWebhookDedupeTemplate,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
-  type ProjectId,
-  ScheduledTaskId,
+  scheduledTaskThreadMode,
   type ScheduledTask,
   type ScheduledTaskSchedule,
   type ScheduledTaskThreadMode,
   type ScheduledTaskSendMode,
   type ScheduledTaskUpsertSchedule,
-  scheduledTaskThreadMode,
-  type ModelSelection,
-  type RuntimeMode,
-  type ProviderInteractionMode,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
@@ -27,10 +23,11 @@ import {
   type WebhookDedupeDraft,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { weekdayShortLabel as sharedWeekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import type { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "@t3tools/contracts/orchestrationV2";
 import { type M, mSource, getLocale, msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";

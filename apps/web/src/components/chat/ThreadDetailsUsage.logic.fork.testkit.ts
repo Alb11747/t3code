@@ -1,9 +1,9 @@
-import {
-  ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderUsageLimits,
-  type UsageLimitSourceSnapshot,
-} from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type {
+  ServerProviderUsageLimits,
+  UsageLimitSourceSnapshot,
+} from "@t3tools/contracts/providerUsageLimits";
 import { expect, it } from "vite-plus/test";
 import { resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
 

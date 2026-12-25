@@ -1,22 +1,16 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { runHandlersForkSuite } from "./handlers.fork.testkit.ts";
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  EventId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type ModelSelection,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadShell,
-  type RuntimeMode,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId, EventId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ThreadShell,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -33,12 +27,13 @@ import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.t
 import * as Project from "../../../project/ProjectService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegistryMock.ts";
-import * as ThreadAccounts from "../../../usage/ThreadAccountService.fork.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import * as ThreadAccounts from "../../../usage/ThreadAccountService.fork.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as ProjectHandlers from "./handlers.ts";
+import { runHandlersForkSuite } from "./handlers.fork.testkit.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment");

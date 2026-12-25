@@ -1,40 +1,30 @@
 import {
-  MessageDeliveryReceipt,
-  PendingDeliveryPage,
-  OrchestratorMcpEnvironmentTarget,
-  EnvironmentId,
   ScheduledTaskId,
-  ScheduledTask,
-  ScheduledTaskScriptCheck,
-  OrchestrationSearchThreadsInput,
-  OrchestrationThreadSearchMatch,
-  OrchestrationV2ThreadForkSourcePoint,
-  OrchestrationV2ContextTransfer,
   TrimmedNonEmptyString,
-  ModelSelection,
-  McpModelSelection,
-  RuntimeMode,
-  ProviderInteractionMode,
   RuntimeRequestId,
-  ProviderUserInputAnswers,
   IsoDateTime,
-  OrchestratorMcpFailure,
-  OrchestrationV2DispatchCommandResult,
-  ThreadGroup,
-  MessageId,
   ThreadId,
   RunId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
-  AccountName,
-  ThreadAccountError,
-  SubscribeToFields,
-  ThreadSubscriptionReadFields,
+  EnvironmentId,
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
+import { ModelSelection, McpModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  OrchestrationV2ThreadForkSourcePoint,
+  OrchestrationV2ContextTransfer,
+  OrchestrationV2DispatchCommandResult,
+  ThreadGroup,
+  CodexFunding,
+  CodexQuotaWait,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFailure,
   clampedPositiveInt,
   COMPACTION_LIMITS_DESCRIPTION,
-  CompactionLimitsPatch,
-  ResolvedCompactionLimits,
   OrchestratorMcpBooleanOrOnce,
   OrchestratorMcpCompactAfterIdle,
   OrchestratorMcpConfigurePriority,
@@ -42,34 +32,60 @@ import {
   OrchestratorMcpReportOn,
   OrchestratorMcpReportOnChoice,
   OrchestratorMcpReportToUpdate,
-  CodexFunding,
-  CodexQuotaWait,
   OrchestratorMcpAutoSettle,
   OrchestratorMcpAutoSettleChoice,
-  McpNeedsAttention,
-  ThreadNeedsAttention,
   OrchestratorMcpResetWindow,
   OrchestratorMcpQueueStartResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import {
+  RuntimeMode,
+  ProviderInteractionMode,
+  ProviderUserInputAnswers,
+} from "@t3tools/contracts/providerPolicy";
+import {
+  MessageDeliveryReceipt,
+  PendingDeliveryPage,
+} from "@t3tools/contracts/pendingDelivery.fork";
+import { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { ScheduledTaskScriptCheck } from "@t3tools/contracts/scheduledTaskScript.fork";
+import {
+  OrchestrationSearchThreadsInput,
+  OrchestrationThreadSearchMatch,
+} from "@t3tools/contracts/threadSearch";
+import {
+  SubscribeToFields,
+  ThreadSubscriptionReadFields,
+} from "@t3tools/contracts/threadSubscriptions.fork";
+import { AccountName, ThreadAccountError } from "@t3tools/contracts/threadAccount.fork";
+import {
+  McpNeedsAttention,
+  ThreadNeedsAttention,
+} from "@t3tools/contracts/threadNeedsAttention.fork";
+import {
+  CompactionLimitsPatch,
+  ResolvedCompactionLimits,
+} from "@t3tools/contracts/compactionLimits.fork";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
-import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
-import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import * as ThreadAccountService from "../../../usage/ThreadAccountService.fork.ts";
 import { PeerForwarding } from "../../../peer/PeerForwarding.ts";
 import { PeerReportersTool, PeerReportToTool } from "../../../peer/reportToProtocol.fork.ts";
+import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadAccountService from "../../../usage/ThreadAccountService.fork.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { queueOriginFields } from "./queueOrigin.fork.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. `snooze_until_reset` wakes it when its next account has quota again, or when `resetWindow` resets. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
+    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. `snooze_until_reset` wakes it when its next account has quota again, or when `resetWindow` resets. This thread settles or archives at turn end; a failed turn or queued message cancels it.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -92,6 +108,7 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
     Schema.Struct({ ...OrchestrationV2DispatchCommandResult.fields, snoozedUntil: IsoDateTime }),
     OrchestrationV2DispatchCommandResult,
     Schema.Struct({ settlesWhenTurnEnds: Schema.Literal(true) }),
+    Schema.Struct({ archivesWhenTurnEnds: Schema.Literal(true) }),
   ]),
   failure: Schema.Union([OrchestratorMcpFailure, ThreadAccountError]),
   failureMode: "return" as const,

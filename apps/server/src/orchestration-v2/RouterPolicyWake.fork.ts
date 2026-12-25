@@ -1,4 +1,4 @@
-import type { UsageLimitSourceId } from "@t3tools/contracts";
+import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { ThreadUsageCheck } from "../usage/ThreadUsageCheck.fork.ts";

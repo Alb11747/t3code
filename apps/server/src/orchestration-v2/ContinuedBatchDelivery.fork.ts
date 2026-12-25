@@ -1,4 +1,5 @@
-import type { OrchestrationV2Run, RunId, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";

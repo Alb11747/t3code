@@ -1,9 +1,8 @@
 import {
   type CompactionRule,
   DEFAULT_COMPACTION_RULES,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/compactionLimits.fork";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ruleCompactsDuringTurn, ruleFromDraft, type RuleDraft } from "./compactionRules.fork.ts";

@@ -1,4 +1,5 @@
-import { codexInstancePromptPrediction, type ProviderInstanceConfig } from "@t3tools/contracts";
+import { codexInstancePromptPrediction } from "@t3tools/contracts/codexPromptPrediction.fork";
+import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import type { ProviderAdapterTurnMessage } from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as CodexClient from "effect-codex-app-server/client";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -7,7 +8,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Sse from "effect/encoding/Sse";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { codexCustomEndpoint } from "./CodexProvider.ts";
 

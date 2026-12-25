@@ -2,25 +2,25 @@ import {
   claudeWaitOf,
   holdReserve,
   routerReasonText,
-  UsageLimitSourceError,
-  UsageLimitSourceConfig,
-  settingsSecretLiteral,
   type ClaudeKeepWarmHold,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadProjection,
-  type OrchestratorMcpRunStartOutcome,
-  type ProviderTurnId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/claudeKeepWarm.fork";
+import { UsageLimitSourceError } from "@t3tools/contracts/providerUsageLimits";
+import { UsageLimitSourceConfig } from "@t3tools/contracts/settings";
+import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
+import type {
+  OrchestrationV2RunAttempt,
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestratorMcpRunStartOutcome } from "@t3tools/contracts/orchestratorMcp";
+import type { ProviderTurnId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
@@ -280,7 +280,7 @@ export class ClaudeKeepWarm extends Context.Reference<{
   readonly overrideUsageHold?: (
     turn: ClaudeKeepWarmTurn,
     expiresAt: string | null,
-    release?: import("@t3tools/contracts").ClaudeKeepWarmActionInput,
+    release?: import("@t3tools/contracts/claudeKeepWarm.fork").ClaudeKeepWarmActionInput,
     threadSessions?: ReadonlyArray<string>,
   ) => Effect.Effect<void | string, UsageLimitSourceError>;
   /**
@@ -292,7 +292,7 @@ export class ClaudeKeepWarm extends Context.Reference<{
     readonly session: string;
     readonly sourceId: string | undefined;
     readonly expiresAt: string;
-    readonly release: import("@t3tools/contracts").ClaudeKeepWarmActionInput;
+    readonly release: import("@t3tools/contracts/claudeKeepWarm.fork").ClaudeKeepWarmActionInput;
   }) => Effect.Effect<void, UsageLimitSourceError>;
   /** Ends these sessions' releases on every router, and says how many there were. */
   readonly endReleases?: (
@@ -753,7 +753,7 @@ export const make = Effect.gen(function* () {
   const overrideUsageHold = Effect.fn("ClaudeKeepWarm.overrideUsageHold")(function* (
     turn: ClaudeKeepWarmTurn,
     expiresAt: string | null,
-    release?: import("@t3tools/contracts").ClaudeKeepWarmActionInput,
+    release?: import("@t3tools/contracts/claudeKeepWarm.fork").ClaudeKeepWarmActionInput,
     threadSessions: ReadonlyArray<string> = [],
   ) {
     const { session, hold } = turn;

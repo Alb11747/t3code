@@ -1,4 +1,5 @@
-import { CommandId, MessageId, OrchestratorMcpFailure } from "@t3tools/contracts";
+import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";

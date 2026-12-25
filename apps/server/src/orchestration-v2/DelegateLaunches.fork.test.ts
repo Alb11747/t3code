@@ -4,16 +4,17 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunAttemptId,
   ThreadId,
   TurnItemId,
-  UsageLimitSourceId,
-  type DelegateStartHold,
-  type OrchestrationV2DomainEvent,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import type {
+  DelegateStartHold,
+  OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";

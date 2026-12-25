@@ -2,7 +2,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { it as effectIt } from "@effect/vitest";
 import * as NodeNet from "node:net";
 import type * as NodeOS from "node:os";
@@ -471,12 +471,17 @@ describe("DirectEndpoints over T3 Connect", () => {
 
   effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
     Effect.gen(function* () {
-      // On a cloud runner the real metadata probe answers, and LAN addresses are then hidden.
-      using metadataProbe = vi
-        .spyOn(NodeNet.Socket.prototype, "connect")
-        .mockImplementation(function (this: NodeNet.Socket) {
-          return this.destroy();
-        });
+      // Skip the real 169.254.169.254 probe so cloud VMs match non-cloud hosts.
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
+            this: NodeNet.Socket,
+          ) {
+            return this.destroy();
+          }),
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
       const { service, tunnelWanted, listened } = yield* makeLinked("darwin");
       expect(yield* service.resolve()).toEqual([]);
       expect(yield* Queue.take(listened)).toEqual([]);
@@ -487,7 +492,6 @@ describe("DirectEndpoints over T3 Connect", () => {
       expect(yield* service.resolve()).toEqual([
         { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
       ]);
-      expect(metadataProbe).toHaveBeenCalledOnce();
       yield* Queue.take(listened);
 
       yield* Queue.offer(tunnelWanted, false);

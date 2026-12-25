@@ -4,11 +4,13 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
-import { TestClock } from "effect/testing";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { codexPromptPredictionEnabled, withoutLiveProviderConfig } from "@t3tools/contracts";
+import * as TestClock from "effect/testing/TestClock";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { codexPromptPredictionEnabled } from "@t3tools/contracts/codexPromptPrediction.fork";
+import { withoutLiveProviderConfig } from "@t3tools/contracts/liveProviderConfig.fork";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import {
   codexComposerPredictionSetting,
   isDirectUserPrompt,

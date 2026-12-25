@@ -1,12 +1,12 @@
 import {
   isCompactionCommandMessage,
-  isIdleCompactionMessageId,
   isProviderNativeSubagentThread,
   latestProviderTurnForAttempt,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { isIdleCompactionMessageId } from "@t3tools/contracts/idleCompactionRun.fork";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 

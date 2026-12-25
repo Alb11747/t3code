@@ -4,7 +4,7 @@ import {
   type CompactionRules,
   COMPACTION_LIMIT_NAMES,
   DEFAULT_COMPACTION_RULES,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/compactionLimits.fork";
 import { PencilIcon, PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";

@@ -4,7 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
-import { isCompactionCommandMessage } from "@t3tools/contracts";
+import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
 
 export function nitroDefersSendForCompaction(
   projection: Pick<ThreadStructure, "runs" | "messages" | "turnItems">,

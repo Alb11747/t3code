@@ -1,11 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  type ModelSelection,
-  type OrchestrationV2Command,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ScheduledTaskId,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import { accountMoveCompactionMessageId } from "../src/provider/ThreadAccountRouting.fork.ts";

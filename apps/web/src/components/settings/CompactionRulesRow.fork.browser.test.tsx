@@ -1,4 +1,7 @@
-import { type CompactionRule, DEFAULT_COMPACTION_RULES } from "@t3tools/contracts";
+import {
+  type CompactionRule,
+  DEFAULT_COMPACTION_RULES,
+} from "@t3tools/contracts/compactionLimits.fork";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

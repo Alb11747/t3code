@@ -3,17 +3,14 @@
  * (rules.md#compaction-loop). The loop failure keeps automation off the thread until a person acts
  * or one verified check passes; only the server's own marked continuation passes the hold.
  */
+import { EventId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EventId,
   isDelegatedAppThread,
-  MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {

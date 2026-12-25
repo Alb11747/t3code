@@ -1,12 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  EventId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadShell,
-  RunId,
-  RuntimeRequestId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { EventId, RunId, RuntimeRequestId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

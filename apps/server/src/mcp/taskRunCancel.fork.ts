@@ -1,12 +1,11 @@
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import {
-  canonicalJsonDigest,
   OrchestratorMcpFailure,
-  type OrchestrationV2Subagent,
   type OrchestratorMcpTaskCancelResult,
   type OrchestratorMcpThreadInterruptResult,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 // One cancellation per immutable target, even if a provider session or link reconnects.

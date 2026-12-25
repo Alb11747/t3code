@@ -1,12 +1,7 @@
 import { useImperativeHandle } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { act, render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";

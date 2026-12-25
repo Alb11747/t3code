@@ -1,5 +1,5 @@
 /** Fork: quota windows of a subscription that ends before they reset. */
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 
 import type { LimitAccount } from "./usageLimits.ts";
 

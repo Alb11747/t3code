@@ -1,4 +1,5 @@
-import type { ServerConfig, ServerSelfUpdateCapability } from "@t3tools/contracts";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
 import { leavesFork } from "@t3tools/shared/cliRelease";
 import { msg } from "gt-react";
 

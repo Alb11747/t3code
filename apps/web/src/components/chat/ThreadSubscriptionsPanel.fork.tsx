@@ -14,11 +14,8 @@ import {
   type ThreadSubscriptionRow,
   type ThreadSubscriptionsView,
 } from "@t3tools/client-runtime/state/thread-subscriptions";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { BellPlusIcon, ClockIcon, RadioTowerIcon, XIcon } from "lucide-react";

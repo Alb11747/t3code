@@ -1,38 +1,36 @@
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
-  CodexCreditPolicy,
-  IsoDateTime,
-  ProviderDriverKind,
-  RESERVE_REASONS,
   UsageLimitSourceError,
   type ProviderConsumeResetCreditResult,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
-  type UsageLimitSourceConfig,
-} from "@t3tools/contracts";
-import { freshDelegateWindows } from "./DelegateQuota.fork.ts";
-import { lapsedMark } from "./lapsedAccount.fork.ts";
+  CodexCreditPolicy,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { UsageLimitSourceConfig } from "@t3tools/contracts/settings";
+import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
+import { RESERVE_REASONS } from "@t3tools/contracts/claudeKeepWarm.fork";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientError,
-  HttpClientRequest,
-  HttpClientResponse,
-} from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Fiber from "effect/Fiber";
 
 import { transportErrorCode, UNTRUSTED_CERTIFICATE_CODES } from "../httpClientErrors.ts";
 import { codexPlanLabel } from "../provider/CodexProvider.ts";
 import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
 import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
+import { freshDelegateWindows } from "./DelegateQuota.fork.ts";
+import { lapsedMark } from "./lapsedAccount.fork.ts";
 import {
   clampPercent,
   makeUnavailableUsageLimits,
@@ -965,6 +963,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     account: AuthFile,
     header: Record<string, string>,
     url: string,
+    rateLimitDetail: string,
     data?: unknown,
   ) {
     const raw = yield* management(hub, "api-call", {
@@ -977,7 +976,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const response = yield* decodeApiResponse(raw);
     if (response.status_code < 200 || response.status_code >= 300) {
       return yield* new UsageLimitSourceError({
-        detail: `The provider refused the hub request (HTTP ${response.status_code}).`,
+        detail:
+          response.status_code === 429
+            ? rateLimitDetail
+            : `The provider refused the hub request (HTTP ${response.status_code}).`,
         providerStatus: response.status_code,
       });
     }
@@ -1009,7 +1011,15 @@ export const makeCliproxyApi = Effect.gen(function* () {
     listing: Effect.Effect<RouterListing>,
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
-    const call: HubCall = (url, data) => apiCall(hub, account, provider.header(account), url, data);
+    const call: HubCall = (url, data) =>
+      apiCall(
+        hub,
+        account,
+        provider.header(account),
+        url,
+        "The provider is rate-limiting usage checks for this account. T3 Code retries on the next refresh.",
+        data,
+      );
     const planKey = [hub.url, account.provider, account.auth_index, account.email ?? ""].join("\n");
     const known = planNames.get(planKey);
     const nowMs = Date.parse(checkedAt);
@@ -1165,6 +1175,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         account,
         CODEX_HUB.header(account),
         `${CREDIT_URL}/consume`,
+        "The provider is rate-limiting reset-credit redemptions for this account. Try again later.",
         {
           redeem_request_id: yield* creditRedeemRequestId(
             account.id_token?.chatgpt_account_id ?? account.id,
@@ -1237,7 +1248,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     session: string,
     expiresAt: string | null,
     threadId?: string,
-    release?: import("@t3tools/contracts").ClaudeKeepWarmActionInput,
+    release?: import("@t3tools/contracts/claudeKeepWarm.fork").ClaudeKeepWarmActionInput,
     override = true,
   ) {
     const body = { sessions: [session] };

@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
-import { PROMPT_CLEANUP_MAX_CHARS, PROMPT_CLEANUP_MAX_OBJECTS } from "@t3tools/contracts";
+import {
+  PROMPT_CLEANUP_MAX_CHARS,
+  PROMPT_CLEANUP_MAX_OBJECTS,
+} from "@t3tools/contracts/promptAssist.fork";
 import { type MentionChange, promptObjectLegend } from "@t3tools/shared/promptAssist.fork";
 import { T, useGT, useMessages } from "gt-react";
 import { SpellCheckIcon, TriangleAlertIcon } from "lucide-react";

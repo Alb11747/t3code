@@ -1,4 +1,4 @@
-import { DateTime } from "effect";
+import * as DateTime from "effect/DateTime";
 
 export function claudeGatewayQuotaFailure(result: string, completedAtMs: number) {
   const limit =

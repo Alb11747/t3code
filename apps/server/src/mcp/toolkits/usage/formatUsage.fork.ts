@@ -1,4 +1,7 @@
-import type { AccountUsageSummary, ThreadAccountUsage } from "@t3tools/contracts";
+import type {
+  AccountUsageSummary,
+  ThreadAccountUsage,
+} from "@t3tools/contracts/threadAccount.fork";
 import { remainingPercent } from "@t3tools/shared/usageLimits";
 import { formatCodexPrimedReset } from "@t3tools/shared/usageLimitsCopy";
 import * as DateTime from "effect/DateTime";

@@ -7,10 +7,10 @@ import {
   EventId,
   MessageId,
   ScheduledTaskId,
-  TextGenerationError,
-  reportedScheduledRunStatus,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { reportedScheduledRunStatus } from "@t3tools/contracts/scheduledTask";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

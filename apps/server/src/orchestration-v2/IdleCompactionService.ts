@@ -1,68 +1,74 @@
 import {
   CommandId,
-  compactSnoozedThreadsOf,
-  IDLE_COMPACTION_DEFAULT_COMPACTS_AT_TOKENS,
-  IDLE_COMPACTION_MESSAGE_PREFIX,
-  IDLE_COMPACTION_TEXT,
-  idleCompactionTiersOf,
   MessageId,
-  pendingGuestMessageCount,
-  resolveIdleCompaction,
-  resolveProjectProviderInstanceEnabled,
-  effectiveCompactionLimits,
-  type CompactionRules,
-  scheduledTaskThreadMode,
-  storedIdleCompactionTiersOf,
+  type RunId,
+  type ThreadId,
+  type ProviderThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  IDLE_COMPACTION_TEXT,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
-  type PrepareRestartInput,
-  type PrepareRestartResult,
-  type PrepareRestartSkipReason,
-  type ProviderInstanceId,
-  type ProviderThreadId,
-  type RunId,
-  type ScheduledTask,
+} from "@t3tools/contracts/orchestrationV2";
+import { type ScheduledTask, scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
+import {
+  resolveIdleCompaction,
+  resolveProjectProviderInstanceEnabled,
   type ServerSettings,
-  type ThreadId,
-} from "@t3tools/contracts";
-import * as Context from "effect/Context";
+  compactSnoozedThreadsOf,
+  IDLE_COMPACTION_DEFAULT_COMPACTS_AT_TOKENS,
+  idleCompactionTiersOf,
+  storedIdleCompactionTiersOf,
+} from "@t3tools/contracts/settings";
+import { IDLE_COMPACTION_MESSAGE_PREFIX } from "@t3tools/contracts/idleCompactionRun.fork";
+import { pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
+import { effectiveCompactionLimits } from "@t3tools/contracts/resolveCompactionLimits.fork";
+import type { CompactionRules } from "@t3tools/contracts/compactionLimits.fork";
+import type {
+  PrepareRestartInput,
+  PrepareRestartResult,
+  PrepareRestartSkipReason,
+} from "@t3tools/contracts/prepareRestart.fork";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-
+import type * as Scope from "effect/Scope";
+import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
 import { forkParked } from "../serverActivation.ts";
-import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
-import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
+
+import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import {
+  idleCompactionWindow,
   compactOnceApplies,
   hasBlockingIdleCompactionWork,
   idleCompactionCompacts,
   idleCompactionScope,
   idleCompactionUsageFilter,
-  idleCompactionWindow,
   idleWaitSignal,
   isPendingMessageUserInput,
   lastStartedOrPendingRun,
   type IdleCompactionRecords,
 } from "./IdleCompaction.ts";
-import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
-import { exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
-import { isThreadAlias, threadForBinding } from "./ThreadAlias.fork.ts";
+import { IdleWaitingThreads } from "./IdleWaitingThreads.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   makePrepareRestart,
   type ClaudeIdleEvaluation,
   type PrepareRestartError,
 } from "./PrepareRestart.fork.ts";
-import * as ProjectionStore from "./ProjectionStore.ts";
+import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
+import { exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
+import { isThreadAlias, threadForBinding } from "./ThreadAlias.fork.ts";
 import { FyiFlush } from "./FyiFlush.fork.ts";
-import { IdleWaitingThreads } from "./IdleWaitingThreads.fork.ts";
 import { isPassiveInboxRun } from "./QueuedRunOrder.ts";
 
 export class IdleCompactionService extends Context.Service<
@@ -127,6 +133,7 @@ export const make = Effect.gen(function* () {
     Object.hasOwn(current.providerInstances, providerInstanceId)
       ? current.providerInstances[providerInstanceId]?.driver === "claudeAgent"
       : providerInstanceId === "claudeAgent";
+  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
 
   const scopeOf = (
     current: ServerSettings,
@@ -333,6 +340,9 @@ export const make = Effect.gen(function* () {
         endMs: window.endMs,
         checkpointId: latestRun.checkpointId ?? null,
         activeProviderThreadId: records.thread.activeProviderThreadId,
+        activeProviderThread: records.providerThreads.find(
+          (candidate) => candidate.id === records.thread.activeProviderThreadId,
+        ),
       };
       if (decidedMs >= window.startMs) return dispatch;
       if (options?.horizonMs !== undefined) {
@@ -446,6 +456,17 @@ export const make = Effect.gen(function* () {
             .settled(decision.activeProviderThreadId)
             .pipe(Effect.timeoutOption(Duration.millis(Math.max(0, decision.endMs - nowMs))));
           if (Option.isNone(waited) || waited.value) continue;
+        }
+        // An owed wake is about to start its own run; a /compact now would get ahead of it.
+        const { activeProviderThread } = decision;
+        if (activeProviderThread?.providerSessionId != null) {
+          const session = yield* providerSessions.get(activeProviderThread.providerSessionId);
+          if (
+            Option.isSome(session) &&
+            session.value.owesBackgroundWake !== undefined &&
+            (yield* session.value.owesBackgroundWake(activeProviderThread))
+          )
+            return;
         }
         yield* dispatchClaude(threadId, decision.runId);
         return;

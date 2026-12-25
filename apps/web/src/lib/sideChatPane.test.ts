@@ -1,10 +1,11 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it } from "vite-plus/test";
 
-import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadRightPanelState } from "../rightPanelStore";
+import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { openSideThread, resolveThreadOpenRoute } from "./sideChatPane";
 
 const environmentId = EnvironmentId.make("environment:test");

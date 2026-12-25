@@ -1,12 +1,11 @@
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2TurnItemJson,
-  type OrchestrationV2ProjectedTurnItem,
   OrchestrationV2SearchThreadInput,
+  type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2SearchThreadResult,
   type OrchestrationV2TurnItem,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
@@ -17,9 +16,9 @@ import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/tool
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -27,8 +26,17 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Queue from "effect/Queue";
+import { extractedTextPath } from "../attachmentPaths.ts";
+import { resolveAttachmentPathById } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
+import {
+  ProjectionStoreReadError,
+  ProjectionStoreThreadNotFoundError,
+  type ProjectionStoreV2Error,
+} from "./ProjectionStore.ts";
 import {
   countLikelyRows,
   nearestThreadFindRows,
@@ -36,11 +44,6 @@ import {
   selectPinned,
   type ThreadFindPin,
 } from "./ThreadFindRunning.fork.ts";
-import {
-  ProjectionStoreReadError,
-  ProjectionStoreThreadNotFoundError,
-  type ProjectionStoreV2Error,
-} from "./ProjectionStore.ts";
 
 interface FindRow {
   readonly position: number;
@@ -61,6 +64,7 @@ interface FindDocument extends FindRow {
   readonly count: number;
 }
 interface RenderedDocument extends Omit<FindDocument, "count"> {
+  readonly visual?: boolean;
   readonly segments: readonly string[];
   readonly sourceLength: number;
 }
@@ -304,6 +308,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   >,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const fileSystem = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
+  const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig.ServerConfig));
   // Chat shows inline `C:\x` as code where this host cannot open drive paths; find matches that.
   // Without a spawner the capability is unknown, and chat links drive paths when it is unknown.
   const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
@@ -330,9 +336,11 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       }),
     ),
   );
+  const encodeThreadIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(ThreadId)));
   const encodeSources = Schema.encodeEffect(
     Schema.fromJsonString(Schema.Array(Schema.Struct({ threadId: ThreadId, id: TurnItemId }))),
   );
+  const decodeOutput = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
   const decodeItem = Schema.decodeUnknownEffect(Schema.fromJsonString(OrchestrationV2TurnItemJson));
   const isSnapshotError = Schema.is(
     Schema.Union([ProjectionStoreReadError, ProjectionStoreThreadNotFoundError]),
@@ -466,6 +474,33 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       if (rendered?.key === documentKey && rendered.sequence === sequence)
         return { rendered: rendered.documents, cwd, sequence, cacheKey, documentKey };
       const index = yield* readIndex(threadId);
+      const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
+      // Only fetch output for likely visuals. The full payload can include the entire HTML source.
+      const renders = yield* sql<{
+        thread_id: ThreadId;
+        turn_item_id: TurnItemId;
+        run_id: FindDocument["runId"];
+        toolName: string;
+        output: string | null;
+      }>`
+        SELECT thread_id, turn_item_id, run_id,
+          json_extract(payload_json, '$.toolName') AS toolName,
+          payload_json -> '$.output' AS output
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id IN (SELECT value FROM json_each(${yield* encodeThreadIds(sourceThreadIds)}))
+          AND type = 'dynamic_tool' AND status = 'completed'
+          AND inline_work_output = 1
+          AND (instr(toolName, 'html_render') > 0 OR toolName = 'execute')
+      `;
+      const byId = new Map(renders.map((render) => [render.turn_item_id, render]));
+      const visuals = renders.length
+        ? index.flatMap((row, position) => {
+            const render = byId.get(row.sourceItemId);
+            return render?.thread_id === row.sourceThreadId
+              ? [{ ...render, position, visibility: row.visibility }]
+              : [];
+          })
+        : [];
       const candidates = index
         .map((row, position) => ({ ...row, position }))
         .filter((row) =>
@@ -510,6 +545,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       return {
         payloads,
         toolPayloads,
+        visuals,
         compactedRunIds,
         cwd,
         sequence,
@@ -594,13 +630,52 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           )
             embeddedResultRunIds.add(item.runId);
         }
-        const rows =
-          data.rendered ??
-          payloads.filter(
-            (row) =>
-              (row.type !== "user_input_request" || answeredCards.has(row.position)) &&
-              !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
-          );
+        const uncached: Array<FindPayload | RenderedDocument> = payloads.filter(
+          (row) =>
+            (row.type !== "user_input_request" || answeredCards.has(row.position)) &&
+            !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
+        );
+        // Fork: the first pass in a long thread loads only nearby messages, so a page beyond them
+        // must not be selected ahead of a message that is not loaded yet.
+        const firstNear = payloads[0]?.position ?? 0;
+        const lastNear = payloads.at(-1)?.position ?? 0;
+        const isLoadedPosition = (position: number) =>
+          !data.near ||
+          (firstNear <= lastNear
+            ? position >= firstNear && position <= lastNear
+            : position >= firstNear || position <= lastNear);
+        if (fileSystem && config && data.visuals?.length) {
+          for (const visual of data.visuals) {
+            if (!isLoadedPosition(visual.position)) continue;
+            const page = htmlRenderFromToolItem({
+              toolName: visual.toolName,
+              output: Option.getOrUndefined(decodeOutput(visual.output)),
+            });
+            if (!page) continue;
+            const path = resolveAttachmentPathById({
+              attachmentsDir: config.attachmentsDir,
+              attachmentId: page.attachmentId,
+            });
+            if (!path?.endsWith(".html")) continue;
+            const text = yield* fileSystem
+              .readFileString(extractedTextPath(path))
+              .pipe(Effect.orElseSucceed(() => ""));
+            if (!text) continue;
+            uncached.push({
+              position: visual.position,
+              visibility: visual.visibility,
+              sourceThreadId: visual.thread_id,
+              sourceItemId: visual.turn_item_id,
+              entryId: visual.turn_item_id,
+              runId: visual.run_id,
+              visual: true,
+              segments: [text],
+              sourceLength: text.length,
+            });
+          }
+          uncached.sort((a, b) => a.position - b.position);
+        }
+        const rows = data.rendered ?? uncached;
         const { start } = input;
         const anchor = Math.max(
           0,
@@ -651,9 +726,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
                   : yield* largeSegments(key);
             rendered = { ...documentFor(decoded, 0), segments, sourceLength: key.text.length };
           }
+          const hits = countSegments(rendered.segments, input.query);
           const document = {
             ...rendered,
-            count: countSegments(rendered.segments, input.query),
+            count: rendered.visual ? Math.min(1, hits) : hits,
           };
           documents.set(row.position, document);
           // Parsing a message can be slow; counting in rendered text is not, so it yields per batch.

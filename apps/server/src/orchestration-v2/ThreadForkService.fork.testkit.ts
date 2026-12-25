@@ -1,6 +1,6 @@
 import type { ThreadForkServiceFixtures } from "./ThreadForkService.test.ts";
 import { assert, it } from "@effect/vitest";
-import { CommandId } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 

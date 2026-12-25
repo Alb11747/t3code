@@ -1,4 +1,5 @@
-import { NodeId, OrchestratorMcpFailure, type ScheduledTaskId, ThreadId } from "@t3tools/contracts";
+import { NodeId, type ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
   hasThreadLinks,
   parseThreadLinkHref,

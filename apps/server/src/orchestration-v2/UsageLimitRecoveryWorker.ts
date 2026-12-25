@@ -3,16 +3,16 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as Option from "effect/Option";
 import {
   codexCreditBlockDisabledOf,
-  CommandId,
   type ServerSettings as ServerSettingsValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -44,7 +44,7 @@ const makeSweep = Effect.gen(function* () {
     yield* Effect.serviceOption(ProjectService.ProjectService),
   );
   const recoveryCwd = Effect.fnUntraced(function* (
-    threadId: import("@t3tools/contracts").ThreadId,
+    threadId: import("@t3tools/contracts/baseSchemas").ThreadId,
   ) {
     const records = yield* threads
       .getThreadRecords(threadId, [])

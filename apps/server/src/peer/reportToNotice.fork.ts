@@ -1,4 +1,5 @@
-import { MessageId, OrchestrationV2Notification, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { MessageId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2Notification } from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 
 export const ReportToNotice = Schema.Struct({

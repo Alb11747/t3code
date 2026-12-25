@@ -1,6 +1,7 @@
 import { select, T, useGT } from "gt-react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { AuthOrchestrationOperateScope, type ThreadContextNoteInput } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ThreadContextNoteInput } from "@t3tools/contracts/threadContextNote.fork";
 import * as Cause from "effect/Cause";
 import { useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, ScrollView, TextInput, View } from "react-native";

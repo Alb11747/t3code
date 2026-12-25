@@ -1,10 +1,6 @@
-import {
-  DEFAULT_COMPACTION_RULES,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { DEFAULT_COMPACTION_RULES } from "@t3tools/contracts/compactionLimits.fork";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";

@@ -1,4 +1,7 @@
-import { type CompactionLimits, DEFAULT_COMPACTION_RULES } from "@t3tools/contracts";
+import {
+  type CompactionLimits,
+  DEFAULT_COMPACTION_RULES,
+} from "@t3tools/contracts/compactionLimits.fork";
 import * as Predicate from "effect/Predicate";
 
 type Json = Readonly<Record<string, unknown>>;

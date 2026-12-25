@@ -1,17 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import {
-  type OrchestrationV2TurnItem,
   sameThreadAccountChoice,
   type ThreadAccountChoice,
   type ThreadAccountLateMove,
-  ProviderInstanceId,
-  ProviderThreadId,
-  type ServerProvider,
-  ThreadId,
-  UsageLimitSourceError,
-  UsageLimitSourceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadAccount.fork";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { UsageLimitSourceError } from "@t3tools/contracts/providerUsageLimits";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -21,7 +20,8 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";

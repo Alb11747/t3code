@@ -1,4 +1,4 @@
-import { SpeechCustomWords } from "@t3tools/contracts";
+import { SpeechCustomWords } from "@t3tools/contracts/speech";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 

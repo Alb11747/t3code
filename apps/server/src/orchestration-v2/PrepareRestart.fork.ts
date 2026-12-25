@@ -1,16 +1,15 @@
 import {
   DEFAULT_PREPARE_RESTART_MARGIN_MS,
-  type OrchestrationV2RunStatus,
   type PrepareRestartInput,
   type PrepareRestartResult,
   type PrepareRestartSentEntry,
   type PrepareRestartSentStatus,
   type PrepareRestartSkippedEntry,
   type PrepareRestartSkipReason,
-  type RunId,
-  type ScheduledTask,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/prepareRestart.fork";
+import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

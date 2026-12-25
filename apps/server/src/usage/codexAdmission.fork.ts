@@ -1,4 +1,7 @@
-import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
+import type {
+  ServerProviderUsageLimits,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts/providerUsageLimits";
 
 import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
 

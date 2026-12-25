@@ -1,12 +1,9 @@
-import {
-  threadSubscriptionBlockReason,
-  type EnvironmentId,
-  type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
-  type ThreadId,
-  type ThreadSubscription,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { threadSubscriptionBlockReason } from "@t3tools/contracts/threadSubscriptionAccess.fork";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadSubscription } from "@t3tools/contracts/threadSubscriptions.fork";
+import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

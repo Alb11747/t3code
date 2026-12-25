@@ -1,4 +1,4 @@
-import type { OrchestrationV2Run } from "@t3tools/contracts";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 import { isPassiveInboxRun } from "./QueuedRunOrder.ts";

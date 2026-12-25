@@ -1,18 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { DEFAULT_THREAD_REPORT_ON } from "./threadReportTo.fork.ts";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as Struct from "effect/Struct";
 
 import { AuthMcpClientAccess } from "./auth.ts";
-import {
-  ClaudeKeepWarmAction,
-  OrchestratorMcpThreadAccountHold,
-  OrchestratorMcpThreadStall,
-} from "./claudeKeepWarm.fork.ts";
 import { OrchestratorMcpAgentWork } from "./agentWork.fork.ts";
-import { AccountName, UsageWindowKey } from "./threadAccount.fork.ts";
-import { RunUsageSummary } from "./runUsage.fork.ts";
-import { CompactionLimits } from "./compactionLimits.fork.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -27,10 +19,10 @@ import {
   RuntimeRequestId,
   ScheduledTaskId,
   SecretRef,
-  ThreadAlias,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
+  ThreadAlias,
 } from "./baseSchemas.ts";
 import {
   ScheduledTask,
@@ -49,6 +41,8 @@ import {
 import { secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
+import { DEFAULT_THREAD_REPORT_ON } from "./threadReportTo.fork.ts";
+import { AccountName, UsageWindowKey } from "./threadAccount.fork.ts";
 import { ThreadContextNote } from "./threadContextNote.fork.ts";
 import {
   ThreadGroup,
@@ -57,21 +51,28 @@ import {
   OrchestrationV2DelegatedFrom,
   OrchestrationV2FileOperation,
   OrchestrationV2RunStatus,
-  OrchestrationV2TaskBackgroundWork,
   OrchestrationV2TurnItemStatus,
+  type OrchestrationV2ThreadHandoff,
+  isProviderNativeSubagentThread,
+  OrchestrationV2TaskBackgroundWork,
   CodexIdleCompactionOverride,
   CodexUsageHold,
   DelegateStartHold,
-  type OrchestrationV2ThreadHandoff,
-  isProviderNativeSubagentThread,
 } from "./orchestrationV2.ts";
 import {
   ProviderOptionSelection,
   ProviderOptionSelections,
   ProviderOptionSelectionValue,
 } from "./model.ts";
-import { McpModelSelection, ModelSelection } from "./modelSelection.ts";
+import { ModelSelection, McpModelSelection } from "./modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import {
+  ClaudeKeepWarmAction,
+  OrchestratorMcpThreadAccountHold,
+  OrchestratorMcpThreadStall,
+} from "./claudeKeepWarm.fork.ts";
+import { CompactionLimits } from "./compactionLimits.fork.ts";
+import { RunUsageSummary } from "./runUsage.fork.ts";
 
 export { MessageDeliveryReceipt, PendingDeliveryPage } from "./pendingDelivery.fork.ts";
 
@@ -894,11 +895,34 @@ export const OrchestratorMcpProjectPathMatch = Schema.Struct({
 });
 export type OrchestratorMcpProjectPathMatch = typeof OrchestratorMcpProjectPathMatch.Type;
 
+/**
+ * A listed thread. Clients outside a thread (the CLI, linked environments on other versions) get
+ * every `OrchestratorMcpThreadListItem` field. An agent's rows leave out most unset and default ones,
+ * a `projectId` the list already names, and `latestRunId`, which `t3_thread_read` returns. They
+ * always have `settledAt` and `snoozedUntil`, null when it is neither, so not the matching booleans.
+ */
+export const OrchestratorMcpThreadListRow = OrchestratorMcpThreadListItem.mapFields(
+  Struct.mapPick(
+    [
+      "projectId",
+      "latestRunId",
+      "interactionMode",
+      "linkedPullRequest",
+      "settled",
+      "snoozed",
+      "parentThreadId",
+      "relationshipToParent",
+    ],
+    Schema.optional,
+  ),
+);
+export type OrchestratorMcpThreadListRow = typeof OrchestratorMcpThreadListRow.Type;
+
 export const OrchestratorMcpThreadListResult = Schema.Struct({
   /** null with `allProjects`. */
   projectId: Schema.NullOr(ProjectId),
   currentThreadId: Schema.NullOr(ThreadId),
-  threads: Schema.Array(OrchestratorMcpThreadListItem),
+  threads: Schema.Array(OrchestratorMcpThreadListRow),
   /** Fork: present only with `path`, which leaves `threads` empty. Paged, ordered by thread id. */
   pathMatches: Schema.optional(Schema.Array(OrchestratorMcpThreadPathMatch)),
   /** Fork: with `path`, every matching project on every page. */
@@ -1283,6 +1307,13 @@ export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
   group: Schema.optional(ThreadGroup),
+  /** Set when the thread was pinned, with its place among the pins. */
+  pin: Schema.optional(
+    Schema.Struct({
+      pinnedAt: Schema.DateTimeUtcFromString,
+      orderKey: Schema.NullOr(TrimmedNonEmptyString),
+    }),
+  ),
   /** Where the conversation comes from; with `handoffId`, this names the import. */
   source: Schema.Struct({
     environmentId: EnvironmentId,

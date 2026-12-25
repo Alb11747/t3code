@@ -1,25 +1,25 @@
 import { layerTest } from "./ThreadStop.fork.testkit.ts";
 import { describe, expect, it } from "@effect/vitest";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  DEFAULT_SERVER_SETTINGS,
   EventId,
   GuestMessageId,
   GuestShareId,
   MessageId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadProjection,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   RunId,
   RuntimeRequestId,
-  type ScheduledTask,
-  ScheduledTaskError,
   ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ScheduledTask, ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -33,6 +33,7 @@ import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts"
 import * as ServerSettings from "../serverSettings.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as IdleWaitingThreads from "./IdleWaitingThreads.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -495,6 +496,7 @@ export function runIdleCompactionForkSuite({
               },
             });
             const dependencies = Layer.mergeAll(
+              Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
               noScheduledTasks,
               BackgroundCompactionService.layer,
               Layer.mock(Orchestrator.OrchestratorV2)({

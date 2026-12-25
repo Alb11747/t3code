@@ -4,8 +4,8 @@ import {
   ScheduledTaskId,
   MessageId,
   ThreadId,
-  type OrchestrationV2ConversationMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";

@@ -1,9 +1,8 @@
-import {
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
-  ScheduledTaskId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 

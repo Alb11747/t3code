@@ -1,4 +1,4 @@
-import { MessageId, type RunId, type ThreadId } from "@t3tools/contracts";
+import { MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 
 const PREFIX = "message:subscription:";
 

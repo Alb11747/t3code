@@ -1,4 +1,4 @@
-import type { OrchestrationV2ProviderThread } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 
 /**
  * A switch between accounts of one provider can resume the same native conversation. It writes no

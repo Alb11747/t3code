@@ -1,4 +1,4 @@
-import type { UsageLimitSourceSnapshot } from "@t3tools/contracts";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
 
 // A 15-minute idle wait made an ~8-minute router blip on 2026-12-11 refuse account-named launches
 // for 16 minutes. The idle loop also wakes this often (no read), so a failure recorded by any

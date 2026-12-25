@@ -2,16 +2,16 @@ import { assert } from "@effect/vitest";
 import {
   CommandId,
   EventId,
-  IDLE_COMPACTION_MESSAGE_PREFIX,
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
   ProviderThreadId,
   ProviderTurnId,
   type RunId,
   type ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { IDLE_COMPACTION_MESSAGE_PREFIX } from "@t3tools/contracts/idleCompactionRun.fork";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 

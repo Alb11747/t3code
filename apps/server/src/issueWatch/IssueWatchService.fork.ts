@@ -1,11 +1,9 @@
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  MessageId,
   OrchestrationV2IssueWatch,
   type OrchestrationV2ThreadShell,
-  ThreadId,
-  type VcsError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { VcsError } from "@t3tools/contracts/vcs";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";

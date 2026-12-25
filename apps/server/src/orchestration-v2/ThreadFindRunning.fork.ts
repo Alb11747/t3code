@@ -1,4 +1,4 @@
-import type { OrchestrationV2SearchThreadInput } from "@t3tools/contracts";
+import type { OrchestrationV2SearchThreadInput } from "@t3tools/contracts/orchestrationV2";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

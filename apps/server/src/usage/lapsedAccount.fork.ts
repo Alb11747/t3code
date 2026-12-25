@@ -1,4 +1,4 @@
-import type { UsageLimitSourceAccount } from "@t3tools/contracts";
+import type { UsageLimitSourceAccount } from "@t3tools/contracts/providerUsageLimits";
 
 const endedBy = (subscriptionEndsAt: string | undefined, readAt: string) =>
   subscriptionEndsAt !== undefined && Date.parse(subscriptionEndsAt) <= Date.parse(readAt);

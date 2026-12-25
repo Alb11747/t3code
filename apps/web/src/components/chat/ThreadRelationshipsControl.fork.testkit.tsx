@@ -1,12 +1,7 @@
 import "~/index.css";
-import {
-  EnvironmentId,
-  NodeId,
-  ProviderDriverKind,
-  RunId,
-  ThreadId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId, NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";

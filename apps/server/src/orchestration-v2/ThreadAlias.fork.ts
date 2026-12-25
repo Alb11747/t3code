@@ -1,6 +1,6 @@
 // A scheduled task stores its alias until it fires. Resolve with the host's
 // current map, or with an accepted receipt when replaying the same delivery.
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

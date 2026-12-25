@@ -1,4 +1,5 @@
-import { OrchestratorMcpFailure, type ServerSettingsError } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 
 import * as AgentSettings from "../../../agentSettings.fork.ts";

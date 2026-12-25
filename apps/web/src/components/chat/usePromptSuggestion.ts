@@ -1,9 +1,6 @@
-import {
-  codexPromptPredictionEnabled,
-  type EnvironmentId,
-  type OrchestrationV2Run,
-  type RunId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import { codexPromptPredictionEnabled } from "@t3tools/contracts/codexPromptPrediction.fork";
 import { useSyncExternalStore } from "react";
 
 import type { Thread } from "../../types";

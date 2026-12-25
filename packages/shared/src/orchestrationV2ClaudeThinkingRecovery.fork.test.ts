@@ -1,9 +1,8 @@
-import {
-  NodeId,
-  type OrchestrationV2ProviderFailure,
-  type OrchestrationV2RunAttempt,
-  RunId,
-} from "@t3tools/contracts";
+import { NodeId, RunId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderFailure,
+  OrchestrationV2RunAttempt,
+} from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "vite-plus/test";
 import {
   isClaudeThinkingPrefixMismatch,

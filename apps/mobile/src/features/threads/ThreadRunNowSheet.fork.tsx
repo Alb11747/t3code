@@ -21,12 +21,9 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import { formatUpcomingTime } from "@t3tools/client-runtime/state/upcomingTime";
-import {
-  isHoldAccount,
-  type ClaudeKeepWarmHold,
-  type ScopedThreadRef,
-  type ThreadAccountState,
-} from "@t3tools/contracts";
+import { isHoldAccount, type ClaudeKeepWarmHold } from "@t3tools/contracts/claudeKeepWarm.fork";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadAccountState } from "@t3tools/contracts/threadAccount.fork";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, ScrollView, View } from "react-native";

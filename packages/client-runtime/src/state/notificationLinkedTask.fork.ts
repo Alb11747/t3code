@@ -1,7 +1,7 @@
 import type {
   OrchestrationV2NotificationSource,
   OrchestrationV2Subagent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 /**
  * The delegated task behind a result notice when it ran in a linked environment. Such a notice has

@@ -1,6 +1,5 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
-
 import { describe, expect, it } from "vite-plus/test";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 
 import {
   getDesktopUpdateButtonTooltip,

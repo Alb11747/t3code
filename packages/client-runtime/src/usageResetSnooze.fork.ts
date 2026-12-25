@@ -2,7 +2,7 @@ import type {
   UsageResetSnooze,
   UsageResetSnoozeWindow,
   UsageResetWindowKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usageResetSnooze.fork";
 import { mSource, msg, type M } from "gt-i18n";
 
 /** Fork: the snooze menu entries that wake a thread when its account's usage resets. */

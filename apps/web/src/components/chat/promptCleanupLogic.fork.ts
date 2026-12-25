@@ -1,6 +1,7 @@
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import type { PreviewAnnotationPayload, PromptCleanupResult } from "@t3tools/contracts";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { PromptCleanupResult } from "@t3tools/contracts/promptAssist.fork";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import {
   keepsCode,

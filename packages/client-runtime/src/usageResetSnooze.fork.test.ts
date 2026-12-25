@@ -1,4 +1,4 @@
-import type { UsageResetSnooze } from "@t3tools/contracts";
+import type { UsageResetSnooze } from "@t3tools/contracts/usageResetSnooze.fork";
 import { describe, expect, it } from "vite-plus/test";
 
 import { mergeUsageResetSnoozeOptions, usageResetSnoozeOptions } from "./usageResetSnooze.fork.ts";

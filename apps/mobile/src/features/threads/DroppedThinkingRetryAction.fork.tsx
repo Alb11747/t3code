@@ -1,13 +1,8 @@
 import { T, useGT } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type NodeId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   claudeThinkingRecoveryTarget,
   retriedWithDroppedThinking,

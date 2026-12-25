@@ -1,14 +1,16 @@
 import {
   IsoDateTime,
   MessageId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   MessageSearchAuthor as MessageAuthor,
   MessageSearchOrder,
   MessageSearchParameters,
   MessageSearchSuccess,
-  ProjectId,
-  ScheduledTaskId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/messageSearchMcp.fork";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,

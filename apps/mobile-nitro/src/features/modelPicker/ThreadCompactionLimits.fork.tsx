@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { threadLimitRows } from "@t3tools/client-runtime/state/thread-compaction-limits";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { formatTokens } from "@t3tools/shared/usageFormat";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 

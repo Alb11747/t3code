@@ -16,12 +16,10 @@ import {
   type ThreadSubscriptionRow,
 } from "@t3tools/client-runtime/state/thread-subscriptions";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
-import {
-  AuthOrchestrationOperateScope,
-  type ScopedThreadRef,
-  type ThreadId,
-  type ThreadSubscription,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadSubscription } from "@t3tools/contracts/threadSubscriptions.fork";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";

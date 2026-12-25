@@ -6,8 +6,8 @@ import {
   isDelegatedAppThread,
   type OrchestrationV2Actor,
   type OrchestrationV2AppThread,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

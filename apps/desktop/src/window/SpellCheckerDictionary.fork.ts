@@ -1,4 +1,4 @@
-import type { SpeechCustomWords } from "@t3tools/contracts";
+import type { SpeechCustomWords } from "@t3tools/contracts/speech";
 import type * as Electron from "electron";
 
 type DictionarySession = Pick<

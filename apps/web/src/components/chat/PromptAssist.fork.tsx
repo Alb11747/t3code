@@ -1,4 +1,6 @@
-import type { ProjectId, ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import {
   MessageCircleQuestionMarkIcon,

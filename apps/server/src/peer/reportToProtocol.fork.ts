@@ -1,14 +1,10 @@
-import {
-  EnvironmentId,
-  RuntimeMode,
-  ProviderInteractionMode,
-  MessageId,
-  OrchestratorMcpFailure,
-  ThreadId,
-  ThreadReportTo,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RuntimeMode, ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ThreadReportTo } from "@t3tools/contracts/threadReportTo.fork";
 import * as Digest from "effect/crypto/Digest";
-import { McpSchema, Tool } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
 import * as Schema from "effect/Schema";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";

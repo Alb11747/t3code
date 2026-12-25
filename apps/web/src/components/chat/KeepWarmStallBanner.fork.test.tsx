@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId, type ClaudeKeepWarmHold } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ClaudeKeepWarmHold } from "@t3tools/contracts/claudeKeepWarm.fork";
 import { isValidElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 

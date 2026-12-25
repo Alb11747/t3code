@@ -1,11 +1,10 @@
 import {
   CommandId,
-  type CodexUsageHold,
   type MessageId,
-  type OrchestrationV2Run,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { CodexUsageHold, OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 
 import type { OrchestratorV2Shape } from "./Orchestrator.ts";

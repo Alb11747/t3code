@@ -6,10 +6,6 @@ import {
 } from "../components/ThreadGroupDialog";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import {
-  usageResetSnoozeOptions,
-  type UsageResetSnoozeOption,
-} from "@t3tools/client-runtime/usage-reset-snooze";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import { openContextNoteDialog } from "../components/chat/contextNoteDialogState.fork";
@@ -19,35 +15,33 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { reportFoldMenuState } from "@t3tools/client-runtime/state/report-folders";
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import {
-  AuthOrchestrationOperateScope,
-  type ScopedThreadRef,
-  type ThreadId,
-  type ContextMenuSource,
-  coordinatorForMenu,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
+import { coordinatorForMenu } from "@t3tools/contracts/threadAccount.fork";
 import { useRouter } from "@tanstack/react-router";
-import { useEffect } from "react";
 import { type M, useMessages, msg } from "gt-react";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
 import {
-  loadUsageResetSnoozeOptions,
-  usageResetSnoozeChoice,
-} from "../components/usageResetSnooze.fork";
-import {
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
-  compactBeforeCacheExpiresChoice,
-  codexThreadPolicyAction,
   isThreadTriageAction,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
   type ThreadActionMenuState,
+  compactBeforeCacheExpiresChoice,
+  codexThreadPolicyAction,
 } from "../components/threadActionMenu.logic";
 import { titleRegenerationToast } from "../components/threadTitleRegenerationToast";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
+import {
+  loadUsageResetSnoozeOptions,
+  usageResetSnoozeChoice,
+} from "../components/usageResetSnooze.fork";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { popOutThread } from "../threadPopoutActions";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
@@ -59,8 +53,6 @@ import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHand
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
-import { environmentPresentations } from "../state/presentation";
-import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
@@ -68,10 +60,9 @@ import {
   readThreadShell,
   readThreadShells,
 } from "../state/entities";
-import { reportFoldMenuState } from "@t3tools/client-runtime/state/report-folders";
 import { usePrimaryEnvironmentId } from "../state/environments";
+import { environmentPresentations } from "../state/presentation";
 import { readLocalApi } from "../localApi";
-import { cancelPendingMenuOpen, startMenuOpen } from "../menuOpenGuard.fork";
 import { settleAndAdvance, snoozeAndAdvance } from "../settleAndAdvance";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import {
@@ -80,11 +71,18 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { cancelPendingMenuOpen, startMenuOpen } from "../menuOpenGuard.fork";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import {
+  usageResetSnoozeOptions,
+  type UsageResetSnoozeOption,
+} from "@t3tools/client-runtime/usage-reset-snooze";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
+import { useEffect } from "react";
 
 function failureToast(title: string, error: unknown, m: M) {
   toastManager.add(

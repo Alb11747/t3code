@@ -1,12 +1,12 @@
-import {
-  TurnItemId,
-  type MessageDeliveryReceipt,
-  type MessageId,
-  type OrchestrationV2Run,
-  type PendingDeliveryPage,
-  type ThreadId,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import { TurnItemId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  MessageDeliveryReceipt,
+  PendingDeliveryPage,
+} from "@t3tools/contracts/pendingDelivery.fork";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import type { ThreadManagementServiceShape } from "../../../orchestration-v2/ThreadManagementService.ts";

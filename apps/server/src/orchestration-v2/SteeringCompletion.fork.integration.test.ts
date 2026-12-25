@@ -5,7 +5,8 @@ import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { AcpRequestError } from "effect-acp/errors";
-import { type ChatAttachment, type OrchestrationV2Command } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 
 import * as Layer from "effect/Layer";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -21,8 +22,6 @@ import {
   EventId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -31,13 +30,16 @@ import {
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-  type ModelSelection,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
@@ -1563,7 +1565,7 @@ it.effect.each(["live", "restart", "accepted before restart", "rejected"] as con
             ?.taskIds,
           [siblingTaskId],
         );
-      }).pipe(Effect.provide(Layer.merge(store, harness.layer)));
+      }).pipe(Effect.provide(Layer.mergeAll(store, harness.layer, harness.databaseLayer)));
     }),
 );
 
@@ -8494,7 +8496,7 @@ it.effect("messages waiting in a delegated thread continue by themselves after a
         harness.started.slice(1).map((turn) => turn.runId),
         [person.id, agent.id],
       );
-    }).pipe(Effect.provide(Layer.merge(store, harness.layer)));
+    }).pipe(Effect.provide(Layer.mergeAll(store, harness.layer, harness.databaseLayer)));
   }),
 );
 
@@ -8586,7 +8588,7 @@ it.effect.each(["upstream", "toolBoundary"] as const)(
           ["completed", "All is well."],
           ["completed", "All is well."],
         ]);
-      }).pipe(Effect.provide(Layer.merge(store, harness.layer)));
+      }).pipe(Effect.provide(Layer.mergeAll(store, harness.layer, harness.databaseLayer)));
     }),
 );
 
@@ -8745,7 +8747,7 @@ const movedWithBackgroundWork = Effect.fn("movedWithBackgroundWork")(function* (
     settingsLayer: claudeSteerSettings("upstream"),
     sessionOverrides: () => ({
       workHoldingAccountMove: () => Effect.sync(() => work),
-      owesBackgroundWake: Effect.sync(() => work.length > 0),
+      owesAnyBackgroundWake: Effect.sync(() => work.length > 0),
     }),
     ...(superseded === undefined ? {} : { superseded }),
   });

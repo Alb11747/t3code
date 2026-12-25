@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ServerProvider, UsageLimitSourceSnapshot } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
 
 import { withServedModels } from "../provider/HubModelAliases.fork.ts";
 import { hubModelAliasesOf, withLastAccounts } from "./HubModelAliasSync.fork.ts";

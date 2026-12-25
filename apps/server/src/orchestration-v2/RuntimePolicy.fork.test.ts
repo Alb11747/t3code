@@ -1,12 +1,8 @@
 import { assert, it } from "@effect/vitest";
-import {
-  DEFAULT_COMPACTION_RULES,
-  type OrchestrationV2AppThread,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { DEFAULT_COMPACTION_RULES } from "@t3tools/contracts/compactionLimits.fork";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";

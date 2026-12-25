@@ -1,4 +1,5 @@
-import { AuthProvidersManageScope, type ServerSettingsPatch } from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";

@@ -1,5 +1,5 @@
+import { applyCompactionRules } from "@t3tools/contracts/resolveCompactionLimits.fork";
 import {
-  applyCompactionRules,
   COMPACTION_LIMIT_NAMES,
   type CompactionLimit,
   type CompactionLimitName,
@@ -7,11 +7,10 @@ import {
   type CompactionRuleMatch,
   type CompactionRules,
   MIN_COMPACTION_RULE_TOKENS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
   ThreadType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/compactionLimits.fork";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { mSource, msg } from "gt-i18n";
 import type { M, Msg } from "gt-i18n";
 

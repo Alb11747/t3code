@@ -1,4 +1,4 @@
-import { type ChatAttachment } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 
 import * as Layer from "effect/Layer";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -10,14 +10,13 @@ import {
   EventId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
   TurnItemId,
-  type ModelSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -119,7 +118,7 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
       Partial<
         Pick<
           ProviderAdapter.ProviderAdapterSessionRuntime,
-          "resumeThread" | "workHoldingAccountMove" | "owesBackgroundWake"
+          "resumeThread" | "workHoldingAccountMove" | "owesAnyBackgroundWake"
         >
       >;
     needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];

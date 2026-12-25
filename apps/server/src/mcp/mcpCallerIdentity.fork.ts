@@ -3,7 +3,7 @@
 // agent holds those headers, so a server that checks a secret among them can trust the thread.
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Digest is effectful; a secret's name stays a plain function.
 import * as NodeCrypto from "node:crypto";
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
 
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";

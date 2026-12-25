@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -13,7 +12,7 @@ import {
   projectedSubagentsToRuntime,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
-import { childHasOwnWork, childWait } from "@t3tools/client-runtime/state/childWait";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { deriveProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
 import {
   deriveThreadRelationshipGraph,
@@ -34,20 +33,27 @@ import {
   canDetachThreadProviderSession,
   resolveLatestMergeBackRun,
 } from "@t3tools/client-runtime/state/thread-workflows";
+import { childHasOwnWork, childWait } from "@t3tools/client-runtime/state/childWait";
 import {
+  relatedThreadWait,
+  stalledRollupLabel,
+  type SubagentWait,
+  subagentWaitDetail,
+  subagentWaitStatusLabel,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
+import { NodeId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import {
+  canStopNativeSubagent,
   isProviderNativeSubagentThread,
-  NodeId,
-  type EnvironmentId,
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
-  type ServerProvider,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
-import { groupBy } from "effect/Array";
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
@@ -63,21 +69,15 @@ import {
   SquareIcon,
   UnplugIcon,
 } from "lucide-react";
-import { plural, part, msg, T, useGT, useMessages, Var } from "gt-react";
-import {
-  relatedThreadWait,
-  stalledRollupLabel,
-  type SubagentWait,
-  subagentWaitDetail,
-  subagentWaitStatusLabel,
-} from "@t3tools/client-runtime/state/claudeKeepWarm";
-import { Fragment, memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { memo, useRef, useState, type ComponentProps, type ReactNode, Fragment } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
-import { useLinkedThreadOpener } from "../../state/linkedThreadView";
+import { readLinkedThreadOpen, useLinkedThreadOpener } from "../../state/linkedThreadView";
 import {
   useProjects,
   useQuietThreadProjection,
@@ -93,20 +93,8 @@ import {
   useEnvironmentLabel,
   useEnvironmentProvidersIgnoringCheckedAt,
 } from "../../state/environments";
-import {
-  descendantRunStatus,
-  firstLimitUntil,
-  useNestedSubagentTree,
-} from "../../state/nestedSubagents.fork";
-import { useClientSettings } from "../../hooks/useSettings";
-import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { useSubagentWaits } from "../../state/subagentWaits.fork";
-import {
-  currentLinkedTasks,
-  reconcileLocalLineageTasks,
-  sortLineageSectionRows,
-} from "./lineageRowOrder.fork";
 import { serverEnvironment } from "../../state/server";
+import { useSubagentWaits } from "../../state/subagentWaits.fork";
 import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
@@ -116,13 +104,19 @@ import { threadEnvironment } from "../../state/threads";
 import { orchestrationEnvironment, threadTitlesRead } from "../../state/orchestration";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
+import {
+  descendantRunStatus,
+  firstLimitUntil,
+  useNestedSubagentTree,
+} from "../../state/nestedSubagents.fork";
 import { AgentElapsed } from "./AgentElapsed";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
+import { ThreadLineageNestedRows } from "./ThreadLineageNestedRows.fork";
 import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
-import { ThreadLineageNestedRows } from "./ThreadLineageNestedRows.fork";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
@@ -148,6 +142,11 @@ import {
   THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
+import {
+  currentLinkedTasks,
+  reconcileLocalLineageTasks,
+  sortLineageSectionRows,
+} from "./lineageRowOrder.fork";
 
 const THREAD_LINEAGE_INITIAL_COUNT = 6;
 const THREAD_LINEAGE_PAGE_COUNT = 12;
@@ -554,6 +553,16 @@ function DelegatedFromRow(props: {
       params: buildThreadRouteParams(parentRef),
     });
   };
+  // Being delegated here took no link from here, so without one this client has to connect there.
+  const openUnconnected = async () => {
+    const location = router.latestLocation;
+    const open = await readLinkedThreadOpen(props.childRef.environmentId, parentRef.environmentId);
+    if (router.latestLocation !== location) return;
+    if (open === "linked") opener?.open("main");
+    else {
+      void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(parentRef) });
+    }
+  };
   return (
     <li className="group relative flex h-8 items-center rounded-lg">
       <Tooltip>
@@ -565,7 +574,7 @@ function DelegatedFromRow(props: {
               variant="ghost"
               part="row"
               onClick={() => {
-                if (opener?.mode === "linked") opener.open("main");
+                if (opener?.mode === "linked") void openUnconnected();
                 else void openParent();
               }}
             />
@@ -871,7 +880,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     sideChats = [],
     reportsTo = [],
     reporting = [],
-  } = groupBy(visibleRelationships, ({ threadId, edge }) => {
+  } = Arr.groupBy(visibleRelationships, ({ threadId, edge }) => {
     if (edge.kind === "report") {
       return edge.targetThreadId === props.threadId ? "reportsTo" : "reporting";
     }
@@ -900,7 +909,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       remoteByChild.set(key, remote);
     }
   }
-  const { remoteActive = [], remotePrevious = [] } = groupBy(
+  const { remoteActive = [], remotePrevious = [] } = Arr.groupBy(
     [...remoteByChild.values()].map((remote) => ({ remote })),
     // Fork: an idle linked task with no result is held, not done, so it stays active as stalled.
     ({ remote }) =>
@@ -1163,11 +1172,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     const canStop =
       agent &&
       (agent.origin === "app_owned" ||
-        (agent.origin === "provider_native" &&
-          agent.driver === "claudeAgent" &&
-          agent.runId != null &&
-          agent.nativeTaskRef?.strength === "strong" &&
-          agent.nativeTaskRef.nativeId !== null &&
+        (canStopNativeSubagent(agent) &&
           ["pending", "running", "waiting"].includes(agent.nativeStatus))) &&
       agent.startedAt &&
       ["pending", "running", "waiting"].includes(agent.status);

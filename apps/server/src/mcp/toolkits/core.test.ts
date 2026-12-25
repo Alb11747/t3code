@@ -1,40 +1,40 @@
-import { runCoreForkSuite } from "./core.fork.testkit.ts";
 import { expect, it } from "@effect/vitest";
 import {
-  ChatImageAttachment,
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   GitRefName,
   MessageId,
   NodeId,
-  OrchestratorMcpThreadReadResult,
   ProjectId,
-  ScheduledTaskError,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ThreadShell,
-  type ScheduledTask,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpThreadReadResult } from "@t3tools/contracts/orchestratorMcp";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ScheduledTask, ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
+import * as Context from "effect/Context";
 
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
 import {
@@ -55,11 +55,11 @@ import {
   OrchestratorProviderSelectionBusyError,
   OrchestratorThreadMovedError,
 } from "../../orchestration-v2/Orchestrator.ts";
-import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
-import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
+import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../../provider/testUtils/providerRegistryMock.ts";
@@ -73,6 +73,7 @@ import * as ToolFailures from "../ToolFailures.ts";
 import * as AttachmentHandlers from "./attachment/handlers.ts";
 import { McpAttachmentInput } from "./attachment/input.ts";
 import * as EnvironmentHandlers from "./environment/handlers.ts";
+import { runCoreForkSuite } from "./core.fork.testkit.ts";
 import { ThreadToolkit } from "./thread/tools.ts";
 
 const environmentId = EnvironmentId.make("mcp-core-environment");
@@ -346,12 +347,13 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
       htmlRenderFromToolItem({ toolName: "mcp__t3-code__html_render", output: result.content }),
     ).toEqual(reference);
     // Only a full-access thread may have the server read a file for it.
-    const byPath = (name: string, caller: McpInvocationContext.McpInvocationScope) =>
+    const byPath = (name: string, caller: McpInvocationContext.McpInvocationScope, html?: string) =>
       server
         .callTool({
           name,
           arguments: {
             path: "/t3-missing-dir/revenue.html",
+            ...(html === undefined ? {} : { html }),
             ...(name === "html_render" ? { title: "Revenue", height: 240 } : {}),
           },
         })
@@ -365,6 +367,9 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
     for (const name of ["html_preview", "html_render"]) {
       expect(yield* byPath(name, scope), name).toContain("only full-access threads");
       expect(yield* byPath(name, fullAccess), name).toContain("does not exist");
+      // A blank html beside a path is not a second page.
+      expect(yield* byPath(name, fullAccess, " "), name).toContain("does not exist");
+      expect(yield* byPath(name, fullAccess, "<p>Hi</p>"), name).toContain("exactly one of");
     }
     // Inlining a local image is a read the server does for the caller as well, however the
     // reference is spelled.

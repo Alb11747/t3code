@@ -7,15 +7,14 @@ import {
   CommandId,
   EventId,
   MessageId,
-  OrchestrationV2ThreadProjectionJson,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ScheduledTaskId,
-  type ServerProvider,
-  TextGenerationError,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2ThreadProjectionJson } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -57,7 +56,8 @@ import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapterSupport.ts";
 import * as EventSink from "./EventSink.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
-import { RouterAccountAlias, UsageLimitSourceId } from "@t3tools/contracts";
+import { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as Duration from "effect/Duration";
 
 const rejectWorktree = () => Effect.die("A Scratch launch must not create a worktree");

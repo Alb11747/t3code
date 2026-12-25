@@ -1,4 +1,4 @@
-import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t3tools/contracts";
+import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import { msg } from "gt-i18n";
 
 /** Fork: the script part of a scheduled-task form, kept apart from the upstream draft. */

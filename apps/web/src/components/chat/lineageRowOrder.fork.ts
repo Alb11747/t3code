@@ -4,12 +4,11 @@ import {
   type ThreadRelationshipGraph,
   type ThreadRelationshipWalkRow,
 } from "@t3tools/client-runtime/state/thread-relationships";
+import type { NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  NodeId,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
 // Resolve the same tasks for graph edges and timers. A late delivery can leave an older

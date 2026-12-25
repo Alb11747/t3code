@@ -1,15 +1,17 @@
 import { assert } from "@effect/vitest";
 import {
   EventId,
-  IDLE_COMPACTION_TEXT,
   MessageId,
   NodeId,
-  ProviderDriverKind,
   RunId,
   ThreadId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  IDLE_COMPACTION_TEXT,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 

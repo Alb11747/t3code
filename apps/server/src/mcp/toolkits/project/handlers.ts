@@ -1,19 +1,21 @@
 import {
   CommandId,
-  type EnvironmentId,
   GitRefName,
-  linkOriginIsFenced,
   MessageId,
   ThreadId,
-  OrchestratorMcpFailure,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
-  type TaskFolderError,
-  type Project as ProjectRecord,
+  type EnvironmentId,
   type RunId,
-  T3_PROJECT_FILE_NAME,
-} from "@t3tools/contracts";
-import type { Tool } from "effect/ai";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  linkOriginIsFenced,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { Project as ProjectRecord } from "@t3tools/contracts/project";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
+import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
+import type * as Tool from "effect/ai/Tool";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -27,11 +29,6 @@ import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts"
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
-import {
-  observeRunReceipt,
-  runReceiptStatus,
-  startupOutcomeInEnvironment,
-} from "../../RunStartOutcome.fork.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
@@ -41,10 +38,7 @@ import * as Repositories from "../../../sourceControl/SourceControlRepositorySer
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
-import * as ThreadAccounts from "../../../usage/ThreadAccountService.fork.ts";
-import { CurrentAgentWork, rejectionReasonOf } from "../../../workHook/agentWork.fork.ts";
 import * as DateTime from "effect/DateTime";
-import { isModelFamilyAlias } from "@t3tools/shared/latestModel";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
@@ -52,23 +46,20 @@ import {
 } from "@t3tools/shared/projectSettings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
+import { isModelFamilyAlias } from "@t3tools/shared/latestModel";
 import {
   providerOptionDescriptors,
   refuseAgentModePick,
-  refuseUnverifiedAgentOption,
   resolveRuntimeMode,
+  refuseUnverifiedAgentOption,
 } from "../../delegatedTaskModes.ts";
-import { resolveReportTo } from "../../reportTo.fork.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import {
-  followLinkedStartAccount,
-  followStartAccount,
-  withStartAccount,
-} from "../../StartAccount.fork.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as ThreadAccounts from "../../../usage/ThreadAccountService.fork.ts";
+import { CurrentAgentWork, rejectionReasonOf } from "../../../workHook/agentWork.fork.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
   launchCommandId,
@@ -78,8 +69,19 @@ import {
   resolveProjectId,
   unavailable,
 } from "../../threadAccess.ts";
+import {
+  observeRunReceipt,
+  runReceiptStatus,
+  startupOutcomeInEnvironment,
+} from "../../RunStartOutcome.fork.ts";
+import { resolveReportTo } from "../../reportTo.fork.ts";
+import {
+  followLinkedStartAccount,
+  followStartAccount,
+  withStartAccount,
+} from "../../StartAccount.fork.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
-import { ProjectToolkit } from "./tools.ts";
+import { type ProjectListRow, ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 
@@ -244,6 +246,27 @@ const withSavedProjectSettings = Effect.gen(function* () {
 const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
+
+/** Clients outside a thread keep the full row: the CLI and linked environments can run an older version. */
+const agentProjectRow = ({
+  id,
+  title,
+  workspaceRoot,
+  repositoryIdentity,
+  trackedFolders,
+  pinnedAt,
+  archivedAt,
+}: ProjectListRow): ProjectListRow => ({
+  id,
+  title,
+  workspaceRoot,
+  ...(repositoryIdentity == null
+    ? {}
+    : { repositoryIdentity: { canonicalKey: repositoryIdentity.canonicalKey } }),
+  ...(trackedFolders === undefined || trackedFolders.length === 0 ? {} : { trackedFolders }),
+  ...(pinnedAt == null ? {} : { pinnedAt }),
+  ...(archivedAt == null ? {} : { archivedAt }),
+});
 
 const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
 
@@ -503,10 +526,20 @@ const launchesThread = McpToolAccess.startsThreads(
       } else {
         workspaceStrategy = input.workspaceStrategy;
       }
+      const projectSettings =
+        replaying || project === undefined
+          ? undefined
+          : yield* ServerSettings.ServerSettingsService.pipe(
+              Effect.flatMap((settings) => settings.getSettings),
+              Effect.mapError(unavailable),
+              Effect.map(
+                (settings) => resolveProjectSettings(settings, projectId, project).settings,
+              ),
+            );
       let explicitModel = launchedModel;
       const requestedSelection = input.modelSelection;
       if (!replaying && requestedSelection !== undefined) {
-        // The thread runs in this folder, whose own provider config can add models.
+        // The thread runs in this folder, whose own provider config can add models and options.
         const cwd =
           workspaceStrategy?.type === "existing_worktree"
             ? workspaceStrategy.worktreePath
@@ -521,6 +554,16 @@ const launchesThread = McpToolAccess.startsThreads(
                 (provider?.instanceId ?? requestedSelection.instanceId)
                 ? caller.modelSelection
                 : undefined;
+            // A task delegated over a link takes this environment's saved options, as a local one does.
+            const savedOptions =
+              options === undefined &&
+              provider !== undefined &&
+              linkOrigin !== undefined &&
+              input.delegatedFrom !== undefined &&
+              projectSettings !== undefined
+                ? OrchestrationMcp.savedModelOptions(projectSettings, provider, model)
+                : undefined;
+            if (savedOptions !== undefined) return Effect.succeed(savedOptions);
             return refuseAgentModePick({
               callerRuntimeMode: context.limits.runtimeMode,
               picked: options,
@@ -549,16 +592,6 @@ const launchesThread = McpToolAccess.startsThreads(
           },
         );
       }
-      const projectSettings =
-        replaying || project === undefined
-          ? undefined
-          : yield* ServerSettings.ServerSettingsService.pipe(
-              Effect.flatMap((settings) => settings.getSettings),
-              Effect.mapError(unavailable),
-              Effect.map(
-                (settings) => resolveProjectSettings(settings, projectId, project).settings,
-              ),
-            );
       // An outside caller that names no workspace follows the new-threads-in-a-worktree
       // default, as the composer does.
       const requestedStrategy =
@@ -983,15 +1016,26 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     // A moved thread carries the link that moved it, like a launch.
     "stamped",
   ),
-  t3_project_list: McpToolAccess.reads((input) =>
-    Effect.gen(function* () {
-      const projects = yield* access;
-      // Identities are resolved: linked environments find this side's project by repository.
-      const page = yield* projects
-        .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
-        .pipe(Effect.mapError(unavailable));
-      return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
-    }),
+  t3_project_list: McpToolAccess.afterForwarding(
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const projects = yield* access;
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        // Identities are resolved: linked environments find this side's project by repository.
+        const page = yield* projects
+          .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
+          .pipe(Effect.mapError(unavailable));
+        if (scope.thread !== undefined)
+          return { ...page, projects: page.projects.map(agentProjectRow) };
+        return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+      }),
+    ),
+    (_input, _environmentId, listed) =>
+      Effect.map(McpInvocationContext.McpInvocationContext, (scope) =>
+        scope.thread === undefined
+          ? listed
+          : { ...listed, projects: listed.projects.map(agentProjectRow) },
+      ),
   ),
   t3_project_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {

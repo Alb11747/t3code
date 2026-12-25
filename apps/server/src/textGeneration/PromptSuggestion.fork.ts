@@ -2,12 +2,13 @@ import {
   isCompactionCommandMessage,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   PromptSuggestionError,
   type PromptSuggestionInput,
   type PromptSuggestionResult,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/promptAssist.fork";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";

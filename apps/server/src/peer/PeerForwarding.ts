@@ -1,22 +1,21 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
-  type ThreadId,
-  type OrchestratorMcpReportingThread,
-  OrchestratorMcpCapabilitiesInput,
-  OrchestratorMcpCapabilitiesResult,
   OrchestratorMcpFailure,
-  type OrchestratorMcpEnvironmentLinksResult,
   OrchestratorMcpThreadInterruptInput,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadReadInput,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
-  type PeerLinkError,
-  RuntimeMode,
-} from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
+  type OrchestratorMcpEnvironmentLinksResult,
+  type OrchestratorMcpReportingThread,
+  OrchestratorMcpCapabilitiesInput,
+  OrchestratorMcpCapabilitiesResult,
+} from "@t3tools/contracts/orchestratorMcp";
+import type { PeerLinkError } from "@t3tools/contracts/peerLink";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -27,10 +26,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
-import { PeerReportersTool } from "./reportToProtocol.fork.ts";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
-import { downgradePriorityMark } from "../mcp/priorityArgument.fork.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import {
   DEFAULT_WAIT_TIMEOUT_MS,
@@ -39,9 +36,11 @@ import {
   unavailable,
   validateThreadWaitTimeoutMs,
 } from "../mcp/threadAccess.ts";
+import { downgradePriorityMark } from "../mcp/priorityArgument.fork.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import { PeerReportersTool } from "./reportToProtocol.fork.ts";
 
 type Scope = McpInvocationContext.McpInvocationScope;
 

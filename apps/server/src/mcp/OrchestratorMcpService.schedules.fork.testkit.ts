@@ -1,11 +1,13 @@
-import { CommandId, OrchestratorMcpSaveScheduledTaskInput } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpSaveScheduledTaskInput } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
 import * as Hex from "effect/encoding/Hex";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { layerTest as layerRuntime } from "../orchestration-v2/ThreadStop.fork.testkit.ts";
 import type { OrchestratorMcpServiceSchedulesFixtures } from "./OrchestratorMcpService.schedules.test.ts";
 import { expect, it } from "@effect/vitest";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

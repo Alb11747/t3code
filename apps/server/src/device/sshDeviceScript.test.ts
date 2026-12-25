@@ -116,9 +116,14 @@ it.effect("preserves shell metacharacters and newlines in remote arguments", () 
   }),
 );
 
-it.effect.each(["unavailable", "available", "launch-failed"] as const)(
-  "starts a token-protected hub when the systemd scope is %s",
-  (scope) =>
+it.effect.each([
+  { scope: "unavailable", hostPlatform: "darwin", gpuArgs: "-gpu host -gpu auto" },
+  { scope: "unavailable", hostPlatform: "linux", gpuArgs: "-gpu auto" },
+  { scope: "available", hostPlatform: "linux", gpuArgs: "-gpu auto" },
+  { scope: "launch-failed", hostPlatform: "linux", gpuArgs: "-gpu auto" },
+] as const)(
+  "starts a token-protected hub with GPU flags on $hostPlatform when the systemd scope is $scope",
+  ({ scope, hostPlatform, gpuArgs }) =>
     Effect.gen(function* () {
       const platform = yield* HostProcess.Platform;
       if (platform === "win32" || (scope !== "unavailable" && platform !== "linux")) return;
@@ -127,11 +132,14 @@ it.effect.each(["unavailable", "available", "launch-failed"] as const)(
         const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-hub-"));
         const run = (mode: "start" | "stop") =>
           NodeChildProcess.spawnSync(process.execPath, [], {
-            input: remoteDeviceScript("owner", mode),
+            input:
+              `Object.defineProperty(process, "platform", { value: ${JSON.stringify(hostPlatform)} });\n` +
+              remoteDeviceScript("owner", mode),
             env: {
               HOME: home,
               PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
               ANDROID_HOME: NodePath.join(home, "sdk"),
+              EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: "-gpu auto",
             },
             encoding: "utf8",
           });
@@ -170,6 +178,7 @@ const args = process.argv.slice(2);
 const token = args.includes("--require-token") ? "printed-token" : undefined;
 http.createServer((_request, response) => response.end("ok")).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1", () => {
   console.log("  Local:   http://localhost/" + (token ? "?token=" + token : ""));
+  console.log("gpu-args=" + process.env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS);
   console.log("state-dir=" + process.env.EXPO_DEVICE_HUB_STATE_DIR);
 });`,
           );
@@ -197,6 +206,7 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
           expect((await NodeFSP.stat(NodePath.join(state, "hub.log"))).mode & 0o077).toBe(0);
           const hubLog = await NodeFSP.readFile(NodePath.join(state, "hub.log"), "utf8");
           expect(hubLog).toContain(`state-dir=${state}\n`);
+          expect(hubLog).toContain(`gpu-args=${gpuArgs}\n`);
           expect(hubLog).toContain(
             scoped ? "Entered the systemd user scope" : "Starting detached device hub",
           );

@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId, UsageLimitSourceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { type ComposerDraft } from "./use-composer-drafts";
 
 export function runUseComposerDraftsForkSuite({

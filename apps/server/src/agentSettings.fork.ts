@@ -6,8 +6,8 @@ import {
   CodexSettings,
   ServerSettings,
   type ServerSettingsError,
-  isSecretReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

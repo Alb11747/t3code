@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Paths are canonicalized by their own shape, not the host's.
 import * as NodePath from "node:path";
 
-import type { ProjectId, ThreadId } from "@t3tools/contracts";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import type * as DateTime from "effect/DateTime";
 

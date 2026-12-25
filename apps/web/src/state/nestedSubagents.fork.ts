@@ -1,15 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  OrchestrationV2ThreadShell,
-  ProviderInstanceId,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { childHasOwnWork, childWait } from "@t3tools/client-runtime/state/childWait";
 import { subagentWaitsByThread } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import * as DateTime from "effect/DateTime";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentThreadShells } from "./threads";
 

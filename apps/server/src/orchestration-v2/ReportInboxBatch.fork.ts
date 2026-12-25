@@ -1,4 +1,5 @@
-import type { MessageId, OrchestrationV2ConversationMessage } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { markdownFlowNodes } from "@t3tools/shared/markdownChunks";

@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { UsageLimitSourceId, type ScopedThreadRef } from "@t3tools/contracts";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { expect, it } from "vite-plus/test";
 import { partializeComposerDraftStoreState, useComposerDraftStore } from "./composerDraftStore";
 const persistedJson = Schema.fromJsonString(Schema.Unknown);

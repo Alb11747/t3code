@@ -1,55 +1,62 @@
 import {
-  codexCreditBlockDisabledOf,
-  WORKSPACE_MISSING_ERROR_CODE,
-  missingWorkspaceMessage,
-  sameCodexAdmissionContext,
-  sameCodexAdmissionRoute,
-  type CodexAdmissionContext,
-  type CodexUsageHold,
-  type DelegateStartHold,
-  type ServerSettings as ServerSettingsValue,
-} from "@t3tools/contracts";
-import {
-  classifyCodexManagedError,
-  isCodexRejectedAudioInput,
-} from "../provider/CodexManagedErrors.ts";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import {
-  TIMED_IDLE_COMPACTION_MESSAGE_PREFIX,
-  isTurnEndCompactionMessageId,
   CommandId,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  findProviderHandoffAtRewindBoundary,
-  latestProviderTurnForAttempt,
-  withMessageSenderNote,
-  type ChatAttachment,
+  RunId,
+  RunAttemptId,
+  NodeId,
+  ThreadId,
   type CheckpointId,
   type MessageId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2ExecutionNode,
-  OrchestrationV2ProviderRef,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
   type ProviderTurnId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type ChatAttachment,
+} from "@t3tools/contracts/chatAttachment";
+import {
+  WORKSPACE_MISSING_ERROR_CODE,
+  missingWorkspaceMessage,
+  findProviderHandoffAtRewindBoundary,
+  latestProviderTurnForAttempt,
   idleCompactionOf,
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isDeliveredProviderTurn,
   parseGoalCommand,
-  RunId,
-  RunAttemptId,
-  NodeId,
-  ThreadId,
-} from "@t3tools/contracts";
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  type CodexUsageHold,
+  type DelegateStartHold,
+  TIMED_IDLE_COMPACTION_MESSAGE_PREFIX,
+  withMessageSenderNote,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  OrchestrationV2ProviderRef,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  codexCreditBlockDisabledOf,
+  type ServerSettings as ServerSettingsValue,
+} from "@t3tools/contracts/settings";
+import {
+  sameCodexAdmissionContext,
+  sameCodexAdmissionRoute,
+  type CodexAdmissionContext,
+} from "@t3tools/contracts/providerUsageLimits";
+import { isTurnEndCompactionMessageId } from "@t3tools/contracts/idleCompactionRun.fork";
+import {
+  classifyCodexManagedError,
+  isCodexRejectedAudioInput,
+} from "../provider/CodexManagedErrors.ts";
+import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.fork.ts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -64,28 +71,16 @@ import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import { CLAUDE_AUTO_COMPACT_RESERVE_TOKENS } from "../claudeModelOptions.ts";
 import * as ServerConfig from "../config.ts";
-import { refusedBeforePrompt } from "./ProviderPromptRefusal.fork.ts";
-import { isRouterDelegateRun } from "./DelegatedRunOwner.fork.ts";
-import { isRouterWorkerRun } from "./RouterWorkClass.fork.ts";
+import { CLAUDE_AUTO_COMPACT_RESERVE_TOKENS } from "../claudeModelOptions.ts";
 import { withTurnStartLeases, withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import { projectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
-import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
-import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
-import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
-import {
-  codexFundingPolicy,
-  codexRouteMatches,
-  codexUsageAdmission,
-} from "../usage/codexUsageAdmission.fork.ts";
-import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.fork.ts";
-import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   makeFindRemovedWorktree,
@@ -93,10 +88,12 @@ import {
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
+import { AgentWorkHook, askBeforeTurn } from "../workHook/agentWork.fork.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
+import { isRouterDelegateRun } from "./DelegatedRunOwner.fork.ts";
 import * as EventSink from "./EventSink.ts";
 import { codexHoldStartEffect, type CodexAdmissionDelay } from "./EffectOutbox.ts";
-import { withMessageReferences } from "./NotificationMailbox.ts";
+import { withMessageReferences, isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
@@ -106,7 +103,13 @@ import {
 } from "./BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
-import { AgentWorkHook, askBeforeTurn } from "../workHook/agentWork.fork.ts";
+import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
+import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
+import {
+  codexFundingPolicy,
+  codexRouteMatches,
+  codexUsageAdmission,
+} from "../usage/codexUsageAdmission.fork.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
@@ -126,23 +129,18 @@ import {
   scheduledResponseContext,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
+import { returnContinuedBatches } from "./ContinuedBatchDelivery.fork.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { idleCompactionUsageFilter } from "./IdleCompaction.ts";
 import { restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { TurnNotices } from "./turnNotices.fork.ts";
-import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.fork.ts";
-import { coalesceInboxReports } from "./ReportInboxBatch.fork.ts";
-import { returnContinuedBatches } from "./ContinuedBatchDelivery.fork.ts";
-import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.fork.ts";
-import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
-import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { refusedBeforePrompt } from "./ProviderPromptRefusal.fork.ts";
 import {
   ContextHandoffBackgroundWorkError,
   knownProviderFailureMessage,
@@ -151,6 +149,7 @@ import {
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
@@ -163,6 +162,12 @@ import {
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
+import { coalesceInboxReports } from "./ReportInboxBatch.fork.ts";
+import { isRouterWorkerRun } from "./RouterWorkClass.fork.ts";
+import { idleCompactionUsageFilter } from "./IdleCompaction.ts";
+import { TurnNotices } from "./turnNotices.fork.ts";
+import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.fork.ts";
+import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.fork.ts";
 
 const encodeDelegateRoute = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const nativeThreadRefsEqual = Schema.toEquivalence(Schema.NullOr(OrchestrationV2ProviderRef));
@@ -749,6 +754,22 @@ export const layer: Layer.Layer<
               currentRunOrdinal: input.runOrdinal,
             })
             .pipe(Effect.catchCause(() => Effect.succeed(input.inheritedBackgroundTurnItems))),
+        loadPendingBackgroundTasks: (
+          fallback: OrchestrationV2ProviderThread["pendingBackgroundTasks"],
+        ) =>
+          projectionStore.getThreadRecords(input.threadId, ["providerThreads"]).pipe(
+            Effect.map(
+              ({ providerThreads }) =>
+                providerThreads.find((stored) => stored.id === input.providerThreadId)
+                  ?.pendingBackgroundTasks,
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to read stored background tasks before a turn start.", {
+                threadId: input.threadId,
+                cause,
+              }).pipe(Effect.as(fallback)),
+            ),
+          ),
         readLatestProviderTurnOrdinal: (turn: {
           readonly threadId: ThreadId;
           readonly providerThreadId: OrchestrationV2ProviderThread["id"];
@@ -2656,11 +2677,24 @@ export const layer: Layer.Layer<
         !reply.context?.records.some((record) => record.kind === "response") &&
         !isSlashCommandMessage(reply);
       let scheduledContext = "";
+      // An answered question continued a scheduled session, whose reply the conversation never saw.
+      const continuedScheduledSession = (continued: typeof run) => {
+        const session = projection.providerThreads.find(
+          (candidate) => candidate.id === continued.providerThreadId,
+        );
+        const first = projection.runs.find(
+          (candidate) => candidate.ordinal === session?.firstRunOrdinal,
+        );
+        return first !== undefined && isScheduledFreshRun(first, projection.turnItems);
+      };
+      let previousIsScheduled = false;
       if (
-        previous?.freshContext === true &&
+        previous !== undefined &&
         previous.ordinal === firstSend.ordinal - 1 &&
         previous.status === "completed" &&
         previous.providerThreadId !== providerThread.id &&
+        // An answer continuing the session that asked replies to its question, not to this report.
+        providerMessage.askingProviderThreadId !== providerThread.id &&
         previous.completedAt !== null &&
         DateTime.isGreaterThanOrEqualTo(firstSend.requestedAt, previous.completedAt) &&
         !run.freshContext &&
@@ -2668,7 +2702,9 @@ export const layer: Layer.Layer<
         (!manualResume ||
           (unsentResumeMessage !== undefined && !deliveredRunIds().has(followUp.id))) &&
         attempt.reason !== "steering_restart" &&
-        eligibleReply(providerMessage)
+        eligibleReply(providerMessage) &&
+        (previous.freshContext === true ||
+          (previousIsScheduled = continuedScheduledSession(previous)))
       ) {
         // Let read failures stop the turn. Sending a bare confirmation could approve an older offer.
         const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
@@ -2679,7 +2715,11 @@ export const layer: Layer.Layer<
           firstSend === followUp
             ? providerMessage
             : yield* projectionStore.getRunMessage(threadId, firstSend.id);
-        if (original && eligibleReply(original) && isScheduledFreshRun(previous, turnItems)) {
+        if (
+          original &&
+          eligibleReply(original) &&
+          (previousIsScheduled || isScheduledFreshRun(previous, turnItems))
+        ) {
           const answer = turnItems.findLast(
             (item) =>
               item.type === "assistant_message" &&
@@ -3255,13 +3295,15 @@ export const layer: Layer.Layer<
           );
         }
         if (nativeForkTransfer !== undefined) {
-          let sourceProjection = yield* projectionStore.getThreadRecords(
+          const sourceRunId = nativeForkTransfer.sourcePoint.runId;
+          const sourceProjection = yield* projectionStore.getThreadRecords(
             nativeForkTransfer.sourceThreadId,
             ["runs", "providerThreads", "attempts", "providerTurns"],
+            sourceRunId === undefined
+              ? { runIds: [], providerThreadIds: [], attemptIds: [], providerTurnIds: [] }
+              : { forkSource: { point: { type: "run", runId: sourceRunId }, withLaterWork: true } },
           );
-          const sourceRun = sourceProjection.runs.find(
-            (candidate) => candidate.id === nativeForkTransfer.sourcePoint.runId,
-          );
+          const sourceRun = sourceProjection.runs.find((candidate) => candidate.id === sourceRunId);
           const sourceProviderThread = sourceProjection.providerThreads.find(
             (candidate) => candidate.id === sourceRun?.providerThreadId,
           );
@@ -3329,17 +3371,6 @@ export const layer: Layer.Layer<
             });
           }
           if (canForkNatively) {
-            // Rolled-back turns are no longer in the source conversation, so they cannot bound a fork.
-            const rolledBackAttemptIds = new Set(
-              sourceProjection.attempts
-                .filter((attempt) =>
-                  sourceProjection.runs.some(
-                    (candidate) =>
-                      candidate.id === attempt.runId && candidate.status === "rolled_back",
-                  ),
-                )
-                .map((attempt) => attempt.id),
-            );
             const sourceMessage = (yield* projectionStore.getThreadRecords(
               nativeForkTransfer.sourceThreadId,
               ["messages"],
@@ -3348,10 +3379,17 @@ export const layer: Layer.Layer<
             const forked = yield* Effect.result(
               session.forkThread({
                 sourceProviderThread,
-                sourceProviderTurns: sourceProjection.providerTurns.filter(
-                  (turn) =>
-                    turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId),
-                ),
+                sourceRunHasAssistantMessage: projectionStore
+                  .getThreadRecords(nativeForkTransfer.sourceThreadId, ["messages"], {
+                    messageRunIds: [sourceRun.id],
+                    messageRoles: ["assistant"],
+                    recentMessageLimit: 1,
+                  })
+                  .pipe(
+                    Effect.map(({ messages }) => messages.length > 0),
+                    Effect.orElseSucceed(() => true),
+                  ),
+                sourceProviderTurns: sourceProjection.providerTurns,
                 targetThreadId: projection.thread.id,
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
@@ -3377,18 +3415,10 @@ export const layer: Layer.Layer<
               message: startFailureMessage(forked.failure),
               class: "provider_error",
             }).message;
-            sourceProjection = {
-              ...sourceProjection,
-              ...(yield* projectionStore.getThreadRecords(nativeForkTransfer.sourceThreadId, [
-                "runs",
-                "attempts",
-              ])),
-            };
           }
           const nativeForkFailed = nativeForkFailure !== undefined;
-          const sourceItems = yield* ContextHandoffService.readForkHistoryItems(
+          const history = yield* ContextHandoffService.readForkHistoryItems(
             projectionStore,
-            sourceProjection,
             sourceRun,
             projection.thread,
           );
@@ -3402,12 +3432,12 @@ export const layer: Layer.Layer<
             fromProviderInstanceId: sourceRun.providerInstanceId,
             toProviderInstanceId: run.providerInstanceId,
             coveredRunOrdinals: ContextHandoffService.visibleDeltaRunOrdinals(
-              sourceProjection,
-              sourceItems,
+              history,
+              history.items,
             ),
             strategy: "full_thread_summary",
-            items: sourceItems,
-            runs: sourceProjection.runs,
+            items: history.items,
+            runs: history.runs,
             createdAt,
           });
           const loaded = yield* loadFromProvider(
@@ -4189,6 +4219,7 @@ export const layer: Layer.Layer<
               expectedCodexHoldToken: run.codexUsageHold.token,
               expectedCodexCreditGrant: run.allowCodexCredits === true,
             }),
+        loadedFromBackgroundTasks: providerThread.pendingBackgroundTasks ?? [],
         events,
       });
       if (!runningWrite.committed) {
@@ -4212,6 +4243,10 @@ export const layer: Layer.Layer<
       yield* carryRelease(
         ClaudeKeepWarm.previousClaudeSession(projection, attempt.id),
         runningProviderThread,
+      );
+      // The write merged in what an older run stored since this run read the thread.
+      const [pendingBackgroundTasks] = runningWrite.storedEvents.flatMap(({ event }) =>
+        event.type === "provider-thread.updated" ? [event.payload.pendingBackgroundTasks] : [],
       );
       // Delegated (app_owned) children run their own runs; getTurnStartContext selects only routable provider-native routes.
       const { routableSubagents } = projection;
@@ -4330,6 +4365,32 @@ export const layer: Layer.Layer<
           const inlineContextLength = text.length - promptText.length;
           const { literalTextFrom, literalTextBefore } = turnInput.message;
           const preparePrompt = turnInput.preparePrompt;
+          let offerRecorded = false;
+          const onPromptOffer = Effect.suspend(() => {
+            // An adapter can send the same prompt again, also after its delivery was recorded.
+            if (offerRecorded) return Effect.void;
+            return inlineDeliveryLock.withPermits(1)(
+              Effect.suspend(() => (promptDroppedOnTerminal ? Effect.void : delivery.offered)).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    offerRecorded = true;
+                  }),
+                ),
+                // Sent without this mark, a lost acceptance would send the history twice.
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: session.driver,
+                      threadId: projection.thread.id,
+                      providerThreadId: targetThread.id,
+                      runId: run.id,
+                      cause,
+                      refusedBeforePrompt: true,
+                    }),
+                ),
+              ),
+            );
+          });
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
@@ -4374,6 +4435,7 @@ export const layer: Layer.Layer<
                       : { attachments: [...missedAttachments, ...turnInput.message.attachments] }),
                   },
                   ...(inlineContextLength === 0 ? {} : { inlineContextLength }),
+                  ...(delivery.inlineHandoffs.length === 0 ? {} : { onPromptOffer }),
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
@@ -4490,7 +4552,7 @@ export const layer: Layer.Layer<
           )
             return undefined;
           const freshContext = handoffContextForThread(replacement);
-          const { nativeMetadata: _lostMetadata, ...running } = runningProviderThread;
+          const { nativeMetadata: _lostMetadata, ...running } = turnInput.providerThread;
           const recoveredThread: OrchestrationV2ProviderThread = {
             ...running,
             ...(replacement.nativeMetadata === undefined
@@ -4816,7 +4878,7 @@ export const layer: Layer.Layer<
         run: { ...runningRun, ...(run.codexUsageHold == null ? {} : { codexUsageHold: null }) },
         rootNode: runningRootNode,
         checkpointScope,
-        providerThread: runningProviderThread,
+        providerThread: { ...runningProviderThread, pendingBackgroundTasks },
         attempt: runningAttempt,
         attemptId: attempt.id,
         baseline: providerSessions.holdForTurnStart(
@@ -4829,6 +4891,12 @@ export const layer: Layer.Layer<
         ),
         recoverLostNativeSession,
         loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
+        ...(!pendingBackgroundTasks?.length
+          ? {}
+          : {
+              loadPendingBackgroundTasks: () =>
+                runControls.loadPendingBackgroundTasks(pendingBackgroundTasks),
+            }),
         relatedThreadIds: routableSubagents.flatMap((subagent) =>
           subagent.childThreadId === null ? [] : [subagent.childThreadId],
         ),

@@ -1,4 +1,4 @@
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import { codexDefaultFundingLabel } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-react";
 

@@ -1,13 +1,14 @@
 // Fork: resolving and showing a thread's `reportTo` owner for MCP tools.
 import {
   DEFAULT_THREAD_REPORT_ON,
-  OrchestratorMcpFailure,
-  type EnvironmentId,
-  type OrchestrationV2ThreadShell,
-  type OrchestratorMcpReportOnChoice,
-  type ThreadId,
   type ThreadReportTo,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadReportTo.fork";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpReportOnChoice,
+} from "@t3tools/contracts/orchestratorMcp";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 
 import { isReportToRecipient } from "../orchestration-v2/DispatchModeLimit.ts";

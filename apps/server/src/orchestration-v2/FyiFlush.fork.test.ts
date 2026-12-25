@@ -1,26 +1,29 @@
 import { expect, it } from "@effect/vitest";
+import type { ClaudeKeepWarmHold } from "@t3tools/contracts/claudeKeepWarm.fork";
 import {
-  type ClaudeKeepWarmHold,
   CommandId,
-  DEFAULT_FYI_FLUSH_DELAYS,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
-  FyiFlushDelays,
   MessageId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  type OrchestrationV2RuntimeRequest,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  resolveFyiFlushDelayMs,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  DEFAULT_FYI_FLUSH_DELAYS,
+  FyiFlushDelays,
+  resolveFyiFlushDelayMs,
+} from "@t3tools/contracts/fyiFlush.fork";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+  OrchestrationV2RuntimeRequest,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

@@ -3,7 +3,9 @@
  * cannot drift apart. These drivers lead in this order; every other provider keeps the order the
  * surface already had (upstream's), because the sorts here are stable.
  */
-import { type EnvironmentId, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import type { LimitPool, LimitPresentations } from "./usageLimits.ts";
 

@@ -1,9 +1,9 @@
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   linkOriginIsFenced,
   type OrchestrationV2AppThread,
-  type ThreadReportTo,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadReportTo } from "@t3tools/contracts/threadReportTo.fork";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

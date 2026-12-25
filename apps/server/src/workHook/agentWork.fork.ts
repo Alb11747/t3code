@@ -3,21 +3,19 @@
  * an agent's or a schedule's request creates anything, and again before each such turn starts. A
  * person's own turn is never asked.
  */
+import type { AgentWork } from "@t3tools/contracts/agentWork.fork";
 import {
-  type AgentWork,
   isCompactionCommandMessage,
-  isThreadMoveMessage,
-  type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
-  type ProjectId,
-  type RunId,
-  type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";

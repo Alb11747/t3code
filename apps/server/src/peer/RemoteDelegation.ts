@@ -1,31 +1,33 @@
-import { cancelRunKey, cancelRunReceipt, unboundRun } from "../mcp/taskRunCancel.fork.ts";
 import {
-  canonicalJsonDigest,
   CommandId,
-  type EnvironmentId,
   MessageId,
   NodeId,
   RuntimeRequestId,
+  type EnvironmentId,
+  type ProjectId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
+import type {
+  OrchestrationV2RemoteTaskChild,
+  OrchestrationV2Subagent,
+  OrchestrationV2TaskBackgroundWork,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestratorMcpFailure,
   type OrchestratorMcpDelegateTaskInput,
-  type OrchestratorMcpRunStartOutcome,
   type OrchestratorMcpTaskCancelResult,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadSendInput,
   type OrchestratorMcpThreadSendResult,
   type OrchestratorMcpThreadTimelineItem,
-  type OrchestrationV2RemoteTaskChild,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TaskBackgroundWork,
-  type ProjectId,
-  type ProviderInstanceId,
-  ProviderDriverKind,
-  type RunId,
-  type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+  type OrchestratorMcpRunStartOutcome,
+} from "@t3tools/contracts/orchestratorMcp";
+import { type ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -44,14 +46,16 @@ import { isModelFamilyAlias } from "@t3tools/shared/latestModel";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import { cancelRunKey, cancelRunReceipt, unboundRun } from "../mcp/taskRunCancel.fork.ts";
 import {
   providerOptionDescriptors,
   resolveInteractionMode,
   resolveRuntimeMode,
-  runtimeModeRank,
   taskPrompt,
   withoutAgentModePicks,
+  runtimeModeRank,
 } from "../mcp/delegatedTaskModes.ts";
+import { followLinkedStartAccount } from "../mcp/StartAccount.fork.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -67,7 +71,6 @@ import {
   remoteQuestionPrefix,
 } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
-import { followLinkedStartAccount } from "../mcp/StartAccount.fork.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -412,7 +415,8 @@ const make = Effect.gen(function* () {
       }
       const inheritedOptions =
         instanceId === inherited.instanceId && model === inherited.model
-          ? inherited.options
+          ? // Unset here stays unset there, where omitted options mean the ones saved there.
+            (inherited.options ?? [])
           : undefined;
       // Only full access may pick an agent's own mode there, and the other side cannot see
       // that this thread already runs in one. Below that the task starts in the agent's default.

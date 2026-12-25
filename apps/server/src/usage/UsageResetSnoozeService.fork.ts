@@ -1,9 +1,9 @@
+import { providerBehindHub } from "@t3tools/contracts/threadAccount.fork";
 import {
-  providerBehindHub,
   type UsageResetSnooze,
   UsageResetSnoozeError,
   type UsageResetSnoozeInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usageResetSnooze.fork";
 import { instanceAccountHub } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

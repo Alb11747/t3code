@@ -1,5 +1,4 @@
-import { runNewTaskProjectSelectionForkSuite } from "./new-task-project-selection.fork.testkit.ts";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -14,6 +13,7 @@ import {
   resolveEnvironmentProjectMatch,
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
+import { runNewTaskProjectSelectionForkSuite } from "./new-task-project-selection.fork.testkit.ts";
 
 function makeProject(
   id: string,

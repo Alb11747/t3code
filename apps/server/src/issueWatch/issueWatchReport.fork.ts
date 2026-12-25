@@ -1,4 +1,4 @@
-import type { OrchestrationV2Notification } from "@t3tools/contracts";
+import type { OrchestrationV2Notification } from "@t3tools/contracts/orchestrationV2";
 
 /** Bounds consecutive wakes so a bot replying to the agent cannot loop forever, as PR watches do. */
 export const ISSUE_WATCH_WAKE_LIMIT = 10;

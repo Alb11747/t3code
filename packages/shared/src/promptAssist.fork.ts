@@ -1,9 +1,9 @@
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import {
-  type AssistantCitation,
   DEFAULT_PROMPT_WRITING_INSTRUCTIONS,
   type PromptObjectKind,
   type PromptObjectLegend,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/promptAssist.fork";
 
 import {
   assistantCitationLabel,

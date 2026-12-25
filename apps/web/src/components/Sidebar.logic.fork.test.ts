@@ -8,7 +8,8 @@ import {
 } from "@t3tools/client-runtime/state/thread-status";
 import { resolveThreadStatusPill, sidebarProjectThreadWindow } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, EventId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, EventId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { makeThreadFixture } from "../test-fixtures";
 const localEnvironmentId = EnvironmentId.make("environment-local");
 

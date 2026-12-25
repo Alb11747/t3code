@@ -2,15 +2,17 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
-  EventId,
-  isIdleCompactionMessageId,
-  isOrchestrationV2WorkActive,
   MessageId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+  EventId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Run,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import { isIdleCompactionMessageId } from "@t3tools/contracts/idleCompactionRun.fork";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import { RESTART_CONTINUATION_LIMIT_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as DateTime from "effect/DateTime";
@@ -24,7 +26,6 @@ import type {
 
 import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
-import * as EventSink from "./EventSink.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   type BackgroundWorkLossCause,
@@ -41,6 +42,7 @@ import {
   restartContinuationBlockReason,
   restartContinuationNote,
 } from "./RestartBackgroundNote.ts";
+import * as EventSink from "./EventSink.ts";
 
 const CONTINUE_PROMPT =
   "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";

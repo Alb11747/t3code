@@ -1,5 +1,5 @@
 import { needsAttentionTimeLeft } from "@t3tools/client-runtime/state/needsAttentionDeadline";
-import type { ThreadNeedsAttention } from "@t3tools/contracts";
+import type { ThreadNeedsAttention } from "@t3tools/contracts/threadNeedsAttention.fork";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useGT, useMessages } from "gt-react";
 

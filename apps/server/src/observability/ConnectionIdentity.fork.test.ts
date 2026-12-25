@@ -1,11 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthSessionId, ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { makeLocalFileTracer, type TraceRecord } from "@t3tools/shared/observability";
 import { assert, describe, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import { Headers } from "effect/http";
-import { Rpc, RpcMessage } from "effect/rpc";
+import * as Headers from "effect/http/Headers";
+import * as Rpc from "effect/rpc/Rpc";
+import * as RpcMessage from "effect/rpc/RpcMessage";
 import type * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";

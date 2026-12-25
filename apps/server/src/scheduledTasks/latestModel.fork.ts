@@ -1,12 +1,9 @@
 // Fork: scheduled tasks that follow the newest model of their family.
-import {
-  type ModelSelection,
-  type ScheduledTaskId,
-  ScheduledTaskError,
-  type ServerProvider,
-  type ThreadId,
-  ThreadReportTo,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { ThreadReportTo } from "@t3tools/contracts/threadReportTo.fork";
 import {
   isModelFamilyAlias,
   modelFamilyName,

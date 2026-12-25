@@ -1,5 +1,5 @@
 import type { DownloadFixtures } from "./ChatMarkdown.permissions.browser.test.tsx";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it } from "vite-plus/test";
 import { stubGlobal } from "../../test/render";
 function captureDownloads() {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ApplicationStoredEvent } from "@t3tools/contracts";
+import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import { shouldPublishShellApplicationEvent } from "./ShellStream.ts";
 
 describe("subagent shell events", () => {

@@ -1,10 +1,9 @@
-import { runThreadHistoryMergeForkSuite } from "./threadHistoryMerge.fork.testkit.ts";
-import {
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
@@ -35,6 +34,7 @@ import {
   nextEarlierHistoryContinuationBudget,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
+import { runThreadHistoryMergeForkSuite } from "./threadHistoryMerge.fork.testkit.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
 import { derivePendingThreadRequests } from "./threadRequests.ts";
 

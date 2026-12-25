@@ -1,7 +1,8 @@
 import { planComposerTurn } from "./ChatView.logic";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { deriveProviderInstanceEntries } from "../providerInstances";
-import { ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveComposerProviderSelection } from "./ChatView.logic";
 const now = "2026-03-29T00:00:00.000Z";

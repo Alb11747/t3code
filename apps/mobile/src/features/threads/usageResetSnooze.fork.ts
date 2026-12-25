@@ -1,5 +1,6 @@
 import { mSource as m, msg } from "gt-react-native";
-import type { ModelSelection, ScopedThreadRef } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,

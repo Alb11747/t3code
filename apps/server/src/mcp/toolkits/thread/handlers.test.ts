@@ -1,8 +1,9 @@
 import { expect, it } from "@effect/vitest";
-import { MessageId, type OrchestrationV2ThreadProjection, RunId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
+import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 
 import { normalizeAnswerKeys, queueEntry } from "./handlers.ts";
+import * as DateTime from "effect/DateTime";
 
 it("queueEntry cuts queued text at a whole grapheme", () => {
   const runId = RunId.make("run-1");

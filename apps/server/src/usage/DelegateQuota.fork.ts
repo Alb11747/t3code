@@ -1,4 +1,5 @@
-import { IsoDateTime, type UsageLimitSourceAccount } from "@t3tools/contracts";
+import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
+import type { UsageLimitSourceAccount } from "@t3tools/contracts/providerUsageLimits";
 import * as Schema from "effect/Schema";
 
 // CLIProxyQuotaRouter CodexPreview (a8823ec) attests both plan windows under

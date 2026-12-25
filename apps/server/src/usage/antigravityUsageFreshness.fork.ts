@@ -3,7 +3,8 @@
  * provider's own `agy usage` poll runs only every 5 minutes. A read refreshes a staler reading
  * first, waiting briefly, so polling stays slow while an agent's read stays current.
  */
-import type { ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";

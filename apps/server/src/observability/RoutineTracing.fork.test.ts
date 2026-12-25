@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { makeLocalFileTracer } from "@t3tools/shared/observability";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

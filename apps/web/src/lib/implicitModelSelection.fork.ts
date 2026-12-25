@@ -1,4 +1,4 @@
-import type { ModelSelection } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 
 /**
  * Fork: whether a new thread's model came from defaults rather than the user, so the server may

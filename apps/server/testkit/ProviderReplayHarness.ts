@@ -1,16 +1,12 @@
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
-import type { ServerEnvironmentIdPersistenceError } from "../src/environment/ServerEnvironment.ts";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { effectiveCompactionLimits } from "@t3tools/contracts";
-import type {
-  ManagedPolicyDocument,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderReplayTranscript,
-  ResponseStreamingMode,
-} from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ResponseStreamingMode } from "@t3tools/contracts/settings";
+import { effectiveCompactionLimits } from "@t3tools/contracts/resolveCompactionLimits.fork";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -19,8 +15,8 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { MigrationError } from "effect/sql/Migrator";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as Migrator from "effect/sql/Migrator";
+import type * as SqlError from "effect/sql/SqlError";
 
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -57,6 +53,7 @@ import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartFixtures.ts
 import * as RuntimeLayer from "../src/orchestration-v2/runtimeLayer.ts";
 import * as RuntimePolicy from "../src/orchestration-v2/RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "../src/orchestration-v2/ThreadCommandExecutor.ts";
+import type { ServerEnvironmentIdPersistenceError } from "../src/environment/ServerEnvironment.ts";
 import * as CommandOutputRecorder from "./CommandOutputRecorder.ts";
 import {
   runOrchestratorV2Scenario,
@@ -197,7 +194,7 @@ export const enabledInstanceSettings = (variant: {
 export interface ProviderReplayLayerOptions {
   readonly databaseLayer?: Layer.Layer<
     SqlClient.SqlClient,
-    MigrationError | PlatformError.PlatformError | SqlError
+    Migrator.MigrationError | PlatformError.PlatformError | SqlError.SqlError
   >;
   /** Runs the effect worker's daemon; tests that leave it off claim work with `runOnce`. */
   readonly runEffectWorker?: boolean;
@@ -252,9 +249,9 @@ export function runOrchestratorV2ProviderReplayScenario<
   | Orchestrator.OrchestratorV2Error
   | OrchestratorV2ScenarioStepError
   | Error
-  | MigrationError
+  | Migrator.MigrationError
   | PlatformError.PlatformError
-  | SqlError
+  | SqlError.SqlError
   | ServerEnvironmentIdPersistenceError,
   never
 > {
@@ -288,9 +285,9 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   | CommandOutputRecorder.CommandOutputRecorder
   | ProviderSessionManager.ProviderSessionManagerV2,
   | Error
-  | MigrationError
+  | Migrator.MigrationError
   | PlatformError.PlatformError
-  | SqlError
+  | SqlError.SqlError
   | ServerEnvironmentIdPersistenceError
 > {
   const layerRegistry = harness.makeProviderAdapterRegistryLayer(

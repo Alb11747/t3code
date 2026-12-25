@@ -1,6 +1,8 @@
 // Called once by McpGateway.test.ts with its harness: servers told which thread is calling.
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, type ResolvedMcpServer, type ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";

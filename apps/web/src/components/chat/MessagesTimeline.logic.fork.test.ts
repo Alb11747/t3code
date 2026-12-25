@@ -1,4 +1,4 @@
-import { TurnItemId } from "@t3tools/contracts";
+import { TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { deriveTimelineEntriesFromVisibleTurnItems } from "../../session-logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";

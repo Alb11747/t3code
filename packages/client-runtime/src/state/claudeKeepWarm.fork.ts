@@ -5,23 +5,26 @@ import {
   type ClaudeWaitKind,
   type ClaudeWaitState,
   holdReserve,
-  isCompactionCommandMessage,
   isHoldAccount,
   hasHoldAccountAlternative,
   hasHoldAccountChoice,
   type ClaudeKeepWarmHold,
+  waitsForPinnedAccount,
+} from "@t3tools/contracts/claudeKeepWarm.fork";
+import {
+  isCompactionCommandMessage,
   type DelegateStartHold,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
-  type RunId,
+} from "@t3tools/contracts/orchestrationV2";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
   type ThreadAccountState,
   ThreadAccountWaits,
-  type ThreadId,
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
-  type UsageLimitSourceAccount,
-  waitsForPinnedAccount,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadAccount.fork";
+import type { UsageLimitSourceAccount } from "@t3tools/contracts/providerUsageLimits";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";

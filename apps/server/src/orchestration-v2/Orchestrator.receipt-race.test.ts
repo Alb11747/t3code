@@ -1,22 +1,22 @@
-import { runOrchestratorReceiptRaceForkSuite } from "./Orchestrator.receipt-race.fork.testkit.ts";
 import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
-  IsoDateTime,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
+  ThreadId,
+  IsoDateTime,
   ProviderThreadId,
   RunId,
-  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   OrchestrationV2ShellSnapshotJson,
   OrchestrationV2ThreadShellJson,
   OrchestrationV2LimitRecovery,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -24,12 +24,13 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { runOrchestratorReceiptRaceForkSuite } from "./Orchestrator.receipt-race.fork.testkit.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
@@ -106,7 +107,7 @@ const adapter = {
             updatedAt: now,
           } as const),
         resumeThread: (request: {
-          readonly providerThread: import("@t3tools/contracts").OrchestrationV2ProviderThread;
+          readonly providerThread: import("@t3tools/contracts/orchestrationV2").OrchestrationV2ProviderThread;
         }) => Effect.succeed(request.providerThread),
         startTurn: (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
           Effect.suspend(() => turn.beforeCodexSubmission?.() ?? Effect.void).pipe(

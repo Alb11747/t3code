@@ -1,4 +1,5 @@
-import { EventId, RunId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import { EventId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "vite-plus/test";
 
 import { deriveNestedSubagentTree, descendantRunStatus } from "./nestedSubagents.fork";

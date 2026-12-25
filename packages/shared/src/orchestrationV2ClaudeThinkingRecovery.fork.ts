@@ -1,11 +1,10 @@
+import type { NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 import type {
-  NodeId,
   OrchestrationV2ProviderFailure,
   OrchestrationV2RunAttempt,
   OrchestrationV2ThreadProjection,
-  RunId,
-} from "@t3tools/contracts";
-import { isProviderNativeSubagentThread } from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
 import { modelSelectionsEqual } from "./model.ts";
 import { latestExecutedRun, latestRootProviderFailure } from "./orchestrationV2ThreadError.ts";
 import { derivePendingBackgroundWork } from "./orchestrationV2PendingBackgroundWork.ts";

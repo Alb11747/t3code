@@ -1,18 +1,19 @@
 import { expect, it } from "@effect/vitest";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  DEFAULT_SERVER_SETTINGS,
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,6 +24,7 @@ import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts"
 import * as ServerSettings from "../serverSettings.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -187,6 +189,7 @@ it.effect.each([
       const data = projection(test.limit);
       const dispatched: Array<string> = [];
       const dependencies = Layer.mergeAll(
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
         BackgroundCompactionService.layer,
         Layer.mock(ScheduledTaskService)({
           list: () => Effect.succeed({ tasks: [] }),
@@ -276,6 +279,7 @@ it.effect("a resumed delegated child awaiting a background command compacts befo
       };
       const dispatched: Array<string> = [];
       const dependencies = Layer.mergeAll(
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
         BackgroundCompactionService.layer,
         Layer.mock(ScheduledTaskService)({
           list: () => Effect.succeed({ tasks: [] }),

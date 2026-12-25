@@ -1,18 +1,20 @@
 import { buildNotices } from "./DelegatedCompletionDelivery.fork.testkit.ts";
 import { assert } from "@effect/vitest";
+import type { ClaudeKeepWarmHold } from "@t3tools/contracts/claudeKeepWarm.fork";
 import {
-  type ClaudeKeepWarmHold,
   CommandId,
   EventId,
   MessageId,
   ProviderThreadId,
   ProviderTurnId,
   type NodeId,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2ThreadProjection,
   type ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2StoredEvent,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

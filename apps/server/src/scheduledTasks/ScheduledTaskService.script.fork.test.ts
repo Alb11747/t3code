@@ -1,17 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import {
-  type CommandId,
-  DEFAULT_SERVER_SETTINGS,
-  MessageId,
-  type ModelSelection,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
-  RunId,
-  ScheduledTaskUpsertInput,
-  type ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+import { type CommandId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

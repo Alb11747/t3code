@@ -1,12 +1,8 @@
 import type { UsageTestLayer } from "./UsageService.test.ts";
 import type * as Scope from "effect/Scope";
 import { assert, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type UsageSummary,
-  type UsageSummaryInput,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { UsageSummary, UsageSummaryInput } from "@t3tools/contracts/usage";
 import * as Effect from "effect/Effect";
 import * as ServerSettings from "../serverSettings.ts";
 import * as HubModelAliases from "../provider/HubModelAliases.fork.ts";

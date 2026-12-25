@@ -1,11 +1,9 @@
-import {
-  type DelegateStartHold,
-  type OrchestrationV2Run,
-  type OrchestratorMcpDelegateTaskResult,
-  type OrchestratorMcpRunStartOutcome,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { DelegateStartHold, OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestratorMcpDelegateTaskResult,
+  OrchestratorMcpRunStartOutcome,
+} from "@t3tools/contracts/orchestratorMcp";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";

@@ -1,15 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
+import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import {
-  AntigravitySettings,
-  ClaudeSettings,
-  CodexSettings,
   ProviderDriverKind,
   ProviderInstanceConfig,
   ProviderInstanceId,
-  ProviderSessionId,
-  type ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { providerModelsFromSettings } from "@t3tools/provider-core/server/snapshotProbe";

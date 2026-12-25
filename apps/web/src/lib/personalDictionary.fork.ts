@@ -1,4 +1,5 @@
-import type { DesktopBridge, SpeechCustomWords } from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
+import type { SpeechCustomWords } from "@t3tools/contracts/speech";
 import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "../components/ui/toast";

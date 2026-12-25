@@ -1,9 +1,7 @@
 /** Fork: asks the owner's hook file, through its own worker thread. See `agentWork.fork.ts`. */
-import {
-  type ModelSelection,
-  type OrchestrationV2ConversationMessage,
-  resolveProjectProviderInstanceEnabled,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

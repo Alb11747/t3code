@@ -8,15 +8,19 @@ import {
   type CodexSettings,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectSettingsOverrides,
-  type ProviderInstanceId,
-  type ProviderInstanceConfig,
   type ServerSettings,
   type UsageLimitSourceConfig,
+} from "@t3tools/contracts/settings";
+import type {
+  ProviderInstanceId,
+  ProviderInstanceConfig,
+} from "@t3tools/contracts/providerInstance";
+import {
   MIN_COMPACTION_RULE_TOKENS,
   compactionRuleBelowMinimum,
-  containsSecretReference,
   decodeCompactionRules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/compactionLimits.fork";
+import { containsSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import * as Result from "effect/Result";
 
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
@@ -197,8 +201,6 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   deviceHosts: "user",
   easDeviceHosts: "user",
   simlockDeviceHosts: "user",
-  // Only the switch: the hosts and their tokens stay the user's.
-  simlockDeviceHostsEnabled: "agent",
   // Settling hides threads and starts the settled-worktree deletion clock.
   sidebarAutoSettleAfterDays: "user",
   compactIdleThreads: "agent",
@@ -235,8 +237,6 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   dismissedMcpSignIns: "user",
   // Which MCP servers agents can reach.
   disabledAgentMcpServers: "user",
-  // Reaches only servers the user has left on; tokens stay in the server.
-  mcpGatewayEnabled: "agent",
   // Starts these MCP server commands with every session.
   eagerMcpServers: "user",
   sidebarAutoSettleKeepPullRequests: "user",

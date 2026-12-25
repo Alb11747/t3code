@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { MessageId, NodeId, RunId, ScheduledTaskId } from "@t3tools/contracts";
+import { MessageId, NodeId, RunId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import {

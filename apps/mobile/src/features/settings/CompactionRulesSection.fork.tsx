@@ -27,9 +27,9 @@ import {
   type CompactionRule,
   type CompactionRules,
   DEFAULT_COMPACTION_RULES,
-  type EnvironmentId,
-  isManagedSettingPath,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/compactionLimits.fork";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";

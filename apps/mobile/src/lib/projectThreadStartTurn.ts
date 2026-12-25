@@ -1,15 +1,9 @@
-import {
-  CommandId,
-  MessageId,
-  ThreadId,
-  type ChatAttachment,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  type ProjectId,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-  type ThreadAccountChoice,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ThreadAccountChoice } from "@t3tools/contracts/threadAccount.fork";
 import {
   deriveThreadTitleSeed,
   threadTitleTextFromPrompt,

@@ -1,11 +1,9 @@
-import {
-  EnvironmentId,
-  type OrchestratorMcpRunStartOutcome,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ServerCommand,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestratorMcpRunStartOutcome } from "@t3tools/contracts/orchestratorMcp";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ServerCommand,
+} from "@t3tools/contracts/orchestrationV2";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

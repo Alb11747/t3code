@@ -1,12 +1,12 @@
 import type { ScheduleFixtures } from "./ScheduledTaskService.schedule.fork.test.ts";
 import { layerTest as layerRuntime } from "../orchestration-v2/ThreadStop.fork.testkit.ts";
 import { expect, it } from "@effect/vitest";
-import {
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
-  RunId,
-  type ScheduledTask,
-} from "@t3tools/contracts";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { RunId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

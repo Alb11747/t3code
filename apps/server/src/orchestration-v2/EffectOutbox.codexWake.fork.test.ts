@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, RunAttemptId, RunId, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RunAttemptId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

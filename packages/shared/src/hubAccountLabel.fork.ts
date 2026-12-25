@@ -1,4 +1,4 @@
-import type { UsageLimitSourceAccount } from "@t3tools/contracts";
+import type { UsageLimitSourceAccount } from "@t3tools/contracts/providerUsageLimits";
 
 /**
  * Fork: the short name the account chip and thread notices give a CLI Proxy hub account. Server

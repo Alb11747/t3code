@@ -1,4 +1,5 @@
-import type { ClaudeKeepWarmAccountReleaseResult, ThreadAccountRouting } from "@t3tools/contracts";
+import type { ClaudeKeepWarmAccountReleaseResult } from "@t3tools/contracts/claudeKeepWarm.fork";
+import type { ThreadAccountRouting } from "@t3tools/contracts/threadAccount.fork";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

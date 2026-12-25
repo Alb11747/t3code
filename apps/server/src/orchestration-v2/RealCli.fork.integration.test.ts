@@ -12,16 +12,9 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ClaudeSettings,
-  CodexSettings,
-  CommandId,
-  MessageId,
-  ProjectId,
-  RunId,
-  ThreadId,
-  type OrchestrationV2Command,
-} from "@t3tools/contracts";
+import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
+import { CommandId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as HostProcess from "@t3tools/shared/HostProcess";

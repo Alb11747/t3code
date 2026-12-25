@@ -1,29 +1,32 @@
-import type { ProviderInstanceId } from "@t3tools/contracts";
 import {
   CheckpointId,
   CheckpointScopeId,
-  EnvironmentId,
-  IsoDateTime,
   CommandId,
   MessageId,
-  ModelSelection,
   NodeId,
   NonNegativeInt,
-  OrchestrationV2Actor,
-  OrchestrationV2ProviderThread,
   ProviderSessionId,
   RunAttemptId,
-  ProviderApprovalDecision,
-  ProviderUserInputAnswers,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   RuntimeRequestId,
   ThreadId,
-  type ThreadReportTo,
+  EnvironmentId,
+  IsoDateTime,
   TurnItemId,
-} from "@t3tools/contracts";
-import { REPORT_TO_NOTICE_MESSAGE_PREFIX } from "./ReportToDeliveryFailure.fork.ts";
+} from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2Actor,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  ProviderApprovalDecision,
+  ProviderUserInputAnswers,
+} from "@t3tools/contracts/providerPolicy";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadReportTo } from "@t3tools/contracts/threadReportTo.fork";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -38,8 +41,9 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ReportToNotice } from "../peer/reportToNotice.fork.ts";
 import { forkParked } from "../serverActivation.ts";
+import { ReportToNotice } from "../peer/reportToNotice.fork.ts";
+import { REPORT_TO_NOTICE_MESSAGE_PREFIX } from "./ReportToDeliveryFailure.fork.ts";
 
 export const peerReportEffectPrefix = (
   owner: ThreadReportTo,
@@ -123,6 +127,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
     subagent: Schema.optional(Schema.Struct({ id: NodeId, nativeTaskId: Schema.String })),
+    keepDelegatedTasks: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.steer"),
@@ -398,7 +403,7 @@ export interface EffectOutboxV2Shape {
   readonly routerHolds?: Effect.Effect<
     readonly {
       effect_id: string;
-      source_id: import("@t3tools/contracts").UsageLimitSourceId;
+      source_id: import("@t3tools/contracts/usageLimitSourceId").UsageLimitSourceId;
       status: string;
     }[],
     EffectOutboxError
@@ -414,6 +419,9 @@ export interface EffectOutboxV2Shape {
     effectId: string,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly hasUnsettledCheckpointCapture: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly hasPendingRestartContinuation: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
   /** With a message id, only the steers that deliver that message. */
@@ -696,7 +704,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       codexWakeRevision: Effect.sync(() => codexWakeRevision),
       routerHolds: sql<{
         effect_id: string;
-        source_id: import("@t3tools/contracts").UsageLimitSourceId;
+        source_id: import("@t3tools/contracts/usageLimitSourceId").UsageLimitSourceId;
         status: string;
       }>`
         SELECT effect.effect_id, effect.status,
@@ -874,6 +882,26 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             Effect.mapError(
               (cause) =>
                 new EffectOutboxError({ operation: "has-unsettled-checkpoint-capture", cause }),
+            ),
+          ),
+      ),
+      hasPendingRestartContinuation: Effect.fn("EffectOutbox.hasPendingRestartContinuation")(
+        (threadId) =>
+          sql`
+            SELECT 1
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-runtime.continue'
+            LIMIT 1
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError(
+              (cause) =>
+                new EffectOutboxError({ operation: "has-pending-restart-continuation", cause }),
             ),
           ),
       ),

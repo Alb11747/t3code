@@ -1,19 +1,21 @@
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
-  IDLE_COMPACTION_MESSAGE_PREFIX,
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
   ProjectId,
-  ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
   ThreadId,
-  TURN_END_COMPACTION_MESSAGE_PREFIX,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  IDLE_COMPACTION_MESSAGE_PREFIX,
+  TURN_END_COMPACTION_MESSAGE_PREFIX,
+} from "@t3tools/contracts/idleCompactionRun.fork";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   delegatedTaskProgress,
   delegatedTaskReportRuns,
@@ -133,7 +135,7 @@ it("keeps a delegated child's report across its idle compaction", () => {
       "REPORT-OK",
     );
     // A follow-up task's pick passes over it the same way.
-    assert.equal(delegatedTaskResultRun([report, unfinished])?.id, report.id, status);
+    assert.equal(delegatedTaskResultRun([report, unfinished], [])?.id, report.id, status);
     // A later wake that says nothing still walks back to the report.
     const wake = run("wake", 3);
     assert.deepEqual(
@@ -181,7 +183,7 @@ it("does not hold a delegated child's report for the compaction after its turn",
     delegatedTaskProgress({ ...projection, runs: [report, run] });
   assert.equal(progress(afterTurn).state, "result_available");
   assert.equal(progress(afterTurn).resultRun?.id, report.id);
-  assert.equal(delegatedTaskResultRun([report, afterTurn])?.id, report.id);
+  assert.equal(delegatedTaskResultRun([report, afterTurn], [])?.id, report.id);
   // One before a cache expires runs while the child waits for work of its own.
   assert.equal(progress(compacting).state, "working");
 });

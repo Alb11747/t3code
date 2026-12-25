@@ -22,15 +22,15 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthSettingsWriteScope,
   COMPACTION_LIMIT_NAMES,
   type CompactionLimitName,
   type CompactionRule,
   type CompactionRules,
   DEFAULT_COMPACTION_RULES,
-  isManagedSettingPath,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/compactionLimits.fork";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";

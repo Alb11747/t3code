@@ -1,11 +1,10 @@
-import {
-  EventId,
-  TurnItemId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import { EventId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { derive, type IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
 import { notificationTurnItem } from "@t3tools/provider-core/server/notification";

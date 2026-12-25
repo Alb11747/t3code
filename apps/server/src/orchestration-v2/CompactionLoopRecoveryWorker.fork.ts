@@ -3,7 +3,7 @@
  * continuation when the reloaded context measured normal (rules.md#compaction-loop). Reacts to live
  * events only: after a restart a loop failure stays held until a person acts.
  */
-import type { RunId, ThreadId } from "@t3tools/contracts";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";

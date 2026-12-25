@@ -1,4 +1,5 @@
-import { RouterAccountAlias, ThreadId } from "@t3tools/contracts";
+import { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
 import {

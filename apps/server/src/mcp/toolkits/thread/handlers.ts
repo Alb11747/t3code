@@ -1,39 +1,42 @@
-import * as DateTime from "effect/DateTime";
-import { messageDeliveryReceipt, pendingDeliveryPage } from "./PendingDelivery.fork.ts";
-import { ROUTER_PIN_MAY_LINGER } from "@t3tools/contracts";
-import { backgroundWorkWaitNotice } from "../../../orchestration-v2/BackgroundWorkWait.fork.ts";
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
 import {
   type CommandId,
-  type ModelSelection,
-  type ServerProvider,
-  type ProviderUserInputAnswers,
   type RuntimeRequestId,
-  ThreadId,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
   type RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2Command,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   OrchestratorMcpFailure,
-  type OrchestrationV2Command,
   autoSettleChoiceOf,
   autoSettleFromChoice,
+} from "@t3tools/contracts/orchestratorMcp";
+import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import {
+  ROUTER_PIN_MAY_LINGER,
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
   threadAccountMoveSent,
-} from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
-import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+} from "@t3tools/contracts/threadAccount.fork";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
-import { isModelFamilyAlias } from "@t3tools/shared/latestModel";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
+import { isModelFamilyAlias } from "@t3tools/shared/latestModel";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -41,40 +44,43 @@ import {
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
+import { readSubscriptions, resolveSubscribeTo } from "../../threadSubscriptions.fork.ts";
 import {
   providerOptionDescriptors,
   refuseAgentModePick,
   refuseUnverifiedAgentOption,
 } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
-import { assertNotLinked } from "../../linkOrigin.ts";
-import { reportOnChoiceOf, resolveReportTo } from "../../reportTo.fork.ts";
-import { readSubscriptions, resolveSubscribeTo } from "../../threadSubscriptions.fork.ts";
-import { readThreadCompactionLimits } from "../../compactionLimits.fork.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import { PeerForwarding } from "../../../peer/PeerForwarding.ts";
+import { PeerReportToTool } from "../../../peer/reportToProtocol.fork.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
-import { findScheduledTask, scheduledTaskNearMiss } from "../../mcpAddresses.fork.ts";
-import {
-  isPassiveInboxRun,
-  queuedRunsInDeliveryOrder,
-} from "../../../orchestration-v2/QueuedRunOrder.ts";
-import * as ThreadAccountService from "../../../usage/ThreadAccountService.fork.ts";
-import { PeerForwarding } from "../../../peer/PeerForwarding.ts";
-import { PeerReportToTool } from "../../../peer/reportToProtocol.fork.ts";
-import { peerReporters, peerReportTo } from "./peerReportTo.fork.ts";
-import { queueOrigin } from "./queueOrigin.fork.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
+import {
+  queuedRunsInDeliveryOrder,
+  isPassiveInboxRun,
+} from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
+import { backgroundWorkWaitNotice } from "../../../orchestration-v2/BackgroundWorkWait.fork.ts";
+import { routerCoordinatorPending } from "../../../orchestration-v2/RouterCoordinator.fork.ts";
+import * as ThreadAccountService from "../../../usage/ThreadAccountService.fork.ts";
+import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
+import { reportOnChoiceOf, resolveReportTo } from "../../reportTo.fork.ts";
+import { readThreadCompactionLimits } from "../../compactionLimits.fork.ts";
+import { findScheduledTask, scheduledTaskNearMiss } from "../../mcpAddresses.fork.ts";
 import {
   observeRunReceipt,
   runReceiptStatus,
   startupOutcomeInEnvironment,
 } from "../../RunStartOutcome.fork.ts";
 import { ThreadToolkit } from "./tools.ts";
-import { routerCoordinatorPending } from "../../../orchestration-v2/RouterCoordinator.fork.ts";
+import { messageDeliveryReceipt, pendingDeliveryPage } from "./PendingDelivery.fork.ts";
+import { peerReporters, peerReportTo } from "./peerReportTo.fork.ts";
+import { queueOrigin } from "./queueOrigin.fork.ts";
 
 function cutQueuedText(text: string, limit: number) {
   const kept = graphemePrefixByCodePoints(text, limit);
@@ -1005,9 +1011,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }
       const { threads, projection, caller } = yield* readThread(input.threadId);
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
-      if (input.action === "settle") {
+      const byOwnAgent = caller?.id === projection.thread.id;
+      if (input.action === "settle" || (input.action === "archive" && byOwnAgent)) {
         return yield* threads
-          .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
+          .closeThread({ ...common, action: input.action, byOwnAgent })
           .pipe(Effect.mapError(dispatchFailure));
       }
       let command: OrchestrationV2Command;

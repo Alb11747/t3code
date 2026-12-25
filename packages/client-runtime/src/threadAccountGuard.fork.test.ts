@@ -1,8 +1,6 @@
-import {
-  ProviderInstanceId,
-  type RouterAccountAlias,
-  type ThreadAccountPreview,
-} from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits";
+import type { ThreadAccountPreview } from "@t3tools/contracts/threadAccount.fork";
 import { describe, expect, it } from "vite-plus/test";
 
 import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";

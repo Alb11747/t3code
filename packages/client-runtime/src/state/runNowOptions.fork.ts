@@ -1,8 +1,8 @@
 import type {
   ClaudeKeepWarmActionInput,
   ClaudeKeepWarmHold,
-  UsageLimitSourceAccount,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/claudeKeepWarm.fork";
+import type { UsageLimitSourceAccount } from "@t3tools/contracts/providerUsageLimits";
 import * as DateTime from "effect/DateTime";
 
 const HOUR_MS = 60 * 60_000;

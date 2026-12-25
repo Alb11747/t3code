@@ -1,13 +1,15 @@
 import {
   claudeWindowApplies,
-  type ProviderDriverKind,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
-  type UsageResetSnooze,
-  type UsageResetSnoozeWindow,
-  type UsageWindowKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type {
+  UsageResetSnooze,
+  UsageResetSnoozeWindow,
+} from "@t3tools/contracts/usageResetSnooze.fork";
+import type { UsageWindowKey } from "@t3tools/contracts/threadAccount.fork";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 

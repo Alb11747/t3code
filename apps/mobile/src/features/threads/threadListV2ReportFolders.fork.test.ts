@@ -7,7 +7,8 @@ import {
   resolveThreadListV2ReportRollup,
   visibleThreadListThreads,
 } from "@t3tools/client-runtime/state/thread-list-report-folders";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadShellFixture } from "../../test-fixtures";

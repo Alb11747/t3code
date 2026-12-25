@@ -1,5 +1,5 @@
 import { describe, it } from "@effect/vitest";
-import { MessageId } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import { CODEX_COMPACTION_LOOP_CODE } from "../src/orchestration-v2/Adapters/CodexCompactionLoop.fork.ts";

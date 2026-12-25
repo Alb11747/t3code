@@ -1,12 +1,9 @@
-import {
-  EnvironmentId,
-  RunId,
-  ThreadId,
-  type OrchestrationV2SearchThreadResult,
-} from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2SearchThreadResult } from "@t3tools/contracts/orchestrationV2";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { RegistryContext } from "@effect/atom-react";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { environmentThreadDetails } from "~/state/threads";

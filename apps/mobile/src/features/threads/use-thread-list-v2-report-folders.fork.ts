@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { toggleReportFolderExpanded } from "@t3tools/client-runtime/state/report-folders";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMemo } from "react";
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";

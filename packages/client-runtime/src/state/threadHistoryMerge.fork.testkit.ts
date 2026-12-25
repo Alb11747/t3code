@@ -1,4 +1,5 @@
-import { ProviderDriverKind, type OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import { expect, it } from "@effect/vitest";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "./threadHistoryMerge.ts";

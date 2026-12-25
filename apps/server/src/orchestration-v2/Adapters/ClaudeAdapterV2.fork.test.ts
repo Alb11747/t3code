@@ -10,7 +10,7 @@ import {
   ProviderSessionId,
   RunAttemptId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -523,9 +523,9 @@ describe("ClaudeAdapterV2 fork suites (legacy harness)", () => {
         if (emptyLevel === "after") yield* harness.offerAndWait(emptyRoster);
         // Query replacement reads the internal roster, which the exit already cleared.
         assert.isFalse(yield* harness.hasPendingBackgroundWork);
-        assert.isTrue(yield* harness.runtime.owesBackgroundWake!);
+        assert.isTrue(yield* harness.runtime.owesAnyBackgroundWake!);
         yield* harness.offerAndWait(wakeTurnInit);
-        assert.isTrue(yield* harness.runtime.owesBackgroundWake!);
+        assert.isTrue(yield* harness.runtime.owesAnyBackgroundWake!);
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
             threadId: harness.threadId,
@@ -576,7 +576,7 @@ describe("ClaudeAdapterV2 fork suites (legacy harness)", () => {
           rosters.at(-1)?.taskIds,
           emptyLevel === "sibling" ? [[secondTaskId, true]] : [],
         );
-        assert.equal(yield* harness.runtime.owesBackgroundWake!, emptyLevel === "sibling");
+        assert.equal(yield* harness.runtime.owesAnyBackgroundWake!, emptyLevel === "sibling");
         if (emptyLevel === "sibling") {
           assert.isTrue(rosters.at(-1)?.pendingWork);
           yield* harness.offerAndWait(

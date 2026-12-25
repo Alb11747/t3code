@@ -1,12 +1,10 @@
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import { assert, it } from "@effect/vitest";
-import {
-  NodeId,
-  type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 
 import {

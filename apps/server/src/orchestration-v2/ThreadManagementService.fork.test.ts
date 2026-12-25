@@ -3,17 +3,19 @@ import {
   CommandId,
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2ThreadProjection,
   ProjectId,
-  ProviderInstanceId,
   ProviderTurnId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2StoredEvent,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -30,7 +32,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { ROUTER_WORK_QUOTA_PAUSE } from "./RouterQuotaPause.fork.ts";
-import { type OrchestrationV2ServerCommand } from "@t3tools/contracts";
+import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
 import * as Logger from "effect/Logger";
 import * as References from "effect/References";
 import { ClaudeKeepWarm } from "../provider/ClaudeKeepWarm.fork.ts";

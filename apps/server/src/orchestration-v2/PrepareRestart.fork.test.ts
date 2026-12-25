@@ -3,29 +3,36 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationReadScope,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
+import {
   AuthSessionId,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentAuthenticatedAuth,
-  EnvironmentAuthenticatedPrincipal,
-  EnvironmentHttpApi,
   EventId,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   ThreadId,
-  type AuthEnvironmentScope,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  DEFAULT_SERVER_SETTINGS,
   type IdleCompactionMode,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2ThreadProjection,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import {
+  EnvironmentAuthenticatedAuth,
+  EnvironmentAuthenticatedPrincipal,
+  EnvironmentHttpApi,
+} from "@t3tools/contracts/environmentHttp";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+  OrchestrationV2StoredEvent,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -45,6 +52,7 @@ import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts"
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PrepareRestartHttp from "./PrepareRestartHttp.fork.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -373,6 +381,7 @@ describe("PrepareRestart", () => {
         const dispatchedOrder: Array<ThreadId> = [];
 
         const dependencies = Layer.mergeAll(
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
           BackgroundCompactionService.layer,
           noScheduledTasks,
           makeSettingsLayer(),
@@ -473,6 +482,7 @@ describe("PrepareRestart", () => {
         let dispatches = 0;
 
         const dependencies = Layer.mergeAll(
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
           BackgroundCompactionService.layer,
           noScheduledTasks,
           makeSettingsLayer({ idleCompaction: mode }),
@@ -529,6 +539,7 @@ describe("PrepareRestart", () => {
         const dispatched = yield* Queue.unbounded<ThreadId>();
 
         const dependencies = Layer.mergeAll(
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
           BackgroundCompactionService.layer,
           noScheduledTasks,
           makeSettingsLayer(),
@@ -621,6 +632,7 @@ describe("PrepareRestart", () => {
         let observedAfterSequence: number | undefined;
 
         const dependencies = Layer.mergeAll(
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
           BackgroundCompactionService.layer,
           noScheduledTasks,
           makeSettingsLayer(),
@@ -695,6 +707,7 @@ describe("PrepareRestart", () => {
       let dispatched = false;
 
       const dependencies = Layer.mergeAll(
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
         BackgroundCompactionService.layer,
         noScheduledTasks,
         makeSettingsLayer(),
@@ -776,6 +789,7 @@ describe("PrepareRestart", () => {
           let dispatches = 0;
 
           const dependencies = Layer.mergeAll(
+            Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
             BackgroundCompactionService.layer,
             noScheduledTasks,
             makeSettingsLayer(),
@@ -858,6 +872,7 @@ describe("PrepareRestart", () => {
         const dispatched = yield* Queue.unbounded<ThreadId>();
 
         const dependencies = Layer.mergeAll(
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
           BackgroundCompactionService.layer,
           noScheduledTasks,
           makeSettingsLayer(),

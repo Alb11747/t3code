@@ -1,4 +1,4 @@
-import type { ServerSettings } from "@t3tools/contracts";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { instanceAccountHub } from "@t3tools/shared/usageLimits";
 
 /** Uses the actual request endpoint, independent of snapshot refresh or account-list failures. */

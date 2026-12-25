@@ -1,23 +1,20 @@
-import { runChatMarkdownPermissionsBrowserForkSuite } from "./ChatMarkdown.permissions.fork.testkit.ts";
-import { type AuthEnvironmentScope } from "@t3tools/contracts";
-
 import {
-  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type EditorId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+  type AuthEnvironmentScope,
+  AuthFilesystemReadScope,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render, stubGlobal } from "../../test/render";
 import { useRightPanelStore } from "../rightPanelStore";
-
+import ChatMarkdown from "./ChatMarkdown";
+import { runChatMarkdownPermissionsBrowserForkSuite } from "./ChatMarkdown.permissions.fork.testkit.ts";
 const state = vi.hoisted(() => ({
   allowed: true,
   canReadFiles: true,
@@ -158,8 +155,6 @@ vi.mock(import("@t3tools/client-runtime/change-request-links"), async (original)
   resolvePullRequestPreviewTarget: () => null,
   findProjectForChangeRequest: ((projects: readonly { id: ProjectId }[]) => projects[0]) as never,
 }));
-
-import ChatMarkdown from "./ChatMarkdown";
 
 const threadRef = {
   environmentId: EnvironmentId.make("selected"),

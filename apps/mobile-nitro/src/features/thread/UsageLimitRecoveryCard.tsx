@@ -5,7 +5,7 @@ import {
   limitRecoveryOwnsSnooze,
   threadLimitNoticeResetAt,
 } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
@@ -23,7 +23,7 @@ import { useDeadlinePassed, useNowAfter } from "../../state/threadList.ts";
 import type { resumeThreadRun } from "../../state/threadRun.ts";
 import { threadEnvironment } from "../../state/threads.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 
 const formatResetDate = (iso: string) =>
@@ -213,7 +213,7 @@ function UsageLimitRecoveryCardContent(props: {
       layout={{ flexDirection: "row", gap: 8, padding: 12, borderWidth: 1 }}
       style={{
         background: theme.screen,
-        borderColor: `${theme.warningForeground}40`,
+        borderColor: colorWithAlpha(theme.warningForeground, 0x40 / 255),
         cornerRadius: 12,
       }}
     >

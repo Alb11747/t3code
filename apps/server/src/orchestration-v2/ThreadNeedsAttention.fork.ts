@@ -1,4 +1,5 @@
-import type { OrchestrationV2AppThread, ThreadNeedsAttentionInput } from "@t3tools/contracts";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadNeedsAttentionInput } from "@t3tools/contracts/threadNeedsAttention.fork";
 import * as DateTime from "effect/DateTime";
 
 /**

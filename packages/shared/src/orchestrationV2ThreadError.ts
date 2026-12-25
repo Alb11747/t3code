@@ -1,10 +1,10 @@
-import {
-  isIdleCompactionMessageId,
-  type OrchestrationV2LimitRecovery,
-  type OrchestrationV2ProviderFailure,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import type {
+  OrchestrationV2LimitRecovery,
+  OrchestrationV2ProviderFailure,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { isIdleCompactionMessageId } from "@t3tools/contracts/idleCompactionRun.fork";
 import * as DateTime from "effect/DateTime";
 import { isUndeliveredInboxRun } from "./orchestrationV2Timeline.ts";
 

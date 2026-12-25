@@ -1,11 +1,10 @@
 import {
   isOrchestrationV2WorkActive,
-  type NodeId,
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 

@@ -1,9 +1,6 @@
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource } from "gt-react";
 import { expect, it } from "vite-plus/test";
@@ -11,8 +8,8 @@ import { expect, it } from "vite-plus/test";
 import {
   getProviderUpdateRunOutcome,
   getProviderUpdateRunToastView,
-  getProviderUpdateSidebarPillView,
-} from "./ProviderUpdateLaunchNotification.logic";
+} from "@t3tools/client-runtime/provider-update-all";
+import { getProviderUpdateSidebarPillView } from "./ProviderUpdateLaunchNotification.logic";
 import {
   collectUpdateEverythingResult,
   machineProviderFailure,

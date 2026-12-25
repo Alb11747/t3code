@@ -3,7 +3,7 @@
  * such as getTurnItem count as routine, so a Debug install's trace file does not rotate away
  * incident evidence within minutes. Measurements and reasons: fork/CHANGES.md.
  */
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Effect from "effect/Effect";
 import * as LogLevel from "effect/LogLevel";

@@ -1,7 +1,7 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./usageLimits.ts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 const checkedAt = "2026-09-03T12:00:00.000Z";
 const session = {
@@ -31,6 +31,13 @@ describe("applyUsageLimitsUpdate", () => {
       },
     });
     expect(next).toBe(published);
+    expect(
+      applyUsageLimitsUpdate({
+        previous: published,
+        checkedAt,
+        update: { windows: [{ ...weekly, overageAllowed: true }] },
+      })?.windows.find((window) => window.id === weekly.id)?.overageAllowed,
+    ).toBe(true);
     const driver = ProviderDriverKind.make("opencode");
     const scoped = { checkedAt, windows: [{ ...weekly, modelIds: ["opencode/a"] }] };
     const providerScoped = { checkedAt, windows: [{ ...weekly, providerIds: ["opencode"] }] };

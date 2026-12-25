@@ -6,17 +6,16 @@
  */
 import {
   MAX_SCHEDULED_TASK_SCRIPT_STATE_CHARS,
-  type ModelSelection,
-  type ProjectId,
-  type ScheduledTask,
   ScheduledTaskScriptCheck,
   type ScheduledTaskScript,
   type ScheduledTaskScriptDecision,
-  type ServerProvider,
-  type ThreadId,
-  type UsageLimitSourceSnapshot,
-  resolveProjectProviderInstanceEnabled,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTaskScript.fork";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import {
   isModelFamilyAlias,
   modelFamilyName,

@@ -1,11 +1,8 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  ClaudeKeepWarmHold,
-  EnvironmentId,
-  ThreadId,
-  UsageLimitSourceAccount,
-} from "@t3tools/contracts";
+import type { ClaudeKeepWarmHold } from "@t3tools/contracts/claudeKeepWarm.fork";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { UsageLimitSourceAccount } from "@t3tools/contracts/providerUsageLimits";
 import type { KeepWarmRunNow } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import {
   initialRunNowDraft,

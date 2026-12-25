@@ -1,5 +1,5 @@
 import { resolveServerConfigVersionMismatch } from "./versionSkew";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 import { manualServerUpdateCommand, serverUpdateTargetVersion } from "./versionSkew";
 import { plannedServerUpdate, requestedServerUpdate } from "./versionSkew.fork";

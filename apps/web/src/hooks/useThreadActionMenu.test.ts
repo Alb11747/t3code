@@ -1,15 +1,13 @@
-import { runUseThreadActionMenuForkSuite } from "./useThreadActionMenu.fork.testkit.ts";
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
-  ThreadId,
-  type ContextMenuItem,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { ThreadActionMenuId } from "../components/threadActionMenu.logic";
-
+import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
+import { useThreadActionMenu } from "./useThreadActionMenu";
+import { runUseThreadActionMenuForkSuite } from "./useThreadActionMenu.fork.testkit.ts";
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((complete) => {
@@ -186,9 +184,6 @@ vi.mock("./useThreadActions", () => ({
       ]),
     ),
 }));
-
-import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
-import { useThreadActionMenu } from "./useThreadActionMenu";
 
 const target = {
   environmentId: EnvironmentId.make("secondary"),

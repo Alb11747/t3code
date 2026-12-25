@@ -1,13 +1,9 @@
 // Fork: resolve model family inputs and preserve a scheduled create's accepted selection.
-import {
-  type CommandId,
-  type McpModelSelection,
-  type ModelSelection,
-  OrchestratorMcpFailure,
-  ProviderInstanceId,
-  type ProjectId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { McpModelSelection, ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { isModelFamilyAlias, resolveFamilyAlias } from "@t3tools/shared/latestModel";
 import * as Effect from "effect/Effect";
 import type * as Semaphore from "effect/Semaphore";
@@ -132,7 +128,7 @@ export const makeResolveAdvertisedModelSelection = (
       ? initial
       : initial.pipe(
           Effect.catchIf(
-            (error) => error.code === "model_unavailable",
+            (error) => error.code === "model_unavailable" || error.code === "invalid_request",
             () =>
               ProjectService.ProjectService.pipe(
                 Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),

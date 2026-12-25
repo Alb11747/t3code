@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ClaudeSettings } from "@t3tools/contracts";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as SecureRandom from "effect/crypto/SecureRandom";

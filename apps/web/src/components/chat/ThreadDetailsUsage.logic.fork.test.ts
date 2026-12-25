@@ -1,8 +1,6 @@
-import {
-  ProviderInstanceId,
-  type UsageLimitSourceSnapshot,
-  UsageLimitSourceId,
-} from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveThreadHttpQuotas } from "./ThreadDetailsUsage.logic";
 const checkedAt = "2026-10-30T11:59:00.000Z";

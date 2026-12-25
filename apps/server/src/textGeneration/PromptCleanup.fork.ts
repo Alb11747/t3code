@@ -4,8 +4,8 @@ import {
   type PromptCleanupInput,
   type PromptCleanupResult,
   type PromptObjectLegend,
-  type SpeechCustomWords,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/promptAssist.fork";
+import type { SpeechCustomWords } from "@t3tools/contracts/speech";
 import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {

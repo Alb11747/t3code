@@ -1,4 +1,5 @@
-import { AuthProvidersManageScope, type ServerSettingsPatch } from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";

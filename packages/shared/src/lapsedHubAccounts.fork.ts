@@ -1,4 +1,4 @@
-import type { UsageLimitSourceAccount } from "@t3tools/contracts";
+import type { UsageLimitSourceAccount } from "@t3tools/contracts/providerUsageLimits";
 
 /**
  * Fork: which hub readings a lapsed subscription makes obsolete. Environments read a hub at

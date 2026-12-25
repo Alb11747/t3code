@@ -1,4 +1,4 @@
-import type { UsageLimitSourceAccount } from "@t3tools/contracts";
+import type { UsageLimitSourceAccount } from "@t3tools/contracts/providerUsageLimits";
 import { expect, it } from "vite-plus/test";
 
 import {

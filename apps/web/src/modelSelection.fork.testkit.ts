@@ -1,4 +1,5 @@
-import { ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { type UnifiedSettings } from "@t3tools/contracts/settings";
 import { expect, it } from "vite-plus/test";
 import { deriveProviderInstanceEntries } from "./providerInstances";

@@ -1,8 +1,8 @@
 import {
   type OrchestrationV2ConversationMessage,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   withMessageSenderNote,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import type { AgentMessageOffer } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
 import { coalesceInboxReports, compareInboxArrival } from "./ReportInboxBatch.fork.ts";

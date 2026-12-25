@@ -1,6 +1,7 @@
 import { mSource as m } from "gt-react";
 import { msg } from "gt-react";
-import type { ScopedThreadRef, UsageResetSnooze } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { UsageResetSnooze } from "@t3tools/contracts/usageResetSnooze.fork";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,

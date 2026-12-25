@@ -2,11 +2,8 @@ import {
   claudeWaitOf,
   type ClaudeKeepWarmHold,
   type ClaudeWaitKind,
-  CommandId,
-  MessageId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/claudeKeepWarm.fork";
+import { CommandId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { DELEGATED_CODEX_HOLD_PREFIX } from "./CodexHoldNotice.fork.ts";
 

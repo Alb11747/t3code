@@ -1,4 +1,5 @@
-import { notifyingNeedsAttention, type RunId, type ThreadId } from "@t3tools/contracts";
+import { notifyingNeedsAttention } from "@t3tools/contracts/threadNeedsAttention.fork";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 

@@ -1,9 +1,9 @@
-import { runUseScratchProjectForkSuite } from "./useScratchProject.fork.testkit.ts";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { AtomRegistry } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createScratchProjectActions } from "./useScratchProject";
+import { runUseScratchProjectForkSuite } from "./useScratchProject.fork.testkit.ts";
 
 const local = "local" as EnvironmentId;
 const remote = "remote" as EnvironmentId;

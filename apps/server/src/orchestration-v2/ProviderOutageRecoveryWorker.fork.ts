@@ -3,7 +3,8 @@
  * their queue. A cycle of failures stops after MAX_OUTAGE_RESUMES or OUTAGE_RECOVERY_WINDOW_MS, so
  * a provider that answers probes but fails turns cannot loop; state is in memory per server run.
  */
-import { MessageId, type OrchestrationV2DomainEvent, type ThreadId } from "@t3tools/contracts";
+import { MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

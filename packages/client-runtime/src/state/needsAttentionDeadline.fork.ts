@@ -1,4 +1,4 @@
-import type { ThreadNeedsAttention } from "@t3tools/contracts";
+import type { ThreadNeedsAttention } from "@t3tools/contracts/threadNeedsAttention.fork";
 import { msg, type M } from "gt-i18n";
 
 import { formatCompactRelativeElapsed } from "../relativeTime.ts";

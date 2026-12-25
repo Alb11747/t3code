@@ -1,4 +1,5 @@
-import type { OrchestrationV2Run, RunId } from "@t3tools/contracts";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import type * as DateTime from "effect/DateTime";
 

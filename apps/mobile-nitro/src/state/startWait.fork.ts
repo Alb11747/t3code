@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { startWaitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { formatUpcomingTime } from "@t3tools/client-runtime/state/upcomingTime";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { useMessages } from "../i18n/messages.ts";
 import { environmentThreadShells } from "./threads.ts";

@@ -3,7 +3,7 @@ import {
   stalledRollupStatus,
   type SubagentWait,
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { M } from "gt-react";
 
 import { environmentThreadShells } from "./threads";

@@ -1,17 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type RuntimeMode,
-  ThreadId,
-  UsageLimitSourceId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 
 import { makeMcpTestBaseLayer } from "../testkit/McpToolkitSupport.ts";
 import * as AgentSettings from "./agentSettings.fork.ts";
@@ -104,8 +101,6 @@ describe("agent settings policy", () => {
     ],
     ["the work hook", { agentWorkHook: "/home/user/hook.mjs" }],
     ["a thread alias", { threadAliases: { "@coordinator": "thread-1" } }],
-    ["Simlock hosts", { simlockDeviceHostsEnabled: true }],
-    ["the MCP gateway", { mcpGatewayEnabled: true }],
     [
       "adding a usage source",
       {

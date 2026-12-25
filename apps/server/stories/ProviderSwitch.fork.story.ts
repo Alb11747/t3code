@@ -1,12 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import {
-  CommandId,
-  type OrchestrationV2ThreadProjection,
-  ProviderInstanceId,
-  ScheduledTaskId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { type CommandBuilder, projectionOf } from "../testkit/story/ThreadCommands.ts";

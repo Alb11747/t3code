@@ -52,6 +52,7 @@ t3 thread send "$id" "Now fix it" --wait
 t3 thread send "$id" "Start over: review the diff" --fresh
 t3 thread show "$id"
 t3 thread configure "$id" --provider codex --model gpt-5.5
+t3 thread settle "$id"
 t3 thread list
 ```
 
@@ -61,6 +62,8 @@ t3 thread list
 - To start a fresh provider session in the same thread, pass `--fresh` to `t3 thread send`. The composer's `/clear` does not work here: `t3 thread send` passes it to the provider as ordinary message text.
 - `t3 thread list` shows a thread that asked a question as `needs input`. `t3 thread send` answers that question instead of queuing a new turn. With `--fresh` it exits with an error until the question is answered.
 - `t3 thread list --path <dir> --json` lists the threads and projects in any project working in, under, or above that folder, and says whether the folder exists, is empty, or is still bound to one of them. Add `--include-archived` to list archived and deleted threads too. Agents use `t3_thread_list` with `path`. A folder reached through a symlink or junction matches only under the path T3 stored or its real path, and a new worktree can exist on disk briefly before its thread records it, so cleanup scripts should also skip recently modified folders.
+- `t3 thread settle` moves a finished thread out of the active list, as Settle does in the app. A new message brings it back, or run `t3 thread unsettle`.
+- `t3 thread show --json` gives each message `createdBy` (`user`, `agent`, or `system`), `creationSource`, and `senderThreadId`. `creationSource` records how the message reached the thread (`web`, `mobile`, `mcp`, `provider`, or `server`). For messages sent from the composer, the web and desktop apps use `web` and the mobile app uses `mobile`. The Nitro mobile trial uses `mobile` for new chats and `web` for follow-ups. `mcp` covers sends from another thread, an outside agent, or a `t3 thread` command. A person's answer to an agent's question can have `creationSource` set to `server`. A `null` `createdBy` or `creationSource` means that detail is unknown. A `null` `senderThreadId` means no thread on this machine is recorded as the sender. A sender on a linked machine is not shown.
 
 ### Delegate from an existing thread
 

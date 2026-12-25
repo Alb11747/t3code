@@ -1,22 +1,23 @@
-import { runServerUpdateActionBrowserForkSuite } from "./ServerUpdateAction.fork.testkit.ts";
 import { RegistryContext } from "@effect/atom-react";
-
-import { OutdatedServerUpdateAction, ServerUpdatesAction } from "./ServerUpdateAction";
-
-import { type ReactNode } from "react";
-
-import { type ServerUpdateTarget } from "./ServerUpdateAction";
-import { type Screen } from "../../test/render";
-
-import { AuthSessionState, type EnvironmentId } from "@t3tools/contracts";
+import { AuthSessionState } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
-
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, render } from "../../test/render";
-
+import { act, render, type Screen } from "../../test/render";
+import { resetConfirmDialogForTests } from "~/confirmDialog";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import {
+  ServerUpdateAction,
+  ServerUpdatesAction,
+  type ServerUpdateTarget,
+  OutdatedServerUpdateAction,
+} from "./ServerUpdateAction";
+import { runServerUpdateActionBrowserForkSuite } from "./ServerUpdateAction.fork.testkit.ts";
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
 const testState = vi.hoisted(() => ({
   updateServer: vi.fn(),
@@ -77,10 +78,6 @@ vi.mock(import("./ui/toast"), async (original) => {
   const actual = await original();
   return { ...actual, toastManager: { ...actual.toastManager, add: testState.toast } };
 });
-
-import { resetConfirmDialogForTests } from "~/confirmDialog";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { ServerUpdateAction } from "./ServerUpdateAction";
 
 const decodeSessionState = Schema.decodeUnknownSync(AuthSessionState);
 

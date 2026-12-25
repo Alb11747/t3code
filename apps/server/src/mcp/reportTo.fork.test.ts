@@ -1,12 +1,11 @@
 import { expect, it } from "@effect/vitest";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
-  OrchestratorMcpFailure,
   DEFAULT_THREAD_REPORT_ON,
-  EnvironmentId,
-  ThreadId,
-  type RuntimeMode,
   type ThreadReportTo,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadReportTo.fork";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 

@@ -1,10 +1,9 @@
-import {
-  ProviderInstanceId,
-  ProviderThreadId,
-  RunId,
-  type OrchestrationV2RunStatus,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderThreadId, RunId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2RunStatus,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "vite-plus/test";
 import { resolvePendingHandoff } from "./handoff.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./state/orchestrationV2Projection.ts";

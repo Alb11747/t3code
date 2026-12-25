@@ -1,11 +1,9 @@
 // Fork: reading and changing a thread's report subscriptions for `t3_thread_configure`.
-import {
-  type OrchestrationV2ThreadShell,
-  OrchestratorMcpFailure,
-  type ThreadId,
-  type ThreadSubscription,
-  threadSubscriptionBlockReason,
-} from "@t3tools/contracts";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadSubscription } from "@t3tools/contracts/threadSubscriptions.fork";
+import { threadSubscriptionBlockReason } from "@t3tools/contracts/threadSubscriptionAccess.fork";
 import * as Effect from "effect/Effect";
 
 import type { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";

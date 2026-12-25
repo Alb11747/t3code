@@ -1,8 +1,6 @@
-import {
-  ProviderDriverKind,
-  RouterAccountAlias,
-  type ThreadAccountPreview,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits";
+import type { ThreadAccountPreview } from "@t3tools/contracts/threadAccount.fork";
 import { expect, it } from "vite-plus/test";
 
 import { accountSwitchCostNote } from "./threadAccountSendGuard.fork";

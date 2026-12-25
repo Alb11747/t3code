@@ -10,7 +10,6 @@
     "build": "vp build",
     "i18n:generate": "node ../../scripts/i18n-generate.fork.ts node_modules/gt/bin/main.js generate",
     "preview": "vp preview",
-    "test": "vp test run --passWithNoTests --project unit --project browser",
     "i18n:translate": "gt translate"
   },
   "dependencies": {

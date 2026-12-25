@@ -1,8 +1,8 @@
 import {
   DEFAULT_PROMPT_CLEANUP_INSTRUCTIONS,
   DEFAULT_PROMPT_WRITING_INSTRUCTIONS,
-  DEFAULT_SERVER_SETTINGS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/promptAssist.fork";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 import { useRef, useState } from "react";

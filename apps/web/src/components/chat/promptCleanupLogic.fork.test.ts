@@ -1,4 +1,5 @@
-import type { PreviewAnnotationPayload, PromptCleanupResult } from "@t3tools/contracts";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { PromptCleanupResult } from "@t3tools/contracts/promptAssist.fork";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ReviewCommentContext } from "../../reviewCommentContext";

@@ -1,4 +1,4 @@
-import type { DelegateStartHold, OrchestrationV2Run } from "@t3tools/contracts";
+import type { DelegateStartHold, OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 
 /**
  * Why T3's launch queue is still holding this run. A crash, a stop or a new attempt leaves the

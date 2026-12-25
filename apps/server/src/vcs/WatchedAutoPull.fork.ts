@@ -1,7 +1,8 @@
 // Fork: the startup and interval auto-pull loop fetches and pulls only watched projects: a thread
 // updated within a day, or a watched pull request on one of its threads. Viewed projects still
 // fetch through VcsStatusBroadcaster's status poll, which runs only while a client shows them.
-import type { ProjectId, ServerSettings } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

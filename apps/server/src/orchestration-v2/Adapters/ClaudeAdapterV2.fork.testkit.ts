@@ -7,23 +7,29 @@ import {
   ChatAttachmentId,
   ChatFileAttachment,
   ChatImageAttachment,
-  ClaudeSettings,
+} from "@t3tools/contracts/chatAttachment";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
+import {
   EnvironmentId,
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2AppThread,
-  OrchestrationV2ProviderThread,
   ProjectId,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
-  type ResolvedProviderInstanceEnvironment,
   RunId,
   ThreadId,
-  type CompactionLimit,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  type OrchestrationV2AppThread,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  ProviderInstanceId,
+  type ResolvedProviderInstanceEnvironment,
+} from "@t3tools/contracts/providerInstance";
+import type { CompactionLimit } from "@t3tools/contracts/compactionLimits.fork";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -54,7 +60,7 @@ import { formatCompactionReminder } from "./compactionReminder.fork.ts";
 import * as Clock from "effect/Clock";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
-import { UsageLimitSourceId } from "@t3tools/contracts";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as Duration from "effect/Duration";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Option from "effect/Option";
@@ -2646,7 +2652,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
   it.effect("owes the agent a due wakeup's turn until that turn ends", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions();
-      const owesWake = harness.runtime.owesBackgroundWake!;
+      const owesWake = harness.runtime.owesAnyBackgroundWake!;
       const now = yield* DateTime.now;
       const turn = {
         threadId: harness.threadId,

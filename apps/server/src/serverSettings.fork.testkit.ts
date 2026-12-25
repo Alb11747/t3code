@@ -3,9 +3,9 @@ import {
   DEFAULT_IDLE_COMPACTION_TIERS,
   globalIdleCompaction,
   storedIdleCompactionTiersOf,
-  type ManagedPolicyDocument,
   ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import { assert } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

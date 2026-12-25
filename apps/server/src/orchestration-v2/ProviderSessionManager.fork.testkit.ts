@@ -7,21 +7,22 @@ const retryStallScenarios = [
   "older Claude hold",
 ] as const;
 import { assert, it } from "@effect/vitest";
+import { CALM_HOST_PRESSURE } from "@t3tools/contracts/resourceTelemetry";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
 import {
-  CALM_HOST_PRESSURE,
-  type ModelSelection,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderThread,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   type ProviderSessionId,
   ProviderThreadId,
   RunId,
   ThreadId,
-  ServerSettingsError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -32,7 +33,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { ClaudeKeepWarm, QUOTA_PIN_HOLD_GRACE_MS } from "../provider/ClaudeKeepWarm.fork.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -97,7 +98,7 @@ export function runProviderSessionManagerForkSuite<
     interruptTurn?: Effect.Effect<void>;
     mcpConfigs?: Ref.Ref<ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>>;
     hasPendingBackgroundWork?: Effect.Effect<boolean>;
-    owesBackgroundWake?: Effect.Effect<boolean>;
+    owesAnyBackgroundWake?: Effect.Effect<boolean>;
     superseded?: Deferred.Deferred<void>;
   }) => Layer.Layer<
     | EventSink.EventSinkV2
@@ -823,7 +824,7 @@ export function runProviderSessionManagerForkSuite<
               idleTimeoutMs: 60_000,
               maxIdlePinMs: 60_000,
               hasPendingBackgroundWork: Ref.get(commandRuns),
-              owesBackgroundWake: Ref.get(wakeOwed),
+              owesAnyBackgroundWake: Ref.get(wakeOwed),
               superseded,
             }),
           ),
@@ -963,7 +964,6 @@ export function runProviderSessionManagerForkSuite<
             state,
             mcpConfigs,
             serverSettingsLayer: ServerSettings.layerTest({
-              mcpGatewayEnabled: true,
               mcpServers: { plain: server({}), tasks: server({ callerIdentity: true }) },
             }),
           }),

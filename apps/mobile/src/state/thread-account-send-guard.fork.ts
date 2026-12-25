@@ -5,14 +5,11 @@ import {
   createAccountSendGuard,
   mayRouteThroughHub,
 } from "@t3tools/client-runtime/thread-account-guard";
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ServerProvider,
-  ThreadAccountRequestKind,
-  ThreadId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ThreadAccountRequestKind } from "@t3tools/contracts/threadAccount.fork";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../components/ui/Dialog";
 import { scopedThreadKey } from "../lib/scopedEntities";

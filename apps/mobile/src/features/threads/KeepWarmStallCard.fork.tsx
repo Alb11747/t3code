@@ -14,15 +14,15 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import { formatUpcomingTime } from "@t3tools/client-runtime/state/upcomingTime";
-import {
-  type ClaudeKeepWarmAction,
-  type ClaudeKeepWarmActionInput,
-  type EnvironmentId,
-  type ScopedThreadRef,
-  type RouterAccountAlias,
-  type ThreadAccountState,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type {
+  ClaudeKeepWarmAction,
+  ClaudeKeepWarmActionInput,
+} from "@t3tools/contracts/claudeKeepWarm.fork";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits";
+import type { ThreadAccountState } from "@t3tools/contracts/threadAccount.fork";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState } from "react";
 import { Alert, View } from "react-native";
 

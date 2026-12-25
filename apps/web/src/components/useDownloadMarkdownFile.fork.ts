@@ -1,6 +1,7 @@
 import { mSource as m } from "gt-react";
 import { msg } from "gt-react";
-import { AuthFilesystemReadScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 

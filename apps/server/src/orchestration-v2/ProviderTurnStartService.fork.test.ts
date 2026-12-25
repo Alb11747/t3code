@@ -7,18 +7,17 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   MessageId,
   ProviderTurnId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunAttemptId,
   RunId,
   ThreadId,
-  UsageLimitSourceId,
-  type OrchestrationV2ThreadProjection,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -26,7 +25,8 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   expandAssistantCitationsForProvider,
@@ -96,6 +96,7 @@ const prepareStart = Effect.fn("prepareStart")(function* ({
       Layer.provide(
         Layer.succeed(ThreadUsage.ThreadUsageCheck, { ...usage, check: check ?? usage.check }),
       ),
+      Layer.provide(databaseLayer),
     ),
   );
   return yield* Effect.gen(function* () {

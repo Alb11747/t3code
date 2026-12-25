@@ -5,19 +5,21 @@ import {
   CommandId,
   MessageId,
   EventId,
-  type OrchestrationV2DomainEvent,
   ProjectId,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
-  RouterAccountAlias,
   RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type OrchestrationV2DomainEvent,
   TIMED_IDLE_COMPACTION_MESSAGE_PREFIX,
-  UsageLimitSourceId,
-  type CompactionLimitsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import type { CompactionLimitsPatch } from "@t3tools/contracts/compactionLimits.fork";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

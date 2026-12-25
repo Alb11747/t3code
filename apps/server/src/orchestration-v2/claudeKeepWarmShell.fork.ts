@@ -1,4 +1,6 @@
-import type { ClaudeKeepWarmHold, OrchestrationV2TurnItem, RunId } from "@t3tools/contracts";
+import type { ClaudeKeepWarmHold } from "@t3tools/contracts/claudeKeepWarm.fork";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 
 /**
  * The hold behind the active run's open keep-warm stall notice, for the thread shell. Between runs

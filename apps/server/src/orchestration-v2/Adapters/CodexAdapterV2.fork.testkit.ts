@@ -4,16 +4,18 @@ import * as Predicate from "effect/Predicate";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { CodexSettings } from "@t3tools/contracts/settings";
 import {
-  UsageLimitSourceId,
-  CodexSettings,
   EnvironmentId,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2RuntimeRequest,
   RunAttemptId,
   ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2RuntimeRequest,
+} from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -35,8 +37,8 @@ import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient } from "effect/http";
-import { TestClock } from "effect/testing";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as HubModelAliases from "../../provider/HubModelAliases.fork.ts";
 import type { CodexAdapterTestLayer, OpenCodexHarness } from "./CodexAdapter.test.ts";

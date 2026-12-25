@@ -1,4 +1,7 @@
-import { ThreadNeedsAttention, ThreadNeedsAttentionInput } from "@t3tools/contracts";
+import {
+  ThreadNeedsAttention,
+  ThreadNeedsAttentionInput,
+} from "@t3tools/contracts/threadNeedsAttention.fork";
 import { mSource } from "gt-i18n";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";

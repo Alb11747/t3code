@@ -1,5 +1,5 @@
 import type { ThreadFindForkSuiteFixtures } from "./ThreadFind.test.ts";
-import { type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -8,9 +8,9 @@ import {
   ProviderTurnId,
   ProviderThreadId,
   ProviderSessionId,
-  ProviderDriverKind,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { encodeThreadHistoryCursor } from "./threadHistoryPaging.ts";

@@ -1,4 +1,4 @@
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as DelegatedTaskHoldReactor from "./DelegatedTaskHoldReactor.fork.ts";
 import { ROUTER_WORK_QUOTA_PAUSE } from "./RouterQuotaPause.fork.ts";
 import * as Exit from "effect/Exit";
@@ -13,8 +13,6 @@ import {
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
   ProjectId,
   ProviderSessionId,
   ProviderThreadId,
@@ -25,7 +23,11 @@ import {
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

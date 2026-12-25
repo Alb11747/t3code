@@ -16,11 +16,10 @@ import {
 import {
   type ClaudeKeepWarmAction,
   type ClaudeKeepWarmHold,
-  type EnvironmentId,
   isHoldAccount,
-  type ThreadId,
-  type UsageLimitSourceAccount,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/claudeKeepWarm.fork";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { UsageLimitSourceAccount } from "@t3tools/contracts/providerUsageLimits";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { CirclePauseIcon, EllipsisIcon, PlayIcon } from "lucide-react";
 import { useState } from "react";

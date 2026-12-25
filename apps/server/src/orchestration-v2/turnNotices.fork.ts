@@ -1,4 +1,5 @@
-import type { ProviderThreadId, ThreadId, ThreadNeedsAttention } from "@t3tools/contracts";
+import type { ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadNeedsAttention } from "@t3tools/contracts/threadNeedsAttention.fork";
 import type {
   PreparedProviderTurnNotices,
   ProviderTurnNoticeInput,

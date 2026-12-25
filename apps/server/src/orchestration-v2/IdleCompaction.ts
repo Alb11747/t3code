@@ -1,25 +1,28 @@
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2RuntimeRequest,
+} from "@t3tools/contracts/orchestrationV2";
+import { pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
+import type {
+  IdleCompactionMode,
+  IdleCompactionTier,
+  IdleCompactionTierName,
+} from "@t3tools/contracts/settings";
+import type { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  pendingGuestMessageCount,
-  type IdleCompactionMode,
-  type IdleCompactionTier,
-  type IdleCompactionTierName,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2ThreadProjection,
-  type ProviderThreadId,
-} from "@t3tools/contracts";
-import {
-  backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
+  backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+
+import { runOutcome } from "./RestartBackgroundNote.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 
 // Start this long before the cache expires: enough for the session to resume
 // and send the compaction while the cache is still warm.
 const LEAD_MS = 2 * 60_000;
-
 // Leave room for the compaction request to reach the API while the cache is warm.
 export const IDLE_COMPACTION_SEND_MARGIN_MS = 10_000;
 
@@ -186,9 +189,11 @@ export function idleCompactionWindow(
       (latest, run) => (latest === null || run.ordinal > latest.ordinal ? run : latest),
       null,
     );
-  // Fork: a stopped turn leaves its prompt cache as warm as a finished one.
+  // Fork: a stopped turn leaves its prompt cache as warm as a finished one. A completed run that
+  // lost awaited background work waits for its restart-continuation note.
   if (
-    (latestRun?.status !== "completed" && latestRun?.status !== "interrupted") ||
+    latestRun === null ||
+    (latestRun.status !== "interrupted" && runOutcome(latestRun) !== "completed") ||
     latestRun.completedAt === null
   )
     return null;

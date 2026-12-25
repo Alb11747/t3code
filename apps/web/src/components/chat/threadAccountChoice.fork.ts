@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ServerProviderUsageWindow, UsageLimitSourceAccount } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type {
+  ServerProviderUsageWindow,
+  UsageLimitSourceAccount,
+} from "@t3tools/contracts/providerUsageLimits";
+import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 

@@ -1,4 +1,5 @@
-import { type OrchestrationV2AppThread, resolveCompactionLimits } from "@t3tools/contracts";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import { resolveCompactionLimits } from "@t3tools/contracts/resolveCompactionLimits.fork";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";

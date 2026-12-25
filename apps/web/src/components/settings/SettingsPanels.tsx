@@ -14,28 +14,25 @@ import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
+import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   AgentFeedbackMode,
-  type DesktopUpdateChannel,
-  ProviderDriverKind,
-  type ProviderInstanceId,
-  type SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
-import {
-  DEFAULT_IDLE_COMPACTION_TIERS,
-  DEFAULT_UNIFIED_SETTINGS,
-  type DiffLayout,
   globalIdleCompaction,
-  IDLE_COMPACTION_TIER_SETTING_KEYS,
-  IDLE_COMPACTION_TIERS,
-  type IdleCompactionTierName,
+  DEFAULT_UNIFIED_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  type ResponseStreamingMode,
-  type QuitConfirmationMode,
   SidebarProjectSortOrder,
   ScreenReaderAnnouncements,
   ToolCallVisibility,
+  type SidebarProjectGroupingMode,
+  type DiffLayout,
+  type ResponseStreamingMode,
+  type QuitConfirmationMode,
+  DEFAULT_IDLE_COMPACTION_TIERS,
+  IDLE_COMPACTION_TIER_SETTING_KEYS,
+  IDLE_COMPACTION_TIERS,
+  type IdleCompactionTierName,
 } from "@t3tools/contracts/settings";
 import {
   managedUpdatesDenial,
@@ -45,8 +42,8 @@ import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cli
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
-import * as Struct from "effect/Struct";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
@@ -77,12 +74,6 @@ import {
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
-import {
-  IDLE_COMPACTION_CHOICES,
-  idleCompactionTierPatch,
-  scopedIdleCompaction,
-  scopedIdleCompactionTier,
-} from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import {
   PROMPT_CLEANUP_DEFAULTS,
@@ -100,8 +91,6 @@ import {
 } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
 import { ensureLocalApi, readLocalApi } from "../../localApi";
-import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { isDefaultSidebarRowLayout, resolveSidebarRowLayout } from "../sidebar/sidebarRowLayout";
 import {
   isDefaultThreadDetailsOrder,
@@ -111,6 +100,7 @@ import {
   RESET_THREAD_DETAILS_ITEMS,
 } from "../chat/threadDetailsItems";
 import { isMacPlatform, isWindowsPlatform } from "../../lib/utils";
+import { formatContextWindowTokens } from "../../lib/contextWindow";
 import {
   useEnvironmentProvidersIgnoringCheckedAt,
   useEnvironments,
@@ -148,8 +138,15 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import {
+  IDLE_COMPACTION_CHOICES,
+  idleCompactionTierPatch,
+  scopedIdleCompaction,
+  scopedIdleCompactionTier,
+} from "./scopedSettings";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
@@ -2427,9 +2424,9 @@ export function ThreadsSettingsPanel() {
     DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
   );
   const textGenerationModelDisabledReason = useScopedModelDisabledReason(
+    "textGenerationModelSelection",
     settings,
     textGenerationModelInstanceEntries,
-    true,
   );
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
   const mixedAgentWorkHook = useScopedSettingsMixed(["agentWorkHook"]);

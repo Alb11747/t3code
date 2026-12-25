@@ -3,28 +3,33 @@ import { ROUTER_WORK_QUOTA_PAUSE } from "./RouterQuotaPause.fork.ts";
 import { expect, it } from "@effect/vitest";
 import {
   CommandId,
-  DEFAULT_THREAD_REPORT_ON,
   EventId,
   EnvironmentId,
   MessageId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  type OrchestrationV2RuntimeRequest,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderTurnId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  DEFAULT_THREAD_REPORT_ON,
   type ThreadReportTo,
-  type ThreadSubscription,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadReportTo.fork";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+  OrchestrationV2RuntimeRequest,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadSubscription } from "@t3tools/contracts/threadSubscriptions.fork";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
-import { McpSchema, McpServer, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as Deferred from "effect/Deferred";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
@@ -109,6 +114,7 @@ const layerTest = ReportToNotices.layer.pipe(
       ),
     ),
   ),
+  Layer.provideMerge(layerDatabase),
 );
 
 const ownerId = ThreadId.make("thread:owner");

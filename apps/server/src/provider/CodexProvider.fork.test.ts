@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CodexSettings } from "@t3tools/contracts";
+import { CodexSettings } from "@t3tools/contracts/settings";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { assert, it } from "@effect/vitest";

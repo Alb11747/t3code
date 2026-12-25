@@ -1,5 +1,8 @@
 import { compactionLimitWarning } from "@t3tools/client-runtime/state/thread-compaction-limits";
-import type { CompactionLimitName, ResolvedCompactionLimit } from "@t3tools/contracts";
+import type {
+  CompactionLimitName,
+  ResolvedCompactionLimit,
+} from "@t3tools/contracts/compactionLimits.fork";
 import { useGT, useMessages } from "gt-react";
 
 export function CompactionLimitHelp({

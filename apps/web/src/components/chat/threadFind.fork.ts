@@ -1,4 +1,4 @@
-import type { OrchestrationV2SearchThreadResult } from "@t3tools/contracts";
+import type { OrchestrationV2SearchThreadResult } from "@t3tools/contracts/orchestrationV2";
 
 /** The server lists at most this many messages with matches, around the one it selected. */
 const LISTED_MESSAGES = 17;

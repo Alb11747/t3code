@@ -1,14 +1,14 @@
 import { assert, describe, expect, it } from "@effect/vitest";
+import type { AgentWork } from "@t3tools/contracts/agentWork.fork";
 import {
-  type AgentWork,
   CommandId,
   MessageId,
-  type OrchestrationV2ServerCommand,
-  ProviderInstanceId,
   RunId,
   ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

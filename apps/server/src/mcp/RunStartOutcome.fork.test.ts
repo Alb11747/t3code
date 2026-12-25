@@ -1,4 +1,5 @@
-import { type ClaudeKeepWarmHold, RunId, ThreadId } from "@t3tools/contracts";
+import type { ClaudeKeepWarmHold } from "@t3tools/contracts/claudeKeepWarm.fork";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
