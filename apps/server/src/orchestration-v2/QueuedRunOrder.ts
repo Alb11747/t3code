@@ -207,7 +207,7 @@ export function queuedRunsInDeliveryOrder(
   }
 }
 
-export function orderQueuedBatchMessages(
+function orderQueuedBatchMessages(
   members: ReadonlyArray<{
     run: Pick<OrchestrationV2Run, "ordinal">;
     message: OrchestrationV2ConversationMessage;
@@ -216,6 +216,27 @@ export function orderQueuedBatchMessages(
   return members
     .toSorted((a, b) => compareInboxArrival(a.message, b.message) || a.run.ordinal - b.run.ordinal)
     .map(({ message }) => message);
+}
+
+/**
+ * The messages one prompt delivers, with each thread's reports merged. Undefined once they are too
+ * long for `limit`.
+ */
+export function queuedBatchDelivery(
+  first: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage,
+  batch: ReadonlyArray<{ run: OrchestrationV2Run; message: OrchestrationV2ConversationMessage }>,
+  limit = Infinity,
+) {
+  // The lead text of a turn held after it took reports holds all of them; merging it would lose them.
+  const keepLead = first.queuedReportMessageIds !== undefined;
+  const delivery = coalesceInboxReportsWithin(
+    orderQueuedBatchMessages(keepLead ? batch : [{ message, run: first }, ...batch]),
+    limit,
+    message.id,
+    new Set(batch.flatMap(({ run, message }) => (isPassiveInboxRun(run) ? [message.id] : []))),
+  );
+  return keepLead && delivery !== undefined ? [message, ...delivery] : delivery;
 }
 
 /**
@@ -232,12 +253,11 @@ export function fitQueuedBatch<
   members: ReadonlyArray<T>,
 ): ReadonlyArray<T> {
   const fits = (count: number) => {
-    const batch = members.slice(0, count);
-    const delivery = coalesceInboxReportsWithin(
-      orderQueuedBatchMessages([{ message, run: first }, ...batch]),
+    const delivery = queuedBatchDelivery(
+      first,
+      message,
+      members.slice(0, count),
       PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-      message.id,
-      new Set(batch.flatMap(({ run, message }) => (isPassiveInboxRun(run) ? [message.id] : []))),
     );
     if (delivery === undefined) return false;
     const parts = delivery.map((entry) =>
@@ -245,8 +265,6 @@ export function fitQueuedBatch<
         ? lead
         : projectComposerContextForProvider({ text: batchItemText(entry), records: [] }),
     );
-    // A turn held after it took reports has them in its lead text, which a merged lead leaves out.
-    if (first.queuedReportMessageIds !== undefined && !delivery.includes(message)) parts.push(lead);
     return parts.join("\n\n").length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
   };
   if (members.length === 0 || fits(members.length)) return members;

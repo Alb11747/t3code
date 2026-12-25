@@ -12,6 +12,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { batchItemText } from "./AgentMessageBatch.fork.ts";
 import {
   queuedAgentReportBatch,
+  queuedBatchDelivery,
   queuedRunsInDeliveryOrder,
   waitingNowSteerIds,
 } from "./QueuedRunOrder.ts";
@@ -463,6 +464,37 @@ it.each([
   if (all) expect(batch).toHaveLength(count);
   else
     expect(deliveredLength(batch.length + 1)).toBeGreaterThan(PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
+});
+
+// A Codex turn paused after it took reports has them in its lead text.
+it.each([
+  { label: "keeps the lead of a held turn that already took reports", taken: ["other"], length: 2 },
+  { label: "merges a new report into the lead of a fresh turn", taken: undefined, length: 1 },
+])("$label", ({ taken, length }) => {
+  const [lead, later] = ["lead", "later"].map((id, index) => ({
+    message: {
+      id,
+      text: "[T3 Code: Reporter finished.]\n\nIts final message:\nDone.",
+      createdBy: "agent",
+      creationSource: "server",
+      createdAt: DateTime.makeUnsafe(index),
+      attachments: [],
+      notification: {
+        source: { kind: "reporting_thread", childThreadId: "reporter" },
+        outcome: "completed",
+        summary: "Reporter finished",
+      },
+    },
+    run: { id, ordinal: index + 1, inboxOnly: index > 0, queuedReportMessageIds: taken },
+  }));
+  const delivery = queuedBatchDelivery(
+    lead!.run as never,
+    lead!.message as never,
+    [later] as never,
+  )!;
+
+  expect(delivery).toHaveLength(length);
+  expect(delivery.includes(lead!.message as never)).toBe(taken !== undefined);
 });
 
 it("admits passive messages on either side of a Claude skill lead", () => {

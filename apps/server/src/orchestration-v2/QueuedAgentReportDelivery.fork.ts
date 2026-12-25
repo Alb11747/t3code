@@ -33,8 +33,8 @@ import { subscriptionNoticeAllowed } from "./ThreadSubscriptions.fork.ts";
 import {
   fitQueuedBatch,
   isPassiveInboxRun,
-  orderQueuedBatchMessages,
   queuedAgentReportBatch,
+  queuedBatchDelivery,
 } from "./QueuedRunOrder.ts";
 
 export function queuedRunCancellationEvents(
@@ -254,11 +254,7 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         ),
       ],
     };
-    const ordered = coalesceInboxReports(
-      orderQueuedBatchMessages([{ message, run }, ...batch]),
-      message.id,
-      new Set(batch.flatMap(({ run, message }) => (isPassiveInboxRun(run) ? [message.id] : []))),
-    );
+    const ordered = queuedBatchDelivery(run, message, batch)!;
     const leadPosition = ordered.findIndex((entry) => entry.id === message.id);
     const lead = ordered[leadPosition]!;
     const delivery = ordered.filter((entry) => entry.id !== message.id);
