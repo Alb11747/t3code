@@ -11,7 +11,7 @@ import {
 /** Where a thread came from, for the one link that leads back there. */
 export type ThreadOrigin =
   | {
-      readonly kind: "side-chat" | "subagent" | "fork" | "launched";
+      readonly kind: "side-chat" | "subagent" | "fork" | "launched" | "reports-to";
       readonly ref: ScopedThreadRef;
       /** Its title when this thread started, for a client that cannot read it. */
       readonly title: string | null;
@@ -41,11 +41,12 @@ export function messageSenderReference(
 
 /**
  * The closest origin wins: a fork of a side chat leads to the thread the side chat was about, and
- * a workflow's agent step to its run, which is where its work is read.
+ * a workflow's agent step to its run, which is where its work is read. Fork: a launched thread leads
+ * to the thread it reports to, as in the sidebar, else to the one that launched it.
  */
 export function resolveThreadOrigin(
   thread: Pick<OrchestrationV2AppThread, "lineage" | "forkedFrom"> & {
-    readonly [Key in "delegatedFrom" | "launchedFrom" | "workflowRun"]?:
+    readonly [Key in "delegatedFrom" | "launchedFrom" | "reportTo" | "workflowRun"]?:
       | OrchestrationV2AppThread[Key]
       | null;
   },
@@ -70,11 +71,13 @@ export function resolveThreadOrigin(
     thread.forkedFrom?.type === "run" ? thread.forkedFrom.threadId : lineage.parentThreadId;
   if (forkedThreadId !== null) return here("fork", forkedThreadId);
   if (thread.launchedFrom != null) {
-    return {
-      kind: "launched",
-      ref: threadReferenceRef(thread.launchedFrom, environmentId),
-      title: thread.launchedFrom.title ?? null,
-    };
+    const launcher = threadReferenceRef(thread.launchedFrom, environmentId);
+    const title = thread.launchedFrom.title ?? null;
+    if (thread.reportTo == null) return { kind: "launched", ref: launcher, title };
+    const owner = threadReferenceRef(thread.reportTo, environmentId);
+    const launchedByOwner =
+      owner.threadId === launcher.threadId && owner.environmentId === launcher.environmentId;
+    return { kind: "reports-to", ref: owner, title: launchedByOwner ? title : null };
   }
   return null;
 }

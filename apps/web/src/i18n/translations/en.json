@@ -13051,5 +13051,7 @@
   "d8abbb2eb4134023": ["Queued for ", ["machine"], " by the agent"],
   "3c06068be39147d1": ["Not moved to ", ["machine"], ": ", ["reason"]],
   "45e7b7a2531ca9ed": "Checking when usage resets…",
-  "c748d714d08a9317": "priority coordinator owner subagent scheduled thread model project"
+  "c748d714d08a9317": "priority coordinator owner subagent scheduled thread model project",
+  "42bb78fb919668df": ["Reports to ", ["title"]],
+  "c4f08ece4669604b": "Owner thread"
 }

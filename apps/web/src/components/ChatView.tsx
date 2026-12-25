@@ -1198,6 +1198,7 @@ export default function ChatView(props: ChatViewProps) {
           delegatedFrom,
           workflowRun: activeThread.workflowRun,
           launchedFrom: serverProjection?.thread.launchedFrom ?? null,
+          reportTo: serverProjection?.thread.reportTo ?? null,
         },
         environmentId,
       )
@@ -3006,7 +3007,13 @@ export default function ChatView(props: ChatViewProps) {
     const { ref } = origin;
     const isSource = origin.kind === "fork" || origin.kind === "launched";
     const title =
-      originTitle || origin.title?.trim() || (isSource ? gt`Source thread` : gt`Parent thread`);
+      originTitle ||
+      origin.title?.trim() ||
+      (origin.kind === "reports-to"
+        ? gt`Owner thread`
+        : isSource
+          ? gt`Source thread`
+          : gt`Parent thread`);
     // Embedded, the parent is the view around it.
     const showsOrigin =
       (embedded && origin.kind === "side-chat") ||
@@ -3019,7 +3026,9 @@ export default function ChatView(props: ChatViewProps) {
           ? gt`Forked from ${{ title }}`
           : origin.kind === "launched"
             ? gt`Started by ${{ title }}`
-            : gt`Open parent thread: ${{ title }}`,
+            : origin.kind === "reports-to"
+              ? gt`Reports to ${{ title }}`
+              : gt`Open parent thread: ${{ title }}`,
       ...(originEnvironmentId !== null
         ? { environmentLabel: originEnvironmentLabel ?? activeThread?.linkOrigin?.label ?? "" }
         : {}),
@@ -3031,9 +3040,13 @@ export default function ChatView(props: ChatViewProps) {
     };
   })();
   const openOriginStable = useStableCallback(() => originLink?.open?.());
-  // A fork names its source where it branched off, and a launch in its first message.
+  // A fork names its source where it branched off, and a launch in its first message. An owner did
+  // not start the conversation.
   const timelineOriginLink =
-    originLink === null || originLink.kind === "fork" || originLink.kind === "launched"
+    originLink === null ||
+    originLink.kind === "fork" ||
+    originLink.kind === "launched" ||
+    originLink.kind === "reports-to"
       ? null
       : {
           title: originLink.title,
@@ -4405,7 +4418,9 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadLinkOrigin={
                 activeThreadShell?.linkOrigin == null
                   ? null
-                  : (originEnvironmentLabel ?? activeThreadShell.linkOrigin.label)
+                  : // The badge names the machine that started the thread, not its owner's.
+                    ((origin?.kind === "reports-to" ? null : originEnvironmentLabel) ??
+                    activeThreadShell.linkOrigin.label)
               }
               activeProject={activeProject ?? null}
               originTitle={originLink?.title ?? null}

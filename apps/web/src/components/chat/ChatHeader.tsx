@@ -61,7 +61,7 @@ interface ChatHeaderProps {
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
-  /** Where the thread came from: its parent, the thread it was forked from or that launched it. */
+  /** Its parent, or the thread it was forked from, reports to or was launched by. */
   originTitle: string | null;
   /** How it came from there, for the link's tooltip and accessible name. */
   originDescription: string | null;
