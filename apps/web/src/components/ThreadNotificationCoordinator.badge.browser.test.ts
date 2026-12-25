@@ -494,6 +494,24 @@ it("stays quiet for finished turns but still alerts approvals when only notifyin
   expect(state.sound).toHaveBeenCalledWith("input", expect.any(Function));
 });
 
+it("shows no toast for a finished turn when only notifying on need", async () => {
+  await using app = setup();
+  state.mode = "off";
+  state.inApp = true;
+  state.onlyWhenNeeded = true;
+  focused = true;
+  app.start();
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" },
+    }),
+  );
+  state.shells.set("two", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalled());
+  expect(state.toast.mock.calls.map(([toast]) => toast.title)).toEqual(["Approval needed"]);
+});
+
 it("gives each Windows notification for a thread its own tag and closes the previous one", async () => {
   await using app = setup();
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");

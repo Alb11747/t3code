@@ -32,6 +32,10 @@ Per-thread auto-settle follows global settings, never settles automatically or s
 
 An agent can mark a thread as needing the user, with a reason. The mark reopens a settled or snoozed thread, blocks automatic settlement and shows **Needs you** on its row, also while it works. It can carry a deadline: rows then show the time left (**Needs you · 5h left**), then **Overdue**, in place of the working time, and the hover card on web and desktop shows the full date and reason. Passing the deadline sends nothing and never clears the mark. A new reason without a deadline removes it. The mark never changes the auto-settle choice, so clearing it restores that choice. Settling the thread or choosing an auto-settle behavior also clears it. On web, desktop and the phone a new mark notifies once, like a question, in place of that turn's completion notice. A new reason sends nothing. Turns that start later report their own end. A mark on a subagent notifies nobody. While marked, an idle thread counts as waiting, so it compacts from the waiting minimum before its cache expires and keeps its provider loaded for at least an hour. Setting or clearing the mark rechecks compaction at once. Claude and Codex conversations are reminded of a mark once, in the notice of a turn that starts anyway, and again after compaction. Other providers get no reminder.
 
+### Quiet finished turns
+
+With **Only when a thread needs you** on, a finished turn makes no sound and shows no system notification or in-app toast on web and desktop. Questions, approvals, failures, usage limits and **Needs you** marks still alert. The switch is available while in-app toasts or the notification mode is on. Default: off.
+
 ### Issue watches
 
 A GitHub issue watch survives turn completion and counts as awaited work. Another account's comment or issue closure wakes the owner. Closure, unwatch, Stop, explicit settlement, archive or deletion ends the watch. Eight consecutive read failures or ten consecutive wakes end it with a final notice. Forks and children never inherit watches.

@@ -940,7 +940,7 @@ export function GeneralSettingsPanel() {
           control={
             <Switch
               checked={settings.notificationsOnlyWhenNeeded}
-              disabled={settings.notificationMode === "off"}
+              disabled={settings.notificationMode === "off" && !settings.inAppNotificationsEnabled}
               onCheckedChange={(checked) =>
                 updateSettings({ notificationsOnlyWhenNeeded: checked })
               }
