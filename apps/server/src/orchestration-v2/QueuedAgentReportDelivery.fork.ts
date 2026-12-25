@@ -31,6 +31,7 @@ import { activeCodexHoldNotice, CODEX_HOLD_KEY } from "./CodexHoldNotice.fork.ts
 import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
 import { subscriptionNoticeAllowed } from "./ThreadSubscriptions.fork.ts";
 import {
+  fitQueuedBatch,
   isPassiveInboxRun,
   orderQueuedBatchMessages,
   queuedAgentReportBatch,
@@ -118,12 +119,13 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     const { messages } = yield* store.getThreadRecords(threadId, ["messages"], {
       messageIds: runs.map(({ userMessageId }) => userMessageId),
     });
+    const leadText = leadPrefix + input.providerText;
     let batch = queuedAgentReportBatch(
       { runs, messages },
       input.includeQueuedReports ? run : { ...run, batchQueuedReports: undefined },
       message,
       undefined,
-      leadPrefix + input.providerText,
+      leadText,
     );
     if (
       batch.some(
@@ -177,7 +179,7 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         });
         return false;
       });
-      batch = yield* Effect.filter(
+      const allowedBatch = yield* Effect.filter(
         batch,
         Effect.fnUntraced(function* ({ run, message }) {
           const allowed = yield* canIncludeReport(message);
@@ -185,6 +187,9 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
           return allowed;
         }),
       );
+      // Without a rejected report, its thread's other items can take more space.
+      if (allowedBatch.length < batch.length)
+        batch = fitQueuedBatch(run, message, leadText, allowedBatch);
       if (rejected.length > 0) {
         const records = yield* store.getThreadRecords(threadId, ["nodes", "attempts"], {
           nodeIds: rejected.flatMap((run) => run.rootNodeId ?? []),

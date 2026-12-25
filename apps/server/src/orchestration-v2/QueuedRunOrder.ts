@@ -12,7 +12,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
-import { coalesceInboxReports, compareInboxArrival } from "./ReportInboxBatch.fork.ts";
+import { coalesceInboxReportsWithin, compareInboxArrival } from "./ReportInboxBatch.fork.ts";
 import {
   batchItemText,
   isBatchableAgentMessage,
@@ -218,6 +218,48 @@ export function orderQueuedBatchMessages(
     .map(({ message }) => message);
 }
 
+/**
+ * The oldest members whose text, as delivered, fits one provider prompt beside the lead. A later
+ * report shortens its thread's earlier ones, so the length does not always grow with the count: the
+ * result always fits, but a larger count could too.
+ */
+export function fitQueuedBatch<
+  T extends { run: OrchestrationV2Run; message: OrchestrationV2ConversationMessage },
+>(
+  first: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage,
+  lead: string,
+  members: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  const fits = (count: number) => {
+    const batch = members.slice(0, count);
+    const delivery = coalesceInboxReportsWithin(
+      orderQueuedBatchMessages([{ message, run: first }, ...batch]),
+      PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+      message.id,
+      new Set(batch.flatMap(({ run, message }) => (isPassiveInboxRun(run) ? [message.id] : []))),
+    );
+    if (delivery === undefined) return false;
+    const parts = delivery.map((entry) =>
+      entry === message
+        ? lead
+        : projectComposerContextForProvider({ text: batchItemText(entry), records: [] }),
+    );
+    // A turn held after it took reports has them in its lead text, which a merged lead leaves out.
+    if (first.queuedReportMessageIds !== undefined && !delivery.includes(message)) parts.push(lead);
+    return parts.join("\n\n").length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
+  };
+  if (members.length === 0 || fits(members.length)) return members;
+  let fitting = 0;
+  let tooMany = members.length;
+  while (tooMany - fitting > 1) {
+    const middle = Math.floor((fitting + tooMany) / 2);
+    if (fits(middle)) fitting = middle;
+    else tooMany = middle;
+  }
+  return members.slice(0, fitting);
+}
+
 export function queuedAgentReportBatch(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   first: OrchestrationV2Run,
@@ -233,7 +275,6 @@ export function queuedAgentReportBatch(
   const candidates: Array<{
     run: OrchestrationV2Run;
     message: OrchestrationV2ConversationMessage;
-    size: number;
   }> = [];
   const includeQueuedReports =
     firstReport !== undefined &&
@@ -241,7 +282,7 @@ export function queuedAgentReportBatch(
   const addCandidate = (run: OrchestrationV2Run, member: OrchestrationV2ConversationMessage) => {
     const text = projectComposerContextForProvider({ text: batchItemText(member), records: [] });
     if (!isGeneratedReportText(member) && hasClaudeSkillMention(text)) return false;
-    candidates.push({ run, message: member, size: text.length + 2 });
+    candidates.push({ run, message: member });
     return true;
   };
   // Inbox items follow the receiving conversation across model and session changes.
@@ -271,29 +312,12 @@ export function queuedAgentReportBatch(
         ? 0
         : a.run.ordinal - b.run.ordinal),
   );
-  // A collapsed report can add framing to a set of very short notices.
-  const lead = providerText ?? firstReport ?? batchItemText(message);
-  const members: Array<{ run: OrchestrationV2Run; message: OrchestrationV2ConversationMessage }> =
-    [];
-  let size = lead.length;
-  for (const { run, message, size: addition } of candidates) {
-    if (size + addition > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) break;
-    members.push({ run, message });
-    size += addition;
-  }
-  while (members.length > 0) {
-    const delivery = coalesceInboxReports(
-      orderQueuedBatchMessages([{ message, run: first }, ...members]),
-      message.id,
-      new Set(members.flatMap(({ run, message }) => (isPassiveInboxRun(run) ? [message.id] : []))),
-    );
-    const text = delivery
-      .map((entry) => (entry === message ? lead : batchItemText(entry)))
-      .join("\n\n");
-    if (text.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS) break;
-    members.pop();
-  }
-  return members;
+  return fitQueuedBatch(
+    first,
+    message,
+    providerText ?? firstReport ?? batchItemText(message),
+    candidates,
+  );
 }
 
 // Output schemas, plan implementation, and workspace setup bind the run to one message. The caller checks model compatibility against the lead.

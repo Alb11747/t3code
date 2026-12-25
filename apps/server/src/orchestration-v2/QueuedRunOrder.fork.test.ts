@@ -1,14 +1,21 @@
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  ThreadId,
+} from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
+import { batchItemText } from "./AgentMessageBatch.fork.ts";
 import {
   queuedAgentReportBatch,
   queuedRunsInDeliveryOrder,
   waitingNowSteerIds,
 } from "./QueuedRunOrder.ts";
+import { coalesceInboxReports } from "./ReportInboxBatch.fork.ts";
 
 const reportNotification = {
   source: { kind: "reporting_thread", childThreadId: "sender" },
@@ -395,6 +402,67 @@ it("lifts a missed-boundary steer past older messages without moving a completio
     "queued",
     "completion",
   ]);
+});
+
+it.each([
+  { label: "takes every report whose shortened text fits", threads: 3, perThread: 30, all: true },
+  {
+    label: "leaves the newest reports queued when the shortened text is too long",
+    threads: 60,
+    perThread: 3,
+    all: false,
+  },
+])("$label", ({ threads, perThread, all }) => {
+  const count = threads * perThread;
+  const messages = Array.from({ length: count + 1 }, (_, index) => ({
+    id: index === 0 ? "lead" : `report-${index}`,
+    text:
+      index === 0
+        ? "Continue"
+        : `[T3 Code: Reporter finished.]\n\nIts final message:\n${"Checked one more file. ".repeat(100)}`,
+    createdBy: "agent",
+    creationSource: index === 0 ? "mcp" : "server",
+    createdAt: DateTime.makeUnsafe(index),
+    attachments: [],
+    ...(index === 0
+      ? {}
+      : {
+          notification: {
+            source: {
+              kind: "reporting_thread",
+              childThreadId: `reporter-${Math.floor((index - 1) / perThread)}`,
+            },
+            outcome: "completed",
+            summary: "Reporter finished",
+          },
+        }),
+  }));
+  const runs = messages.map((message, index) => ({
+    id: message.id,
+    userMessageId: message.id,
+    threadId: "receiver",
+    status: "queued",
+    ordinal: index + 1,
+    requestedAt: message.createdAt,
+    inboxOnly: index > 0,
+  }));
+  const batch = queuedAgentReportBatch(
+    { runs, messages } as never,
+    runs[0] as never,
+    messages[0] as never,
+  );
+  const deliveredLength = (count: number) =>
+    coalesceInboxReports(messages.slice(0, count + 1) as never[], MessageId.make("lead"))
+      .map(batchItemText)
+      .join("\n\n").length;
+
+  expect(batch.map(({ message }) => message.id)).toEqual(
+    messages.slice(1, batch.length + 1).map(({ id }) => id),
+  );
+  expect(deliveredLength(batch.length)).toBeLessThanOrEqual(PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
+  if (all) expect(batch).toHaveLength(count);
+  else
+    expect(deliveredLength(batch.length + 1)).toBeGreaterThan(PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
 });
 
 it("admits passive messages on either side of a Claude skill lead", () => {

@@ -117,7 +117,7 @@ function previewLink(url: string, label?: string) {
   return shown.slice(0, head) + "…" + shown.slice(head + 1 - LINK_PREVIEW_BUDGET);
 }
 
-function previewMarkdown(markdown: string) {
+function previewMarkdown(markdown: string, blocks = excerptBlocks(markdown)) {
   const edits: Array<{ start: number; end: number; value: string }> = [];
   const visit = (node: PreviewNode, parent?: string) => {
     const start = node.position?.start.offset;
@@ -150,7 +150,7 @@ function previewMarkdown(markdown: string) {
     }
     for (const child of node.children ?? []) visit(child, node.type);
   };
-  for (const block of excerptBlocks(markdown)) visit(block);
+  for (const block of blocks) visit(block);
   return edits
     .toSorted((a, b) => b.start - a.start)
     .reduce(
@@ -487,64 +487,88 @@ function reportEntryPrefix(message: ReportMessage, fyi: boolean, prompt?: string
   return fyi ? reportClock(message) + "  FYI: " : reportTurnPrefix(message, prompt);
 }
 
+// Parsing takes milliseconds per report, and one turn start renders the same reports several times.
+const EARLIER_ANSWER_CACHE_SIZE = 1_000;
+const earlierAnswers = new Map<string, { readonly head: string; readonly full: string }>();
+
+function earlierAnswer(body: string) {
+  const cached = earlierAnswers.get(body);
+  if (cached !== undefined) return cached;
+  const source = excerptBlocks(body);
+  const result = previewMarkdown(body, source);
+  const blocks = result === body ? source : excerptBlocks(result);
+  const openingBudget = Math.round(EARLIER_ANSWER_BUDGET * START_FRACTION);
+  const opening = result.slice(0, markdownCut(result, blocks, openingBudget, "start").cut);
+  const answer = {
+    head: previewLine(
+      result.length - opening.length < MINIMUM_ELISION_LENGTH ? result : opening + " …",
+    ),
+    full: previewLine(excerpt(result, blocks, EARLIER_ANSWER_BUDGET, " … ", true)),
+  };
+  if (earlierAnswers.size >= EARLIER_ANSWER_CACHE_SIZE)
+    earlierAnswers.delete(earlierAnswers.keys().next().value!);
+  earlierAnswers.set(body, answer);
+  return answer;
+}
+
 function earlierTurnLines(
   reports: ReadonlyArray<ReportMessage>,
   reserved: number,
 ): ReadonlyArray<string | undefined> {
-  const lines = reports.map((message) => {
+  const lineAt = (index: number) => {
+    const message = reports[index]!;
     const prefix = reportTurnPrefix(message, promptFromReport(message, true)) + "→ ";
-    const result = previewMarkdown(
+    const { head, full } = earlierAnswer(
       finalMessage(message)?.text || message.notification?.preview || "No final message preview.",
     );
-    const blocks = excerptBlocks(result);
-    const openingBudget = Math.round(EARLIER_ANSWER_BUDGET * START_FRACTION);
-    const opening = result.slice(0, markdownCut(result, blocks, openingBudget, "start").cut);
-    return {
-      head:
-        prefix +
-        previewLine(
-          result.length - opening.length < MINIMUM_ELISION_LENGTH ? result : opening + " …",
-        ),
-      full: prefix + previewLine(excerpt(result, blocks, EARLIER_ANSWER_BUDGET, " … ", true)),
-    };
-  });
+    return { head: prefix + head, full: prefix + full };
+  };
 
-  const newest = lines.at(-1);
+  const newest = reports.length === 0 ? undefined : lineAt(reports.length - 1);
   const budget = Math.min(
     Math.max(0, EARLIER_SECTION_BUDGET - reserved),
     Math.max(
       (newest?.full.length ?? 0) + 1,
-      (EARLIER_ANSWER_BUDGET + HUMAN_PROMPT_EARLIER + TURN_FRAME_BUDGET) * lines.length +
+      (EARLIER_ANSWER_BUDGET + HUMAN_PROMPT_EARLIER + TURN_FRAME_BUDGET) * reports.length +
         MINIMUM_ELISION_LENGTH,
     ),
   );
-  const visible = lines.map(({ full }) => full);
-  let size = visible.reduce((sum, line) => sum + line.length + 2, 0);
-  if (size <= budget) return visible;
-
-  const middle = Math.floor(lines.length * START_FRACTION);
-  const middleFirst = lines
-    .keys()
-    .toArray()
-    .toSorted((a, b) => Math.abs(a - middle) - Math.abs(b - middle));
-  for (const index of middleFirst) {
-    const line = lines[index]!;
-    if (line.head.length >= line.full.length) continue;
-    size -= line.full.length - line.head.length;
-    visible[index] = line.head;
+  // Every turn gets a line only if the shorter forms fit; stop rendering once they do not.
+  const lines: Array<ReturnType<typeof lineAt>> = [];
+  let least = 0;
+  while (lines.length < reports.length && least <= budget) {
+    const line = lineAt(lines.length);
+    lines.push(line);
+    least += Math.min(line.head.length, line.full.length) + 2;
+  }
+  if (least <= budget) {
+    const visible = lines.map(({ full }) => full);
+    let size = visible.reduce((sum, line) => sum + line.length + 2, 0);
     if (size <= budget) return visible;
+    const middle = Math.floor(lines.length * START_FRACTION);
+    const middleFirst = lines
+      .keys()
+      .toArray()
+      .toSorted((a, b) => Math.abs(a - middle) - Math.abs(b - middle));
+    for (const index of middleFirst) {
+      const line = lines[index]!;
+      if (line.head.length >= line.full.length) continue;
+      size -= line.full.length - line.head.length;
+      visible[index] = line.head;
+      if (size <= budget) return visible;
+    }
   }
 
   const omission = (count: number) => "+" + count + " turns (??:??Z–??:??Z)";
-  const remaining = budget - omission(lines.length).length - 2;
+  const remaining = budget - omission(reports.length).length - 2;
   const oldest: string[] = [];
   const latest: string[] = [];
   let lower = 0;
-  let upper = lines.length - 1;
+  let upper = reports.length - 1;
   const take = (side: PreviewSide, allowance: number) => {
     let spent = 0;
     while (lower <= upper) {
-      const line = lines[side === "start" ? lower : upper]!;
+      const line = lineAt(side === "start" ? lower : upper);
       const text = line.full.length + 2 <= allowance - spent ? line.full : line.head;
       const cost = text.length + 2;
       if (cost > allowance - spent) break;
@@ -652,6 +676,16 @@ export function coalesceInboxReports<T extends ReportMessage>(
   leadId?: MessageId,
   passiveIds?: ReadonlySet<MessageId>,
 ) {
+  return coalesceInboxReportsWithin(messages, Infinity, leadId, passiveIds)!;
+}
+
+/** Undefined once the merged reports alone are longer than `limit`, without shortening the rest. */
+export function coalesceInboxReportsWithin<T extends ReportMessage>(
+  messages: ReadonlyArray<T>,
+  limit: number,
+  leadId?: MessageId,
+  passiveIds?: ReadonlySet<MessageId>,
+) {
   const byReporter = new Map<string, { messages: T[]; reports: T[] }>();
   const fyiIds = new Set<MessageId>();
   const byArrival = messages.toSorted(compareInboxArrival);
@@ -705,6 +739,9 @@ export function coalesceInboxReports<T extends ReportMessage>(
 
   const omitted = new Set<MessageId>();
   const merged = new Map<MessageId, T>();
+  // Full turns are cheap to build and often decide the limit, so they come before any shortening.
+  const pending: Array<() => number> = [];
+  let mergedLength = 0;
   for (const group of byReporter.values()) {
     if (group.messages.length < 2 || group.reports.length === 0) continue;
     const ordered = group.messages;
@@ -740,49 +777,57 @@ export function coalesceInboxReports<T extends ReportMessage>(
       remaining -= cost;
       firstFull = i;
     }
-    const earlier = ordered.slice(0, firstFull);
-    const earlierMessages = earlier.filter(({ id }) => fyiIds.has(id));
-    const reserved = earlierMessages.reduce(
-      (cost, entry) => cost + entry.text.length + TURN_FRAME_BUDGET,
-      0,
-    );
-    const earlierTurns = earlierTurnLines(
-      earlier.filter(({ id }) => !fyiIds.has(id)),
-      reserved,
-    );
-    let turnIndex = 0;
-    const earlierEntries = earlier.map(({ id }) =>
-      fyiIds.has(id) ? undefined : earlierTurns[turnIndex++],
-    );
-    const earlierText = renderReportEntries(earlier, earlierEntries, fyiIds).join("\n\n");
     fullTurns.reverse();
     const fullText = fullTurns.join("\n\n");
-    const earlierLabel = fyiCount ? "Earlier entries" : "Earlier turns";
-    const fullLabel = fyiCount ? "Full entries" : "Full turns";
-    const detail = renderReportEntries(ordered, [...earlierEntries, ...fullTurns], fyiIds, true)
-      .map((entry) =>
-        entry
-          .split("\n")
-          .map((line) => (line ? "> " + line : ">"))
-          .join("\n"),
-      )
-      .join("\n\n");
-    merged.set(position.id, {
-      ...anchor,
-      notification: {
-        ...notice,
-        preview: notice.preview ?? inboxTextPreview(result),
-        completedTurns: group.reports.length,
-        ...(fyiCount ? { fyiCount } : {}),
-        detail,
-      },
-      text: [
-        `[T3 Code: This reporting thread finished ${group.reports.length} ${group.reports.length === 1 ? "turn" : "turns"}${fyiCount ? ` and sent ${fyiCount} ${fyiCount === 1 ? "FYI" : "FYIs"}` : ""} from ${reportTime(ordered[0]!)} to ${reportTime(ordered.at(-1)!)}.${isSubscriptionNotice(latest.id) ? ` ${QUIET_REVIEW_INSTRUCTION}` : ""}]`,
-        ...(earlierText ? [`${earlierLabel}:\n${earlierText}`] : []),
-        `${fullLabel}:\n${fullText}`,
-        `Read the full turns with t3_thread_read, threadId ${source.childThreadId}${source.environmentId === undefined ? "" : ` and environmentId ${source.environmentId}`}.`,
-      ].join("\n\n"),
+    mergedLength += fullText.length;
+    pending.push(() => {
+      const earlier = ordered.slice(0, firstFull);
+      const earlierMessages = earlier.filter(({ id }) => fyiIds.has(id));
+      const reserved = earlierMessages.reduce(
+        (cost, entry) => cost + entry.text.length + TURN_FRAME_BUDGET,
+        0,
+      );
+      const earlierTurns = earlierTurnLines(
+        earlier.filter(({ id }) => !fyiIds.has(id)),
+        reserved,
+      );
+      let turnIndex = 0;
+      const earlierEntries = earlier.map(({ id }) =>
+        fyiIds.has(id) ? undefined : earlierTurns[turnIndex++],
+      );
+      const earlierText = renderReportEntries(earlier, earlierEntries, fyiIds).join("\n\n");
+      const earlierLabel = fyiCount ? "Earlier entries" : "Earlier turns";
+      const fullLabel = fyiCount ? "Full entries" : "Full turns";
+      const detail = renderReportEntries(ordered, [...earlierEntries, ...fullTurns], fyiIds, true)
+        .map((entry) =>
+          entry
+            .split("\n")
+            .map((line) => (line ? "> " + line : ">"))
+            .join("\n"),
+        )
+        .join("\n\n");
+      merged.set(position.id, {
+        ...anchor,
+        notification: {
+          ...notice,
+          preview: notice.preview ?? inboxTextPreview(result),
+          completedTurns: group.reports.length,
+          ...(fyiCount ? { fyiCount } : {}),
+          detail,
+        },
+        text: [
+          `[T3 Code: This reporting thread finished ${group.reports.length} ${group.reports.length === 1 ? "turn" : "turns"}${fyiCount ? ` and sent ${fyiCount} ${fyiCount === 1 ? "FYI" : "FYIs"}` : ""} from ${reportTime(ordered[0]!)} to ${reportTime(ordered.at(-1)!)}.${isSubscriptionNotice(latest.id) ? ` ${QUIET_REVIEW_INSTRUCTION}` : ""}]`,
+          ...(earlierText ? [`${earlierLabel}:\n${earlierText}`] : []),
+          `${fullLabel}:\n${fullText}`,
+          `Read the full turns with t3_thread_read, threadId ${source.childThreadId}${source.environmentId === undefined ? "" : ` and environmentId ${source.environmentId}`}.`,
+        ].join("\n\n"),
+      });
+      return earlierText.length;
     });
+  }
+  for (const merge of pending) {
+    if (mergedLength > limit) return undefined;
+    mergedLength += merge();
   }
   return [
     ...context.flatMap((message) =>
