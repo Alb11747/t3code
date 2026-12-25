@@ -10099,34 +10099,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           return yield* hasRetainedWorkUnder(owns);
         });
 
-        // Fork: unloading kills the thread's background terminals (exit -1), so a change in
-        // router work marks alone waits until that work ends; funding changes still reload.
-        // Stale marks are harmless today: the quota router (e6de3f4) reads Delegate only for
-        // Claude requests and reads Worker nowhere. Revisit if it starts acting on Codex marks.
-        const keepsLoadedHeaders = Effect.fnUntraced(function* (
+        // Fork: router work marks alone never reload a loaded thread. Unloading kills its background
+        // terminals, and Codex can confirm it a minute late, which would cost the conversation. Old
+        // marks are harmless: the quota router (0.76.0) applies its Worker and Delegate rules to
+        // Claude requests only. Revisit if it starts acting on Codex marks.
+        const keepsLoadedHeaders = (
           nativeThreadId: string,
           loaded: CodexRouterHeaderKey | undefined,
           next: CodexRouterHeaderKey,
-        ) {
+        ) =>
           // A closing thread is no longer loaded, so the resume after it applies the new key.
-          if (
-            loaded === undefined ||
-            threadClosings.has(nativeThreadId) ||
-            !codexKeysDifferOnlyInMarks(loaded, next)
-          )
-            return false;
-          const busy = yield* hasRetainedWorkUnder(
-            (context) => context.providerThread.nativeThreadRef?.nativeId === nativeThreadId,
-          );
-          if (busy) {
-            yield* Effect.logInfo("orchestration-v2.codex-header-reload-deferred", {
-              nativeThreadId,
-              loaded,
-              next,
-            });
-          }
-          return busy;
-        });
+          loaded !== undefined &&
+          !threadClosings.has(nativeThreadId) &&
+          codexKeysDifferOnlyInMarks(loaded, next);
 
         // Codex refuses to resume a session archived elsewhere until it is unarchived, and
         // one it is still unloading after thread/unsubscribe until it emits thread/closed.
@@ -10141,12 +10126,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const previousFunding = loadedFunding.get(threadId);
           const requested = fundingFromConfig(params.config);
           // A loaded thread ignores resume overrides, so a kept thread keeps its old headers.
-          const keep = yield* keepsLoadedHeaders(threadId, previousFunding, requested);
+          const keep = keepsLoadedHeaders(threadId, previousFunding, requested);
           const funding = keep && previousFunding !== undefined ? previousFunding : requested;
           // Fork: a compact limit change reloads only at an idle turn start (nativeTurnStartParams),
           // which needs no thread/closed; Codex 0.177 can send that a minute after unloading.
           const previousLimit = loadedNativeCompactLimit.get(threadId);
-          const unloads = previousFunding !== undefined && previousFunding !== funding;
+          const unloads =
+            previousFunding !== undefined &&
+            previousFunding !== funding &&
+            !codexKeysDifferOnlyInMarks(previousFunding, funding);
           if (unloads) {
             yield* Effect.logInfo("orchestration-v2.codex-header-reload", {
               nativeThreadId: threadId,
@@ -10334,6 +10322,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ).pipe(
             Effect.catch((cause) =>
               requiredFunding !== previous &&
+              !codexKeysDifferOnlyInMarks(requiredFunding, previous) &&
               (requiredFunding !== null || codexKeyAllowsCredits(previous))
                 ? Effect.fail(cause)
                 : Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
@@ -10358,7 +10347,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const planChanged =
             (funding === null || config !== undefined) &&
             nextKey !== previous &&
-            !(yield* keepsLoadedHeaders(threadId, loadedFunding.get(threadId), nextKey));
+            !keepsLoadedHeaders(threadId, loadedFunding.get(threadId), nextKey);
           const loadedLimit = loadedNativeCompactLimit.get(threadId);
           const limitChanged =
             loadedLimit !== undefined &&

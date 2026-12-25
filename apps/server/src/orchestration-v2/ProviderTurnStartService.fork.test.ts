@@ -9,11 +9,13 @@ import {
   EventId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   MessageId,
+  NodeId,
   ProviderTurnId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   UsageLimitSourceId,
   type OrchestrationV2ThreadProjection,
@@ -636,6 +638,43 @@ effectIt.effect("starts one provider turn with the queued reports in delivery or
         "Second report.",
       ].join("\n\n"),
     );
+  }),
+);
+
+effectIt.effect.each([
+  { route: "router", work: "delegated", marks: { routerDelegate: true, routerWorker: true } },
+  { route: "router", work: "scheduled", marks: { routerWorker: true } },
+  { route: "router", work: "user", marks: {} },
+  { route: "direct", work: "delegated", marks: {} },
+] as const)("hands a $work Codex run's marks to its $route start", ({ route, work, marks }) =>
+  Effect.gen(function* () {
+    const config = route === "router" ? { openai_base_url: "https://hub.test/v1" } : {};
+    const { start, read, projection, started, save } = yield* prepareStart({
+      check: () => Effect.succeed({ status: "available", config, nativeRoute: route === "direct" }),
+      sessionOverrides: () => ({
+        codexRoute: () => Effect.succeed({ route: codexRouteKey(config) }),
+      }),
+    });
+    if (work === "delegated")
+      yield* save([{ ...(yield* read), delegatedTaskId: NodeId.make("follow-up") }]);
+    if (work === "scheduled")
+      yield* save(
+        [],
+        [
+          {
+            ...(yield* projection).messages[0]!,
+            scheduledTaskId: ScheduledTaskId.make("nightly"),
+          },
+        ],
+      );
+    yield* start;
+    expect(started).toHaveLength(1);
+    const { routerDelegate, routerWorker } = started[0]!.runtimePolicy;
+    expect({ routerDelegate, routerWorker }).toEqual({
+      routerDelegate: undefined,
+      routerWorker: undefined,
+      ...marks,
+    });
   }),
 );
 

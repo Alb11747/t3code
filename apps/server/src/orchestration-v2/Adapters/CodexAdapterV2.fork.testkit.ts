@@ -2496,7 +2496,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
             },
             origins: {},
           };
-          for (const [index, agentRun] of [false, true, false].entries()) {
+          for (const agentRun of [false, true, false]) {
             if (!configuredHub && agentRun) {
               entries.push(
                 {
@@ -2513,18 +2513,6 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
               id += 1;
             } else {
               exchange("config/read", configRead, proxyConfig);
-            }
-            if (configuredHub && index > 0) {
-              exchange(
-                "thread/unsubscribe",
-                { threadId: nativeThreadId },
-                { status: "unsubscribed" },
-              );
-              entries.push({
-                type: "emit_inbound",
-                label: "thread closed",
-                frame: { method: "thread/closed", params: { threadId: nativeThreadId } },
-              });
             }
             exchange(
               "thread/resume",
@@ -2549,7 +2537,8 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           const harness = yield* makeCodexReplayHarness(
             makeCodexReplayTranscript({ scenario: "warm-router-marks", entries }),
           );
-          // A delegated run is also background; the user's next run drops both marks.
+          // A delegated run is also background; the user's next run asks for neither mark. A resume
+          // carries the marks for a thread Codex has unloaded, but never unloads a loaded one.
           for (const agentRun of [false, true, false]) {
             const resumed = yield* harness.runtime.resumeThread({
               providerThread: harness.providerThread,
@@ -3113,9 +3102,10 @@ export function runCodexBackgroundForkSuite({
   backgroundExecTranscript: CodexReplay.CodexAppServerReplayTranscript;
   backgroundTerminalLive: (id: number) => ReplayEntry[];
 }) {
-  // Fork: unloading kills background terminals, so a router work-mark change waits for them.
+  // Fork: unloading kills background terminals, and Codex can confirm it too late to continue the
+  // conversation, so router work marks change only when something else loads the thread.
   it.effect(
-    "keeps a Codex thread with a running command loaded when only its work marks change",
+    "never reloads a loaded Codex thread when only its router work marks change between turns",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -3159,27 +3149,30 @@ export function runCodexBackgroundForkSuite({
             assert(entry?.type === "emit_inbound");
             return entry;
           };
+          const planOnly = { "model_providers.fixture.http_headers.X-T3-Plan-Only": "1" };
           const marks = {
+            ...planOnly,
             "model_providers.fixture.http_headers.X-T3-Router-Delegate": "1",
             "model_providers.fixture.http_headers.X-T3-Router-Worker": "1",
           };
-          const reload = (headers: Record<string, string>) => {
+          const reload = (config: Record<string, unknown>, closes: boolean) => {
             exchange(
               "thread/unsubscribe",
               { threadId: BG_NATIVE_THREAD },
               { status: "unsubscribed" },
             );
-            entries.push({
-              type: "emit_inbound",
-              label: "thread/closed",
-              frame: { method: "thread/closed", params: { threadId: BG_NATIVE_THREAD } },
-            });
+            if (closes)
+              entries.push({
+                type: "emit_inbound",
+                label: "thread/closed",
+                frame: { method: "thread/closed", params: { threadId: BG_NATIVE_THREAD } },
+              });
             exchange(
               "thread/resume",
               {
                 threadId: BG_NATIVE_THREAD,
                 excludeTurns: true,
-                config: { ...CodexAdapterV2.CODEX_THREAD_CONFIG, ...headers },
+                config: { ...CodexAdapterV2.CODEX_THREAD_CONFIG, ...config },
               },
               codexReplayThreadResult({ nativeThreadId: BG_NATIVE_THREAD, forkedFromId: null }),
             );
@@ -3205,9 +3198,9 @@ export function runCodexBackgroundForkSuite({
             { threadId: BG_NATIVE_THREAD, name: CODEX_TEST_THREAD_TITLE },
             {},
           );
-          // The delegated run loads the marks before any work runs.
+          // The funding change reloads the thread, and the delegated run's marks come along.
           hubConfig();
-          reload(marks);
+          reload(marks, true);
           promptTurn(BG_NATIVE_TURN, BG_PROMPT);
           entries.push(
             bgEntry("item/started/command"),
@@ -3216,14 +3209,17 @@ export function runCodexBackgroundForkSuite({
             ...backgroundTerminalLive(id),
           );
           id += 1;
-          // A coordinator's send drops Delegate, but the command still runs: no thread/unsubscribe.
+          // The next run has no marks, but the thread stays loaded while the command runs.
           hubConfig();
           promptTurn("unmarked-turn", "Unmarked");
           completeTurn("unmarked-turn");
           entries.push({ ...bgEntry("item/completed/command-late"), afterMs: 0 });
-          // Once the command ended, the next start applies the deferred key.
+          // It stays loaded after that too, also when admission could not read the config.
+          promptTurn("unreadable-turn", "Unreadable");
+          completeTurn("unreadable-turn");
+          // A compact limit change unloads it once, without waiting for thread/closed.
           hubConfig();
-          reload({});
+          reload({ ...planOnly, model_auto_compact_token_limit: 300_000 }, false);
           promptTurn("reloaded-turn", "Reloaded");
           completeTurn("reloaded-turn");
 
@@ -3236,14 +3232,16 @@ export function runCodexBackgroundForkSuite({
             undefined,
             (method) => Effect.sync(() => void requests.push(method)),
           );
-          const makeTurn = (attempt: string, text: string) =>
-            makeCodexTestTurnInput({
+          const makeTurn = (attempt: string, text: string) => {
+            const turn = makeCodexTestTurnInput({
               threadId: harness.threadId,
               providerThread: harness.providerThread,
               now: DateTime.makeUnsafe("2026-12-02T12:00:00Z"),
               attemptId: RunAttemptId.make(attempt),
               text,
             });
+            return { ...turn, runtimePolicy: { ...turn.runtimePolicy, planUsageOnly: true } };
+          };
           const marked = makeTurn("marked", BG_PROMPT);
           yield* harness.runtime.startTurn({
             ...marked,
@@ -3263,8 +3261,28 @@ export function runCodexBackgroundForkSuite({
             requests.filter((method) => method === "thread/unsubscribe"),
             ["thread/unsubscribe"],
           );
-          yield* harness.runtime.startTurn(makeTurn("reloaded", "Reloaded"));
+          const unreadable = makeTurn("unreadable", "Unreadable");
+          yield* harness.runtime.startTurn({
+            ...unreadable,
+            runtimePolicy: {
+              ...unreadable.runtimePolicy,
+              codexAdmission: { nativeRoute: false },
+            },
+          });
           yield* harness.awaitTerminal(3);
+          assert.lengthOf(
+            requests.filter((method) => method === "thread/unsubscribe"),
+            1,
+          );
+          const reloaded = makeTurn("reloaded", "Reloaded");
+          yield* harness.runtime.startTurn({
+            ...reloaded,
+            runtimePolicy: {
+              ...reloaded.runtimePolicy,
+              compactionLimits: { provider: 300_000 },
+            },
+          });
+          yield* harness.awaitTerminal(4);
           assert.deepEqual(
             requests.filter((method) => method === "thread/unsubscribe"),
             ["thread/unsubscribe", "thread/unsubscribe"],

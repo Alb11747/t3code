@@ -2024,8 +2024,11 @@ export const layer: Layer.Layer<
           ...resolvedRuntimePolicy,
           planUsageOnly,
           allowCodexCredits,
-          ...(admittedRoute === "hub" && routerDelegate ? { routerDelegate: true } : {}),
-          ...(admittedRoute === "hub" && routerWorker ? { routerWorker: true } : {}),
+          // The adapter sends these only to a configured router; a direct login never needs them.
+          ...(codexAdmission?.nativeRoute !== true && routerDelegate
+            ? { routerDelegate: true }
+            : {}),
+          ...(codexAdmission?.nativeRoute !== true && routerWorker ? { routerWorker: true } : {}),
           ...(codexAdmission === undefined ? {} : { codexAdmission }),
         };
         admittedCodexContext = admittedContext;
