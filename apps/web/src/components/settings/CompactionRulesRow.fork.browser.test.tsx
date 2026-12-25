@@ -23,8 +23,12 @@ it("adds a rule, and refuses one that would cover the same threads as another", 
   );
   const choose = async (field: string, option: string) => {
     await userEvent.click(page.getByRole("combobox", { name: field }));
-    await expect.element(page.getByRole("option", { name: option, exact: true })).toBeVisible();
-    await userEvent.keyboard(`${option}{Enter}`);
+    const item = page.getByRole("option", { name: option, exact: true });
+    await expect.element(item).toBeVisible();
+    await userEvent.keyboard(option);
+    // Enter takes the highlighted option, and the highlight can lag behind the typing.
+    await expect.element(item).toHaveAttribute("data-highlighted");
+    await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("combobox", { name: field })).toHaveTextContent(option);
   };
   await choose("Auto-compact", "At");
