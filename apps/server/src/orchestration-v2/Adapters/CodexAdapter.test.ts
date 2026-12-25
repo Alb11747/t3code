@@ -4087,7 +4087,13 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
   );
 
   // regression: #27773 first-request 429 & late/newer rate-limit snapshot backfill
-  it.effect.each(["first-request-reset", "newer-reset-during-read", "late-reset"] as const)(
+  it.effect.each([
+    "first-request-reset",
+    "newer-reset-during-read",
+    "late-reset",
+    "expired-reset",
+    "expired-late-reset",
+  ] as const)(
     "resolves a direct login's usage-limit resetAt from rate-limit snapshots (%s)",
     (mode) =>
       Effect.gen(function* () {
@@ -4096,6 +4102,13 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           primary: { usedPercent: 100, resetsAt: 2_000_100_000, windowDurationMins: 300 },
         };
         const allowanceResetAt = "2033-05-19T07:20:00.000Z";
+        // The window of an earlier limit; Codex has sent nothing newer yet.
+        const expired = {
+          ...allowance,
+          primary: { ...allowance.primary, resetsAt: 1_782_622_000 },
+        };
+        // The fake client ends its turns at this time.
+        yield* TestClock.setTime(1_782_622_442_000);
         const readStarted = yield* Deferred.make<void>();
         const releaseRead = yield* Deferred.make<void>();
         const { harness, thread, controller } = yield* openCodexHarness({
@@ -4103,15 +4116,22 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           runtimePolicy: { planUsageOnly: true, codexAdmission: { nativeRoute: true, config: {} } },
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
-              controller.completeTurn({
-                threadId,
-                turnId,
-                status: "failed",
-                error: { message: "Usage limit reached", codexErrorInfo: "usageLimitExceeded" },
+              Effect.gen(function* () {
+                if (mode.startsWith("expired")) {
+                  yield* controller.emitNotification("account/rateLimits/updated", {
+                    rateLimits: expired,
+                  });
+                }
+                yield* controller.completeTurn({
+                  threadId,
+                  turnId,
+                  status: "failed",
+                  error: { message: "Usage limit reached", codexErrorInfo: "usageLimitExceeded" },
+                });
               }),
             onRequest: (method, _params, _ctrl, fallback) => {
               if (method !== "account/rateLimits/read") return fallback();
-              if (mode === "late-reset") {
+              if (mode.endsWith("late-reset")) {
                 return Effect.fail(codexRpcError(method, -32600, "Not signed in."));
               }
               const read = Effect.succeed({
@@ -4148,9 +4168,15 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             "first-request-reset": allowanceResetAt,
             "newer-reset-during-read": "2033-05-20T11:06:40.000Z",
             "late-reset": null,
+            "expired-reset": allowanceResetAt,
+            "expired-late-reset": null,
           }[mode],
         );
-        if (mode === "late-reset") {
+        if (mode === "expired-late-reset") {
+          // A repeat of the old window must not fill the reset in, or the real one is ignored.
+          yield* controller.emitNotification("account/rateLimits/updated", { rateLimits: expired });
+        }
+        if (mode.endsWith("late-reset")) {
           yield* controller.emitNotification("account/rateLimits/updated", {
             rateLimits: allowance,
           });

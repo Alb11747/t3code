@@ -45,6 +45,7 @@ import type { CodexAdapterTestLayer, OpenCodexHarness } from "./CodexAdapter.tes
 import * as CodexAdapterV2 from "./CodexAdapter.ts";
 import * as CodexAdapterSupport from "./CodexAdapterSupport.ts";
 import type { withCodexReplayChildMetadata } from "./CodexAdapter.testkit.ts";
+import { codexRpcError } from "./CodexFakeClient.ts";
 
 type ReplayEntry = CodexReplay.CodexAppServerReplayEntry;
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
@@ -4201,6 +4202,61 @@ export function runCodexCancellationForkSuite(
         assert.equal(terminal.threadDisposition, "reusable");
         assert.isFalse(controller.requests().some((r) => r.method === "account/rateLimits/read"));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect.each([
+      { read: "fails", resetAt: null },
+      { read: "answers", resetAt: "2033-05-19T07:20:00.000Z" },
+    ] as const)(
+      "parks a refused direct start without an already passed reset when the usage read $read",
+      ({ read, resetAt }) =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(2_000_000_000_000);
+          const limits = (resetsAt: number) => ({
+            limitId: "codex",
+            primary: { usedPercent: 100, resetsAt, windowDurationMins: 300 },
+          });
+          let starts = 0;
+          const { harness, thread, controller } = yield* openCodexHarness({
+            scenario: `refused-start-expired-window-${read}`,
+            runtimePolicy: { codexAdmission: { nativeRoute: true, config: {} } },
+            client: {
+              onRequest: (method, _params, _ctrl, fallback) => {
+                if (method === "turn/start" && ++starts > 1) {
+                  return Effect.fail(
+                    codexRpcError(method, -32000, "You've hit your usage limit.", {
+                      codexErrorInfo: "usageLimitExceeded",
+                    }),
+                  );
+                }
+                if (method !== "account/rateLimits/read") return fallback();
+                return read === "fails"
+                  ? Effect.fail(codexRpcError(method, -32600, "Not signed in."))
+                  : Effect.succeed({ rateLimits: limits(2_000_100_000) });
+              },
+            },
+          });
+          const { turn } = yield* thread.turn("Continue.");
+          yield* controller.emitNotification("account/rateLimits/updated", {
+            rateLimits: limits(1_999_999_000),
+          });
+          const parked: Array<string | null> = [];
+          const exit = yield* Effect.exit(
+            harness.session.startTurn({
+              ...turn.input,
+              providerThread: thread.currentProviderThread(),
+              attemptId: RunAttemptId.make(`refused-start-${read}`),
+              runOrdinal: 2,
+              providerTurnOrdinal: 2,
+              parkCodexSubmission: ({ resetAt }) =>
+                Effect.sync(() => {
+                  parked.push(resetAt);
+                }),
+            }),
+          );
+          assert.isTrue(Exit.isFailure(exit));
+          assert.deepEqual(parked, [resetAt]);
+        }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
     );
 
     it.effect.each([

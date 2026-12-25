@@ -1621,15 +1621,15 @@ function withCodexManagedFailure(
 
 function failureResetAt(
   failure: OrchestrationV2ProviderFailure,
-  text?: { readonly failedAt: DateTime.Utc; readonly zone: DateTime.TimeZone },
+  text: { readonly failedAt: DateTime.Utc; readonly zone: DateTime.TimeZone },
   /** The session's allowance; only a direct login's, because a router's can be another account's. */
   directSnapshot?: CodexRateLimitSnapshot,
 ) {
   if (failure.code === "quota_admission_limited") return failure.resetAt ?? null;
   if (!codexUsageLimitError(failure.code)) return null;
   return (
-    activeCodexUsageLimit(directSnapshot, text?.failedAt)?.resetAt ??
-    (text === undefined ? null : codexMessageResetAt(failure.message, text.failedAt, text.zone))
+    activeCodexUsageLimit(directSnapshot, text.failedAt)?.resetAt ??
+    codexMessageResetAt(failure.message, text.failedAt, text.zone)
   );
 }
 
@@ -7230,11 +7230,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             );
             const snapshot = yield* Ref.get(rateLimitSnapshot);
             for (const item of (yield* Ref.get(limitedTurnItems)).values()) {
-              const resetAt = failureResetAt(item.failure, undefined, snapshot);
+              const now = yield* DateTime.now;
+              const resetAt = codexUsageLimitResetAt(snapshot, now);
               if (resetAt === null || item.failure.resetAt != null) continue;
               const updated = {
                 ...item,
-                updatedAt: yield* DateTime.now,
+                updatedAt: now,
                 failure: { ...item.failure, resetAt },
               };
               yield* Ref.update(limitedTurnItems, (current) =>
@@ -8983,7 +8984,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ...event.failure,
             resetAt:
               event.failure.resetAt ??
-              failureResetAt(event.failure, undefined, yield* Ref.get(rateLimitSnapshot)),
+              codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot), yield* DateTime.now),
           };
           yield* emitProviderEvent({ ...event, failure });
           const item = makeProviderFailureTurnItem({
@@ -9012,7 +9013,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             codexUsageLimitError(event.failure.code) &&
             event.failure.resetAt == null &&
             spendsDirectLogin(context.input) &&
-            codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot)) === null;
+            codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot), yield* DateTime.now) === null;
           if (!awaitsReset) yield* publishRootTerminal(context, event);
           const continued = continuedRuns.get(context.providerTurnId) ?? [context];
           if (event.status !== "completed") {
@@ -10896,7 +10897,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   let resetAt = refusal.resetAt ?? null;
                   if (resetAt === null && acceptance && spendsDirectLogin(acceptance.input)) {
                     yield* readUsageLimitReset;
-                    resetAt = codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot));
+                    resetAt = codexUsageLimitResetAt(
+                      yield* Ref.get(rateLimitSnapshot),
+                      yield* DateTime.now,
+                    );
                   }
                   yield* park({ resetAt });
                 }
