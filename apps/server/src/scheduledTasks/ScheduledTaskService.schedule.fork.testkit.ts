@@ -171,7 +171,7 @@ export function runScheduledTaskServiceScheduleForkSuite({
                     ({
                       runs: current
                         .map(({ run }) => run)
-                        .filter((run) => filter?.runIds?.includes(run.id)),
+                        .filter((run) => filter?.runIds?.includes(run.id) ?? true),
                       messages: current
                         .map(({ message }) => message)
                         .filter((message) => filter?.messageIds?.includes(message.id)),
