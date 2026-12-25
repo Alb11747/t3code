@@ -39,7 +39,7 @@ Follow [wait reports](rules.md#wait-reports) for the delay, cancellation and ded
 
 ## User-requested issues and pull requests
 
-Follow the [upstream posting rules](AGENTS.md#upstream-issues-and-pull-requests) and [credit rules](../AGENTS.md#changes-and-verification).
+Follow the [upstream posting rules](upstream-work.md) and [credit rules](../AGENTS.md#changes-and-verification).
 Use [open fork backlog issues](https://github.com/Alb11747/t3code/issues?q=is%3Aissue+is%3Aopen+label%3Afork-backlog) for scope, priority, progress and closure. Search open and closed issues and pending changes before filing. Use `gh issue create -R Alb11747/t3code --label fork-backlog --title ... --body-file ...` and add the relevant type label.
 
 - Use `bug` for confirmed fork defects with a personally verified, synthetic failing repro. Use `investigation` for an open question with a verification plan. Add the repro before relabeling it as a bug.
@@ -61,7 +61,7 @@ Before preparing a PR and again before opening it, run `gh pr list -R pingdotgg/
 
 For a verified upstream bug, follow steps 1 and 3 of the blocker workflow below.
 The agent that found the bug reviews the repro and report before filing, even
-if a helper prepared them. See the [upstream posting rules](AGENTS.md#upstream-issues-and-pull-requests)
+if a helper prepared them. See the [upstream posting rules](upstream-work.md)
 and the reproduction checklist in _Fixing bugs_, step 4. For a load-only
 failure, a resource-limited container such as `docker run --cpus=1 --memory=2g`
 is a starting point. Tune the synthetic load until the repro is reliable.
@@ -76,7 +76,7 @@ For an upstream bug, use the following procedure. The standing permission to
 file the bug issue and bug-fix PR satisfies the request required by the root
 AGENTS.md.
 
-1. Search for an existing report or fix (_Fixing bugs_, step 1, and the [upstream posting rules](AGENTS.md#upstream-issues-and-pull-requests)). Link existing work and avoid duplicates. If a closed report still reproduces, follow step 3 and reference the closed report.
+1. Search for an existing report or fix (_Fixing bugs_, step 1, and the [upstream posting rules](upstream-work.md)). Link existing work and avoid duplicates. If a closed report still reproduces, follow step 3 and reference the closed report.
 2. For an urgent blocker, follow step 3 first and carry the fix in the fork or pinned candidate without waiting for review upstream. Local review and validation still apply. Otherwise wait for upstream review to settle before carrying the fix. With no fix yet, skip only the one failing test, with `// quarantine: <upstream issue URL> <why>` above it; file the issue first to get its URL.
 3. Before preparing any upstream fix, verify the reproduction using _Fixing bugs_, step 4. Reuse a matching open upstream issue or file one with the reproduction. If the PR is deferred or no upstream fix is planned, report the issue alone. Otherwise follow _Fixing bugs_ from step 2, link the issue in the PR and follow _Release lineage_ for when to carry the fix with its `Upstream-PR:` trailer. Link any upstream CI run that shows the failure. If you need to build a failing test, `gpt-astra` at medium effort can prepare it. Link the issue in the fork change's `CHANGES.md` entry.
 
@@ -101,6 +101,7 @@ the user. Include a recommendation when you ask.
 | `fork/scripts/check-sync-request.sh`   | Holds fork main updates during a sync or a release.          |
 | `fork/scripts/t3-resolver/`            | Claims, prepares, publishes, or reports failed T3 requests.  |
 | `fork/sync-and-release.md`             | Rules for whoever runs syncs and releases.                   |
+| `fork/upstream-work.md`                | Rules for filing issues and maintaining upstream PRs.        |
 | `fork/T3-RESOLVER.md`                  | Trusted procedure for the webhook-started T3 Codex agent.    |
 | `.github/workflows/fork-sync.yml`      | When dispatched: sync, check, promote or review PR.          |
 | `.github/workflows/fork-checks.yml`    | Upstream's release checks, full or selected (_Fork checks_). |
@@ -308,7 +309,7 @@ The steps below cover review, validation, push and release.
 
 6. Push to `main` once the change is finished (_Release lineage_), without asking for separate confirmation unless told to stop at commit:
 
-   - **Check sync status:** Fetch fork main and run `fork/scripts/check-sync-request.sh` in the committed worktree. Active runs and review PRs block pushes. A running **Fork release** blocks them too, because the publisher refuses its build when `main` gained app changes meanwhile. During an open conflict, before candidate publication, a fast-forward adding or editing only regular non-executable root or fork `AGENTS.md` and `README.md`, or fork `features.md`, `rules.md`, `INSTALL.md` and `sync-and-release.md`, may land. The installed hook checks the actual push range. Pushes do not sync with upstream first: the release builds on whatever nightly main already has, and the watchdog batches changes weekly (_Syncing with upstream_). Do not dispatch **Fork sync** to get a newer upstream for your change; each conflicting sync starts a model-driven resolver. Exit 3 means wait: when someone is working on it, watch that issue and resume automatically (_Waiting for a sync_); when it is stuck, resolve it yourself (_A stuck sync_). Then run the script again.
+   - **Check sync status:** Fetch fork main and run `fork/scripts/check-sync-request.sh` in the committed worktree. Active runs and review PRs block pushes. A running **Fork release** blocks them too, because the publisher refuses its build when `main` gained app changes meanwhile. During an open conflict, before candidate publication, a fast-forward adding or editing only regular non-executable root or fork `AGENTS.md` and `README.md`, or fork `features.md`, `rules.md`, `INSTALL.md`, `sync-and-release.md` and `upstream-work.md`, may land. The installed hook checks the actual push range. Pushes do not sync with upstream first: the release builds on whatever nightly main already has, and the watchdog batches changes weekly (_Syncing with upstream_). Do not dispatch **Fork sync** to get a newer upstream for your change; each conflicting sync starts a model-driven resolver. Exit 3 means wait: when someone is working on it, watch that issue and resume automatically (_Waiting for a sync_); when it is stuck, resolve it yourself (_A stuck sync_). Then run the script again.
    - **Rebase and record validation:** Fetch `origin` and rebase the task branch's own commits onto current `origin/main` (they are not on `main` yet, so this rewrites nothing published); rerun focused checks if the rebase touched the change's files. If the rebased tree equals the validated one (`git diff <validated-sha> <new-sha>` is empty), reuse that validation instead of rerunning the full gate; if only other files changed, rerun just the checks whose inputs changed (for example the direct-importer tests of files the new base touched). Renew review of the rebased revision and record the local validation receipt (step 5) after any rebase and before pushing to `main`; otherwise the release falls back to the hosted matrix.
    - **Push:** From the task worktree, run `git push origin HEAD:main` (a plain push: it must fast-forward). If another push wins, fetch and repeat the preceding guard, rebase, validation, review and receipt steps before pushing again.
    - **Releasing:** a push doesn't release. When every change planned for the release is on `main` (_Release lineage_), the coordinator, or the user, starts it: `gh workflow run fork-release.yml -R Alb11747/t3code --ref main -f release_sha=<reviewed main SHA> -f scope="#169 #170" -f installed_tag=<latest fork tag>`. A general release request covers desktop and CLI only. Fork release runs the validation gate, skipping hosted checks when a local receipt or matching hosted pass exists on the exact release commit (both the normal release and Labs fallback use this gate), then builds and publishes. It first compares files with the newest published release and stops when only workflows, actions or `fork/` differ. Release runs queue one at a time and never cancel an active run.
@@ -357,6 +358,15 @@ the new PR in the `CHANGES.md` entry, noting the one it replaces. Whoever
 resolves or reviews the sync that brings it in reverts the old commits; since
 that sync may merge cleanly with no review, the thread watching the new PR
 (_Fixing bugs_, step 5) also checks once it reaches `main`.
+
+### Checks by area
+
+The [implementation rules](AGENTS.md#implementation-and-landing) say when to read this.
+
+- Apply [agent settings](rules.md#agent-settings) to every fork setting. For delivery and wake changes verify [completion binding](rules.md#completion-binding) and [restart delivery](rules.md#restart-delivery). For install and relaunch changes check [update privileges](rules.md#update-privileges).
+- Follow [account choice](rules.md#account-choice), [cache waits](rules.md#cache-waits) and [wait reports](rules.md#wait-reports). Preserve legacy router pins until versioned choice is supported.
+- When a change affects how messages, steers, queued turns or compactions reach Claude or Codex, cover it in `RealCli.fork.integration.test.ts`, which runs both real CLIs against a local mock without an account. It skips where a CLI is missing, so only the hosted fork checks prove it.
+- The dev runner drops resumable threads before start and refuses V1-only `state.sqlite` except for `dev:web`, `--allow-live-home` and `T3CODE_DEV_KEEP_RESUMABLE=1`. Check the migration diff for unchanged upstream migrations brought in by sync ([syncing](#syncing-with-upstream)).
 
 ### Reducing conflict surface
 
@@ -630,7 +640,7 @@ budget-blocked fork; this fallback deliberately spends no fork jobs.
 
 ## Fixing bugs
 
-Follow the [upstream posting rules](AGENTS.md#upstream-issues-and-pull-requests).
+Follow the [upstream posting rules](upstream-work.md).
 Read [CONTRIBUTING.md](../CONTRIBUTING.md) and
 [the PR template](../.github/pull_request_template.md) before opening a PR.
 Use the [contribution-triage skill](../.agents/skills/contribution-triage/SKILL.md)

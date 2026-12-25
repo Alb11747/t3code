@@ -10,6 +10,6 @@ sync_docs_only() {
   changes=$(git diff-tree --no-renames --no-commit-id --raw --no-abbrev -r "$1" "$2") || return 1
   [[ -n $changes ]] || return 1
   while IFS= read -r row; do
-    [[ $row =~ ^:(000000|100644)\ 100644\ [0-9a-f]+\ [0-9a-f]+\ [AM]$'\t'(AGENTS|README|fork/(AGENTS|README|features|rules|INSTALL|sync-and-release))\.md$ ]] || return 1
+    [[ $row =~ ^:(000000|100644)\ 100644\ [0-9a-f]+\ [0-9a-f]+\ [AM]$'\t'(AGENTS|README|fork/(AGENTS|README|features|rules|INSTALL|sync-and-release|upstream-work))\.md$ ]] || return 1
   done <<<"$changes"
 }
