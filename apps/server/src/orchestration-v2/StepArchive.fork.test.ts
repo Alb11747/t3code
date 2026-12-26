@@ -365,6 +365,65 @@ it.effect("a step that changes after it was saved is saved again before it goes"
   ),
 );
 
+it.effect("a file that cannot be read back deletes nothing", () =>
+  withArchive((disk, files) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* idleThread;
+      const before = yield* storedRows;
+      disk.onSaved = damage(disk, ".zst").pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.orDie,
+      );
+      const error = yield* Effect.flip(prune);
+      assert.match(String((error.cause as Error).message), /none were deleted/);
+      assert.deepEqual(yield* storedRows, before);
+      assert.equal(yield* files, 0);
+      disk.onSaved = Effect.void;
+      assert.equal((yield* prune).deletedStepCount, 60);
+      yield* (yield* archive).restore(threadId);
+      assert.deepEqual((yield* storedRows).items, before.items);
+    }),
+  ),
+);
+
+it.effect("a step that changed back since it was saved comes back as it was deleted", () =>
+  withArchive((disk) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* idleThread;
+      const before = yield* storedRows;
+      const crashed = Effect.gen(function* () {
+        disk.onSaved = Effect.interrupt;
+        yield* Effect.exit(prune);
+        disk.onSaved = Effect.void;
+      });
+      yield* crashed;
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.output', 'changed')
+        WHERE turn_item_id = 'step-5'
+      `;
+      // Only the changed step has no matching copy, so the second file holds just that one.
+      yield* crashed;
+      const original = before.items.find((row) => row.turn_item_id === "step-5")!;
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = ${original.payload_json} WHERE turn_item_id = 'step-5'
+      `;
+      yield* prune;
+      yield* (yield* archive).restore(threadId);
+      const { items } = yield* storedRows;
+      assert.deepEqual(
+        items.find((row) => row.turn_item_id === "step-5"),
+        original,
+      );
+    }),
+  ),
+);
+
 it.effect("output shortened after a compaction can still be read in full", () =>
   withArchive((disk, files) =>
     Effect.gen(function* () {

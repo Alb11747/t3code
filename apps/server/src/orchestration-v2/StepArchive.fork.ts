@@ -107,7 +107,7 @@ export interface StepArchiveShape {
   readonly read: (
     turnItemIds: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyArray<SavedStep>, SqlError.SqlError>;
-  /** Returns once the steps are on disk. Nothing may leave the database before that. */
+  /** Returns once the steps are on disk and read back. None may leave the database before that. */
   readonly save: (
     threadId: string,
     kind: SegmentKind,
@@ -198,18 +198,20 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
     );
   };
 
+  const decodeSteps = (lines: Buffer) =>
+    lines
+      .toString("utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => decodeStep(line));
+
   const readSegment = (file: string) => {
     const unreadable = failed(`Could not read the saved tool calls in ${file}`);
     return fs.readFile(file).pipe(
       Effect.mapError(unreadable),
       Effect.flatMap((data) =>
         Effect.tryPromise({
-          try: async () =>
-            (await decompress(data))
-              .toString("utf8")
-              .split("\n")
-              .filter((line) => line !== "")
-              .map((line) => decodeStep(line)),
+          try: async () => decodeSteps(await decompress(data)),
           catch: unreadable,
         }),
       ),
@@ -243,6 +245,20 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
       ? Effect.forEach(files, (file) => sync(file, "r+"), { discard: true })
       : syncDirectory(directory);
 
+  /** Proves that a restore can read the file. One that it cannot must not stay. */
+  const verify = (file: string, lines: Buffer) =>
+    fs.readFile(file).pipe(
+      Effect.flatMap((data) =>
+        Effect.tryPromise(async () => {
+          const written = await decompress(data);
+          if (!written.equals(lines)) throw new Error("The file holds something else.");
+          decodeSteps(written);
+        }),
+      ),
+      Effect.mapError(failed("Could not read back saved tool calls, so none were deleted")),
+      Effect.tapError(() => fs.remove(file, { force: true }).pipe(Effect.ignore)),
+    );
+
   const save: StepArchiveShape["save"] = Effect.fnUntraced(
     function* (threadId, kind, steps) {
       const directory = directoryOf(threadId);
@@ -252,9 +268,10 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
         yield* syncDirectory(root);
         yield* syncDirectory(path.dirname(root));
       }
+      const lines = Buffer.from(steps.map((step) => `${JSON.stringify(step)}\n`).join(""));
       const data = yield* Effect.tryPromise({
         try: () =>
-          compress(Buffer.from(steps.map((step) => `${JSON.stringify(step)}\n`).join("")), {
+          compress(lines, {
             params: {
               [NodeZlib.constants.ZSTD_c_compressionLevel]: COMPRESSION_LEVEL,
               [NodeZlib.constants.ZSTD_c_checksumFlag]: 1,
@@ -277,6 +294,7 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
         Effect.onError(() => fs.remove(temporary, { force: true }).pipe(Effect.ignore)),
       );
       yield* syncNames(directory, [file]);
+      yield* verify(file, lines);
     },
     Effect.mapError((cause) =>
       cause._tag === "StepArchiveError"
