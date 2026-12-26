@@ -123,30 +123,33 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
-  it.effect("[#65699] only a person's Send now moves a scheduled answer into another session", () => {
-    const t = Thread.ref("scheduled-ask-promote");
-    return story(
-      ...scheduledRunAsks(t),
-      Story.when(Thread.send(t, "keep planning")),
-      Story.turnStarts(t, /keep planning$/),
-      Story.when(Thread.queue(t, "then summarize")),
-      Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
-      // Ordinary promotion can move the answer first, but it still waits for its own session.
-      Story.when(Thread.promoteQueued(t, 1)),
-      Story.when(Thread.promoteQueued(t)),
-      Story.rejected("OrchestratorDispatchError", /An answer to a scheduled task's question/),
-      Story.when(Thread.promoteQueued(t, 0, { interrupt: true })),
-      Story.call(Provider.steerTurn, { threadId: t, text: /Delete these\?\nYes$/ }),
-      Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.turnCompleted(t)),
-      Story.turnStarts(t, "then summarize"),
-      Story.projection(t, ({ runs, messages }) => {
-        const answer = messages.find((message) => /Delete these\?\nYes$/.test(message.text));
-        assert.equal(answer?.runId, runs[2]?.id);
-        assert.equal(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
-      }),
-    );
-  });
+  it.effect(
+    "[#65699] only a person's Send now moves a scheduled answer into another session",
+    () => {
+      const t = Thread.ref("scheduled-ask-promote");
+      return story(
+        ...scheduledRunAsks(t),
+        Story.when(Thread.send(t, "keep planning")),
+        Story.turnStarts(t, /keep planning$/),
+        Story.when(Thread.queue(t, "then summarize")),
+        Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+        // Ordinary promotion can move the answer first, but it still waits for its own session.
+        Story.when(Thread.promoteQueued(t, 1)),
+        Story.when(Thread.promoteQueued(t)),
+        Story.rejected("OrchestratorDispatchError", /An answer to a scheduled task's question/),
+        Story.when(Thread.promoteQueued(t, 0, { interrupt: true })),
+        Story.call(Provider.steerTurn, { threadId: t, text: /Delete these\?\nYes$/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, "then summarize"),
+        Story.projection(t, ({ runs, messages }) => {
+          const answer = messages.find((message) => /Delete these\?\nYes$/.test(message.text));
+          assert.equal(answer?.runId, runs[2]?.id);
+          assert.equal(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
+        }),
+      );
+    },
+  );
 
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");

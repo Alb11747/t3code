@@ -36,7 +36,9 @@ const promptPartText = (
       records: part.context?.records ?? [],
     }),
   );
-  return part.createdBy === "user" && part.creationSource !== "server" && previousCreatedBy === "agent"
+  return part.createdBy === "user" &&
+    part.creationSource !== "server" &&
+    previousCreatedBy === "agent"
     ? `User message:\n${text}`
     : text;
 };

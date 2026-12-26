@@ -8172,7 +8172,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
         );
-      const latestResultAt = shell === null ? null : shell.lead === true ? markUnreadCompletedAt(shell) : latestResultCompletedAt(shell);
+      const latestResultAt =
+        shell === null
+          ? null
+          : shell.lead === true
+            ? markUnreadCompletedAt(shell)
+            : latestResultCompletedAt(shell);
       if (latestResultAt === null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -12718,7 +12723,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? command.deliveryIntent === "auto"
           ? "auto"
           : "steer"
-        : !queuedAfterStop && mayParkSteer &&
+        : !queuedAfterStop &&
+            mayParkSteer &&
             activeRun !== undefined &&
             !freshContext &&
             outputSchema === undefined &&
@@ -23651,7 +23657,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // A held task stays with the retries of the result that joined it, whatever failed them.
       const retryTask =
-        !batchedDelivery && retryPlan !== undefined &&
+        !batchedDelivery &&
+        retryPlan !== undefined &&
         (retryPlan.retryTaskIds.has(task.id) || heldTaskIds?.has(task.id) === true);
       if (retryTask) reopenedForRetry = true;
       nextTaskStates.set(task.id, {

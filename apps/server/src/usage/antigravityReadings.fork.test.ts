@@ -123,7 +123,14 @@ it.effect("probes on stale or empty readings and sends once per matching hub wit
         provider: "antigravity",
         sender: expect.stringMatching(/^t3:[a-z0-9][a-z0-9_.-]{0,63}$/),
         taken_at: h.local.checkedAt,
-        windows: [{ bucket: "claude_gpt", window: "7d", used_percent: 35, resets_at: "2026-12-27T03:19:47Z" }],
+        windows: [
+          {
+            bucket: "claude_gpt",
+            window: "7d",
+            used_percent: 35,
+            resets_at: "2026-12-27T03:19:47Z",
+          },
+        ],
       });
   }),
 );

@@ -6094,7 +6094,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 turnItem: artifacts.turnItem,
               });
               if (tracksAnswer && update.completed && !update.discarded && !update.interrupted) {
-                if (finalAnswerItem || message.interrupted) imageTurn(update.turnId).answer = message;
+                if (finalAnswerItem || message.interrupted)
+                  imageTurn(update.turnId).answer = message;
                 if (finalAnswerItem) context.completedFinalAnswerTexts.add(update.text);
               }
             }),

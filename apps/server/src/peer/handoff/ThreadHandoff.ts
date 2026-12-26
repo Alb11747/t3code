@@ -1712,7 +1712,13 @@ const make = Effect.gen(function* () {
         const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...rest } = handoff;
         const { requestedByRunId, ...kept } = rest;
         const callOff = (lastError: string, quietly?: boolean) =>
-          failMove(threadId, "pending", { ...kept, state: "failed", lastError }, lastError, quietly);
+          failMove(
+            threadId,
+            "pending",
+            { ...kept, state: "failed", lastError },
+            lastError,
+            quietly,
+          );
         // Fork: only a turn that finished hands its own move on (rules.md#direct-move).
         const liveRuns = records.runs.filter(
           (run) =>

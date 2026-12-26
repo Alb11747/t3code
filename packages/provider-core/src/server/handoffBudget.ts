@@ -156,13 +156,7 @@ export function handoffBudget(input: {
           window,
           modelWindow - Math.min(input.retryPromptReserve, Math.ceil(modelWindow / 2)),
         );
-  return Math.max(
-    0,
-    Math.min(
-      handoffByteCap(input.tokenCap),
-      limit - native - current,
-    ),
-  );
+  return Math.max(0, Math.min(handoffByteCap(input.tokenCap), limit - native - current));
 }
 
 export const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;

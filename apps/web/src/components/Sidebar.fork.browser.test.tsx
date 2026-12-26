@@ -11,10 +11,7 @@ import {
 } from "../state/entities";
 import { useConnectedEnvironmentIds } from "../state/environments";
 import { makeThreadFixture } from "../test-fixtures";
-import {
-  THREAD_CONTEXT_DROP_EVENT,
-  threadContextDropTargetProps,
-} from "./chat/threadContextDrag";
+import { THREAD_CONTEXT_DROP_EVENT, threadContextDropTargetProps } from "./chat/threadContextDrag";
 import Sidebar from "./Sidebar";
 import { SidebarProvider } from "./ui/sidebar";
 

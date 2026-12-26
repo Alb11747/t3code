@@ -90,7 +90,9 @@ const layerRemoteOutbox = (peer: Peer) =>
                   peer.calls.push(received);
                   return Schema.decodeEffect(success)({}).pipe(Effect.orDie);
                 })
-              : Effect.fail(PeerTransportFailure.from({ kind: "unreachable", label: "Peer", urls: [] })),
+              : Effect.fail(
+                  PeerTransportFailure.from({ kind: "unreachable", label: "Peer", urls: [] }),
+                ),
         }),
         Layer.mock(PeerLinks)({
           get: () =>

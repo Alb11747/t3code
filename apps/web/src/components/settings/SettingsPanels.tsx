@@ -1297,7 +1297,9 @@ export function GeneralSettingsPanel() {
             control={
               <Switch
                 checked={settings.keepRunningInTray}
-                onCheckedChange={(checked) => updateSettings({ keepRunningInTray: Boolean(checked) })}
+                onCheckedChange={(checked) =>
+                  updateSettings({ keepRunningInTray: Boolean(checked) })
+                }
                 aria-label={gt`Close to tray`}
               />
             }

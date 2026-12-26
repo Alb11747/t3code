@@ -132,7 +132,11 @@ describe("DesktopTray", () => {
       assert.deepEqual(menuLabels(), [`Open ${displayName}`, undefined, `Quit ${displayName}`]);
 
       yield* applyLanguage("fr");
-      assert.deepEqual(menuLabels(), [`Ouvrir ${displayName}`, undefined, `Quitter ${displayName}`]);
+      assert.deepEqual(menuLabels(), [
+        `Ouvrir ${displayName}`,
+        undefined,
+        `Quitter ${displayName}`,
+      ]);
       assert.lengthOf(trays, 1);
     }).pipe(
       Effect.ensuring(applyLanguage("en")),

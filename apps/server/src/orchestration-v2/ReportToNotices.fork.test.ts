@@ -347,7 +347,11 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as 
         call: (input) =>
           Effect.gen(function* () {
             if (++calls === 1)
-              return yield* PeerTransportFailure.from({ kind: "unreachable", label: "Peer", urls: [] });
+              return yield* PeerTransportFailure.from({
+                kind: "unreachable",
+                label: "Peer",
+                urls: [],
+              });
             expect(input.environmentId).toBe(destinationId);
             const result = yield* server
               .callTool({ name: input.tool, arguments: input.arguments })

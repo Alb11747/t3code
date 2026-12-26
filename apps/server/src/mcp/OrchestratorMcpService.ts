@@ -944,7 +944,10 @@ function delegatedTaskWork(
     childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(child, task.id) : undefined;
   const taskResultRun =
     followupRuns === undefined
-      ? delegatedTaskProgress({ ...child, runs: child.runs.filter((run) => run.delegatedTaskId === undefined) }).resultRun
+      ? delegatedTaskProgress({
+          ...child,
+          runs: child.runs.filter((run) => run.delegatedTaskId === undefined),
+        }).resultRun
       : delegatedTaskResultRun(
           followupRuns,
           task.cancelledRunId === undefined ? child.messages : [],
@@ -6208,9 +6211,13 @@ const make = Effect.gen(function* () {
               .slice(0, effectiveRunLimit)
               .map((run) => threadRun(target, run));
       const pageFor = (read: OrchestratorMcpThreadReadResult) =>
-        threadReadPageFor(scope, input, contextNote == null
-          ? read
-          : { ...read, contextNote: { label: "Thread note", ...contextNote } });
+        threadReadPageFor(
+          scope,
+          input,
+          contextNote == null
+            ? read
+            : { ...read, contextNote: { label: "Thread note", ...contextNote } },
+        );
       const { items, start } = timelineItemsWithinBudget(
         {
           thread,
@@ -6577,7 +6584,10 @@ const make = Effect.gen(function* () {
             { messageRoles: ["user"], omitSettledSubagents: true },
           )
           .pipe(Effect.mapError(threadManagementFailure));
-        const { taskResultRun } = delegatedTaskWork({ ...child, runs: attributedRuns(child) }, ownedTask);
+        const { taskResultRun } = delegatedTaskWork(
+          { ...child, runs: attributedRuns(child) },
+          ownedTask,
+        );
         wakesCaller =
           taskResultRun === undefined ||
           !(yield* threadManagement
@@ -6705,7 +6715,9 @@ const make = Effect.gen(function* () {
             requestKey: key,
             operation: exactRun
               ? canonicalJsonDigest(["task-run-interrupt", input.threadId, input.runId])
-              : followRestart ? "thread-interrupt-restarted" : "thread-interrupt",
+              : followRestart
+                ? "thread-interrupt-restarted"
+                : "thread-interrupt",
           }),
           threadId: input.threadId,
           ...(exactRun ? { exactRun } : {}),

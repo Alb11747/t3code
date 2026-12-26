@@ -239,7 +239,9 @@ export function latestUnheldRun(
       .sort((left, right) => right.ordinal - left.ordinal)
       .find(
         (run) =>
-          !isUndeliveredInboxRun(run) && !(run.status === "queued" && run.queueHeld === true) && !outlivedBeforeStart(run, runs),
+          !isUndeliveredInboxRun(run) &&
+          !(run.status === "queued" && run.queueHeld === true) &&
+          !outlivedBeforeStart(run, runs),
       ) ?? null
   );
 }

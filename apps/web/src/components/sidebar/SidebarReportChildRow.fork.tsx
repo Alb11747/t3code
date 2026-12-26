@@ -16,13 +16,7 @@ export function SidebarReportChildRow(
     readonly onDragOut?: (threadKey: string, event: globalThis.PointerEvent) => void;
   },
 ) {
-  const {
-    sortableId,
-    sortableDisabled,
-    contextDrag: _drag,
-    onDragOut,
-    ...row
-  } = props;
+  const { sortableId, sortableDisabled, contextDrag: _drag, onDragOut, ...row } = props;
   const liveThread = useThreadShell(scopeThreadRef(row.thread.environmentId, row.thread.id));
   const bag = {
     listeners:

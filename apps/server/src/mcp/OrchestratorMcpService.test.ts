@@ -5103,12 +5103,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       layerOrchestratorMcp({
         settings: {
           agentsCanAllowCodexCredits: defaults.agentsCanAllowCodexCredits ?? true,
-          ...(defaults.environment === undefined ? {} : {
-            defaultModelSelection: defaults.environment,
-            providerModelPreferences: {
-              [defaults.environment.instanceId]: { hiddenModels: defaults.hiddenModels ?? [], modelOrder: [] },
-            },
-          }),
+          ...(defaults.environment === undefined
+            ? {}
+            : {
+                defaultModelSelection: defaults.environment,
+                providerModelPreferences: {
+                  [defaults.environment.instanceId]: {
+                    hiddenModels: defaults.hiddenModels ?? [],
+                    modelOrder: [],
+                  },
+                },
+              }),
         },
         providers: defaults.providers ?? providers,
         adapterInstanceIds: (defaults.providers ?? providers).map(({ instanceId }) => instanceId),
