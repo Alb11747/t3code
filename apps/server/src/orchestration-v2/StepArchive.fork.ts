@@ -260,8 +260,10 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
       : syncDirectory(directory);
 
   /** Proves that a restore can read the file. One that it cannot must not stay. */
-  const verify = (file: string, lines: Buffer) =>
-    fs.readFile(file).pipe(
+  const verify = (file: string, lines: Buffer) => {
+    const unreadable = failed("Could not read back saved tool calls, so none were deleted");
+    return fs.readFile(file).pipe(
+      Effect.mapError(unreadable),
       Effect.flatMap((data) =>
         Effect.tryPromise({
           try: async () => {
@@ -269,12 +271,12 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
             if (!written.equals(lines)) throw new Error("The file holds something else.");
             decodeSteps(written);
           },
-          catch: (cause) => cause,
+          catch: unreadable,
         }),
       ),
-      Effect.mapError(failed("Could not read back saved tool calls, so none were deleted")),
       Effect.tapError(() => fs.remove(file, { force: true }).pipe(Effect.ignore)),
     );
+  };
 
   const save: StepArchiveShape["save"] = Effect.fnUntraced(
     function* (threadId, kind, steps) {
