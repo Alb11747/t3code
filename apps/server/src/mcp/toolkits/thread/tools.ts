@@ -86,7 +86,7 @@ import { queueOriginFields } from "./queueOrigin.fork.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. `snooze_until_reset` wakes it when its next account has quota again, or when `resetWindow` resets. This thread settles or archives at turn end; a failed turn or queued message cancels it.",
+    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread, `snoozedUntil` to never wake. `snooze_until_reset` wakes it when its next account has quota again, or when `resetWindow` resets. This thread settles or archives at turn end; a failed turn or queued message cancels it. To keep a thread open until the user acts, set `needsAttention` with `t3_thread_configure` instead.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
