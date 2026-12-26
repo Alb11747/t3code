@@ -24,7 +24,6 @@ export function runSidebarDragForkSuite() {
       environmentId,
       id: ThreadId.make("waiting"),
       projectId,
-      title: "Waiting thread",
     });
     const marked = {
       ...thread,
