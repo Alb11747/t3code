@@ -5,6 +5,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  providerBehindHub,
   type ThreadAccountChoice,
   type ThreadAccountLateMove,
   threadAccountChoiceFor,
@@ -621,11 +622,15 @@ export const make = Effect.gen(function* () {
     let snapshots = yield* sources.current;
     if ((stall || (movable && !input.stallOnly)) && snapshots.length === 0) {
       const ready = yield* sources.firstRefreshDone.pipe(Effect.timeoutOption(TURN_PIN_TIMEOUT));
-      if (stall && Option.isNone(ready)) {
+      snapshots = yield* sources.current;
+      // A failed refresh also signals completion. An empty list does not prove the hub changed.
+      if (
+        stall &&
+        (Option.isNone(ready) || (snapshots.length === 0 && provider && providerBehindHub(provider)))
+      ) {
         failedWaitingPins.add(input.appThread.id);
         return yield* new RouterStallPinError({ threadId: input.appThread.id });
       }
-      snapshots = yield* sources.current;
     }
     const hubSource = provider ? instanceAccountHub(provider, snapshots) : null;
     if (hubSource?.id !== choice.sourceId) {

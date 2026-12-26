@@ -88,6 +88,7 @@ function prepareTurn(input: {
   readonly nativeThreadId?: string | null;
   readonly missingHubConfig?: boolean;
   readonly unprimed?: boolean;
+  readonly refreshFailed?: boolean;
   readonly instanceId?: string;
   readonly driver?: "claudeAgent" | "codex";
   readonly endpoint?: string;
@@ -149,7 +150,7 @@ function prepareTurn(input: {
         Layer.mock(UsageLimitSources.UsageLimitSources)({
           firstRefreshDone: input.unprimed ? Effect.never : Effect.void,
           current: Effect.succeed(
-            input.unprimed
+            input.unprimed || input.refreshFailed
               ? []
               : [
                   {
@@ -392,6 +393,12 @@ describe("ThreadAccountRouting.prepareTurn", () => {
     {
       name: "fails closed before the first hub refresh if it does not finish",
       input: { accountChoice: CHOICE, unprimed: true },
+      pins: [],
+      pinFailed: true,
+    },
+    {
+      name: "refuses a waiting turn when the first refresh finished without snapshots",
+      input: { accountChoice: CHOICE, refreshFailed: true },
       pins: [],
       pinFailed: true,
     },
