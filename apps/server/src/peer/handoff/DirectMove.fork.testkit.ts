@@ -47,12 +47,18 @@ export function runDirectMoveSuite(fixtures: ThreadHandoffFixtures) {
       readonly follow?: boolean;
       readonly thread?: Partial<Extract<OrchestrationV2ServerCommand, { type: "thread.create" }>>;
       readonly boxHasOtherProject?: boolean;
+      readonly boxHasArchivedCopy?: boolean;
     } = {},
   ) {
     const path = yield* Path.Path;
     const fileSystem = yield* FileSystem.FileSystem;
-    const { root, laptopRepo, boxRepo } = yield* makeRepos;
+    const { root, laptopRepo, boxRepo, forgeUrl } = yield* makeRepos;
     const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const archivedCopy = path.join(root, "archived-copy");
+    if (options.boxHasArchivedCopy === true) {
+      yield* git(root, ["clone", "--quiet", path.join(root, "origin.git"), archivedCopy]);
+      yield* git(archivedCopy, ["remote", "set-url", "origin", forgeUrl]);
+    }
     const other = path.join(root, "other");
     if (options.boxHasOtherProject === true) {
       yield* git(root, ["clone", "--quiet", path.join(root, "origin.git"), other]);
@@ -61,6 +67,14 @@ export function runDirectMoveSuite(fixtures: ThreadHandoffFixtures) {
     const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
       projectAt("project:box", boxRepo),
       ...(options.boxHasOtherProject === true ? [projectAt("project:other", other)] : []),
+      ...(options.boxHasArchivedCopy === true
+        ? [
+            {
+              ...projectAt("project:archived-copy", archivedCopy),
+              archivedAt: "2026-11-13T23:55:35.000Z",
+            },
+          ]
+        : []),
     ]);
     const releases = yield* Queue.unbounded<void>();
     const a = yield* makeLaptop(
@@ -159,10 +173,13 @@ export function runDirectMoveSuite(fixtures: ThreadHandoffFixtures) {
     { name: "at the end of its turn", lostReplies: 0, follow: true },
     { name: "once despite a lost import reply", lostReplies: 1, follow: true },
     { name: "when only the startup sweep sees its ended turn", lostReplies: 0, follow: false },
-  ])("an agent's move needs no card and leaves $name", ({ lostReplies, follow }) =>
+    // A PC thread kept its card on Dec 26, 2026: Lazarus had archived projects of the same repository.
+    { name: "despite an archived copy", lostReplies: 0, follow: true, boxHasArchivedCopy: true },
+  ])("an agent's move needs no card and leaves $name", ({ name: _, ...options }) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const t = yield* midTurn({ lostReplies, follow });
+        const { follow } = options;
+        const t = yield* midTurn(options);
         const answers = yield* Effect.all([t.ask(), t.ask()], { concurrency: "unbounded" });
         expect([...answers, yield* t.ask()].map(({ state }) => state)).toEqual([
           "queued",

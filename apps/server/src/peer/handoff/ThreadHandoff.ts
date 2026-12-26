@@ -433,6 +433,7 @@ const make = Effect.gen(function* () {
       const page: {
         readonly projects: ReadonlyArray<
           ThreadHandoffProjectChoice & {
+            readonly archivedAt?: string | null | undefined;
             readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
           }
         >;
@@ -440,8 +441,8 @@ const make = Effect.gen(function* () {
       } = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
         .pipe(Effect.mapError(fromRemote));
-      for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
-        if (repositoryIdentity?.canonicalKey === key) {
+      for (const { id, title, workspaceRoot, repositoryIdentity, archivedAt } of page.projects) {
+        if (archivedAt == null && repositoryIdentity?.canonicalKey === key) {
           matchesById.set(id, { id, title, workspaceRoot });
         }
       }

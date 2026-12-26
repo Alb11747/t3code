@@ -173,6 +173,26 @@ const seedProjects = (projects: ReadonlyArray<Project>) =>
           },
         }),
       );
+      const archived = projects.filter((project) => project.archivedAt != null);
+      yield* Effect.forEach(archived, (project, index) =>
+        store.apply({
+          sequence: projects.length + index + 1,
+          eventId: EventId.make(`archive-project:${project.id}`),
+          aggregateKind: "project",
+          aggregateId: project.id,
+          occurredAt: project.createdAt,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.meta-updated",
+          payload: {
+            projectId: project.id,
+            archivedAt: project.archivedAt,
+            updatedAt: project.updatedAt,
+          },
+        }),
+      );
     }),
   ).pipe(Layer.provide(ProjectStore.layer));
 
