@@ -368,6 +368,8 @@ import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePoli
 import {
   DELEGATED_ROUTER_PAUSE_PREFIX,
   routerWorkQuotaPending,
+  accountChoiceMoves,
+  recheckRouterPause,
   routerWorkQuotaReset,
 } from "./RouterQuotaPause.fork.ts";
 import {
@@ -24454,6 +24456,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !sameThreadAccountChoice(command.replaces, thread.accountChoice)
         )
           break;
+        const now = yield* DateTime.now;
+        // T3's own replacements rename an account or end a used move; the wait stays right.
+        const [paused] =
+          command.replaces === undefined &&
+          thread.limitRecovery?.autoResume &&
+          accountChoiceMoves(thread, command.accountChoice, now)
+            ? yield* projectionStore
+                .getLimitRecoveryCandidates({
+                  threadId: thread.id,
+                  now,
+                  autoResume: false,
+                  snooze: false,
+                  includePendingResumes: true,
+                })
+                .pipe(mapDispatchError(command))
+            : [];
         const move = command.accountMove;
         const previousMoves = thread.accountMovedAtByProviderThread;
         const { [move?.nativeThreadId ?? ""]: _replaced, ...otherMoves } =
@@ -24465,9 +24483,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           type: "thread.metadata-updated",
           threadId: thread.id,
           providerInstanceId: thread.providerInstanceId,
-          occurredAt: yield* DateTime.now,
+          occurredAt: now,
           payload: {
             ...thread,
+            ...recheckRouterPause(paused, command.commandId, now),
             accountChoice: command.accountChoice,
             ...(command.lateMove === undefined ? {} : { accountLateMove: command.lateMove }),
             ...(command.accountMovedAt === undefined

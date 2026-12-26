@@ -5,10 +5,17 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  threadAccountChoiceFor,
+  threadAccountChoiceStalls,
+  type ThreadAccountChoice,
+} from "@t3tools/contracts/threadAccount.fork";
 import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 
+import * as DateTime from "effect/DateTime";
+import type { ProjectionLimitRecoveryCandidate } from "./ProjectionStore.ts";
 import { MAX_OVERDUE_ARM_MS } from "./usageLimitRecovery.ts";
 
 export { ROUTER_WORK_QUOTA_PAUSE };
@@ -75,4 +82,56 @@ export const routerWorkQuotaPending = (
   if (resetAt === undefined) return false;
   // A server down this long past the reset never arms recovery.
   return recovery !== undefined || nowMs - Date.parse(resetAt) <= MAX_OVERDUE_ARM_MS;
+};
+
+/** Whether `next` sends the thread's requests elsewhere; a repeated pick only has a new stamp. */
+export const accountChoiceMoves = (
+  thread: Pick<OrchestrationV2AppThread, "accountChoice" | "modelSelection">,
+  next: ThreadAccountChoice | null,
+  now: DateTime.Utc,
+) => {
+  const key = (stored: ThreadAccountChoice | null | undefined) => {
+    const choice = threadAccountChoiceFor(stored, thread.modelSelection.instanceId);
+    return (
+      choice &&
+      JSON.stringify([
+        choice.sourceId,
+        choice.account,
+        threadAccountChoiceStalls(choice, DateTime.toEpochMillis(now)),
+      ])
+    );
+  };
+  return key(thread.accountChoice) !== key(next);
+};
+
+/**
+ * Makes a router pause's armed wait due now, because its reset belongs to the account the thread
+ * left. The router judges the retry, so a full new account only sets a new wait. Any other hold, a
+ * snooze the user set and a wait that is already due stay as they are.
+ */
+export const recheckRouterPause = (
+  paused: ProjectionLimitRecoveryCandidate | undefined,
+  requestId: CommandId,
+  now: DateTime.Utc,
+): Pick<
+  OrchestrationV2AppThread,
+  "limitRecovery" | "snoozedUntil" | "snoozedAt" | "lastSnoozeWakeAt"
+> => {
+  const recovery = paused?.limitRecovery;
+  if (
+    paused?.routerQuotaPause !== true ||
+    paused.codex === true ||
+    !recovery?.autoResume ||
+    recovery.runId !== paused.latestRunId
+  )
+    return {};
+  const nowMs = DateTime.toEpochMillis(now);
+  const checkMs = Date.parse(recovery.nextCheckAt ?? recovery.resetAt);
+  const snoozedMs = paused.snoozedUntil ? DateTime.toEpochMillis(paused.snoozedUntil) : 0;
+  const ownsSnooze = recovery.snooze === true && snoozedMs === checkMs;
+  if (checkMs <= nowMs || (snoozedMs > nowMs && !ownsSnooze)) return {};
+  return {
+    limitRecovery: { ...recovery, nextCheckAt: DateTime.formatIso(now), requestId },
+    ...(ownsSnooze ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: now } : {}),
+  };
 };

@@ -184,7 +184,7 @@ A Codex subagent already allowed to use credits starts despite another run's pla
 
 ### account-choice
 
-T3 owns each thread's account and wait preference. Changes increase its version. Repeating the same choice changes nothing. The newest version applies even before a running provider sees it. An account choice applies as asked, without a separate consent, even when the conversation's earlier thinking cannot follow it to the new account.
+T3 owns each thread's account and wait preference. Changes increase its version. Repeating the same choice changes nothing. The newest version applies even before a running provider sees it. An account choice applies as asked, without a separate consent, even when the conversation's earlier thinking cannot follow it to the new account. When the router has paused a Claude thread, changing its account or wait preference checks the wait again at once, because the reset belonged to the old choice. A stop, the user's snooze and any other hold stay.
 
 A moved Claude conversation needs a new process. While the old one runs background work or has a result Claude has not read, new messages stay queued in their normal order instead of failing or ending that work. The sender and whoever changed the account learn what they wait for. A turn that failed before a message was sent or the queue resumed does not hold it any longer. Only that work's own wake runs first, in the old process. The queue goes on when the work ends, or at once after a change that lets the old process take the message. A session's scheduled jobs hold nothing.
 

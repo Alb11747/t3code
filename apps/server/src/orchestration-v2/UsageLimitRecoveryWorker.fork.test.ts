@@ -47,7 +47,11 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
 import { makePolicyWake } from "./RouterPolicyWake.fork.ts";
 import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
-import { layerTest } from "./ThreadStop.fork.testkit.ts";
+import { EventId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ROUTER_WORK_QUOTA_PAUSE } from "@t3tools/contracts/claudeKeepWarm.fork";
+import { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits";
+import * as EventSink from "./EventSink.ts";
+import { createWatchingThread, delegate, layerTest, send } from "./ThreadStop.fork.testkit.ts";
 describe("limitRecoveryCommand arming", () => {
   it("arms Until Reset without inventing a reset and leaves Return Error disarmed", () => {
     const thread = {
@@ -521,4 +525,180 @@ it.effect.each([
     yield* TestClock.adjust(1);
     assert.deepEqual(yield* Queue.clear(wakes), [undefined]);
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerTest, ServerSettings.layerTest()))),
+);
+
+const accountChoice = (account: string, stall = true) => ({
+  sourceId: UsageLimitSourceId.make("hub"),
+  account: RouterAccountAlias.make(`account-${account.repeat(16)}`),
+  stall,
+});
+
+// Regression: a delegated Claude thread that the router paused slept until its old account's reset after
+// it was moved to an account with room.
+it.effect.each<{
+  readonly name: string;
+  readonly choices: ReadonlyArray<ReturnType<typeof accountChoice> | null>;
+  readonly wakes: boolean;
+  readonly hold?: "provider" | "codex" | "stopped" | "user-snooze" | "recovery-snooze";
+  readonly replaces?: boolean;
+}>([
+  { name: "another account resumes it once", choices: [accountChoice("b")], wakes: true },
+  {
+    name: "two quick changes resume it once",
+    choices: [accountChoice("b"), accountChoice("c")],
+    wakes: true,
+  },
+  { name: "Automatic resumes it once", choices: [null], wakes: true },
+  {
+    name: "another account ends the snooze of the wait",
+    choices: [accountChoice("b")],
+    wakes: true,
+    hold: "recovery-snooze",
+  },
+  { name: "the same account changes nothing", choices: [accountChoice("a")], wakes: false },
+  {
+    name: "T3's own replacement changes nothing",
+    choices: [accountChoice("b")],
+    wakes: false,
+    replaces: true,
+  },
+  ...(["provider", "codex", "stopped", "user-snooze"] as const).map((hold) => ({
+    name: `a ${hold} hold stays`,
+    choices: [accountChoice("b")],
+    wakes: false,
+    hold,
+  })),
+])("an account change on a router-paused thread: $name", ({ choices, wakes, hold, replaces }) =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(nowMs);
+    const engine = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const parentId = ThreadId.make("thread:account-parent");
+    yield* createWatchingThread(parentId, 1);
+    yield* send(parentId, "work", "start_immediately");
+    const threadId = yield* delegate(parentId, "paused work");
+    const { thread, runs, providerThreads } = yield* engine.getThreadProjection(threadId);
+    const run = runs[0]!;
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 48 }));
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("event:account:choice"),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...thread, accountChoice: accountChoice("a") },
+        },
+        {
+          id: EventId.make("event:account:run"),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: {
+            ...run,
+            status: "failed",
+            // The adapter here is Codex; without its provider thread the run counts as Claude's.
+            providerThreadId: hold === "codex" ? providerThreads[0]!.id : null,
+            completedAt: now,
+          },
+        },
+        {
+          id: EventId.make("event:account:error"),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make("item:account:error"),
+            type: "error",
+            threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "failed",
+            title: "Usage limit reached",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            failure: {
+              class: "usage_limit",
+              message: "Plan limit reached.",
+              code: hold === "provider" ? "usageLimitExceeded" : ROUTER_WORK_QUOTA_PAUSE,
+              retryable: null,
+              resetAt,
+            },
+          },
+        },
+      ],
+    });
+    yield* Layer.build(
+      UsageLimitRecoveryWorker.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Scheduler.layer,
+            Layer.succeed(ThreadUsage.ThreadUsageCheck, {
+              refreshCodexCreditPolicies: Effect.void,
+              changes: Stream.never,
+              check: () => Effect.succeed({ status: "unknown" }),
+            }),
+            ServerSettings.layerTest({
+              autoResumeLimitedThreads: true,
+              snoozeLimitedThreads: hold === "recovery-snooze",
+            }),
+          ),
+        ),
+      ),
+    );
+    const read = engine.getThreadProjection(threadId);
+    yield* TestClock.adjust("1 minute");
+    assert.isTrue((yield* read).thread.limitRecovery?.autoResume);
+    assert.equal((yield* read).thread.snoozedUntil != null, hold === "recovery-snooze");
+    if (hold === "stopped") {
+      yield* engine.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("command:account:stop"),
+        threadId,
+      });
+    }
+    if (hold === "user-snooze") {
+      yield* engine.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make("command:account:snooze"),
+        threadId,
+        snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 24 })),
+      });
+    }
+    const before = (yield* read).thread;
+    for (const [index, choice] of choices.entries()) {
+      yield* engine.dispatch({
+        type: "thread.account-choice.set",
+        commandId: CommandId.make(`command:account:set:${index}`),
+        threadId,
+        accountChoice:
+          // Each pick of a one-time move carries its own stamp.
+          choice && {
+            ...choice,
+            movePin: { threadId, sentAt: DateTime.formatIso(yield* DateTime.now) },
+          },
+        ...(replaces ? { replaces: before.accountChoice ?? null } : {}),
+      });
+    }
+    yield* TestClock.adjust("1 minute");
+    const after = yield* read;
+    assert.lengthOf(after.runs, wakes ? 2 : 1);
+    if (wakes) {
+      assert.equal(after.runs[1]?.usageLimitContinuationOfRunId, run.id);
+      assert.isNull(after.thread.snoozedUntil ?? null);
+      yield* TestClock.adjust("49 hours");
+      assert.lengthOf((yield* read).runs, 2);
+    } else {
+      assert.deepEqual(after.thread.limitRecovery, before.limitRecovery);
+      assert.deepEqual(after.thread.snoozedUntil, before.snoozedUntil);
+    }
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
