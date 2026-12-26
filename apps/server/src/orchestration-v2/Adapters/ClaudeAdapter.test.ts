@@ -4653,11 +4653,13 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         assert.equal(statuses.get(recorded), "completed");
         // The fork warns about unconfirmed delivery even after the query closes.
         assert.equal(statuses.get(queued), "cancelled");
-        const warnings = h.harness.eventsOf("turn_item.updated").flatMap(({ turnItem }) =>
-          turnItem.type === "system_notice" && turnItem.title === "Steer delivery not confirmed"
-            ? [turnItem.message]
-            : [],
-        );
+        const warnings = h.harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem }) =>
+            turnItem.type === "system_notice" && turnItem.title === "Steer delivery not confirmed"
+              ? [turnItem.message]
+              : [],
+          );
         assert.lengthOf(warnings, 1);
         assert.include(warnings[0], "Check the docs");
       }).pipe(Effect.provide(layerAdapterTest)),
