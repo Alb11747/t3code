@@ -157,7 +157,11 @@ import {
 import { useQuietThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { NeedsAttentionDeadlineLine, NeedsAttentionTimeLeft } from "./NeedsAttentionDeadline.fork";
-import { SidebarRunningCount, SidebarUnreadAnswerDot } from "./SidebarLeadTraits.fork";
+import {
+  SidebarLeadState,
+  SidebarRunningCount,
+  SidebarUnreadAnswerDot,
+} from "./SidebarLeadTraits.fork";
 import { SidebarNeedsYouLine } from "./SidebarNeedsYou.fork";
 import { SidebarReportFolderToggle } from "./SidebarReportFolderToggle.fork";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
@@ -1055,6 +1059,8 @@ type SidebarThreadRowProps = {
   /** Fork: a lead's row in Leads, and how many of its workers run. */
   leadRow?: boolean | undefined;
   leadRunningCount?: number | undefined;
+  /** Fork: a row under an open lead, on one line of the lead's height. */
+  underLead?: boolean | undefined;
   /** Fork: the row's id in the list when the thread has another row that holds its key. */
   rowId?: string | undefined;
 };
@@ -1540,14 +1546,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isActive: props.isActive,
   });
 
+  const leadRow = props.leadRow === true;
+  // Fork: rows in an open Leads section show their state as an icon beside the hover controls.
+  const leadLine = leadRow || props.underLead === true;
   // A spacer on the title's line takes the free space, so the title keeps its natural width.
+  // Fork: a lead's running count sits right after its title, so that title keeps it too.
   const titleStretches =
-    variant !== "card" ||
-    !(["top", "middle", "bottom"] as const).some(
-      (line) =>
-        props.layout[line].some((token) => token.id === "title") &&
-        props.layout[line].some((token) => token.id === "spacer"),
-    );
+    !leadRow &&
+    (variant !== "card" ||
+      !(["top", "middle", "bottom"] as const).some(
+        (line) =>
+          props.layout[line].some((token) => token.id === "title") &&
+          props.layout[line].some((token) => token.id === "spacer"),
+      ));
   // Cards can let a long title wrap onto a second line; slim and folder rows stay one line.
   const titleWraps =
     variant === "card" &&
@@ -1573,6 +1584,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
+        // Fork: beside its count, state and hover controls, a lead's title gives way first.
+        leadLine && "min-w-0",
         shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
@@ -1633,29 +1646,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       <SidebarReportFolderToggle
         count={props.reportFolderCount}
         expanded={props.reportFolderExpanded === true}
-        dot={props.reportFolderDot ?? null}
+        dot={leadRow ? null : (props.reportFolderDot ?? null)}
         onToggle={() => props.onToggleReportFolder?.(threadKey)}
+        chevronOnly={leadRow}
       />
+    ) : leadRow ? (
+      // Keeps the titles of all leads in one column.
+      <span aria-hidden className="-ms-1 w-5 shrink-0" />
     ) : null;
 
-  // Fork: rows in Needs you and Leads keep the title's line for the title: a status is an icon
-  // there, and a lead's folder and running count go under it.
-  const sectionRow = props.needsYou === true || props.leadRow === true;
+  // Fork: rows in Needs you and Leads keep the title's line for the title: a status is an icon there.
+  const sectionRow = props.needsYou === true || leadRow;
   const unreadAnswer =
     isUnreadLead && topStatus?.icon !== "done" ? <SidebarUnreadAnswerDot /> : null;
-  const leadLine =
-    props.leadRow === true && (reportFolderToggle !== null || (props.leadRunningCount ?? 0) > 0) ? (
-      <div className="flex min-h-4 min-w-0 items-center gap-2">
-        {reportFolderToggle}
-        <SidebarRunningCount count={props.leadRunningCount ?? 0} />
-      </div>
-    ) : null;
+  const showsWakeTime = variantAction === "unsnooze" && props.snoozedUntil !== null;
+  // A lead's unread dot already says that an answer is ready.
+  const leadStatus =
+    pendingSync || showsWakeTime || (leadRow && topStatus?.icon === "done") ? null : topStatus;
   const secondLine =
     props.needsYou === true ? (
       <SidebarNeedsYouLine thread={thread} lead={props.needsYouLead} />
-    ) : (
-      leadLine
-    );
+    ) : null;
 
   const prBadgeShape = useSharedThreadPullRequestBadge(
     thread.environmentId,
@@ -2115,11 +2126,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           : "[contain-intrinsic-size:auto_--spacing(13.5)]"
         : outline
           ? "[contain-intrinsic-size:auto_--spacing(6)]"
-          : "[contain-intrinsic-size:auto_--spacing(9)]",
+          : leadLine
+            ? "[contain-intrinsic-size:auto_--spacing(8)]"
+            : "[contain-intrinsic-size:auto_--spacing(9)]",
     );
     // Outline rows show no time, so the hover controls take their own room instead of covering
-    // the traits at the end of the line.
-    const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
+    // the traits at the end of the line. The state in a Leads row stays beside them.
+    const ownRoom = outline || leadLine;
+    const controlsTakeRoom = ownRoom && "group-any-hover/sidebar-row:static";
     // The label only steps aside for a control that takes its place.
     const hoverControlRenders =
       variantAction === "unsnooze"
@@ -2191,9 +2205,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 outline && skipOffscreenClassName,
                 multiline || secondLine !== null
                   ? "flex flex-col justify-center px-2.5 py-1.5"
-                  : "flex h-9 items-center gap-2.5 px-2.5",
+                  : cn(
+                      "flex items-center px-2.5",
+                      leadLine ? "h-8" : "h-9",
+                      leadLine ? "gap-1.5" : "gap-2.5",
+                    ),
                 // Lines titles up with the folder name, past its chevron and icon.
                 outline ? "ps-3" : inFolder && !props.reportNested && !sectionRow && "ps-9",
+                // Fork: past the start of the lead's title.
+                props.underLead && (shows("projectIcon") ? "ps-11" : "ps-6"),
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -2213,7 +2233,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 : "contents"
             }
           >
-            {(inFolder && !sectionRow) || !shows("projectIcon") ? null : (
+            {(inFolder && !props.needsYou) || !shows("projectIcon") ? null : (
               <span
                 className={cn(
                   "flex shrink-0 items-center transition-opacity",
@@ -2231,11 +2251,23 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               </span>
             )}
             {outline && shows("projectIcon") ? projectFavicon : null}
-            {draftIndicator}
-            {leadLine === null ? reportFolderToggle : null}
+            {leadRow ? null : draftIndicator}
+            {reportFolderToggle}
+            {leadRow && shows("projectIcon") ? (
+              <span className="flex size-4 shrink-0">{projectFavicon}</span>
+            ) : null}
             {title}
-            {unreadAnswer}
-            {inboxBadge}
+            {leadRow ? (
+              <>
+                <SidebarRunningCount count={props.leadRunningCount ?? 0} />
+                {draftIndicator}
+              </>
+            ) : (
+              <>
+                {unreadAnswer}
+                {inboxBadge}
+              </>
+            )}
             {props.reportProjectChip && props.projectDisplayName ? (
               <span className="max-w-20 shrink truncate rounded bg-muted px-1.5 text-2xs text-muted-foreground">
                 {props.projectDisplayName}
@@ -2249,14 +2281,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : multiline ? (
               titleLineItems
             ) : null}
-            {pinIndicator}
+            {leadRow ? null : pinIndicator}
             {hostPressureIcon}
-            {multiline || !shows("terminals") ? null : terminalStatusIcon}
-            {multiline || !shows("issues") ? null : issueBadge}
+            {multiline || leadRow || !shows("terminals") ? null : terminalStatusIcon}
+            {multiline || leadRow || !shows("issues") ? null : issueBadge}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
               </span>
+            ) : null}
+            {leadLine ? (
+              <SidebarLeadState
+                unread={isUnreadLead}
+                status={leadStatus}
+                icon={
+                  leadStatus === null ? null : leadStatus.icon === "done" ? (
+                    <CheckIcon aria-hidden className="size-3" />
+                  ) : (
+                    <TopStatusIcon icon={leadStatus.icon} />
+                  )
+                }
+              />
             ) : null}
             {sortable?.isDragging ? (
               dragDestination
@@ -2264,7 +2309,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span
                 className={cn(
                   "relative flex h-6 shrink-0 items-center justify-end",
-                  outline ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto min-w-8",
+                  outline
+                    ? "-ml-2.5 *:not-empty:ml-2.5"
+                    : leadLine
+                      ? "-ml-1.5 *:not-empty:ml-1.5"
+                      : "ml-auto min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
@@ -2276,7 +2325,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     // Snooze and Settle are wider than the time, so they take its place instead of
                     // covering the title. Hidden, it must not take their clicks.
                     hoverControlRenders &&
-                      ((variantAction === "settle" && showSnoozeButton) || outline) &&
+                      ((variantAction === "settle" && showSnoozeButton) || ownRoom) &&
                       "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
                     // The open menu takes the row's hover, so it holds the label where hover put it.
                     snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
@@ -2292,7 +2341,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       <AlarmClockIcon aria-hidden className="size-3" />
                       <SnoozeWakeLabel snoozedUntil={props.snoozedUntil} />
                     </span>
-                  ) : (inFolder || isWokeStatus) && topStatus ? (
+                  ) : leadRow || (leadLine && topStatus) ? null : (inFolder || isWokeStatus) &&
+                    topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
                     // Outline rows keep the room for the title and show the icon alone.
                     <span
@@ -2364,7 +2414,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       "pointer-events-none absolute inset-y-0 right-0 -mr-2 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
                       showSnoozeButton && "group-any-hover/sidebar-row:static",
                       controlsTakeRoom,
-                      showSnoozeButton && "has-[:focus-visible]:static",
+                      (showSnoozeButton || leadLine) && "has-[:focus-visible]:static",
                       snoozeMenuOpen && "pointer-events-auto static opacity-100",
                     )}
                   >

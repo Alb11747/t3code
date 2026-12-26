@@ -158,6 +158,7 @@ import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useSidebarReportFolders } from "./sidebar/useSidebarReportFolders.fork";
 import { SidebarReportChildRow } from "./sidebar/SidebarReportChildRow.fork";
 import { SidebarStaticSectionHeader, SidebarThreadsHeader } from "./sidebar/SidebarNeedsYou.fork";
+import { SidebarLeadIndent } from "./sidebar/SidebarLeadTraits.fork";
 import {
   SidebarLeadBlock,
   SidebarLeadRow,
@@ -4560,7 +4561,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       // Fork: set on the thread's own row in Needs you or Leads.
                       placed?:
                         | { readonly kind: "needs-you"; readonly item: NeedsYouItem }
-                        | { readonly kind: "lead"; readonly runningCount: number },
+                        | { readonly kind: "lead"; readonly runningCount: number }
+                        | { readonly kind: "under-lead" },
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -4613,6 +4615,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           leadRunningCount={
                             placed?.kind === "lead" ? placed.runningCount : undefined
                           }
+                          underLead={placed?.kind === "under-lead"}
                           rowId={isSecondRow ? secondRowId(threadKey) : undefined}
                           reportNested={reportOwner !== undefined}
                           reportDone={reportDone}
@@ -4765,6 +4768,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const children = placedChildren ?? reportChildrenByOwnerKey.get(ownerKey);
                       const doneCount = children?.done.length ?? 0;
                       const open = children?.doneExpanded ?? false;
+                      const underLead = placed?.kind === "lead";
                       const renderChild = (child: EnvironmentThreadShell, done = false) =>
                         renderThreadRow(
                           child,
@@ -4772,6 +4776,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           undefined,
                           thread,
                           done,
+                          underLead ? { kind: "under-lead" } : undefined,
                         );
                       return [
                         renderThreadRow(thread, section, folderRow, undefined, false, placed),
@@ -4789,6 +4794,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               onClick={() => toggleDoneReports(ownerKey)}
                               className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-sm px-2.5 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                             >
+                              {underLead ? <SidebarLeadIndent layout={rowLayout} /> : null}
                               <ChevronRightIcon
                                 aria-hidden
                                 className={cn("size-3", open && "rotate-90")}
@@ -4837,7 +4843,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         <SidebarLeadsHeader
                           key="leads-header"
                           count={leads.length}
-                          runningCount={leads.reduce((sum, lead) => sum + lead.runningCount, 0)}
                           unread={hasUnreadLead}
                           expanded={leadsExpanded}
                           onToggle={toggleLeads}

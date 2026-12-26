@@ -3,6 +3,7 @@ import { plural, part, msg, useGT, useMessages } from "gt-react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const DOT_CLASS_NAME = {
   attention: "bg-warning",
@@ -26,6 +27,8 @@ export function SidebarReportFolderToggle(props: {
   /** The most urgent state among the closed folder's threads, as a project folder shows it. */
   readonly dot: keyof typeof DOT_CLASS_NAME | null;
   readonly onToggle: () => void;
+  /** The chevron alone, in a fixed width, with the count in a tooltip. */
+  readonly chevronOnly?: boolean | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -34,17 +37,18 @@ export function SidebarReportFolderToggle(props: {
     event.stopPropagation();
     props.onToggle();
   };
-  return (
+  const countLabel = gt`${plural({ count: props.count }, { one: part`${{ count: props.count }} reporting thread`, other: part`${{ count: props.count }} reporting threads` })}`;
+  const button = (
     <button
       type="button"
       aria-expanded={props.expanded}
-      aria-label={
-        gt`${plural({ count: props.count }, { one: part`${{ count: props.count }} reporting thread`, other: part`${{ count: props.count }} reporting threads` })}` +
-        (props.dot ? m(DOT_LABEL[props.dot]) : "")
-      }
+      aria-label={countLabel + (props.dot ? m(DOT_LABEL[props.dot]) : "")}
       onClick={handleClick}
       onDoubleClick={(event) => event.stopPropagation()}
-      className="-ms-1 inline-flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-sm pe-1 text-xs tabular-nums text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className={cn(
+        "-ms-1 inline-flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-sm text-xs tabular-nums text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        props.chevronOnly ? "w-5 justify-center" : "pe-1",
+      )}
     >
       <ChevronRightIcon
         aria-hidden
@@ -53,7 +57,7 @@ export function SidebarReportFolderToggle(props: {
           props.expanded && "rotate-90",
         )}
       />
-      {props.count}
+      {props.chevronOnly ? null : props.count}
       {props.dot ? (
         <span
           aria-hidden
@@ -62,4 +66,5 @@ export function SidebarReportFolderToggle(props: {
       ) : null}
     </button>
   );
+  return props.chevronOnly ? <SharedTooltipTrigger render={button} label={countLabel} /> : button;
 }
