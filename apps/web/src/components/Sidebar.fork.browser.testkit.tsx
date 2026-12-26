@@ -56,7 +56,7 @@ export function runSidebarDragForkSuite() {
     });
 
     await using screen = await render(
-      <SidebarProvider>
+      <SidebarProvider style={{ width: 280 }}>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
         <div
           {...threadContextDropTargetProps()}
@@ -77,6 +77,7 @@ export function runSidebarDragForkSuite() {
     );
     const from = row.getBoundingClientRect();
     const to = composer.getBoundingClientRect();
+    expect(row.closest("ul")!.getBoundingClientRect().right).toBeLessThan(to.left);
     const pointer = (type: string, x: number, y: number, buttons: number) =>
       new PointerEvent(type, {
         bubbles: true,
