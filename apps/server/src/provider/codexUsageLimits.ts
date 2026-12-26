@@ -225,10 +225,7 @@ export function mergeCodexRateLimits(
   return { ...(samePlan ? previous : {}), ...update };
 }
 
-function activeCodexUsageLimit(
-  snapshot: CodexRateLimitSnapshot | undefined,
-  now: DateTime.Utc,
-) {
+function activeCodexUsageLimit(snapshot: CodexRateLimitSnapshot | undefined, now: DateTime.Utc) {
   if (!snapshot) return undefined;
   const nowMs = DateTime.toEpochMillis(now);
   let resetAt: string | undefined;
