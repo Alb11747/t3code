@@ -74,8 +74,10 @@ export function isReadOnlyCommand(command: string): boolean {
   if (words === null) return false;
   const [program, ...args] = words;
   if (program === "git") {
-    const [subcommand, ...options] = args;
+    const [subcommand, conversion, ...options] = args;
     if (subcommand !== "log" && subcommand !== "show") return false;
+    // A configured text converter can run a program even for a plain git show.
+    if (conversion !== "--no-textconv") return false;
     // Git also accepts shortened options, so only known ones pass: `--output` writes a file.
     return options.every((option) => !option.startsWith("-") || GIT_READ_OPTION.test(option));
   }
@@ -98,7 +100,7 @@ export function promptHelperDenial(toolName: string, toolInput: unknown): string
       isReadOnlyCommand(input.command)
     )
       return null;
-    return "This helper only reads. In Bash it can run one plain ls, cat, head, tail, wc, grep, rg, git log or git show command, without pipes, redirects, variables or globs. Use Read, Grep and Glob for the rest.";
+    return "This helper only reads. In Bash it can run one plain ls, cat, head, tail, wc, grep, rg, git log --no-textconv or git show --no-textconv command, without pipes, redirects, variables or globs. Use Read, Grep and Glob for the rest.";
   }
   return "This helper only reads and asks questions. It cannot change files or start other work.";
 }

@@ -14,9 +14,9 @@ describe("isReadOnlyCommand", () => {
     "grep -rn 'a;b' .",
     "grep --include='*.ts' -rn --max-count=3 x -- -a",
     "head -n 20 src/a.ts",
-    "git log --oneline -5 -- src",
-    "git log -p --since='2 weeks ago'",
-    "git show HEAD~1:src/a.ts",
+    "git log --no-textconv --oneline -5 -- src",
+    "git log --no-textconv -p --since='2 weeks ago'",
+    "git show --no-textconv HEAD~1:src/a.ts",
   ])("allows %s", (command) => {
     expect(isReadOnlyCommand(command)).toBe(true);
   });
@@ -56,14 +56,20 @@ describe("isReadOnlyCommand", () => {
     "find . -delete",
     "sed -i s/a/b/ a",
     "sort -o a b",
+    "git log --oneline -5 -- src",
+    "git log -p --since='2 weeks ago'",
+    "git show HEAD~1:src/a.ts",
+    "git show HEAD",
+    "git show -- --no-textconv",
+    "git log --no-textconv --textconv",
     "git status",
     "git diff",
-    "git log --output=a",
-    "git log --outp=a",
-    "git show --ext-diff",
-    "git show --format=%GG",
+    "git log --no-textconv --output=a",
+    "git log --no-textconv --outp=a",
+    "git show --no-textconv --ext-diff",
+    "git show --no-textconv --format=%GG",
     "git -c core.pager=./run.sh log",
-    "git log --exec=x",
+    "git log --no-textconv --exec=x",
   ])("refuses %s", (command) => {
     expect(isReadOnlyCommand(command)).toBe(false);
   });
