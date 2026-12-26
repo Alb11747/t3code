@@ -1202,6 +1202,7 @@ export const layer: Layer.Layer<
         const cancelled = {
           ...Struct.omit(queued, ["steerWhenReadyRunId"]),
           ...settled,
+          ...(queued.delegatedTaskId === undefined ? {} : { joinedRunId: run.id }),
           queuePosition: null,
         };
         for (const update of [
