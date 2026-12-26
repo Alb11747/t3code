@@ -43,7 +43,7 @@ const limits = (
 const ofRule = (effective: number) =>
   ({ effective, source: "rule", match: { threadType: "coordinator" } }) as const;
 
-it("shows each limit a rule or the thread sets beside its context", async () => {
+it("scales the context and both ticks to a smaller provider limit", async () => {
   await using _screen = await render(
     <ThreadDetailsContext
       usage={usage}
@@ -54,9 +54,80 @@ it("shows each limit a rule or the thread sets beside its context", async () => 
       })}
     />,
   );
-  for (const text of ["Reminder", "150k", "Auto-compact", "300k", "Provider limit", "400k"]) {
+  for (const text of ["Reminder", "150k", "Auto-compact", "300k", "101k / 400k"]) {
     await expect.element(page.getByText(text, { exact: true })).toBeVisible();
   }
+  await expect.element(page.getByText("Provider limit")).not.toBeInTheDocument();
+  const row = page.getByRole("img", { name: /^Context: 25% used/ });
+  expect(row.element().querySelectorAll('[style*="left:"]')).toHaveLength(2);
+  expect(row.element().querySelector('[style*="37.5%"]')).not.toBeNull();
+  expect(row.element().querySelector('[style*="75%"]')).not.toBeNull();
+  await row.hover();
+  await expect.element(page.getByText("Full model window: 475k tokens")).toBeVisible();
+});
+
+it("marks the reported compaction point without configured limits", async () => {
+  await using _screen = await render(
+    <ThreadDetailsContext
+      usage={{ ...usage, autoCompactThreshold: 190_000 }}
+      compactionLimits={null}
+    />,
+  );
+  const row = page.getByRole("img", { name: /^Context:/ });
+  const marks = row.element().querySelectorAll('[style*="left:"]');
+  expect(marks).toHaveLength(1);
+  expect(marks[0]?.getAttribute("style")).toContain("40%");
+});
+
+it.each([
+  { name: "auto-compact is off", autoCompact: { effective: "off", source: "default" } },
+  { name: "both limits coincide", autoCompact: ofRule(200_000) },
+  { name: "auto-compact is at the maximum", autoCompact: ofRule(400_000) },
+] as const)("marks only the midpoint when $name", async ({ autoCompact }) => {
+  await using _screen = await render(
+    <ThreadDetailsContext
+      usage={usage}
+      compactionLimits={limits({
+        reminder: ofRule(200_000),
+        autoCompact,
+        provider: ofRule(400_000),
+      })}
+    />,
+  );
+  const row = page.getByRole("img", { name: /^Context:/ });
+  const marks = row.element().querySelectorAll('[style*="left:"]');
+  expect(marks).toHaveLength(1);
+  expect(marks[0]?.getAttribute("style")).toContain("50%");
+});
+
+it.each([
+  { effective: "off", value: "off" },
+  { effective: 500_000, value: "500k" },
+] as const)(
+  "keeps the model window for provider limit $effective",
+  async ({ effective, value }) => {
+    await using _screen = await render(
+      <ThreadDetailsContext
+        usage={usage}
+        compactionLimits={limits({ provider: { effective, source: "thread", saved: effective } })}
+      />,
+    );
+    await expect.element(page.getByText("101k / 475k")).toBeVisible();
+    await expect.element(page.getByText("Provider limit")).toBeVisible();
+    await expect.element(page.getByText(value, { exact: true })).toBeVisible();
+  },
+);
+
+it("fills the bar without clipping the token count above the provider limit", async () => {
+  await using _screen = await render(
+    <ThreadDetailsContext
+      usage={{ ...usage, usedTokens: 410_000 }}
+      compactionLimits={limits({ provider: ofRule(400_000) })}
+    />,
+  );
+  await expect.element(page.getByText("410k / 400k")).toBeVisible();
+  const row = page.getByRole("img", { name: /^Context: 100% used/ });
+  expect(row.element().querySelector('.bg-error[style*="100%"]')).not.toBeNull();
 });
 
 it("warns where the provider's limit would interrupt a turn", async () => {
@@ -66,7 +137,7 @@ it("warns where the provider's limit would interrupt a turn", async () => {
       compactionLimits={limits({ autoCompact: ofRule(300_000), provider: ofRule(250_000) }, true)}
     />,
   );
-  await page.getByText("Provider limit", { exact: true }).hover();
+  await page.getByText("Context", { exact: true }).hover();
   await expect.element(page.getByText(/reached before auto-compact/)).toBeVisible();
 });
 

@@ -13213,5 +13213,6 @@
   "045076474aac3ec0": "Failed to update the lead mark",
   "f8935e4b0c643882": "Use subscription quota unless a Codex thread explicitly allows paid credits. Works only behind a quota router: a direct Codex login can use purchased credits.",
   "9e0308eb0819e5ec": "Keep a copy of deleted tool calls",
-  "874c4dd303654428": "Save tool calls to compressed files beside the database before Delete old tool calls removes them. They come back when you open the thread. Deleting a thread deletes its files. Database backups do not include them."
+  "874c4dd303654428": "Save tool calls to compressed files beside the database before Delete old tool calls removes them. They come back when you open the thread. Deleting a thread deletes its files. Database backups do not include them.",
+  "27d1911ecf972233": ["Full model window: ", ["tokens"], " tokens"]
 }

@@ -60,6 +60,9 @@ import {
   resolveThreadDetailsLimits,
   resolveThreadHttpQuotas,
 } from "./ThreadDetailsUsage.logic";
+import { windowEndsWithPlan } from "@t3tools/shared/planEnd.fork";
+import { formatWindowResetOrEnd } from "../usage/UsageAccountDetails.fork";
+import { contextMeter } from "./ThreadDetailsContext.fork";
 import { CompactionLimitHelp } from "./ThreadCompactionLimits.fork";
 
 const LegacyCollapsedLimitGroups = Schema.Array(Schema.String);
@@ -357,7 +360,7 @@ function UsageAccessRow({
   );
 }
 
-/** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
+/** The thread's context window. The bar fills as context is used; ticks mark reminder and auto-compact. */
 export function ThreadDetailsContext({
   usage,
   compactionLimits = null,
@@ -366,15 +369,11 @@ export function ThreadDetailsContext({
   readonly compactionLimits?: ResolvedCompactionLimits | null;
 }) {
   const gt = useGT();
-  const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
-  const used =
-    maxTokens !== null && usage.usedPercentage !== null
-      ? Math.round(Math.max(0, Math.min(100, usage.usedPercentage)))
-      : null;
+  const { maxTokens, used, ticks, providerIsMax } = contextMeter(usage, compactionLimits);
   const threshold = compactionPoint(compactionLimits, usage.autoCompactThreshold ?? null);
   const outOfReach = autoCompactOutOfReach(compactionLimits, {
     autoCompactThreshold: usage.autoCompactThreshold ?? null,
-    maxTokens,
+    maxTokens: usage.maxTokens ?? null,
   });
   const limitLabels = {
     reminder: gt({ context: "context window row label" })`Reminder`,
@@ -382,10 +381,6 @@ export function ThreadDetailsContext({
     provider: gt({ context: "context window row label" })`Provider limit`,
   };
   const { inputTokens = null, cachedInputTokens = null, outputTokens = null } = usage;
-  const tick =
-    maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
-      ? (threshold / maxTokens) * 100
-      : null;
   const m = useMessages();
   const locale = useFormattingLocale();
   const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
@@ -423,7 +418,7 @@ export function ThreadDetailsContext({
           label={gt({ context: "context window row label" })`Context`}
           fill={used}
           tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
-          tick={tick}
+          ticks={ticks}
           muted
           value={
             maxTokens !== null
@@ -443,6 +438,19 @@ export function ThreadDetailsContext({
                 <span className="text-muted-foreground">
                   {gt`${{ used: usage.usedTokens.toLocaleString(locale) }} of ${{ max: maxTokens.toLocaleString(locale) }} tokens`}
                 </span>
+              ) : null}
+              {providerIsMax && compactionLimits ? (
+                <>
+                  <CompactionLimitHelp
+                    name="provider"
+                    limit={compactionLimits.provider}
+                    providerCompactsFirst={compactionLimits.providerCompactsFirst}
+                    outOfReach={outOfReach}
+                  />
+                  <span className="text-muted-foreground">
+                    {gt`Full model window: ${{ tokens: formatContextWindowTokens(usage.maxTokens ?? null, locale) }} tokens`}
+                  </span>
+                </>
               ) : null}
               {inputTokens !== null ? (
                 <span className="text-muted-foreground">
@@ -464,32 +472,34 @@ export function ThreadDetailsContext({
             </>
           }
         />
-        {shownCompactionLimits(compactionLimits).map(([name, limit]) => (
-          <UsageRow
-            key={name}
-            label={limitLabels[name]}
-            fill={null}
-            tone={
-              (name === "provider" && compactionLimits?.providerCompactsFirst) ||
-              (name === "autoCompact" && outOfReach)
-                ? "warning"
-                : null
-            }
-            value={
-              limit.effective === "off"
-                ? gt({ context: "a limit that is turned off" })`off`
-                : formatContextWindowTokens(limit.effective, locale)
-            }
-            tooltip={
-              <CompactionLimitHelp
-                name={name}
-                limit={limit}
-                providerCompactsFirst={compactionLimits?.providerCompactsFirst === true}
-                outOfReach={outOfReach}
-              />
-            }
-          />
-        ))}
+        {shownCompactionLimits(compactionLimits)
+          .filter(([name]) => name !== "provider" || !providerIsMax)
+          .map(([name, limit]) => (
+            <UsageRow
+              key={name}
+              label={limitLabels[name]}
+              fill={null}
+              tone={
+                (name === "provider" && compactionLimits?.providerCompactsFirst) ||
+                (name === "autoCompact" && outOfReach)
+                  ? "warning"
+                  : null
+              }
+              value={
+                limit.effective === "off"
+                  ? gt({ context: "a limit that is turned off" })`off`
+                  : formatContextWindowTokens(limit.effective, locale)
+              }
+              tooltip={
+                <CompactionLimitHelp
+                  name={name}
+                  limit={limit}
+                  providerCompactsFirst={compactionLimits?.providerCompactsFirst === true}
+                  outOfReach={outOfReach}
+                />
+              }
+            />
+          ))}
       </div>
     </ThreadDetailsSection>
   );
@@ -577,6 +587,11 @@ function LimitRow({
   const capacityNote = (pool && poolCapacityNote(pool, m)) || null;
   const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
   const resetsAt = "members" in window ? next?.member.window.resetsAt : window.resetsAt;
+  const single = member ?? (accounts === 1 ? next?.member : undefined);
+  const planEnd =
+    single && windowEndsWithPlan(single.account, single.window)
+      ? formatWindowResetOrEnd(single.account, single.window, now, m)
+      : null;
   const resetAt = resetsAt ? Date.parse(resetsAt) : Number.NaN;
   const reset =
     resetsAt && resetAt > now
@@ -592,7 +607,9 @@ function LimitRow({
     reset
       ? accounts > 1 && next
         ? gt`+${{ percent: next.restoresPercent }}% in ${{ duration: reset.duration }} · ${{ time: reset.time }}`
-        : gt`Resets in ${{ duration: reset.duration }} · ${{ time: reset.time }}`
+        : planEnd
+          ? `${planEnd} · ${reset.time}`
+          : gt`Resets in ${{ duration: reset.duration }} · ${{ time: reset.time }}`
       : null,
     capacityNote,
     sourceLabels.length > 0 ? gt`From ${{ sources: sourceLabels.join(", ") }}` : null,
@@ -688,7 +705,7 @@ export function UsageRow({
   label,
   fill,
   tone,
-  tick = null,
+  ticks = [],
   value,
   ariaValue = value,
   description = [],
@@ -700,8 +717,8 @@ export function UsageRow({
   /** Bar fill from 0 to 100. Null hides the bar. */
   readonly fill: number | null;
   readonly tone: UsageTone;
-  /** A marker on the bar, from 0 to 100. */
-  readonly tick?: number | null;
+  /** Markers on the bar, from 0 to 100. */
+  readonly ticks?: readonly number[];
   readonly value: string;
   readonly ariaValue?: string;
   /** Tooltip details a screen reader reads after the value, as part of the row's name. */
@@ -754,13 +771,14 @@ export function UsageRow({
                 style={{ width: `max(${fill}%, 6px)` }}
               />
             ) : null}
-            {tick !== null ? (
+            {ticks.map((tick) => (
               <span
+                key={tick}
                 aria-hidden
                 className="absolute -top-[3px] h-[9px] w-px -translate-x-1/2 bg-foreground/75"
                 style={{ left: `clamp(0.5px, ${tick}%, calc(100% - 0.5px))` }}
               />
-            ) : null}
+            ))}
           </span>
         ) : null}
         <span
