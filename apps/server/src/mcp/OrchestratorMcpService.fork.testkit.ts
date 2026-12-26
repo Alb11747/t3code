@@ -533,6 +533,56 @@ export function runForkChildLookup<E, F, X>({
     );
   });
 
+  const resetAt = "2099-01-01T05:00:00.000Z";
+  const releaseAt = "2099-01-01T00:01:00.000Z";
+  for (const cacheState of [
+    { cache: "warm", cacheExpiresAt: "2099-01-01T00:45:00.000Z" },
+    { cache: "cold" },
+  ] as const) {
+    it.effect(`lists and reads a held thread with a ${cacheState.cache} cache`, () => {
+      const held = { ...cacheState, resetAt, releaseAt };
+      const thread = {
+        ...liveThreadShell(ThreadId.make("mcp:held")),
+        keepWarmHold: { kind: "pin" as const, ...held },
+      };
+      const threads = [thread];
+      return Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const list = yield* mcp.listThreads(client, { allProjects: true });
+        const read = yield* mcp.readThread(client, { threadId: thread.id });
+        for (const summary of [list.threads[0]!, read.thread]) {
+          assert.deepStrictEqual(summary.held, held);
+          assert.deepStrictEqual(summary.accountHold, held);
+        }
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorService.pipe(
+            Layer.provide(
+              dependencies(threads, {
+                listActiveThreadPage: () => Effect.succeed({ total: 1, threads }),
+                getShellSnapshot: () =>
+                  Effect.succeed({
+                    schemaVersion: 1,
+                    snapshotSequence: 0,
+                    threads,
+                    archivedThreads: [],
+                  }),
+                findThreadIdentity: () => Effect.succeed(thread),
+                getThreadRecords: () => Effect.succeed(idleThreadProjection(thread)),
+                getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(thread)),
+                getReportingThreads: () => Effect.succeed([]),
+                getPromptHelpers: () => Effect.succeed([]),
+                getRunCount: () => Effect.succeed(1),
+                getTimelinePage: () =>
+                  Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+              }),
+            ),
+          ),
+        ),
+      );
+    });
+  }
+
   it.effect("reads a sibling by its prefixless delegate ID through MCP", () => {
     const parent = ThreadId.make("mcp:synthetic-parent");
     const sibling = (request: string) => ({

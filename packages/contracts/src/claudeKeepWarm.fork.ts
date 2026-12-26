@@ -254,10 +254,12 @@ export const OrchestratorMcpThreadStall = Schema.Struct({
 
 /**
  * What MCP thread summaries report while a thread is held (the router's `pin` kind): the router
- * blocks the current request and keeps no cache warm. Sent as `held` and, for older
+ * blocks the request without refreshing any remaining warm cache. Sent as `held` and, for older
  * environments, as `accountHold`.
  */
 export const OrchestratorMcpThreadAccountHold = Schema.Struct({
+  cache: ClaudeKeepWarmHold.fields.cache,
+  cacheExpiresAt: ClaudeKeepWarmHold.fields.cacheExpiresAt,
   reason: Schema.optional(Schema.Literal("short_cap")),
   /** The router's reason for the hold, verbatim. */
   routerReason: Schema.optional(Schema.String),

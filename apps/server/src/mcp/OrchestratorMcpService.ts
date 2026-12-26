@@ -1348,6 +1348,8 @@ function threadStall(
   if (wait.kind === "held") {
     const held = {
       ...shared,
+      ...(hold.cache === undefined ? {} : { cache: hold.cache }),
+      ...(hold.cacheExpiresAt === undefined ? {} : { cacheExpiresAt: hold.cacheExpiresAt }),
       ...(hold.waitingForAccount ? { waitingForAccount: true as const } : {}),
       ...(hold.account === undefined ? {} : { account: hold.account }),
       resetAt: hold.resetUnknown ? null : hold.resetAt,
