@@ -850,7 +850,7 @@ const make = Effect.gen(function* () {
       if (projectId === undefined && scratch === undefined) {
         scratch = yield* uploadScratch;
       }
-      if (replaceBundle && cwd === undefined) {
+      if (projectId !== undefined && cwd === undefined && !saved && !recovery.upload) {
         return yield* new ThreadHandoffError({
           reason: "refused",
           message: "The checkout for this move is unavailable.",

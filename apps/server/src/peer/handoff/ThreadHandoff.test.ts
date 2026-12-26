@@ -463,7 +463,7 @@ const threadId = ThreadId.make("thread:laptop-login");
 /** The laptop's thread: one finished turn about the bug, on the laptop's checkout. */
 const createThread = (
   laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
-  laptopRepo: string,
+  laptopRepo: string | null,
   id = threadId,
 ) =>
   laptopEnv.orchestrator.dispatch({
@@ -944,6 +944,29 @@ it.live("a thread outside git does not arrive without its files", () =>
       const there = yield* idle(b.orchestrator, moved.threadId);
       const cwd = there.thread.worktreePath ?? boxFolder;
       expect(yield* fileSystem.exists(path.join(cwd, "notes.md"))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a missing source project cannot leave the checkout behind", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns, undefined, undefined, undefined, []);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, null);
+      const failure = yield* Effect.flip(
+        a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        }),
+      );
+      expect(failure.message).toContain("checkout");
+      expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(0);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
