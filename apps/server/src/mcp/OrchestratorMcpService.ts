@@ -2579,14 +2579,15 @@ const make = Effect.gen(function* () {
             .getThreadShell(candidate)
             .pipe(Effect.mapError(threadManagementFailure));
     if (shell === null || shell.deletedAt !== null) {
+      // Handoff sources of every version match this exact text when an import never landed.
+      if (scope.client?.linked === true && isMovedThreadId(threadId)) {
+        return yield* failure("thread_not_found", `Thread ${threadId} is no longer available.`);
+      }
       return yield* threadNotFound(
         threadManagement,
         scope,
         threadId,
-        // Handoff sources of every version match this exact text when an import never landed.
-        scope.client?.linked === true && isMovedThreadId(threadId)
-          ? `Thread ${threadId} is no longer available.`
-          : `Thread ${threadId} was not found.`,
+        `Thread ${threadId} was not found.`,
       );
     }
     const input = { projectId: shell.projectId, threadId: shell.id };

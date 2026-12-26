@@ -493,7 +493,7 @@ export function runForkChildLookup<E, F, X>({
             title: "FYI attached to this run (not a read receipt)",
             text: "Sender\nFYI body",
           },
-          { runId, senderThreadId: undefined, title: null, text: "Sender\nFYI body" },
+          { runId, senderThreadId: undefined, title: undefined, text: "Sender\nFYI body" },
         ],
       );
       const cut = yield* mcp.readThread(scope, {
@@ -674,7 +674,7 @@ export function runForkAddressMiss<E>({
     Effect.gen(function* () {
       const { read, send, wait } = yield* failuresFor([]);
       assert.equal(read.code, "thread_not_found");
-      assert.include(read.message, `Thread ${bareId} is no longer available.`);
+      assert.include(read.message, `Thread ${bareId} was not found.`);
       assert.include(read.message, "t3_thread_search");
       assert.equal(send.code, "thread_not_found");
       assert.include(send.message, `Thread ${bareId} was not found.`);
