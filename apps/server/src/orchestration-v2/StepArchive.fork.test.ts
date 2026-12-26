@@ -360,9 +360,12 @@ it.effect("a step that changes after it was saved is saved again before it goes"
       assert.equal((yield* prune).deletedStepCount, 60);
       assert.equal(yield* files, 2);
       const { restore, find } = yield* archive;
-      assert.deepInclude(yield* find({ threadId, itemId: TurnItemId.make("step-5"), stored: null }), {
-        output: "changed",
-      });
+      assert.deepInclude(
+        yield* find({ threadId, itemId: TurnItemId.make("step-5"), stored: null }),
+        {
+          output: "changed",
+        },
+      );
       yield* restore(threadId);
       const { items } = yield* storedRows;
       assert.lengthOf(items, 60);
@@ -675,7 +678,11 @@ it.effect("a step that changes while its output is shortened is found as it beca
       yield* prune;
       yield* TestClock.adjust("30 days");
       assert.equal((yield* prune).deletedStepCount, 1);
-      const found = yield* (yield* archive).find({ threadId, itemId: TurnItemId.make("tool"), stored: null });
+      const found = yield* (yield* archive).find({
+        threadId,
+        itemId: TurnItemId.make("tool"),
+        stored: null,
+      });
       assert.deepInclude(found, { output: "new" });
     }),
   ),

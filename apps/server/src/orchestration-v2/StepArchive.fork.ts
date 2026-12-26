@@ -160,11 +160,15 @@ export const readInFull = (
 ): Effect.Effect<OrchestrationV2TurnItem | null> =>
   archive === null || (stored !== null && !mayBeShortened(stored))
     ? Effect.succeed(stored)
-    : archive.find({ ...source, stored }).pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not read a saved tool call", { cause }).pipe(Effect.as(stored)),
-        ),
-      );
+    : archive
+        .find({ ...source, stored })
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read a saved tool call", { cause }).pipe(
+              Effect.as(stored),
+            ),
+          ),
+        );
 
 const threadKey = (threadId: string) =>
   NodeCrypto.createHash("sha256").update(threadId).digest("hex").slice(0, 32);
