@@ -53,6 +53,7 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
+import { runSidebarDragForkSuite } from "./Sidebar.fork.browser.testkit";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
@@ -93,6 +94,8 @@ vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
   SidebarChromeFooter: () => null,
 }));
+
+runSidebarDragForkSuite();
 
 function project(id: string): Project {
   return {

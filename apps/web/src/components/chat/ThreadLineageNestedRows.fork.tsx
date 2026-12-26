@@ -1,6 +1,6 @@
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
   type SubagentWait,
@@ -21,6 +21,7 @@ const INDENT_REM = 0.875;
 
 /** Live subagents below a direct subagent's lineage row, indented by depth. */
 export function ThreadLineageNestedRows(props: {
+  readonly environmentId: EnvironmentId;
   readonly rows: ReadonlyArray<NestedSubagentRow> | undefined;
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
   readonly providerEntries: ReadonlyArray<ProviderInstanceEntry>;
@@ -68,6 +69,7 @@ export function ThreadLineageNestedRows(props: {
             <span className="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground">
               {status === "running" && startedAt ? (
                 <AgentElapsed
+                  environmentId={props.environmentId}
                   agent={{
                     status: "running",
                     startedAt,

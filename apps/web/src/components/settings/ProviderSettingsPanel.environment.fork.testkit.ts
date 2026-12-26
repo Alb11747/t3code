@@ -16,13 +16,13 @@ export function runProviderSettingsPanelEnvironmentBrowserForkSuite({
   setup: () => Promise<void>;
   setProviders: (providers: readonly ServerProvider[]) => Promise<unknown>;
   provider: () => ServerProvider;
-  panel: (options: { targetInstanceId: ProviderInstanceId }) => ReactNode;
+  panel: (options: { openInstanceId: ProviderInstanceId }) => ReactNode;
   codexId: ProviderInstanceId;
 }) {
   it("opens Codex settings with the retired exhaustion selector removed", async () => {
     await setup();
     await setProviders([provider()]);
-    await using _screen = await render(panel({ targetInstanceId: codexId }));
+    await using _screen = await render(panel({ openInstanceId: codexId }));
     await expect
       .element(page.getByRole("combobox", { name: "Exhaustion mode" }))
       .not.toBeInTheDocument();

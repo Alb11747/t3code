@@ -1348,11 +1348,12 @@ function useChatMarkdownState(
             : threadRef
               ? async () => downloadMarkdownFile((await resolveHostPath()).absolutePath)
               : downloadFile && cwd
-                ? () =>
-                    downloadFile(
+                ? async () => {
+                    await downloadFile(
                       cwd,
                       resolveHostPath().then(({ absolutePath }) => absolutePath),
-                    )
+                    );
+                  }
                 : undefined
         }
         onCopyFile={

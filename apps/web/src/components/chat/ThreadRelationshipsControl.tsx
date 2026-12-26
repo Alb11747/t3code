@@ -1556,6 +1556,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                     <Fragment key={row.threadId}>
                       {renderRelationshipRow(row)}
                       <ThreadLineageNestedRows
+                        environmentId={ref.environmentId}
                         rows={nestedTree.rowsByChild.get(row.threadId)}
                         providers={providers}
                         providerEntries={providerEntries}
