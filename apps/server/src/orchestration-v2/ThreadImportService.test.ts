@@ -112,10 +112,11 @@ it.effect("an import writes the conversation as imported history, once", () =>
       const imports = yield* ThreadImportService.ThreadImportService;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
 
-      const first = yield* imports.importThread(request);
+      const first = yield* imports.importThread({ ...request, codexFunding: "plan-only" });
       assert.isTrue(first.created);
       assert.isNotNull(first.runId);
       const projection = yield* projections.getThreadProjection(first.threadId);
+      assert.equal(projection.thread.codexFunding, "plan-only");
       assert.equal(projection.thread.historyOrigin, "v1_import");
       assert.deepEqual(projection.thread.linkOrigin, request.linkOrigin);
       assert.deepEqual(

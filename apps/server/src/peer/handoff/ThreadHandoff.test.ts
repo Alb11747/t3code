@@ -306,9 +306,19 @@ const makeLaptop = (
   afterSettleReadsTurns?: Effect.Effect<void>,
   // Runs whenever the checkout is probed, as it is while a request to move is checked.
   duringChecks?: Effect.Effect<void>,
+  olderPeer = false,
 ) =>
   Effect.gen(function* () {
-    const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+    const services = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+    const client = Context.get(services, PeerMcpClient.PeerMcpClient);
+    const linking = olderPeer
+      ? Context.add(services, PeerMcpClient.PeerMcpClient, {
+          call: (input) =>
+            input.tool === "orchestrator_capabilities"
+              ? Effect.succeed({ features: { planUsageOnly: true } } as never)
+              : client.call(input),
+        })
+      : services;
     const path = yield* Path.Path;
     const core = yield* layerOrchestration("laptop", laptopRepo, captured, holdTurn).pipe(
       Layer.provideMerge(

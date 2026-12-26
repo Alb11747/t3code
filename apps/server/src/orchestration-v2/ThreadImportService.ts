@@ -155,6 +155,7 @@ const make = Effect.gen(function* () {
             ...(input.group ? { group: input.group } : {}),
             providerInstanceId: input.modelSelection.instanceId,
             modelSelection: input.modelSelection,
+            ...(input.codexFunding === undefined ? {} : { codexFunding: input.codexFunding }),
             runtimeMode: input.runtimeMode,
             interactionMode: input.interactionMode,
             branch: workspace === undefined ? (input.branch ?? null) : workspace.branch,

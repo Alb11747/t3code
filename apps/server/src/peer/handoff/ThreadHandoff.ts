@@ -56,6 +56,7 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import { codexThreadFunding } from "../../usage/codexThreadFunding.fork.ts";
 import * as DirectMove from "./DirectMove.fork.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
@@ -275,6 +276,25 @@ const make = Effect.gen(function* () {
     capabilities: new Set(["orchestration"]),
     issuedAt: 0,
   });
+
+  // Check before recording a request and again on departure, including restart recovery.
+  const moveFunding = (thread: OrchestrationV2AppThread, environmentId: EnvironmentId) =>
+    codexThreadFunding(thread).funding === "plan-only"
+      ? forwarding.requireCodexFunding(scopeFor(thread), environmentId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ThreadHandoffError({
+                reason: "refused",
+                message:
+                  cause.code === "invalid_request"
+                    ? "This thread may only use plan quota on Codex, and T3 Code on that machine is too old to keep that limit. Update it there, then move the thread."
+                    : cause.message,
+                cause,
+              }),
+          ),
+          Effect.as({ codexFunding: "plan-only" } as const),
+        )
+      : Effect.succeed({});
 
   const setHandoff = (
     threadId: ThreadId,
@@ -721,6 +741,7 @@ const make = Effect.gen(function* () {
       }
     });
     const attempt = Effect.gen(function* () {
+      const funding = yield* moveFunding(thread, handoff.environmentId);
       const projectId =
         handoff.sentScratch !== undefined
           ? undefined
@@ -893,6 +914,7 @@ const make = Effect.gen(function* () {
             ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
             : "";
       const importArgs = {
+        ...funding,
         source: {
           environmentId: hereId,
           threadId,
@@ -1367,6 +1389,7 @@ const make = Effect.gen(function* () {
           message: "Asking to move a thread requires an active run of that thread's own agent.",
         });
       }
+      if (input.environmentId !== undefined) yield* moveFunding(thread, input.environmentId);
       const suggested =
         input.environmentId === undefined
           ? undefined
@@ -1521,6 +1544,7 @@ const make = Effect.gen(function* () {
           message: "That environment is not linked.",
         });
       }
+      yield* moveFunding(thread, input.environmentId);
       // The project the agent named holds only for the machine it suggested.
       const projectHint =
         input.projectId ??

@@ -39,6 +39,7 @@ export function runDirectMoveSuite(fixtures: ThreadHandoffFixtures) {
     options: {
       readonly access?: AuthMcpClientAccess;
       readonly lostReplies?: number;
+      readonly olderPeer?: boolean;
       readonly pausePack?: Effect.Effect<void>;
       readonly afterSettleReads?: Effect.Effect<void>;
       readonly duringChecks?: Effect.Effect<void>;
@@ -71,6 +72,7 @@ export function runDirectMoveSuite(fixtures: ThreadHandoffFixtures) {
       undefined,
       options.afterSettleReads,
       options.duringChecks,
+      options.olderPeer,
     );
     yield* linkTo(a.links, b, options.access ?? "full-access");
     if (options.follow !== false) yield* a.handoff.start_();
@@ -183,6 +185,47 @@ export function runDirectMoveSuite(fixtures: ThreadHandoffFixtures) {
         if (thread.handoff?.state !== "departed") return yield* Effect.die("not departed");
         yield* idle(t.b.orchestrator, thread.handoff.threadId);
         expect(arrivals(yield* Ref.get(t.turns))).toHaveLength(1);
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+  );
+
+  it.live.each([
+    { funding: "plan-only", expected: "plan-only" },
+    { funding: "allow-credits", expected: undefined },
+    { funding: undefined, expected: undefined },
+  ] as const)("a move carries only a restriction ($funding)", ({ funding, expected }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const t = yield* midTurn({
+          lostReplies: 1,
+          olderPeer: expected === undefined,
+          thread: funding === undefined ? {} : { codexFunding: funding },
+        });
+        yield* t.ask();
+        yield* t.endTurn;
+        const { thread } = yield* t.reaches("departed");
+        if (thread.handoff?.state !== "departed") return yield* Effect.die("not departed");
+        const moved = yield* idle(t.b.orchestrator, thread.handoff.threadId);
+        expect(moved.thread.codexFunding).toBe(expected);
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+  );
+
+  it.live("an older peer cannot take a plan-only thread, even with the legacy flag", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const t = yield* midTurn({
+          lostReplies: 0,
+          olderPeer: true,
+          thread: { planUsageOnly: true },
+        });
+        expect((yield* Effect.flip(t.ask())).message).toBe(
+          "This thread may only use plan quota on Codex, and T3 Code on that machine is too old to keep that limit. Update it there, then move the thread.",
+        );
+        const here = yield* t.here;
+        expect(here.thread.handoff).toBeUndefined();
+        expect(cards(here)).toHaveLength(0);
+        yield* t.endTurn;
       }),
     ).pipe(Effect.provide(layerTestHost)),
   );
