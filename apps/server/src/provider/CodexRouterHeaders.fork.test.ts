@@ -5,6 +5,7 @@ import {
   codexRouterHeaderKey,
   codexRouterHeaderKeyFromConfig,
   codexRouterHeadersConfig,
+  codexThreadRoute,
 } from "./CodexRouterHeaders.fork.ts";
 
 it("sends T3's router marks only to a custom Codex endpoint", () => {
@@ -15,6 +16,8 @@ it("sends T3's router marks only to a custom Codex endpoint", () => {
   });
   assert.equal(key, "X-T3-Plan-Only,X-T3-Router-Delegate,X-T3-Router-Worker");
   assert.isNull(codexRouterHeaderKey({}));
+  assert.deepEqual(codexThreadRoute({}, null).providerOverride, {});
+  assert.deepEqual(codexThreadRoute({}, key).providerOverride, {});
 
   // The built-in provider ID is reserved, so the hub URL moves to a synthetic provider.
   const synthetic = codexRouterHeadersConfig({ openai_base_url: "http://127.0.0.1:8317/v1" }, key!);

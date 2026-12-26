@@ -2435,6 +2435,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
             {
               threadId: nativeThreadId,
               excludeTurns: true,
+              modelProvider: "fixture",
               cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
               model: CODEX_TEST_MODEL_SELECTION.model,
               config: {
@@ -2539,6 +2540,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
               {
                 threadId: nativeThreadId,
                 excludeTurns: true,
+                ...(!configuredHub && agentRun ? {} : { modelProvider: "fixture" }),
                 cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
                 model: CODEX_TEST_MODEL_SELECTION.model,
                 config: {
@@ -2641,6 +2643,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
               {
                 threadId: nativeThreadId,
                 excludeTurns: true,
+                modelProvider: "fixture",
                 config: {
                   ...CodexAdapterV2.CODEX_THREAD_CONFIG,
                   ...(grant ? { [header]: "1" } : {}),
@@ -3191,6 +3194,7 @@ export function runCodexBackgroundForkSuite({
               {
                 threadId: BG_NATIVE_THREAD,
                 excludeTurns: true,
+                modelProvider: "fixture",
                 config: { ...CodexAdapterV2.CODEX_THREAD_CONFIG, ...headers },
               },
               codexReplayThreadResult({ nativeThreadId: BG_NATIVE_THREAD, forkedFromId: null }),
@@ -3508,6 +3512,7 @@ export function runCodexBackgroundForkSuite({
               {
                 threadId: BG_NATIVE_THREAD,
                 excludeTurns: true,
+                modelProvider: "fixture",
                 config: {
                   ...CodexAdapterV2.CODEX_THREAD_CONFIG,
                   "model_providers.fixture.http_headers.X-T3-Plan-Only": "1",
@@ -3676,6 +3681,7 @@ export function runCodexBackgroundForkSuite({
           {
             threadId: BG_NATIVE_THREAD,
             excludeTurns: true,
+            modelProvider: "fixture",
             config: {
               ...CodexAdapterV2.CODEX_THREAD_CONFIG,
               model_auto_compact_token_limit: 300_000,

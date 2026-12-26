@@ -71,6 +71,20 @@ export function codexRouterHeadersConfig(config: Readonly<Record<string, unknown
   };
 }
 
+// Codex 0.180 restores the saved provider ahead of launch overrides. A mismatch must
+// fail resume so T3 can hand off the conversation instead of bypassing the current route.
+export function codexThreadRoute(
+  config: Readonly<Record<string, unknown>>,
+  funding: CodexRouterHeaderKey,
+) {
+  const planOnlyConfig = funding === null ? undefined : codexRouterHeadersConfig(config, funding);
+  const selected = planOnlyConfig?.model_provider ?? config.model_provider;
+  return {
+    planOnlyConfig,
+    providerOverride: typeof selected === "string" ? { modelProvider: selected } : {},
+  };
+}
+
 /** The header key a thread config built by `codexRouterHeadersConfig` sends. */
 export function codexRouterHeaderKeyFromConfig(config: unknown): CodexRouterHeaderKey {
   if (config == null || typeof config !== "object") return null;

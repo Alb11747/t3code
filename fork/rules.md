@@ -158,6 +158,8 @@ When the quota router refuses or holds one Claude request, or the proxy passes o
 
 Free prompt suggestions never fall back to quota-consuming sampling. A suggestion a person asks for uses the quota of the model chosen for it. It reads saved history alone and never wakes, resumes or changes the thread.
 
+A cold Codex resume or fork requests the provider selected for a new session in that workspace. If Codex refuses a provider change, preserve the conversation through the usual handoff or surface the failure. An open session keeps its process.
+
 ### quota-recovery
 
 Permission to grant credits alone changes no funding. A single-run grant covers native children sharing that session and expires with the run. Banked reset redemption requires user opt-in. Reset redemption and subscription end-date edits are local only. Expected resets alone never confirm availability. Known exhaustion and held input survive missing usage data and restarts. Verified availability, early reset or an effective policy or grant change permits reassessment. Turning the credit block off reassesses held starts but is not evidence of funds: a hold without a positive reading keeps its deadline.

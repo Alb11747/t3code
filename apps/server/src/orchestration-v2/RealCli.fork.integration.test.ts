@@ -51,6 +51,7 @@ import {
 } from "./Adapters/CodexAdapterSupport.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 const clis = {
   claude: { instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID, model: "claude-haiku-5-5" },
@@ -134,6 +135,7 @@ const makeRegistryLayer = Effect.fnUntraced(function* (
     `model_provider = "mock"
 check_for_update_on_startup = false
 features.plugins = false
+features.statsig_gates = false
 analytics.enabled = false
 
 [model_providers.mock]
@@ -221,7 +223,14 @@ const withRealCli = <E>(
     readonly mock: ProviderMockApi;
     readonly home: string;
     readonly thread: Effect.Success<ReturnType<typeof makeThread>>;
-  }) => Effect.Effect<void, E, Orchestrator.OrchestratorV2>,
+  }) => Effect.Effect<
+    void,
+    E,
+    | Orchestrator.OrchestratorV2
+    | ProviderSessionManager.ProviderSessionManagerV2
+    | FileSystem.FileSystem
+  >,
+  options: Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2] = {},
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -246,7 +255,9 @@ const withRealCli = <E>(
       yield* Effect.gen(function* () {
         yield* test({ mock, home, thread: yield* makeThread(cli) });
       }).pipe(
-        Effect.provide(ProviderReplayHarness.layerWithRegistry({ name: `real-${cli}` }, registry)),
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry({ name: `real-${cli}` }, registry, options),
+        ),
       );
     }).pipe(
       Effect.provideService(HostProcess.Environment, environment),
@@ -257,6 +268,53 @@ const withRealCli = <E>(
       ),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+it.live.skipIf(skipReason("codex") !== undefined)(
+  "hands off an openai conversation to cliproxy without prompting the saved route again",
+  () =>
+    withRealCli(
+      "codex",
+      ({ home, mock, thread }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+          const old = yield* makeProviderMockApi;
+          const config = NodePath.join(home, ".codex", "config.toml");
+          const common = (yield* fs.readFileString(config))
+            .replace('model_provider = "mock"', `openai_base_url = "${old.url}/v1"`)
+            .replace("[model_providers.mock]", "[model_providers.cliproxy]");
+          yield* fs.writeFileString(config, common);
+          yield* fs.writeFileString(
+            NodePath.join(home, ".codex", "auth.json"),
+            JSON.stringify({ OPENAI_API_KEY: MOCK_API_KEY }),
+          );
+          yield* thread.send("before");
+          const before = yield* thread.idle;
+          assert.include(before.messages.at(-1)?.text, mockAnswer("before"));
+          yield* sessions.closeInstance(clis.codex.instanceId);
+          yield* fs.writeFileString(config, `model_provider = "cliproxy"\n${common}`);
+          yield* thread.send("after");
+          const after = yield* thread.idle;
+          assert.deepEqual(
+            old.requests.map((request) => request.prompt),
+            ["before"],
+          );
+          assert.deepEqual(old.violations, []);
+          assert.deepEqual(
+            mock.requests.map((request) => request.prompt),
+            ["after"],
+          );
+          assert.include(mock.requests[0]?.conversation, mockAnswer("before"));
+          assert.include(after.messages.at(-1)?.text, mockAnswer("after"));
+          assert.notEqual(
+            after.providerThreads.at(-1)?.nativeThreadRef?.nativeId,
+            before.providerThreads.at(-1)?.nativeThreadRef?.nativeId,
+          );
+        }).pipe(Effect.scoped),
+      // Keep the built-in provider's name on the first turn, without a synthetic header provider.
+      { settings: { codexPlanUsageOnly: false } },
+    ),
+);
 
 describe.each(["claude", "codex"] as const)("the real %s CLI", (cli) => {
   const skipped = skipReason(cli);
