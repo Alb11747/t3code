@@ -21,7 +21,7 @@ import {
   OrchestratorMcpTaskCancelResult,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadListResult,
-  OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadReadPage,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
 } from "@t3tools/contracts/orchestratorMcp";
@@ -213,7 +213,7 @@ export const decodeTaskCancelResult = Schema.decodeUnknownEffect(OrchestratorMcp
 
 export const decodeThreadListResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadListResult);
 
-export const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
+export const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadPage);
 
 export const decodeThreadWaitResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadWaitResult);
 

@@ -24,7 +24,7 @@ import {
   type OrchestrationV2ThreadProjection,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpThreadReadResult } from "@t3tools/contracts/orchestratorMcp";
+import { OrchestratorMcpThreadReadPage } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -811,7 +811,8 @@ describe("orchestrator MCP toolkit", () => {
             const pastEnd = yield* decodeThreadReadResult(pastEndCall.structuredContent).pipe(
               Effect.orDie,
             );
-            expect(pastEnd.items[0]).toMatchObject({ text: "", textTruncated: false });
+            expect(pastEnd.items[0]?.text).toBe("");
+            expect(pastEnd.items[0]).not.toHaveProperty("textTruncated");
             // Upstream now omits nextTextOffset on untruncated text instead of sending null.
             expect(pastEnd.items[0]).not.toHaveProperty("nextTextOffset");
             expect(
@@ -848,9 +849,9 @@ describe("orchestrator MCP toolkit", () => {
               {
                 type: "assistant_message",
                 text: directReadResult,
-                textTruncated: false,
               },
             ]);
+            expect(terminalResultRead.items[0]).not.toHaveProperty("textTruncated");
             const longText = "界🧪\n".repeat(20_000) + "FINAL_CONSTRAINT";
             const childProjection = yield* orchestrator.getThreadProjection(directChildThreadId);
             const sourceItem = childProjection.turnItems.find(
@@ -884,7 +885,7 @@ describe("orchestrator MCP toolkit", () => {
                 textOffset,
                 maxCharsPerItem: 50_000,
               });
-              const page: OrchestratorMcpThreadReadResult = yield* decodeThreadReadResult(
+              const page: OrchestratorMcpThreadReadPage = yield* decodeThreadReadResult(
                 pageCall.structuredContent,
               ).pipe(Effect.orDie);
               expect(page.items).toHaveLength(1);

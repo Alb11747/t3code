@@ -49,9 +49,10 @@ it.layer(
       yield* fs.makeDirectory(path.dirname(binary), { recursive: true });
       yield* fs.writeFileString(binary, "");
       yield* fs.writeFileString(path.join(packageDir, "package.json"), "{}");
+      yield* fs.writeFileString(path.join(prefix, "npm.cmd"), "@echo off\r\n");
       const resolve = resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
         binaryPath: binary,
-        env: { PATH: "", PATHEXT: ".EXE;.CMD" },
+        env: { PATH: prefix, PATHEXT: ".EXE;.CMD" },
       }).pipe(
         Effect.provideService(HostProcess.Platform, "win32"),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
