@@ -247,9 +247,12 @@ describe("agent settings policy", () => {
   });
 
   it("lets an agent keep copies of deleted tool calls but not stop keeping them", () => {
-    expect(outcome({ keepDeletedToolCalls: true }).invalid).toEqual([]);
-    expect(outcome({ keepDeletedToolCalls: false }).invalid).toEqual(["keepDeletedToolCalls"]);
-    expect(outcome({ keepDeletedToolCalls: null }).invalid).toEqual(["keepDeletedToolCalls"]);
+    const refused = (saved: boolean, value: boolean | null) =>
+      checkAgentSettingsPatch({ keepDeletedToolCalls: saved }, { keepDeletedToolCalls: value })
+        .invalid.length;
+    expect(refused(false, true)).toBe(0);
+    expect(refused(true, false)).toBe(1);
+    expect(refused(true, null)).toBe(1);
   });
 
   it.each([
