@@ -127,9 +127,9 @@ export interface BulkThreadActionsPlan {
 }
 
 /**
- * Mark unread rewinds the visit to just before the latest run ended, and a stopped or cancelled
- * run or a scheduled check that said nothing never reads as unread, so none of those can be
- * marked unread. A lead rewinds to its answer instead, whatever runs after it.
+ * A stopped or cancelled run and a scheduled check that said nothing have no result of their own
+ * to mark unread, so the menus leave the action out after one.
+ * Leads can mark the answer to the user's last message unread even after later runs.
  */
 export function canMarkThreadUnread(
   thread: Pick<

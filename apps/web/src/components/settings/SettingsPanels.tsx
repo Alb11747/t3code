@@ -44,7 +44,7 @@ import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
-import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
+import { HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
@@ -82,7 +82,7 @@ import {
 } from "./PromptCleanupSettings.fork";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
-import { useDesktopUpdateState } from "../../state/desktopUpdate";
+import { useDesktopUpdateState, useRunningAppVersion } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
   getTextGenerationModelOptionsByInstance,
@@ -201,6 +201,7 @@ function AboutVersionSection() {
   const gt = useGT();
   const messages = useMessages();
   const updateState = useDesktopUpdateState();
+  const appVersion = useRunningAppVersion();
   const [switchChannel, setSwitchChannel] = useState<DesktopUpdateChannel | null>(null);
   const [isUpdateActionPending, setIsUpdateActionPending] = useState(false);
   const { environments } = useEnvironments();
@@ -228,7 +229,7 @@ function AboutVersionSection() {
   // A switch that failed part way leaves this app or a server on the other track.
   // With its updater off, a switch cannot move this app, so it is not counted.
   const appOffTrack =
-    updateState?.enabled !== false && desktopUpdateChannelOf(APP_VERSION) !== selectedUpdateChannel;
+    updateState?.enabled !== false && desktopUpdateChannelOf(appVersion) !== selectedUpdateChannel;
   const unswitchedMachines =
     (appOffTrack ? 1 : 0) +
     environments.filter(
@@ -685,7 +686,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Delete confirmation`]
       : []),
     ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt`Quit shortcut`] : []),
-    ...(settings.closeToTray !== DEFAULT_UNIFIED_SETTINGS.closeToTray ? [gt`Close to tray`] : []),
+    ...(settings.keepRunningInTray !== DEFAULT_UNIFIED_SETTINGS.keepRunningInTray
+      ? [gt`Close to tray`]
+      : []),
     ...(isTextGenerationModelDirty ? [gt`Text generation model`] : []),
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
       ? [gt`Thread title instructions`]
@@ -820,7 +823,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
-      closeToTray: DEFAULT_UNIFIED_SETTINGS.closeToTray,
+      keepRunningInTray: DEFAULT_UNIFIED_SETTINGS.keepRunningInTray,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       ...PROMPT_CLEANUP_DEFAULTS,
@@ -1280,19 +1283,21 @@ export function GeneralSettingsPanel() {
             {...setting("close-to-tray")}
             description={gt`Closing the window keeps T3 Code running in the notification area. Quit from its tray icon or with the quit shortcut.`}
             resetAction={
-              settings.closeToTray !== DEFAULT_UNIFIED_SETTINGS.closeToTray ? (
+              settings.keepRunningInTray !== DEFAULT_UNIFIED_SETTINGS.keepRunningInTray ? (
                 <SettingResetButton
                   ariaLabel={gt`Reset close to tray to default`}
                   onClick={() =>
-                    updateSettings({ closeToTray: DEFAULT_UNIFIED_SETTINGS.closeToTray })
+                    updateSettings({
+                      keepRunningInTray: DEFAULT_UNIFIED_SETTINGS.keepRunningInTray,
+                    })
                   }
                 />
               ) : null
             }
             control={
               <Switch
-                checked={settings.closeToTray}
-                onCheckedChange={(checked) => updateSettings({ closeToTray: Boolean(checked) })}
+                checked={settings.keepRunningInTray}
+                onCheckedChange={(checked) => updateSettings({ keepRunningInTray: Boolean(checked) })}
                 aria-label={gt`Close to tray`}
               />
             }

@@ -71,7 +71,7 @@ import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import { peerReportTo, peerReporters } from "../mcp/toolkits/thread/peerReportTo.fork.ts";
 import { PeerReportersTool, PeerReportToTool } from "../peer/reportToProtocol.fork.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
-import { PeerMcpClient, transportFailure } from "../peer/PeerMcpClient.ts";
+import { PeerMcpClient, PeerTransportFailure } from "../peer/PeerMcpClient.ts";
 import * as ReportToNotices from "./ReportToNotices.fork.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
@@ -347,7 +347,7 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as 
         call: (input) =>
           Effect.gen(function* () {
             if (++calls === 1)
-              return yield* transportFailure.unreachable("The test peer is asleep.");
+              return yield* PeerTransportFailure.from({ kind: "unreachable", label: "Peer", urls: [] });
             expect(input.environmentId).toBe(destinationId);
             const result = yield* server
               .callTool({ name: input.tool, arguments: input.arguments })
@@ -371,7 +371,7 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as 
                 Effect.orDie,
               );
             expect(result.isError).toBeFalsy();
-            if (calls === 2) return yield* transportFailure.replyLost;
+            if (calls === 2) return yield* PeerTransportFailure.from({ kind: "replyLost" });
             yield* Deferred.succeed(sendReceipt, undefined);
             return yield* decodePeerResult(input.success, result.structuredContent);
           }),

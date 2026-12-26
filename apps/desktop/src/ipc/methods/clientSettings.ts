@@ -7,7 +7,7 @@ import * as Electron from "electron";
 import { applyLanguage } from "../../i18n/messages.ts";
 import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts";
 import * as DesktopSnapShot from "../../snapShot/DesktopSnapShot.ts";
-import * as DesktopTray from "../../window/DesktopTray.fork.ts";
+import * as DesktopTray from "../../window/DesktopTray.ts";
 import { syncSpellCheckerDictionary } from "../../window/SpellCheckerDictionary.fork.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -32,7 +32,7 @@ export const setClientSettings = DesktopIpc.makeIpcMethod({
     const tray = yield* DesktopTray.DesktopTray;
     yield* clientSettings.set(settings);
     yield* snapShot.configure(settings);
-    yield* tray.configure(settings);
+    yield* tray.configure(settings.keepRunningInTray);
     yield* applyLanguage(settings.language);
     yield* Effect.promise(() =>
       syncSpellCheckerDictionary(Electron.session.defaultSession, settings.speechCustomWords),

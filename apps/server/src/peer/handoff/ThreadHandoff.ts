@@ -58,6 +58,7 @@ import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { codexThreadFunding } from "../../usage/codexThreadFunding.fork.ts";
 import * as DirectMove from "./DirectMove.fork.ts";
+import { isPeerTransportFailure } from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
@@ -198,9 +199,16 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
       ? "Update T3 Code on the other machine before moving a No project thread."
       : refusesArgument(cause, "subagentBranches")
         ? "Update T3 Code on the other machine before moving a thread with subagent branches."
-        : cause.message,
+        : // A lost transport's message ends in retry advice for an agent; a user reads this one.
+          isPeerTransportFailure(cause)
+          ? cause.diagnosis
+          : cause.message,
     cause,
   });
+
+/** The error as an agent hears it: a lost transport also says whether to retry. */
+const messageForAgent = ({ message, cause }: ThreadHandoffError) =>
+  isPeerTransportFailure(cause) ? cause.message : message;
 
 const checkoutReport = (moved: HandoffGit.HandoffExtra | undefined) => {
   if (moved === undefined) return undefined;
@@ -327,11 +335,13 @@ const make = Effect.gen(function* () {
    * Ends a move as failed. An agent whose request the user accepted ended its turn to wait for
    * the move, so it is woken with the reason, as a link request's answer wakes its agent.
    * `quietly` leaves the agent alone after a direct move's turn was stopped or written to.
+   * `agentError` is that reason when it says more than the stored one, which clients show the user.
    */
   const failMove = Effect.fnUntraced(function* (
     threadId: ThreadId,
     expected: HandoffState,
     failed: Extract<OrchestrationV2ThreadHandoff, { readonly state: "failed" }>,
+    agentError = failed.lastError,
     quietly = false,
   ) {
     yield* setHandoff(threadId, expected, failed, "failed");
@@ -362,8 +372,8 @@ const make = Effect.gen(function* () {
         messageId: MessageId.make(`message:handoff-failed:${failed.handoffId}`),
         text:
           asked.direct === true
-            ? `This thread did not move to ${failed.label}: ${failed.lastError} The thread stays here. Ask again only if the user still wants the move and the reason is gone.`
-            : `The user accepted moving this thread to ${failed.label}, but the move failed: ${failed.lastError} The thread stays here.`,
+            ? `This thread did not move to ${failed.label}: ${agentError} The thread stays here. Ask again only if the user still wants the move and the reason is gone.`
+            : `The user accepted moving this thread to ${failed.label}, but the move failed: ${agentError} The thread stays here.`,
         notification: {
           source: { kind: "background_task" },
           outcome: "failed",
@@ -1098,13 +1108,18 @@ const make = Effect.gen(function* () {
     }
     if (result._tag === "Failure") {
       if (uncertain) return yield* result.failure;
-      yield* failMove(threadId, "departing", {
-        state: "failed",
-        handoffId: handoff.handoffId,
-        environmentId: handoff.environmentId,
-        label: handoff.label,
-        lastError: result.failure.message,
-      });
+      yield* failMove(
+        threadId,
+        "departing",
+        {
+          state: "failed",
+          handoffId: handoff.handoffId,
+          environmentId: handoff.environmentId,
+          label: handoff.label,
+          lastError: result.failure.message,
+        },
+        messageForAgent(result.failure),
+      );
       stopRecovering();
       return yield* result.failure;
     }
@@ -1696,7 +1711,7 @@ const make = Effect.gen(function* () {
         const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...rest } = handoff;
         const { requestedByRunId, ...kept } = rest;
         const callOff = (lastError: string, quietly?: boolean) =>
-          failMove(threadId, "pending", { ...kept, state: "failed", lastError }, quietly);
+          failMove(threadId, "pending", { ...kept, state: "failed", lastError }, lastError, quietly);
         // Fork: only a turn that finished hands its own move on (rules.md#direct-move).
         const liveRuns = records.runs.filter(
           (run) =>

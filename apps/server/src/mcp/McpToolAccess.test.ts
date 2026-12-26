@@ -675,7 +675,7 @@ const makeLinkedProbeServer = () => {
       call: (input) =>
         // Fork: this environment does not say which settings it keeps.
         input.tool === "orchestrator_capabilities"
-          ? Effect.fail(PeerMcpClient.transportFailure.replyLost)
+          ? Effect.fail(PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" }))
           : // oxlint-disable-next-line t3code/no-inline-schema-compile -- each tool call carries its own response schema
             Schema.decodeEffect(input.success)({
               // Fork: a copied thread link reaches the linked environment unchanged.

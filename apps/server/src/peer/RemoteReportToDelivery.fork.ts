@@ -38,7 +38,7 @@ import { parseClaudeHoldNotice } from "../orchestration-v2/HoldNotice.fork.ts";
 import { claudeHoldNoticeIsStale } from "../orchestration-v2/HoldNoticeStale.fork.ts";
 import { forkParked } from "../serverActivation.ts";
 import { PeerLinks } from "./PeerLinks.ts";
-import { PeerMcpClient, transportFailure, unconfirmedReplyDetail } from "./PeerMcpClient.ts";
+import { PeerMcpClient, PeerTransportFailure, unconfirmedReplyDetail } from "./PeerMcpClient.ts";
 import { PeerReportToTool } from "./reportToProtocol.fork.ts";
 
 type Delivery = Extract<OrchestrationEffectRequestV2, { type: "peer-report-to.deliver" }>;
@@ -167,7 +167,7 @@ export const layer = Layer.effect(
             .pipe(
               Effect.timeoutOrElse({
                 duration: "45 seconds",
-                orElse: () => Effect.fail(transportFailure.replyLost),
+                orElse: () => Effect.fail(PeerTransportFailure.from({ kind: "replyLost" })),
               }),
               Effect.catch(
                 Effect.fnUntraced(function* (error) {

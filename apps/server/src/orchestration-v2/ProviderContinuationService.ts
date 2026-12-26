@@ -1,4 +1,5 @@
 import { CommandId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
@@ -13,6 +14,8 @@ import * as Stream from "effect/Stream";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
@@ -30,6 +33,14 @@ import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import { forkParked } from "../serverActivation.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
+
+// The provider already has a buffered wake's text, so the stored copy can be cut to fit a message.
+function bufferedWakeText(text: string): string {
+  const expanded = expandAssistantCitationsForProvider(text);
+  if (expanded.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS) return text;
+  const note = `\n\n[Shortened from ${expanded.length.toLocaleString("en-US")} characters. The agent received the full text.]`;
+  return `${graphemePrefix(expanded, PROVIDER_SEND_TURN_MAX_INPUT_CHARS - note.length)}${note}`;
+}
 
 function currentDelegatedCompletionDelivery(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "providerTurns">,
@@ -272,13 +283,14 @@ export const layer = Layer.effectDiscard(
             ordinal: projection.messages.length + 1,
           }));
         const commandId = CommandId.make(`provider-continuation:${messageId}`);
+        const detail = request.detail ?? CONTINUATION_MESSAGE_TEXT;
         const dispatch = threads
           .dispatch({
             type: "message.dispatch",
             commandId,
             threadId: request.threadId,
             messageId,
-            text: request.detail ?? CONTINUATION_MESSAGE_TEXT,
+            text: request.delivery === "message_text" ? detail : bufferedWakeText(detail),
             notification: request.notification ?? {
               source: { kind: "background_task" },
               outcome: "updated",

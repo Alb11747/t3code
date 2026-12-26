@@ -27,7 +27,14 @@ export {
   type ComposerTrigger,
   type ComposerTriggerKind,
 } from "@t3tools/shared/composerTrigger";
-export type ComposerSlashCommand = "model" | "secret" | "side" | "btw" | "clear" | "fork";
+export type ComposerSlashCommand =
+  | "model"
+  | "secret"
+  | "side"
+  | "btw"
+  | "clear"
+  | "fork"
+  | "wrapped";
 /** `compact` compacts the thread first and sends the message as the next turn after it. */
 export type ComposerSubmissionIntent =
   | "foreground"

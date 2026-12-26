@@ -17,14 +17,14 @@ export class DesktopState extends Context.Service<
   DesktopState,
   {
     readonly backendReady: Ref.Ref<boolean>;
-    // Read synchronously by the main window's close handler; DesktopTray owns writes.
-    readonly closeToTray: Ref.Ref<boolean>;
     readonly mainWindowHiddenToTray: Ref.Ref<boolean>;
     readonly quitting: Ref.Ref<boolean>;
     // A plain quit destroyed every window and waits on shutdown; no restart or install owns the exit.
     readonly quitClosedWindows: Ref.Ref<boolean>;
     // Set by DesktopUpdates.configure, which runs before the first backend start.
     readonly canInstallUpdates: Ref.Ref<boolean>;
+    /** True only while keepRunningInTray is on and a tray icon exists. */
+    readonly closeToTray: Ref.Ref<boolean>;
     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
     readonly databaseMigrationProgress: Ref.Ref<DatabaseMigrationProgress | null>;
   }
@@ -32,11 +32,11 @@ export class DesktopState extends Context.Service<
 
 const make = Effect.all({
   backendReady: Ref.make(false),
-  closeToTray: Ref.make(false),
   mainWindowHiddenToTray: Ref.make(false),
   quitting: Ref.make(false),
   quitClosedWindows: Ref.make(false),
   canInstallUpdates: Ref.make(false),
+  closeToTray: Ref.make(false),
   primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
   databaseMigrationProgress: Ref.make<DatabaseMigrationProgress | null>(null),
 });

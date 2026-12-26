@@ -25,10 +25,7 @@ import {
   type ThreadRelationshipEdge,
   type ThreadRelationshipWalkRow,
 } from "@t3tools/client-runtime/state/thread-relationships";
-import {
-  isPreferredRemoteSubagent,
-  partitionProjectionSubagents,
-} from "@t3tools/client-runtime/state/thread-subagents";
+import { isPreferredRemoteSubagent } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   canDetachThreadProviderSession,
   resolveLatestMergeBackRun,
@@ -86,6 +83,7 @@ import {
   useReopenedRemoteTasks,
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
+  useSubagentChildShellsComplete,
   useThreadHasSubagents,
 } from "../../state/entities";
 import {
@@ -481,7 +479,11 @@ function RemoteSubagentRow(props: {
             <span className="shrink-0 tabular-nums">
               ·{" "}
               {showElapsed ? (
-                <AgentElapsed agent={timing} compact />
+                <AgentElapsed
+                  environmentId={props.parentRef.environmentId}
+                  agent={timing}
+                  compact
+                />
               ) : (
                 threadRelationshipStatusLabel(status, m)
               )}
@@ -635,6 +637,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const subagentWaits = useSubagentWaits(props.environmentId);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const threadHasSubagents = useThreadHasSubagents(ref);
+  const childShellsComplete = useSubagentChildShellsComplete(ref);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
@@ -842,11 +845,21 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         : { ...row, edge: { ...row.edge, status: shownStatus } };
     });
   const canMerge = mergeTargetThreadId !== null && latestMergeBackRun !== null;
+  // The parent keeps a record of an agent whose thread is gone; the title lookup below tells a
+  // deleted thread from one archived since the archived snapshot was read.
+  const isAgentWithoutThread = ({ threadId, edge }: ThreadRelationshipWalkRow) =>
+    childShellsComplete &&
+    edge.kind === "subagent" &&
+    !isParentThreadRelationship(edge, props.threadId) &&
+    isFinishedAgentStatus(edge.status) &&
+    graph.nodes.get(threadId)?.missing === true;
   const unlistedThreadIds = relationshipRows
     .filter(
-      ({ threadId, edge }) =>
-        !relationshipShells.some((thread) => thread.id === threadId) &&
-        (edge.kind !== "subagent" || !subagentsByThreadId.get(threadId)?.title),
+      (row) =>
+        !relationshipShells.some((thread) => thread.id === row.threadId) &&
+        (row.edge.kind !== "subagent" ||
+          isAgentWithoutThread(row) ||
+          !subagentsByThreadId.get(row.threadId)?.title),
     )
     .map(({ threadId }) => threadId);
   const threadTitles = useEnvironmentQuery(
@@ -859,18 +872,20 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   );
   const resolvedThreadTitles = threadTitles.data ?? {};
   // Transfers can outlive their endpoints, so wait for the lookup before rendering a transfer-only row.
-  const visibleRelationships = relationshipRows.filter(
-    ({ threadId, edge }) =>
-      // Fork: Help me write shows its own work, so its hidden threads are not listed.
-      !graph.nodes.get(threadId)?.thread?.lineage.promptHelper &&
-      (edge.kind === "subagent" ||
-        !unlistedThreadIds.includes(threadId) ||
-        Object.hasOwn(resolvedThreadTitles, threadId) ||
-        ((!threadTitles.isSuccess || threadTitles.isPending) &&
-          (edge.kind !== "transfer" ||
-            graph.nodes.get(threadId)?.missing !== true ||
-            threadTitles.error !== null))),
-  );
+  const visibleRelationships = relationshipRows.filter((row) => {
+    const { threadId, edge } = row;
+    // Help me write shows its own work outside the lineage panel.
+    if (graph.nodes.get(threadId)?.thread?.lineage.promptHelper) return false;
+    return (
+      (edge.kind === "subagent" && !isAgentWithoutThread(row)) ||
+      !unlistedThreadIds.includes(threadId) ||
+      Object.hasOwn(resolvedThreadTitles, threadId) ||
+      ((!threadTitles.isSuccess || threadTitles.isPending) &&
+        (edge.kind !== "transfer" ||
+          graph.nodes.get(threadId)?.missing !== true ||
+          threadTitles.error !== null))
+    );
+  });
   const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
 
   const {
@@ -968,7 +983,6 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;
-  const hasProjectionSubagents = partitionProjectionSubagents(projection).eligible.length > 0;
 
   const lineageVisible =
     props.showLineage &&
@@ -980,7 +994,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       runningCount > 0 ||
       remoteActive.length > 0 ||
       remotePrevious.length > 0 ||
-      hasProjectionSubagents ||
+      threadHasSubagents ||
       delegatedFrom !== undefined ||
       // Disconnect lives in this heading, so a thread with only side chats still shows it.
       (canDetach && sideChats.length > 0));
@@ -1222,7 +1236,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         modelSelection={agent.modelSelection}
         providers={providers}
         driver={providerDriver}
-        elapsed={limited || rowStatus === "queued" ? null : <AgentElapsed agent={agent} />}
+        elapsed={
+          limited || rowStatus === "queued" ? null : (
+            <AgentElapsed environmentId={props.environmentId} agent={agent} />
+          )
+        }
         status={
           rowStatus === "running" || stalled
             ? "running"
@@ -1277,7 +1295,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           <span
             className={`shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${canStopWorkflow ? "min-w-6 text-end" : ""} ${trailingVisibilityClass}`}
           >
-            <AgentElapsed agent={elapsedAgent} compact />
+            <AgentElapsed environmentId={props.environmentId} agent={elapsedAgent} compact />
           </span>
         ) : !isMergeTarget ? (
           <span
@@ -1314,6 +1332,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       return (
         <ThreadLineageWorkflowRow
           key={threadId}
+          environmentId={props.environmentId}
           group={workflowGroup}
           providerInstanceId={agent.providerInstanceId}
           provider={provider}

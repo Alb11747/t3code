@@ -34,7 +34,9 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import { applyLanguage } from "../i18n/messages.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
-import * as DesktopTray from "./DesktopTray.fork.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { normalizeTraySetting } from "./DesktopTray.fork.ts";
+import * as DesktopTray from "./DesktopTray.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 
 const layerTest = (ico: Option.Option<string>, enabled = false) =>
@@ -46,12 +48,13 @@ const layerTest = (ico: Option.Option<string>, enabled = false) =>
           resolveResourcePath: () => Effect.succeedNone,
         }),
         Layer.mock(DesktopClientSettings.DesktopClientSettings)({
-          get: Effect.succeedSome(closeToTray(enabled)),
+          get: Effect.succeedSome(normalizeTraySetting(closeToTray(enabled))),
         }),
         DesktopAppSettings.layerTest({
           ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
           mainWindowHiddenToTray: true,
         }),
+        Layer.mock(ElectronWindow.ElectronWindow)({ currentMainOrFirst: Effect.succeedNone }),
         Layer.mock(DesktopWindow.DesktopWindow)({ activate: Effect.void }),
       ),
     ),
@@ -89,14 +92,14 @@ describe("DesktopTray", () => {
       yield* tray.initialize;
       assert.isTrue(yield* Ref.get(state.mainWindowHiddenToTray));
 
-      yield* tray.configure(closeToTray(true));
+      yield* tray.configure(true);
       assert.isTrue(yield* Ref.get(state.closeToTray));
       assert.deepEqual(
         trays.map((created) => created.icon),
         ["C:\\T3\\resources\\icon.ico"],
       );
 
-      yield* tray.configure(closeToTray(false));
+      yield* tray.configure(false);
       assert.isFalse(yield* Ref.get(state.closeToTray));
       assert.equal(vi.mocked(trays[0]!.destroy).mock.calls.length, 1);
     }).pipe(Effect.provide(layerTest(Option.some("C:\\T3\\resources\\icon.ico"), true))),
@@ -110,7 +113,7 @@ describe("DesktopTray", () => {
 
       yield* tray.initialize;
       assert.isFalse(yield* Ref.get(state.mainWindowHiddenToTray));
-      yield* tray.configure(closeToTray(true));
+      yield* tray.configure(true);
       assert.isFalse(yield* Ref.get(state.closeToTray));
       assert.equal(trays.length, 0);
     }).pipe(Effect.provide(layerTest(Option.none(), true))),
@@ -129,9 +132,7 @@ describe("DesktopTray", () => {
       assert.deepEqual(menuLabels(), [`Open ${displayName}`, undefined, `Quit ${displayName}`]);
 
       yield* applyLanguage("fr");
-      // Fork copy is English-only, so the fork's "Open" label falls back to English;
-      // upstream's "Quit" label changing proves the menu was rebuilt.
-      assert.deepEqual(menuLabels(), [`Open ${displayName}`, undefined, `Quitter ${displayName}`]);
+      assert.deepEqual(menuLabels(), [`Ouvrir ${displayName}`, undefined, `Quitter ${displayName}`]);
       assert.lengthOf(trays, 1);
     }).pipe(
       Effect.ensuring(applyLanguage("en")),

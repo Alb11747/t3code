@@ -32,8 +32,15 @@ function AgentMark({ environmentId, item }: { environmentId: EnvironmentId; item
   return <SubagentProviderMark provider={useSubagentProvider(environmentId, item)} size={16} />;
 }
 
-function AgentElapsed({ agent }: { agent: SubagentItem }) {
+function AgentElapsed({
+  environmentId,
+  agent,
+}: {
+  environmentId: EnvironmentId;
+  agent: SubagentItem;
+}) {
   const nowMs = useVisibleElapsedClock(
+    environmentId,
     isActiveSubagentStatus(agent.status) && agent.startedAt
       ? DateTime.toEpochMillis(agent.startedAt)
       : null,
@@ -156,7 +163,7 @@ export function ThreadSubagentGroup(props: {
             >
               {presentation.title}
             </Text>
-            <AgentElapsed agent={agent} />
+            <AgentElapsed environmentId={props.environmentId} agent={agent} />
             <AgentStatus environmentId={props.environmentId} agent={agent} />
           </WorkLogPressable>
         );

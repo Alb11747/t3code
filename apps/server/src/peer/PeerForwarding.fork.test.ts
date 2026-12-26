@@ -97,7 +97,7 @@ it.effect("names a retry key when a link loses the answer to a send that may hav
             if (input.arguments.message === "Once.")
               expect(input.arguments).toMatchObject({ priority: "fyi", deliverWithinMinutes: 3 });
             forwardedIds.push(input.arguments.clientRequestId);
-            return Effect.fail(PeerMcpClient.transportFailure.replyLost);
+            return Effect.fail(PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" }));
           },
         }),
       ),

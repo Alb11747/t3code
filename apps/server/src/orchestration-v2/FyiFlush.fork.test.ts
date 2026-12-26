@@ -42,7 +42,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as RemoteReport from "../peer/RemoteReportToDelivery.fork.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
-import { PeerMcpClient, transportFailure } from "../peer/PeerMcpClient.ts";
+import { PeerMcpClient, PeerTransportFailure } from "../peer/PeerMcpClient.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -90,7 +90,7 @@ const layerRemoteOutbox = (peer: Peer) =>
                   peer.calls.push(received);
                   return Schema.decodeEffect(success)({}).pipe(Effect.orDie);
                 })
-              : Effect.fail(transportFailure.unreachable("The peer is offline.")),
+              : Effect.fail(PeerTransportFailure.from({ kind: "unreachable", label: "Peer", urls: [] })),
         }),
         Layer.mock(PeerLinks)({
           get: () =>
