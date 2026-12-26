@@ -607,8 +607,7 @@ Upstream's Linux steps run `sudo apt-get` and the `setup-apt-mirrors` action;
 handle that in the image (a non-elevating `sudo` that accepts installs of
 packages already present), not in `release-desktop.yml`: every fork line there
 conflicts with upstream's frequent edits.
-Release image checklist: Node 24.13.1-compatible (and download access for the
-native Node 26.8.2 CLI build), Vite+/pnpm 11.10.0, `gh`, Git, Bash, Rust stable
+Release image checklist: Node and pnpm as pinned in the release commit’s root `package.json` (`engines.node` also sets the native CLI build version), Vite+ as pinned in `pnpm-workspace.yaml`, `gh`, Git, Bash, Rust stable
 with Cargo and `x86_64-unknown-linux-gnu`, a C/C++ compiler and Make
 (`build-essential`), Python 3 for node-gyp, `libsecret-1-dev`, `pkg-config`,
 `imagemagick`, `ca-certificates`, `curl`, `tar`, `gzip`, `xz-utils`, `zip`,
