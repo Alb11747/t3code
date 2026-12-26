@@ -1736,6 +1736,61 @@ describe("sidebar thread group rows", () => {
   });
 });
 
+describe("sidebar leads", () => {
+  it.each([
+    { layout: {}, icons: 1 },
+    { layout: { hidden: ["projectIcon"] }, icons: 0 },
+  ])("draws $icons project icons on a lead, and a worker's state as an icon", async (row) => {
+    const previousSettings = getClientSettings();
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: row.layout });
+    await using _restore = {
+      [Symbol.asyncDispose]: async () => __setClientSettingsForTests(previousSettings),
+    };
+    const activeProject = project("active");
+    const shared = { environmentId: activeProject.environmentId, projectId: activeProject.id };
+    const lead = makeThreadFixture({
+      ...shared,
+      id: ThreadId.make("lead"),
+      title: "Dailies Lead",
+      lead: true,
+    });
+    const worker = makeThreadFixture({
+      ...shared,
+      id: ThreadId.make("worker"),
+      title: "Farm routes",
+      reportTo: { threadId: lead.id, on: "fyi", boundAt: "2026-01-01T00:00:00.000Z" },
+      runtime: {
+        status: "running",
+        activeRunId: null,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: null,
+        lastError: null,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([lead, worker]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const block = () => screen.container.querySelector<HTMLElement>("[data-lead-block]");
+    await expect.poll(block).not.toBeNull();
+    expect(block()!.querySelectorAll('[data-slot="project-monogram"]')).toHaveLength(row.icons);
+    expect(block()!.textContent).toContain("Dailies Lead(1)");
+
+    // The folder stays open across cases.
+    const toggle = block()!.querySelector<HTMLElement>('[aria-label="1 reporting thread"]')!;
+    if (toggle.getAttribute("aria-expanded") === "false") await act(() => toggle.click());
+    const workerRow = () => block()!.querySelector<HTMLElement>('[data-sidebar-row$="worker"]');
+    await expect.poll(workerRow).not.toBeNull();
+    expect(workerRow()!.querySelector('[role="img"][aria-label="Working"]')).not.toBeNull();
+    expect(workerRow()!.textContent).not.toContain("Working");
+  });
+});
+
 describe("sidebar thread hover card", () => {
   it("lays a right-to-left machine name out right to left", async () => {
     using stack = new DisposableStack();

@@ -26,7 +26,7 @@ import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { animateSidebarLayoutChanges } from "../Sidebar.logic";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
-import { SidebarRunningCount, SidebarUnreadAnswerDot } from "./SidebarLeadTraits.fork";
+import { SidebarUnreadAnswerDot } from "./SidebarLeadTraits.fork";
 import {
   SIDEBAR_SORTABLE_DRAG_DISABLED,
   SIDEBAR_SORTABLE_DRAG_ENABLED,
@@ -133,7 +133,6 @@ export const SidebarLeadRow = memo(function SidebarLeadRow(
 /** Fork: folds the section to this line, which keeps the total and an unread answer in view. */
 export function SidebarLeadsHeader(props: {
   readonly count: number;
-  readonly runningCount: number;
   readonly unread: boolean;
   readonly expanded: boolean;
   readonly onToggle: () => void;
@@ -153,7 +152,6 @@ export function SidebarLeadsHeader(props: {
         accessory={
           <span className="flex shrink-0 items-center gap-1.5 font-normal tabular-nums">
             {!props.expanded && props.unread ? <SidebarUnreadAnswerDot /> : null}
-            <SidebarRunningCount count={props.runningCount} />
             {props.count}
           </span>
         }
