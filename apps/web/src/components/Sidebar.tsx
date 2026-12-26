@@ -2476,6 +2476,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     commitReleasePosition: true,
   };
   const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
+  // Fork: rows of Needs you and of reporting-thread folders sort nowhere, so they start the same
+  // drag to the composer without dnd-kit.
+  const startRowDragOut = useStableCallback((threadKey: string, event: PointerEvent) => {
+    dragSensorRef.current = new SidebarPointerSensor({
+      active: threadKey,
+      event,
+      // The list never moved for this drag, so it has no layout to release.
+      options: { ...pointerSensorOptions, onFinish: () => finishThreadDrag(false) },
+      onPending: () => {},
+      onStart: () => {
+        contextDragKeyRef.current = threadKey;
+      },
+      onMove: () => {},
+      onEnd: () => {},
+      onCancel: () => {},
+      onAbort: () => {},
+    });
+  });
   const sectionByThreadKeyRef = useRef(sectionByThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
@@ -4606,6 +4624,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             : SidebarReportChildRow;
                       return (
                         <Row
+                          {...(Row === SidebarReportChildRow
+                            ? { onDragOut: startRowDragOut }
+                            : undefined)}
                           key={
                             needsYouItem
                               ? `needs-you>${threadKey}`

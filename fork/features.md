@@ -54,7 +54,7 @@ On web and desktop, the header path of a thread that another thread launched sho
 
 On web and desktop, the sidebar has two sections above the ordinary threads. Each shows only when it has something in it.
 
-**Needs you** lists every thread that waits on the user, except snoozed ones: approvals, questions, steps only the user can do, guest messages and marks an agent set. A row gives the reason, the time left and the lead the thread works for. Soonest deadline first, then the longest wait. [Needs you placement](rules.md#needs-you-placement)
+**Needs you** lists every thread that waits on the user, except snoozed ones: approvals, questions, steps only the user can do, guest messages and marks an agent set. A row gives the reason, the time left and the lead the thread works for. Soonest deadline first, then the longest wait. Drag a row into the composer to mention its thread, as from any other section. [Needs you placement](rules.md#needs-you-placement)
 
 **Leads** lists long-running owner threads. **Mark as lead** in the thread menu adds one, and agents set `lead` with `t3_thread_launch` or `t3_thread_configure`. Threads that report to a lead, directly or through another thread, fold under it with the running ones first. A lead shows how many of them run, and the section folds to one line. Leads keep the order they are dragged into, and new ones follow, oldest first. Snooze a lead to put it away with its finished threads until it wakes. Settle a lead to finish it: it moves to Settled and keeps its mark and place. A lead is unread only for its answer to the user. Default: no thread is a lead. [Lead order](rules.md#lead-order), [lead unread state](rules.md#lead-unread)
 
