@@ -4438,7 +4438,8 @@ it.effect.each([
           yield* worker.drain();
           const projection = yield* orchestrator.getThreadProjection(threadId);
           const atToolBoundary = steerDelivery === "toolBoundary";
-          assert.deepEqual(steered, atToolBoundary ? [] : ["queued"]);
+          assert.deepEqual(steered, []);
+          assert.equal(started[0]!.message.text.includes("queued"), !atToolBoundary);
           assert.equal(
             projection.messages.find((message) => message.id === queuedId)?.atToolBoundary === true,
             atToolBoundary,
@@ -7992,7 +7993,8 @@ it.effect.each([
       if (joins) yield* Fiber.join(joined);
       yield* worker.drain();
       yield* finishBatchFixtureTurn(harness, threadId, 1, true, "completed", "First result.");
-      assert.deepEqual(harness.steered, joins ? ["Check the logs."] : []);
+      assert.deepEqual(harness.steered, []);
+      assert.equal(harness.started[1]!.message.text.includes("Check the logs."), joins);
       assert.deepEqual((yield* results([steer])).tasks, [
         joins ? ["completed", "First result."] : ["running", null],
       ]);

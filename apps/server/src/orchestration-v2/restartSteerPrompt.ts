@@ -86,6 +86,7 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         queued.queueHeld === true ||
         queued.deliveryUncertain === true ||
         queued.boundaryOffer !== undefined ||
+        queued.startupSteerAtToolBoundary === true ||
         message.atToolBoundary === true ||
         !canJoinTurnOf(queued, run) ||
         (message.askingProviderThreadId !== undefined &&
