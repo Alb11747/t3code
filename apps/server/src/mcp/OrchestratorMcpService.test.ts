@@ -5262,6 +5262,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             service(
               masterRepository,
               yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+              existing,
               inputs,
               {
                 project: null,

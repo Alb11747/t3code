@@ -221,7 +221,6 @@ function SectionTitle(props: { readonly text: string }) {
 function AgentRow(props: {
   readonly environmentId: EnvironmentId;
   readonly row: Sections["agents"][number];
-  readonly environmentId: EnvironmentId;
   readonly target: SubagentThreadTarget | null;
   readonly onOpen: (target: SubagentThreadTarget, title: string) => void;
 }) {
@@ -660,7 +659,6 @@ export function ThreadBackgroundWorkScreen() {
                 environmentId={environmentId}
                 key={row.item.taskId}
                 row={row}
-                environmentId={environmentId}
                 target={subagentThreadTarget(
                   row,
                   environmentId,

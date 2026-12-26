@@ -352,7 +352,7 @@ export const Thread = {
   promoteQueued: (
     threadId: ThreadId,
     indexOrRunId: number | RunId = 0,
-    options: { readonly unattended?: boolean; readonly interrupt?: boolean } = {},
+    options: { readonly unattended?: boolean; readonly interrupt?: true } = {},
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `queued-message.promote-to-steer (${String(indexOrRunId)})`,

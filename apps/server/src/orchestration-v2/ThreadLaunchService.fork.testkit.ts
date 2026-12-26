@@ -69,6 +69,7 @@ const scratchFolders = (
   >,
 ) =>
   Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+    relocateScratchProject: Effect.void,
     scratchRoot: Effect.succeedSome("/scratch"),
     settledScratchRoot: Effect.succeedSome("/scratch"),
     ensureScratchProject: Effect.die("The project already exists"),
