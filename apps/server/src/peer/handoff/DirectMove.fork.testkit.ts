@@ -28,6 +28,7 @@ import type { ThreadHandoffFixtures } from "./ThreadHandoff.test.ts";
 
 const CONTINUE = "DIRECT_MOVE_CONTINUE: run the e2e suite there.";
 const BOX_PROJECT = ProjectId.make("project:box");
+export const movedLead = { lead: true, leadOrderKey: "a0" } as const;
 
 /** Moves an agent starts itself (rules.md#direct-move), on the two real orchestrators. */
 export function runDirectMoveSuite(fixtures: ThreadHandoffFixtures) {

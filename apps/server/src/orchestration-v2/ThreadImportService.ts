@@ -179,6 +179,9 @@ const make = Effect.gen(function* () {
             unsettledAt: null,
             snoozedUntil: null,
             snoozedAt: null,
+            ...(input.lead
+              ? { lead: true as const, leadOrderKey: input.lead.orderKey ?? undefined }
+              : {}),
             pinnedAt: input.pin?.pinnedAt ?? null,
             pinOrderKey: input.pin?.orderKey ?? null,
             activeOrderKey: null,

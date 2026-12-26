@@ -1344,6 +1344,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
       orderKey: Schema.NullOr(TrimmedNonEmptyString),
     }),
   ),
+  lead: Schema.optional(Schema.Struct({ orderKey: Schema.NullOr(TrimmedNonEmptyString) })),
   /** Where the conversation comes from; with `handoffId`, this names the import. */
   source: Schema.Struct({
     environmentId: EnvironmentId,

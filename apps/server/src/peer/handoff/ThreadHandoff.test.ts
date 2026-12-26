@@ -64,7 +64,7 @@ import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../PeerMcpClient.ts";
-import { runDirectMoveSuite } from "./DirectMove.fork.testkit.ts";
+import { movedLead, runDirectMoveSuite } from "./DirectMove.fork.testkit.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
@@ -594,6 +594,12 @@ it.live.each([
           threadId,
           orderKey: "gm",
         });
+        yield* a.orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:lead:laptop-login"),
+          threadId,
+          ...movedLead,
+        });
         const { pinnedAt } = (yield* a.orchestrator.getThreadProjection(threadId)).thread;
 
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
@@ -639,7 +645,7 @@ it.live.each([
         const there = yield* idle(b.orchestrator, moved.threadId);
         expect(there.thread.historyOrigin).toBe("v1_import");
         expect(pinnedAt).toBeDefined();
-        expect(there.thread).toMatchObject({ pinnedAt, pinOrderKey: "gm" });
+        expect(there.thread).toMatchObject({ pinnedAt, pinOrderKey: "gm", ...movedLead });
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
