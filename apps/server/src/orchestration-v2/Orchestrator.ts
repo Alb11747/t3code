@@ -18947,6 +18947,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     });
 
+    const askingSession = askingScheduledSession(projection, queuedMessage.askingProviderThreadId);
     yield* dispatchSteerIntoRun({
       command,
       events,
@@ -18961,7 +18962,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(queuedMessage.delegatedCompletion === undefined
         ? {}
         : { delegatedCompletion: queuedMessage.delegatedCompletion }),
-      askingProviderThreadId: queuedMessage.askingProviderThreadId,
       ...(queuedMessage.notification === undefined
         ? {}
         : { notification: queuedMessage.notification }),
