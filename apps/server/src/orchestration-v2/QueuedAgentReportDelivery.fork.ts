@@ -27,6 +27,7 @@ import {
   recordReportToDeliveryFailure,
 } from "./ReportToDeliveryFailure.fork.ts";
 import { activeCodexHoldNotice, CODEX_HOLD_KEY } from "./CodexHoldNotice.fork.ts";
+import { receivingTurnAccepted } from "./ProviderTurnAcceptance.fork.ts";
 import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
 import { subscriptionNoticeAllowed } from "./ThreadSubscriptions.fork.ts";
 import {
@@ -245,9 +246,7 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
       queuedBatchMembers: [
         ...(run.queuedBatchMembers ?? []),
         ...batch.flatMap(({ run, message }) =>
-          message.delegatedCompletion !== undefined ||
-          (message.notification?.source.kind === "reporting_thread" &&
-            !isSubscriptionNotice(message.id))
+          message.delegatedCompletion !== undefined
             ? []
             : [{ runId: run.id, queuePosition: run.queuePosition ?? null }],
         ),
@@ -455,12 +454,23 @@ export const restoreBatchInbox = Effect.fnUntraced(function* (
   );
   const uncertain = terminal.payload.queuedBatchPromptRejected !== true;
   const events: OrchestrationV2DomainEvent[] = [];
+  const isReportTo = (message: OrchestrationV2ConversationMessage) =>
+    message.notification?.source.kind === "reporting_thread" && !isSubscriptionNotice(message.id);
+  // Only a fresh session replaces a kept batch. Check the cut prompt before this
+  // update marks it rejected: an unconfirmed report already warned its sender.
+  const cut =
+    !uncertain && messages.some(isReportTo)
+      ? yield* store.getRun(threadId, receiving.id)
+      : undefined;
+  const restoreReports =
+    cut?.continuedBatchMembers !== undefined && (yield* receivingTurnAccepted(store, cut));
   let restoredFoldedFyi = false;
   for (const { runId, queuePosition } of members) {
     const run = runs.find((candidate) => candidate.id === runId);
     if (run?.status !== "cancelled") continue;
     const message = messages.find((candidate) => candidate.id === run.userMessageId);
     if (message?.runId !== receiving.id) continue;
+    if (isReportTo(message) && !restoreReports) continue;
     const item = yield* store.getTurnItem({
       threadId,
       itemId: derive.userTurnItem({ messageId: message.id }),

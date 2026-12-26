@@ -36,7 +36,13 @@ export const returnContinuedBatches = Effect.fn("ContinuedBatchDelivery.returnCo
       if (yield* receivingTurnAccepted(store, judged)) break;
       runId = run.restartContinuationOfRunId;
       const { continuedBatchMembers: members = [], ...lead } = run;
-      if (members.length === 0) continue;
+      if (members.length === 0) {
+        // Older prompts kept report IDs without their queue positions. Let EventSink
+        // notify those senders when a fresh session cannot recover their reports.
+        if (outcome === "fresh-session" && run.queuedReportMessageIds?.length)
+          updated.push({ ...lead, queuedBatchPromptRejected: true });
+        continue;
+      }
       if (outcome === "declined") {
         updated.push({ ...lead, queuedBatchMembers: members });
         continue;

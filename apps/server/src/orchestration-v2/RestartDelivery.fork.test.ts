@@ -641,17 +641,43 @@ it.effect("starts a message that began to wait just as the resume was declined",
 const cutBatchedPrompt = Effect.fnUntraced(function* (
   trigger: "startup" | "shutdown",
   nativeTurnRef: OrchestrationV2ProviderTurn["nativeTurnRef"] = null,
+  reporter?: ThreadId,
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
   const threadId = ThreadId.make("thread");
   yield* createWatchingThread(threadId, 1);
   yield* send(threadId, "start", "start_immediately");
+  if (reporter !== undefined) {
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:reporter"),
+      threadId: reporter,
+      projectId: ProjectId.make("project:thread-stop"),
+      title: "Reporter",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      reportTo: { threadId },
+    });
+  }
   yield* orchestrator.dispatch({
     type: "message.dispatch",
     createdBy: "agent",
-    creationSource: "mcp",
-    senderThreadId: threadId,
+    ...(reporter === undefined
+      ? { creationSource: "mcp" as const, senderThreadId: threadId }
+      : {
+          creationSource: "server" as const,
+          notification: {
+            source: { kind: "reporting_thread" as const, childThreadId: reporter },
+            outcome: "completed" as const,
+            summary: "Reporter finished",
+          },
+        }),
     commandId: CommandId.make("fyi"),
     threadId,
     messageId: MessageId.make("fyi"),
@@ -753,8 +779,14 @@ it.effect("holds an FYI as unconfirmed when nothing resumes the turn that got it
 it.effect.each([
   ["no turn ID", null],
   ["a confirmed turn", { driver: adapter.driver, nativeId: "turn", strength: "strong" }],
+  [
+    "a confirmed report",
+    { driver: adapter.driver, nativeId: "turn", strength: "strong" },
+    ThreadId.make("reporter"),
+  ],
+  ["an unconfirmed report", null, ThreadId.make("reporter")],
 ] as const)("gives an FYI to the fresh session that replaces the one that got it (%s)", (row) => {
-  const prompted = Deferred.makeUnsafe<void>();
+  const prompted = Deferred.makeUnsafe<string>();
   const freshSessionAdapter = {
     ...adapter,
     openSession: ({ providerSessionId }) =>
@@ -792,7 +824,9 @@ it.effect.each([
         startTurn: (turn) =>
           (turn.preparePrompt?.() ?? Effect.undefined).pipe(
             Effect.orDie,
-            Effect.andThen(Deferred.succeed(prompted, undefined)),
+            Effect.flatMap((batch) =>
+              Deferred.succeed(prompted, [turn.message.text, ...(batch?.blocks ?? [])].join("\n")),
+            ),
             Effect.asVoid,
           ),
         steerTurn: () => Effect.die("unused"),
@@ -805,12 +839,27 @@ it.effect.each([
   } as ProviderAdapter.ProviderAdapter["Service"];
   return Effect.gen(function* () {
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-    const threadId = yield* cutBatchedPrompt("startup", row[1]);
+    const threadId = yield* cutBatchedPrompt("startup", row[1], row[2]);
     yield* worker.runOnce();
     assert.equal(yield* fyiState(threadId), "delivered with 0");
     yield* worker.runOnce();
-    yield* Deferred.await(prompted);
-    assert.equal(yield* fyiState(threadId), "delivered with 2");
+    const prompt = yield* Deferred.await(prompted);
+    if (row[2] !== undefined) {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { turnItems } = yield* orchestrator.getThreadProjection(row[2]);
+      assert.equal(prompt.split("The build is green.").length - 1, row[1] === null ? 0 : 1);
+      assert.deepEqual(
+        {
+          report: yield* fyiState(threadId),
+          notice: turnItems.some((item) => item.title === "Report delivery issue"),
+        },
+        row[1] === null
+          ? { report: "delivered with 0", notice: true }
+          : { report: "delivered with 2", notice: false },
+      );
+    } else {
+      assert.equal(yield* fyiState(threadId), "delivered with 2");
+    }
     assert.isTrue((yield* (yield* ProjectionReplay.ProjectionReplay).rebuild).valid);
   }).pipe(
     Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }, freshSessionAdapter)),

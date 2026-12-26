@@ -786,7 +786,7 @@ const layerBase: Layer.Layer<
           !(isBatch && run.status === "cancelled")
         )
           continue;
-        const messageIds = isBatch
+        let messageIds = isBatch
           ? [run.userMessageId, ...members]
           : run.userMessageId.startsWith(REPORT_TO_NOTICE_MESSAGE_PREFIX)
             ? [run.userMessageId]
@@ -805,6 +805,7 @@ const layerBase: Layer.Layer<
           );
           if (restoredMessages.size > 0) {
             const remaining = members.filter((id) => !restoredMessages.has(id));
+            messageIds = [run.userMessageId, ...remaining];
             restoredLeads.set(event.id, {
               ...event,
               payload: {
