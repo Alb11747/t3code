@@ -80,6 +80,7 @@ import {
 import { ThreadToolkit } from "./tools.ts";
 import { messageDeliveryReceipt, pendingDeliveryPage } from "./PendingDelivery.fork.ts";
 import { peerReporters, peerReportTo } from "./peerReportTo.fork.ts";
+import { checkCodexFunding } from "../../codexFundingAccess.fork.ts";
 import { queueOrigin } from "./queueOrigin.fork.ts";
 
 function cutQueuedText(text: string, limit: number) {
@@ -515,17 +516,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
-        if (input.codexFunding === "allow-credits") {
-          const settings = yield* (yield* ServerSettingsService).getSettings.pipe(
-            Effect.mapError(unavailable),
-          );
-          if (!settings.agentsCanAllowCodexCredits) {
-            return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
-              message: "The owner must allow agents to turn on paid Codex credits for a thread.",
-            });
-          }
-        }
+        yield* checkCodexFunding(
+          input,
+          Effect.flatMap(ServerSettingsService, (settings) =>
+            settings.getSettings.pipe(Effect.mapError(unavailable)),
+          ),
+        );
         const requested = input.modelSelection;
         let modelSelection: ModelSelection | undefined;
         if (requested !== undefined) {

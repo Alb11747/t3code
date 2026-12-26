@@ -68,6 +68,7 @@ const providers = [
 const harness = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const launches = yield* Ref.make<ReadonlyArray<ModelSelection>>([]);
+  const fundings = yield* Ref.make<ReadonlyArray<unknown>>([]);
   const sends = yield* Ref.make<ReadonlyArray<ModelSelection | undefined>>([]);
   const threadSelection: ModelSelection = input.modelSelection as never;
   const layer = ScheduledTaskService.layer.pipe(
@@ -79,6 +80,12 @@ const harness = Effect.gen(function* () {
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({
           launch: (launch) =>
             Ref.update(launches, (all) => [...all, launch.modelSelection]).pipe(
+              Effect.andThen(
+                Ref.update(fundings, (all) => [
+                  ...all,
+                  [launch.planUsageOnly, launch.codexFunding, launch.codexQuotaWait],
+                ]),
+              ),
               Effect.as({ threadId: "thread-latest", resumed: false } as never),
             ),
         }),
@@ -102,7 +109,7 @@ const harness = Effect.gen(function* () {
       ),
     ),
   );
-  return { launches, sends, sql, layer };
+  return { launches, fundings, sends, sql, layer };
 });
 
 const run = <A, E>(
@@ -157,6 +164,62 @@ it.effect("a following task launches on its family's newest model and keeps it",
         }),
       );
       expect(unfollowable.task.followLatestModel).toBeUndefined();
+    }),
+  ),
+);
+
+// Each save is [planUsageOnly, codexFunding, codexQuotaWait], and so is the launch it leads to. A run
+// reads no credit permission: withdrawing it stops new saves, not a saved choice.
+it.effect.each([
+  {
+    name: "passes the choice to every run and keeps it on an unrelated save",
+    saves: [[undefined, "allow-credits", "return-error"], []],
+    launched: [undefined, "allow-credits", "return-error"],
+  },
+  { name: "keeps an old task's flag", saves: [[true], []], launched: [true, undefined, undefined] },
+  {
+    name: "never loses plan-only when the flag is turned off",
+    saves: [[undefined, "plan-only"], [false]],
+    launched: [undefined, "plan-only", undefined],
+  },
+  {
+    name: "keeps plan-only when the flag is turned on",
+    saves: [[undefined, "plan-only"], [true]],
+    launched: [true, "plan-only", undefined],
+  },
+  {
+    name: "drops saved credits when the flag is turned on",
+    saves: [[undefined, "allow-credits"], [true]],
+    launched: [true, undefined, undefined],
+  },
+  {
+    name: "lets a new choice replace plan-only",
+    saves: [
+      [undefined, "plan-only"],
+      [undefined, "inherit"],
+    ],
+    launched: [undefined, "inherit", undefined],
+  },
+] as const)("a task's Codex funding $name", ({ saves, launched }) =>
+  run((service, { fundings }) =>
+    Effect.gen(function* () {
+      let id;
+      for (const [planUsageOnly, codexFunding, codexQuotaWait] of saves as ReadonlyArray<
+        ReadonlyArray<unknown>
+      >) {
+        const { task } = yield* service.upsert(
+          yield* decodeInput({
+            ...input,
+            ...(planUsageOnly === undefined ? {} : { planUsageOnly }),
+            ...(codexFunding === undefined ? {} : { codexFunding }),
+            ...(codexQuotaWait === undefined ? {} : { codexQuotaWait }),
+          }),
+        );
+        id = task.id;
+      }
+      yield* service.runNow({ id: id! });
+      yield* service.runNow({ id: id! });
+      expect(yield* Ref.get(fundings)).toEqual([launched, launched]);
     }),
   ),
 );

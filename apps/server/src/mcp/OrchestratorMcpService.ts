@@ -260,6 +260,8 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as ThreadAccountService from "../usage/ThreadAccountService.fork.ts";
+import { codexUsageFields } from "../usage/codexThreadFunding.fork.ts";
+import { checkCodexFunding, refuseBoundTaskFunding } from "./codexFundingAccess.fork.ts";
 import { CurrentAgentWork } from "../workHook/agentWork.fork.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
@@ -451,6 +453,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     ...(task.blockedByPolicy === undefined ? {} : { blockedByPolicy: task.blockedByPolicy }),
     ...(task.followLatestModel ? { followLatestModel: true } : {}),
     ...(task.planUsageOnly ? { planUsageOnly: true } : {}),
+    ...codexUsageFields(task),
     ...(task.reportTo === undefined
       ? {}
       : { reportTo: task.reportTo.threadId, reportOn: reportOnChoiceOf(task.reportTo) }),
@@ -3814,6 +3817,12 @@ const make = Effect.gen(function* () {
     return target.modelSelection;
   });
 
+  const fundingSettings = serverSettings.getSettings.pipe(
+    Effect.mapError((error) =>
+      failure("orchestration_error", `Could not read the credit permission: ${error.message}`),
+    ),
+  );
+
   // Concurrent retries must see the accepted task before resolving an alias or saving a script.
   const keyedSchedules = yield* Semaphore.make(1);
 
@@ -3870,6 +3879,7 @@ const make = Effect.gen(function* () {
       operation,
     });
     const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId, "accepted");
+    if (!isRetryOfAcceptedDelegation) yield* checkCodexFunding(input.target, fundingSettings);
     const forkSource =
       fork && !isRetryOfAcceptedDelegation
         ? yield* threadManagement
@@ -4090,6 +4100,7 @@ const make = Effect.gen(function* () {
             ...(input.target?.planUsageOnly === undefined
               ? {}
               : { planUsageOnly: input.target.planUsageOnly }),
+            ...codexUsageFields(input.target ?? {}),
             ...(input.notifyParent === undefined ? {} : { notifyParent: input.notifyParent }),
             // Async delegations wake the parent on every child terminal; wait
             // delegations deliver through the blocking tool call until `awaitTask`
@@ -4259,6 +4270,8 @@ const make = Effect.gen(function* () {
         );
       }
       if (hasBinding && familyAlias) return yield* FamilyAliases.boundScheduledFamilyAliasFailure();
+      if (hasBinding) yield* refuseBoundTaskFunding(input);
+      yield* checkCodexFunding(input, fundingSettings);
       const modelSelection = yield* scheduledTaskModel(
         projectId,
         parent?.thread.modelSelection,
@@ -4287,6 +4300,7 @@ const make = Effect.gen(function* () {
         modelSelection,
         ...FamilyAliases.scheduledTaskFollowLatestModel(input.followLatestModel, familyAlias),
         ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
+        ...codexUsageFields(input),
         ...(input.reportTo == null
           ? {}
           : {
@@ -4420,6 +4434,8 @@ const make = Effect.gen(function* () {
         const familyAlias = FamilyAliases.usesScheduledFamilyAlias(input.modelSelection);
         if (threadId !== null && familyAlias)
           return yield* FamilyAliases.boundScheduledFamilyAliasFailure();
+        if (threadId !== null) yield* refuseBoundTaskFunding(input);
+        yield* checkCodexFunding(input, fundingSettings);
         yield* scriptNeedsFullAccess(input.script, limits);
         // Reset the workspace only when the binding flips, so unbinding cannot leave runs in the shared checkout.
         const workspaceStrategy =
@@ -4456,6 +4472,7 @@ const make = Effect.gen(function* () {
           ),
           ...FamilyAliases.scheduledTaskFollowLatestModel(input.followLatestModel, familyAlias),
           ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
+          ...codexUsageFields(input),
           ...(input.reportTo === null
             ? { reportTo: null }
             : input.reportTo === undefined && input.reportOn === undefined
@@ -4907,6 +4924,7 @@ const make = Effect.gen(function* () {
           compactionLimits: true,
           codexNativeAutoCompactLimit: true,
           planUsageOnly: true,
+          codexFunding: true,
         },
       };
     }),
@@ -5484,6 +5502,16 @@ const make = Effect.gen(function* () {
         const key = yield* requestKey(input.clientRequestId);
         const commandIdAt = (operation: string, index: number) =>
           stableCommandId({ scope, requestKey: key, operation, index });
+        // Fork: refused before the first thread is created, so a batch never stops halfway.
+        yield* Effect.forEach(input.threads, (request, index) =>
+          threadManagement
+            .hasReceipt(commandIdAt("create-thread", index))
+            .pipe(
+              Effect.flatMap((accepted) =>
+                accepted ? Effect.void : checkCodexFunding(request.target, fundingSettings),
+              ),
+            ),
+        );
         // Fork: every named account of a thread not yet created resolves before the first is.
         // A retry resolves an accepted thread's account on its committed instance, below.
         const accountChoices = yield* Effect.forEach(input.threads, (request, index) =>
@@ -5608,6 +5636,7 @@ const make = Effect.gen(function* () {
                   ...(request.target?.planUsageOnly === undefined
                     ? {}
                     : { planUsageOnly: request.target.planUsageOnly }),
+                  ...codexUsageFields(request.target ?? {}),
                   ...(reportTo === undefined ? {} : { reportTo }),
                   branch: parent.thread.branch,
                   worktreePath: parent.thread.worktreePath,

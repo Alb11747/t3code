@@ -14,6 +14,7 @@ import {
 import { ModelSelection } from "./modelSelection.ts";
 import { ThreadReportTo } from "./threadReportTo.fork.ts";
 import {
+  CodexUsagePolicy,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
@@ -308,6 +309,8 @@ export const ScheduledTask = Schema.Struct({
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,
   planUsageOnly: Schema.optional(Schema.Boolean),
+  /** Fork: the Codex funding and quota wait of threads this task creates. */
+  ...CodexUsagePolicy,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   createdBy: OrchestrationV2Actor,
@@ -383,6 +386,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,
   planUsageOnly: Schema.optional(Schema.Boolean),
+  /** Fork: the Codex funding and quota wait of threads this task creates. */
+  ...CodexUsagePolicy,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   /** Omitted: keep the stored command, or none for a new task. Null clears it. */

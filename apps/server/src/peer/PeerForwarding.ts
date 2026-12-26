@@ -95,6 +95,10 @@ export class PeerForwarding extends Context.Service<
       scope: Scope,
       environmentId: EnvironmentId,
     ) => Effect.Effect<void, OrchestratorMcpFailure>;
+    readonly requireCodexFunding: (
+      scope: Scope,
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<void, OrchestratorMcpFailure>;
     readonly requireCompactionLimits: (
       scope: Scope,
       environmentId: EnvironmentId,
@@ -378,7 +382,7 @@ const make = Effect.gen(function* () {
   const requireFeature = (
     scope: Scope,
     environmentId: EnvironmentId,
-    feature: "launchAccount" | "planUsageOnly" | "compactionLimits",
+    feature: "launchAccount" | "planUsageOnly" | "codexFunding" | "compactionLimits",
     option: string,
   ) =>
     requireEnabled.pipe(
@@ -419,6 +423,10 @@ const make = Effect.gen(function* () {
     requirePlanUsageOnly: Effect.fn("PeerForwarding.requirePlanUsageOnly")(
       (scope: Scope, environmentId: EnvironmentId) =>
         requireFeature(scope, environmentId, "planUsageOnly", "planUsageOnly"),
+    ),
+    requireCodexFunding: Effect.fn("PeerForwarding.requireCodexFunding")(
+      (scope: Scope, environmentId: EnvironmentId) =>
+        requireFeature(scope, environmentId, "codexFunding", "codexFunding and codexQuotaWait"),
     ),
     requireCompactionLimits: Effect.fn("PeerForwarding.requireCompactionLimits")(
       (scope: Scope, environmentId: EnvironmentId) =>

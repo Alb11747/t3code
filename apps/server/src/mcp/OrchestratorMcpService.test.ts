@@ -5083,12 +5083,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       defaults: {
         readonly project: ScheduledTask["modelSelection"] | null;
         readonly environment?: ScheduledTask["modelSelection"];
+        readonly agentsCanAllowCodexCredits?: boolean;
       } = { project: existing.modelSelection },
       providers: ReadonlyArray<ServerProvider> = [],
     ) =>
       layerOrchestratorMcp({
-        settings:
-          defaults.environment === undefined ? {} : { defaultModelSelection: defaults.environment },
+        settings: {
+          agentsCanAllowCodexCredits: defaults.agentsCanAllowCodexCredits ?? true,
+          ...(defaults.environment === undefined
+            ? {}
+            : { defaultModelSelection: defaults.environment }),
+        },
         providers,
         adapterInstanceIds: providers.map(({ instanceId }) => instanceId),
         wrapGit: (real) => GitVcsDriver.GitVcsDriver.of({ ...real, ...git }),

@@ -45,6 +45,9 @@ import { DEFAULT_THREAD_REPORT_ON } from "./threadReportTo.fork.ts";
 import { AccountName, UsageWindowKey } from "./threadAccount.fork.ts";
 import { ThreadContextNote } from "./threadContextNote.fork.ts";
 import {
+  CodexFunding,
+  CodexQuotaWait,
+  CodexUsagePolicy,
   ThreadGroup,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
@@ -287,6 +290,22 @@ export const OrchestratorMcpModelSelection = Schema.Any.check(
   Schema.makeFilter(() => true, { toJsonSchema: () => OrchestratorMcpModelSelectionJsonSchema }),
 ).pipe(Schema.decodeTo(ModelSelection, SchemaTransformation.passthrough({ strict: false })));
 
+/** Fork: the Codex funding and quota wait of a thread a tool creates. */
+export const OrchestratorMcpCodexUsageFields = {
+  codexFunding: Schema.optional(
+    CodexFunding.annotate({
+      description:
+        "Codex only. Allow credits only if the task needs them and the owner permits it. Inherit uses the T3 default.",
+    }),
+  ),
+  codexQuotaWait: Schema.optional(
+    CodexQuotaWait.annotate({
+      description:
+        "Codex only, at quota exhaustion. Until-reset waits and resumes. Return-error fails the turn. Default waits for a reset less than an hour away.",
+    }),
+  ),
+};
+
 export const OrchestratorMcpTarget = Schema.Struct({
   providerInstanceId: Schema.optional(
     ProviderInstanceId.annotate({
@@ -330,6 +349,7 @@ export const OrchestratorMcpTarget = Schema.Struct({
         "For Codex, true uses subscription quota and holds the child at exhaustion until quota returns. False follows the default and does not grant paid credit.",
     }),
   ),
+  ...OrchestratorMcpCodexUsageFields,
   compactAfterIdle: OrchestratorMcpCompactAfterIdle,
   account: Schema.optional(
     Schema.NullOr(TrimmedNonEmptyString).annotate({
@@ -1460,6 +1480,8 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
     /** Fork: launches take `account`; absent from environments that would ignore it. */
     launchAccount: Schema.optional(Schema.Boolean),
     planUsageOnly: Schema.optional(Schema.Boolean),
+    /** Fork: launches, scheduled tasks and threads take `codexFunding` and `codexQuotaWait`. */
+    codexFunding: Schema.optional(Schema.Boolean),
     /** Fork: threads take `compactionLimits`; absent where they would be ignored. */
     compactionLimits: Schema.optional(Schema.Boolean),
     /** Fork: the old name of `compactionLimits.provider`, still taken from older environments. */
@@ -1525,6 +1547,11 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
     description:
       "Use subscription quota on new threads this task creates. Codex runs wait at quota exhaustion and resume automatically after a reset.",
   }),
+  codexFunding: Schema.optional(CodexFunding).annotate({
+    description:
+      "Codex only, for threads this task creates; a task that keeps its first thread uses it once. Refused on a bound task: use t3_thread_configure. A saved allow-credits stays when the owner later withdraws the permission.",
+  }),
+  codexQuotaWait: OrchestratorMcpCodexUsageFields.codexQuotaWait,
   script: OrchestratorMcpScheduledTaskScript,
   reportTo: Schema.optional(
     Schema.Union([
@@ -1582,6 +1609,7 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   }),
   followLatestModel: Schema.optionalKey(Schema.Boolean),
   planUsageOnly: Schema.optional(Schema.Boolean),
+  ...CodexUsagePolicy,
   /** Fork: the thread new threads of this task report to. */
   reportTo: Schema.optional(ThreadId),
   reportOn: Schema.optional(OrchestratorMcpReportOnChoice),
@@ -1634,6 +1662,7 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   bindToCurrentThread: Schema.optional(Schema.Boolean),
   freshSession: Schema.optional(Schema.Boolean),
   planUsageOnly: Schema.optional(Schema.Boolean),
+  ...CodexUsagePolicy,
   followLatestModel: Schema.optional(Schema.Boolean),
   modelSelection: OrchestratorMcpScheduledTaskModel,
   reportTo: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),

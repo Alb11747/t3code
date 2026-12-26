@@ -17,6 +17,8 @@ import type { CompactionLimits } from "@t3tools/contracts/compactionLimits.fork"
 import { type GitCommandError, TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
+  CodexFunding,
+  CodexQuotaWait,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
@@ -92,6 +94,7 @@ import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
+import { codexUsageFields } from "../usage/codexThreadFunding.fork.ts";
 
 // How long the agent waits for its branch name once its checkout exists; a rate-limited provider
 // would hold it for minutes.
@@ -157,6 +160,8 @@ export interface ThreadLaunchInput {
   readonly compactAfterIdle?: OrchestrationV2AppThread["compactAfterIdle"];
   readonly compactionLimits?: CompactionLimits;
   readonly planUsageOnly?: boolean;
+  readonly codexFunding?: CodexFunding;
+  readonly codexQuotaWait?: CodexQuotaWait;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
     readonly ref: {
@@ -1864,6 +1869,7 @@ const make = Effect.gen(function* () {
                 ? {}
                 : { compactionLimits: input.compactionLimits }),
               ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
+              ...codexUsageFields(input),
             })
           : threads.dispatch({
               type: "thread.create",
@@ -1891,6 +1897,7 @@ const make = Effect.gen(function* () {
                 ? {}
                 : { scheduledTaskId: input.initialMessage.scheduledTaskId }),
               ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
+              ...codexUsageFields(input),
               branch: initialBranch,
               worktreePath: initialWorktreePath,
               ...(input.reviewPullRequest === undefined

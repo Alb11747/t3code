@@ -411,6 +411,7 @@ import {
 import { claudeHoldNoticeIsStale } from "./HoldNoticeStale.fork.ts";
 import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
 import { isStartAccountNoticeId } from "./StartAccountNotice.fork.ts";
+import { codexUsageFields } from "../usage/codexThreadFunding.fork.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -6811,6 +6812,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { scheduledTaskId: command.scheduledTaskId }),
       ...initialPlanUsagePolicy(codex, command.planUsageOnly),
+      ...codexUsageFields(command),
       branch: command.branch,
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
@@ -15065,6 +15067,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { compactionLimits: command.compactionLimits }),
         ...initialPlanUsagePolicy(targetAdapter.driver === "codex", command.planUsageOnly),
+        ...codexUsageFields(command),
       };
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,
@@ -25466,7 +25469,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         modelSelection: command.modelSelection,
         settings,
         providers,
-        thread: { planUsageOnly: command.planUsageOnly, accountChoice: command.accountChoice },
+        thread: {
+          codexFunding: command.codexFunding,
+          planUsageOnly: command.planUsageOnly,
+          accountChoice: command.accountChoice,
+        },
       });
       if (swap === undefined) return command;
       const swapped: DispatchCommand = { ...command, modelSelection: swap.selection };
@@ -25493,7 +25500,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       settings,
       providers,
       thread: {
-        codexFunding: thread.codexFunding === "inherit" ? undefined : thread.codexFunding,
+        codexFunding: thread.codexFunding,
         planUsageOnly: thread.planUsageOnly,
         accountChoice: thread.accountChoice,
       },

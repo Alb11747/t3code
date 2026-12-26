@@ -75,6 +75,8 @@ import {
   startupOutcomeInEnvironment,
 } from "../../RunStartOutcome.fork.ts";
 import { resolveReportTo } from "../../reportTo.fork.ts";
+import { checkCodexFunding } from "../../codexFundingAccess.fork.ts";
+import { codexUsageFields } from "../../../usage/codexThreadFunding.fork.ts";
 import {
   followLinkedStartAccount,
   followStartAccount,
@@ -661,6 +663,14 @@ const launchesThread = McpToolAccess.startsThreads(
           code: "invalid_request",
           message: "waitWhenOut needs an account. No thread was created.",
         });
+      if (!replaying) {
+        yield* checkCodexFunding(
+          input,
+          Effect.flatMap(ServerSettings.ServerSettingsService, (settings) =>
+            settings.getSettings.pipe(Effect.mapError(unavailable)),
+          ),
+        );
+      }
       if (input.reportOn !== undefined && input.reportTo === undefined)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
@@ -739,6 +749,7 @@ const launchesThread = McpToolAccess.startsThreads(
           ? {}
           : { compactionLimits: input.compactionLimits }),
         ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
+        ...codexUsageFields(input),
         ...(input.priority === true ? { routerCoordinator: true } : {}),
         ...(reportTo === undefined ? {} : { reportTo }),
         ...(input.foldChildren === false ? { foldChildren: false } : {}),

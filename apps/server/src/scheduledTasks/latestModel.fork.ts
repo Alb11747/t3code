@@ -1,7 +1,12 @@
 // Fork: scheduled tasks that follow the newest model of their family.
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
+import {
+  CodexUsagePolicy,
+  type CodexFunding,
+  type CodexQuotaWait,
+} from "@t3tools/contracts/orchestrationV2";
+import { ScheduledTaskError, type ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { ThreadReportTo } from "@t3tools/contracts/threadReportTo.fork";
 import {
@@ -15,7 +20,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-// The flags (and fork reportTo) ride in model_selection_json, which ModelSelection decoding ignores, so no column is needed.
+import { codexUsageFields } from "../usage/codexThreadFunding.fork.ts";
+
+// The flags (and fork reportTo and Codex funding) ride in model_selection_json, which ModelSelection decoding ignores, so no column is needed.
 // Risk: an upstream migration that rebuilds this column from ModelSelection's fields (as 016 did
 // elsewhere with json_object) would silently turn every task's flag off. Check such migrations.
 const decodeFlag = Schema.decodeUnknownOption(
@@ -23,6 +30,7 @@ const decodeFlag = Schema.decodeUnknownOption(
     Schema.Struct({
       followLatestModel: Schema.optional(Schema.Boolean),
       planUsageOnly: Schema.optional(Schema.Boolean),
+      ...CodexUsagePolicy,
       reportTo: Schema.optional(ThreadReportTo),
     }),
   ),
@@ -54,14 +62,34 @@ export function modelSelectionJson(task: {
   readonly modelSelection: ModelSelection;
   readonly followLatestModel?: boolean | undefined;
   readonly planUsageOnly?: boolean | undefined;
+  readonly codexFunding?: CodexFunding | undefined;
+  readonly codexQuotaWait?: CodexQuotaWait | undefined;
   readonly reportTo?: ThreadReportTo | undefined;
 }): string {
   return JSON.stringify({
     ...task.modelSelection,
     ...(task.followLatestModel ? { followLatestModel: true } : {}),
     ...(task.planUsageOnly ? { planUsageOnly: true } : {}),
+    ...codexUsageFields(task),
     ...(task.reportTo ? { reportTo: task.reportTo } : {}),
   });
+}
+
+type TaskFunding = Pick<ScheduledTask, "planUsageOnly" | "codexFunding" | "codexQuotaWait">;
+
+/**
+ * The funding a save leaves on a task. Omitted fields keep their stored values. `planUsageOnly`
+ * never removes a stored `plan-only`, and turning it on drops a stored choice that would defeat it;
+ * only a new `codexFunding` replaces a stored one.
+ */
+export function savedTaskFunding(input: TaskFunding, stored: TaskFunding | null): TaskFunding {
+  const kept = codexUsageFields(stored ?? {});
+  if (input.planUsageOnly === true && kept.codexFunding !== "plan-only") delete kept.codexFunding;
+  return {
+    ...((input.planUsageOnly ?? stored?.planUsageOnly) ? { planUsageOnly: true } : {}),
+    ...kept,
+    ...codexUsageFields(input),
+  };
 }
 
 /**

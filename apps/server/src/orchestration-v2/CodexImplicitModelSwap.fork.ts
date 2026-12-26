@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts/settings";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { CodexFunding } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadAccountChoice } from "@t3tools/contracts/threadAccount.fork";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -28,7 +29,7 @@ export const implicitCodexFallback = Effect.fn("CodexImplicitModelSwap.fallback"
     readonly settings: ServerSettings;
     readonly providers: readonly ServerProvider[];
     readonly thread?: {
-      readonly codexFunding?: "plan-only" | "allow-credits" | undefined;
+      readonly codexFunding?: CodexFunding | undefined;
       readonly planUsageOnly?: boolean | undefined;
       /** A hub account pin decides which account's limit applies. */
       readonly accountChoice?: ThreadAccountChoice | null | undefined;

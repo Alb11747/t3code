@@ -36,28 +36,33 @@ const scope: McpInvocationContext.McpInvocationScope = {
   client: undefined,
 };
 
-it.effect.each([true, undefined])(
-  "asks a linked environment whether it keeps compaction limits (%s)",
-  (compactionLimits) =>
-    Effect.gen(function* () {
-      const called: Array<string> = [];
-      const forwarding = yield* PeerForwarding.PeerForwarding.pipe(
-        Effect.provide(
-          layerForwarding({
-            call: ({ tool }) => {
-              called.push(tool);
-              return Effect.succeed({ features: { compactionLimits } } as never);
-            },
-          }),
-        ),
-      );
-      const answer = yield* forwarding
-        .requireCompactionLimits(scope, box.environmentId)
-        .pipe(Effect.match({ onFailure: ({ message }) => message, onSuccess: () => "kept" }));
-      if (compactionLimits) expect(answer).toBe("kept");
-      else expect(answer).toContain("would ignore compactionLimits");
-      expect(called).toEqual(["orchestrator_capabilities"]);
-    }),
+it.effect.each([
+  { feature: "compactionLimits", keeps: true },
+  { feature: "compactionLimits", keeps: undefined },
+  { feature: "codexFunding", keeps: true },
+  { feature: "codexFunding", keeps: undefined },
+] as const)("asks a linked environment whether it keeps $feature ($keeps)", ({ feature, keeps }) =>
+  Effect.gen(function* () {
+    const called: Array<string> = [];
+    const forwarding = yield* PeerForwarding.PeerForwarding.pipe(
+      Effect.provide(
+        layerForwarding({
+          call: ({ tool }) => {
+            called.push(tool);
+            return Effect.succeed({ features: { [feature]: keeps } } as never);
+          },
+        }),
+      ),
+    );
+    const answer = yield* (
+      feature === "codexFunding"
+        ? forwarding.requireCodexFunding(scope, box.environmentId)
+        : forwarding.requireCompactionLimits(scope, box.environmentId)
+    ).pipe(Effect.match({ onFailure: ({ message }) => message, onSuccess: () => "kept" }));
+    if (keeps) expect(answer).toBe("kept");
+    else expect(answer).toContain(`would ignore ${feature}`);
+    expect(called).toEqual(["orchestrator_capabilities"]);
+  }),
 );
 
 it.effect("sends the Priority mark under the name an older linked environment knows", () =>

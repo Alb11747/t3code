@@ -69,8 +69,8 @@ export function runRemoteDelegationForkSuite({
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  // An older T3 Code drops the limits it does not know, so the call would seem to have set them.
-  it.effect("sends compaction limits only to an environment that says it keeps them", () =>
+  // An older T3 Code drops the settings it does not know, so the call would seem to have set them.
+  it.effect("sends newer settings only to an environment that says it keeps them", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const thread = yield* makeBoxThread;
@@ -83,15 +83,20 @@ export function runRemoteDelegationForkSuite({
         yield* linkTo(a.links, b, "full-access");
         yield* seedParent(a);
         const { environmentId } = box;
-        const delegate = (limits: object) =>
+        const delegate = (settings: object) =>
           a.call("delegate_task", {
             task: "Run the suite on the box.",
-            target: { environmentId, ...limits },
+            target: { environmentId, ...settings },
           });
-        expect((yield* delegate({ compactionLimits: { autoCompact: 300_000 } })).isError).toBe(
-          true,
-        );
-        expect(yield* Ref.get(thread.launched)).toBeNull();
+        for (const settings of [
+          { compactionLimits: { autoCompact: 300_000 } },
+          { codexFunding: "allow-credits" },
+          { codexFunding: "inherit" },
+          { codexQuotaWait: "until-reset" },
+        ]) {
+          expect((yield* delegate(settings)).isError).toBe(true);
+          expect(yield* Ref.get(thread.launched)).toBeNull();
+        }
         expect((yield* delegate({})).isError).toBe(false);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),

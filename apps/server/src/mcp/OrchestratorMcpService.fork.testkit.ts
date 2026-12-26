@@ -16,7 +16,10 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import type { OrchestratorMcpListScheduledTasksInput } from "@t3tools/contracts/orchestratorMcp";
+import type {
+  OrchestratorMcpFailure,
+  OrchestratorMcpListScheduledTasksInput,
+} from "@t3tools/contracts/orchestratorMcp";
 import type { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits";
@@ -144,7 +147,10 @@ export function runForkScheduleEdits<E>({
     saved: Ref.Ref<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>,
     task: ScheduledTask,
     inputs: Ref.Ref<ReadonlyArray<ScheduledTaskUpsertInput>>,
-    defaults?: { project: ScheduledTask["modelSelection"] | null },
+    defaults?: {
+      project: ScheduledTask["modelSelection"] | null;
+      agentsCanAllowCodexCredits?: boolean;
+    },
     providers?: readonly ServerProvider[],
   ) => Layer.Layer<OrchestratorMcpService.OrchestratorMcpService, E>;
 }) {
@@ -206,6 +212,80 @@ export function runForkScheduleEdits<E>({
       assert.equal(error.code, "invalid_request");
       const fromClient = yield* mcp.scheduleTask(client, request);
       assert.deepEqual(fromClient.modelSelection, { instanceId, model: "gpt-6.2-sol" });
+    }),
+  );
+
+  it.effect("a task takes Codex funding only for its own new threads and within permission", () =>
+    Effect.gen(function* () {
+      const inputs = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+      const mcpFor = (task: ScheduledTask, agentsCanAllowCodexCredits: boolean) =>
+        Effect.gen(function* () {
+          const strategies = yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]);
+          return yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.provide(
+              service(masterRepository, strategies, task, inputs, {
+                project: existing.modelSelection,
+                agentsCanAllowCodexCredits,
+              }),
+            ),
+          );
+        });
+      const mcp = yield* mcpFor(existing, true);
+      const request = { projectId, prompt: "Check the build", schedule };
+      const allow = { codexFunding: "allow-credits", codexQuotaWait: "return-error" } as const;
+      const unbound = { ...request, bindToCurrentThread: false };
+      const refusal = (call: Effect.Effect<unknown, OrchestratorMcpFailure>) =>
+        call.pipe(Effect.asVoid, Effect.flip);
+
+      // Scheduling binds to the calling thread by default, whose own funding then applies.
+      const bound = yield* refusal(mcp.scheduleTask(scope, { ...request, ...allow }));
+      assert.equal(bound.code, "invalid_request");
+      assert.include(bound.message, "t3_thread_configure");
+      const boundTask = yield* mcpFor(
+        { ...existing, threadId: ThreadId.make("thread:bound") },
+        true,
+      );
+      for (const fields of [allow, { codexQuotaWait: "until-reset" } as const]) {
+        const update = { scheduledTaskId: existing.id, ...fields };
+        assert.equal(
+          (yield* refusal(boundTask.updateScheduledTask(client, update))).code,
+          "invalid_request",
+        );
+      }
+      for (const codexFunding of ["allow-credits", "inherit"] as const) {
+        const contradiction = { planUsageOnly: true, codexFunding };
+        for (const call of [
+          mcp.scheduleTask(scope, { ...unbound, ...contradiction }),
+          mcp.updateScheduledTask(client, { scheduledTaskId: existing.id, ...contradiction }),
+        ])
+          assert.equal((yield* refusal(call)).code, "invalid_request");
+      }
+      const denied = yield* mcpFor(existing, false);
+      const update = { scheduledTaskId: existing.id, ...allow };
+      for (const call of [
+        denied.scheduleTask(scope, { ...unbound, ...allow }),
+        denied.updateScheduledTask(client, update),
+      ])
+        assert.equal((yield* refusal(call)).code, "capability_denied");
+      assert.deepEqual(yield* Ref.get(inputs), []);
+
+      yield* mcp.scheduleTask(scope, { ...unbound, ...allow });
+      yield* mcp.updateScheduledTask(client, update);
+      yield* denied.updateScheduledTask(client, {
+        scheduledTaskId: existing.id,
+        codexFunding: "plan-only",
+      });
+      assert.deepEqual(
+        (yield* Ref.get(inputs)).map(({ codexFunding, codexQuotaWait }) => [
+          codexFunding,
+          codexQuotaWait,
+        ]),
+        [
+          ["allow-credits", "return-error"],
+          ["allow-credits", "return-error"],
+          ["plan-only", undefined],
+        ],
+      );
     }),
   );
 
@@ -944,7 +1024,7 @@ export function runProviderResolutionCases({
         ]),
         adapterRegistryLayer([codexInstanceId]),
         otherServices,
-        ServerSettings.layerTest(),
+        ServerSettings.layerTest({ agentsCanAllowCodexCredits: false }),
         Layer.succeed(ThreadAccountService.ThreadAccounts, {
           ...ThreadAccountService.ThreadAccounts.defaultValue(),
           launchChoice: ({ instanceId, account, stall = true }) =>
@@ -977,11 +1057,30 @@ export function runProviderResolutionCases({
           refused.message,
           'No account on that hub is named "nobody@example.com". Nothing was created.',
         );
+        const contradiction = yield* service
+          .delegateTask(scope, {
+            task: "Summarize the diff.",
+            target: { planUsageOnly: true, codexFunding: "inherit" },
+            clientRequestId: "delegate-contradiction",
+          })
+          .pipe(Effect.flip);
+        assert.equal(contradiction.code, "invalid_request");
+        // Fork: the owner has not let agents turn on paid credits.
+        const credits = yield* service
+          .delegateTask(scope, {
+            task: "Summarize the diff.",
+            target: { codexFunding: "allow-credits" },
+            clientRequestId: "delegate-credits-refused",
+          })
+          .pipe(Effect.flip);
+        assert.equal(credits.code, "capability_denied");
         assert.deepEqual(yield* Ref.get(dispatched), []);
 
         yield* service.delegateTask(scope, {
           task: "Summarize the diff.",
           target: {
+            codexFunding: "plan-only",
+            codexQuotaWait: "return-error",
             account: "spare@example.com",
             waitWhenOut: true,
             compactionLimits: { reminder: 250_000, autoCompact: "off", provider: 300_000 },
@@ -997,7 +1096,15 @@ export function runProviderResolutionCases({
           readonly accountChoice?: unknown;
           readonly compactionLimits?: CompactionLimits;
           readonly compactAfterIdle?: boolean | "once" | null;
+          readonly codexFunding?: string;
+          readonly codexQuotaWait?: string;
         }>;
+        assert.deepEqual(
+          [explicit?.codexFunding, explicit?.codexQuotaWait],
+          ["plan-only", "return-error"],
+        );
+        assert.notProperty(omitted, "codexFunding");
+        assert.notProperty(omitted, "codexQuotaWait");
         // The child gets its own limits only when asked; it never inherits the parent's.
         assert.deepEqual(explicit?.compactionLimits, {
           reminder: 250_000,
@@ -1040,6 +1147,7 @@ export function runProviderResolutionCases({
       );
       const layerSettings = ServerSettings.layerTest({
         providerInstances: { [codexInstanceId]: { driver: "codex", enabled: true } },
+        agentsCanAllowCodexCredits: false,
       });
       const layerThreads = ThreadManagementService.layer.pipe(
         Layer.provideMerge(layerOrchestrator),
@@ -1116,11 +1224,29 @@ export function runProviderResolutionCases({
         });
         const request = {
           threads: [
-            { target: { account: "spare@example.com" }, prompt: "Start work." },
+            {
+              target: {
+                account: "spare@example.com",
+                codexFunding: "plan-only",
+                codexQuotaWait: "return-error",
+              },
+              prompt: "Start work.",
+            },
             { target: { account: null }, prompt: "Start other work." },
           ],
           clientRequestId: "create-account",
-        };
+        } as const;
+        // Fork: a batch with one refused grant creates none of its threads.
+        const credits = yield* service
+          .createThreads(scope, {
+            threads: [
+              { prompt: "Start work." },
+              { target: { codexFunding: "allow-credits" }, prompt: "Start work." },
+            ],
+          })
+          .pipe(Effect.flip);
+        assert.equal(credits.code, "capability_denied");
+        assert.equal((yield* orchestrator.getShellSnapshot()).threads.length, 1);
         const first = yield* createWithStoppedWorker(service.createThreads(scope, request), 2);
         const createdThreadId = first.threads[0]!.threadId;
         const [creationBatch, firstRun] = yield* orchestrator
@@ -1144,6 +1270,10 @@ export function runProviderResolutionCases({
           orchestrator.getThreadProjection(thread.threadId),
         );
         assert.deepEqual(chosen?.thread.accountChoice, choice);
+        assert.deepEqual(
+          [chosen?.thread.codexFunding, chosen?.thread.codexQuotaWait],
+          ["plan-only", "return-error"],
+        );
         assert.equal(chosen?.messages.length, 1);
         assert.isUndefined(automatic?.thread.accountChoice);
         assert.equal(hub.resolved, 1);

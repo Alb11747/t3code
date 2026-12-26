@@ -555,7 +555,7 @@ export type CodexFunding = typeof CodexFunding.Type;
 export const CodexQuotaWait = Schema.Literals(["default", "until-reset", "return-error"]);
 export type CodexQuotaWait = typeof CodexQuotaWait.Type;
 
-const CodexUsagePolicy = {
+export const CodexUsagePolicy = {
   codexFunding: Schema.optional(CodexFunding),
   codexQuotaWait: Schema.optional(CodexQuotaWait),
 };
@@ -4010,6 +4010,7 @@ export const OrchestrationV2Command = Schema.Union([
     /** Fork: makes this a prompt helper for a draft, by the id the draft's thread will get. */
     promptHelperFor: Schema.optional(ThreadId),
     planUsageOnly: Schema.optional(Schema.Boolean),
+    ...CodexUsagePolicy,
     compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
     compactionLimits: Schema.optional(CompactionLimits),
     scheduledTaskId: Schema.optional(ScheduledTaskId),
@@ -4609,6 +4610,7 @@ export const OrchestrationV2Command = Schema.Union([
     /** Fork: the child's own account choice, which its first turn pins; null routes automatically. */
     accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
     planUsageOnly: Schema.optional(Schema.Boolean),
+    ...CodexUsagePolicy,
     compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
     compactionLimits: Schema.optional(CompactionLimits),
     // Defaults to settled_only; fire-and-forget wakes require always.

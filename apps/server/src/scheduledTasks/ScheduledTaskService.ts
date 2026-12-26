@@ -127,6 +127,7 @@ import {
 import { describeFailedWebhookFilter, findFailedWebhookFilter } from "./webhookFilter.ts";
 import { constantTimeEquals, verifyWebhookSignature } from "./webhookVerification.ts";
 import * as LatestModel from "./latestModel.fork.ts";
+import { codexUsageFields } from "../usage/codexThreadFunding.fork.ts";
 import { withLocalTracing } from "@t3tools/shared/relayTracing";
 import { routineSpan } from "@t3tools/shared/observability";
 
@@ -2072,6 +2073,7 @@ export const layer = Layer.effect(
                           titleRenamed: true,
                           modelSelection: scriptModel ?? followed,
                           ...(active.planUsageOnly ? { planUsageOnly: true } : {}),
+                          ...codexUsageFields(active),
                           ...(active.reportTo === undefined ? {} : { reportTo: active.reportTo }),
                           runtimeMode: active.runtimeMode,
                           interactionMode: active.interactionMode,
@@ -2899,7 +2901,7 @@ export const layer = Layer.effect(
           input.sendMode ??
           existingTask?.sendMode ??
           (threadMode === "new_thread" ? "queue" : "auto"),
-        ...((input.planUsageOnly ?? existingTask?.planUsageOnly) ? { planUsageOnly: true } : {}),
+        ...LatestModel.savedTaskFunding(input, existingTask),
         workspaceStrategy: input.workspaceStrategy,
         modelSelection,
         runtimeMode: input.runtimeMode,

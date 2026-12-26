@@ -186,9 +186,18 @@ export function runHandlersForkSuite({ clientLaunchHarness }: HandlersFixtures) 
       expect(yield* launch({ waitWhenOut: true })).toMatchObject({
         message: "waitWhenOut needs an account. No thread was created.",
       });
+      expect(yield* launch({ planUsageOnly: true, codexFunding: "inherit" })).toMatchObject({
+        code: "invalid_request",
+      });
       expect(launched).toHaveLength(0);
 
-      const asked = { account: "spare@example.com", waitWhenOut: true, clientRequestId: "acct" };
+      const asked = {
+        account: "spare@example.com",
+        waitWhenOut: true,
+        codexFunding: "allow-credits",
+        codexQuotaWait: "return-error",
+        clientRequestId: "acct",
+      };
       yield* launch(asked);
       // ThreadLaunchService stores it before the first message, whose turn start pins it.
       expect(launched[0]?.accountChoice).toEqual({
@@ -196,6 +205,10 @@ export function runHandlersForkSuite({ clientLaunchHarness }: HandlersFixtures) 
         account: "account-2222222222222222",
         stall: true,
         instanceId: "claudeAgent",
+      });
+      expect(launched[0]).toMatchObject({
+        codexFunding: "allow-credits",
+        codexQuotaWait: "return-error",
       });
       // Left out, the account service decides whether the thread waits.
       yield* launch({ account: "spare@example.com" });

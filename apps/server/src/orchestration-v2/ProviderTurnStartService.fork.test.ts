@@ -177,6 +177,7 @@ const prepareStart = Effect.fn("prepareStart")(function* ({
       read,
       projection,
       start,
+      startAttempt,
       replay,
       started,
       sink,
@@ -462,6 +463,54 @@ effectIt.effect.each([undefined, "inherit", "plan-only"] as const)(
         saved.planUsageOnly,
       ]);
     }),
+);
+
+const plan = { planUsageOnly: true, allowCodexCredits: false };
+const credits = { planUsageOnly: false, allowCodexCredits: true };
+const unmarked = { planUsageOnly: false, allowCodexCredits: false };
+
+// The parent is plan-only, and new threads may spend credits by default.
+effectIt.effect.each([
+  { funding: { codexFunding: "allow-credits" }, first: credits },
+  { funding: { codexFunding: "inherit" }, first: unmarked },
+  { funding: { codexQuotaWait: "return-error" }, first: plan },
+  { funding: {}, first: plan },
+] as const)("a new child's first check uses $funding", ({ funding, first }) =>
+  Effect.gen(function* () {
+    const checks: unknown[] = [];
+    const { projection, settings, orchestrator, threadId, startAttempt, started } =
+      yield* prepareStart({
+        check: ({ planUsageOnly, allowCodexCredits }) =>
+          Effect.sync(() => {
+            checks.push({ planUsageOnly, allowCodexCredits });
+            return { status: "unknown" };
+          }),
+      });
+    yield* settings.updateSettings({ codexPlanUsageOnly: false });
+    const parent = (yield* projection).runs[0]!;
+    const commandId = CommandId.make("delegate");
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId,
+      parentThreadId: threadId,
+      parentRunId: parent.id,
+      parentNodeId: parent.rootNodeId!,
+      task: "Review the diff.",
+      modelSelection: runSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+      ...funding,
+    });
+    const child = yield* orchestrator.getThreadProjection(
+      IdAllocator.derive.delegatedTaskThread({ commandId }),
+    );
+    expect(checks).toEqual([]);
+    yield* startAttempt({ threadId: child.thread.id, runId: child.runs[0]!.id });
+    expect(checks).toEqual([first]);
+    expect(started.at(-1)?.runtimePolicy).toMatchObject(first);
+  }),
 );
 
 effectIt.effect.each([

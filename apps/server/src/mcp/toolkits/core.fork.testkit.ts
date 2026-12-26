@@ -120,6 +120,25 @@ export function runCoreForkSuite({
             expect(commands.at(-1)).toMatchObject({ codexFunding });
           }
         }
+        const saved = commands.length;
+        const withFlag = (codexFunding: "allow-credits" | "inherit" | "plan-only") =>
+          server
+            .callTool({
+              name: "t3_thread_configure",
+              arguments: { planUsageOnly: true, codexFunding },
+            })
+            .pipe(
+              Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+              Effect.provideService(McpSchema.McpServerClient, client),
+            );
+        for (const codexFunding of ["allow-credits", "inherit"] as const) {
+          expect(declaredFailure(yield* withFlag(codexFunding))).toMatchObject({
+            code: "invalid_request",
+            message: expect.stringContaining("Drop codexFunding"),
+          });
+        }
+        expect(commands).toHaveLength(saved);
+        expect((yield* withFlag("plan-only")).isError).toBe(false);
       }).pipe(
         Effect.provide(
           threadToolkitWithProviders([], optIn).pipe(

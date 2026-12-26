@@ -640,6 +640,13 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if ((params as { planUsageOnly?: unknown }).planUsageOnly === true) {
           yield* forwarding.value.requirePlanUsageOnly(scope, target);
         }
+        const { codexFunding, codexQuotaWait } = params as {
+          codexFunding?: unknown;
+          codexQuotaWait?: unknown;
+        };
+        if (codexFunding !== undefined || codexQuotaWait !== undefined) {
+          yield* forwarding.value.requireCodexFunding(scope, target);
+        }
         if ((params as { compactionLimits?: unknown }).compactionLimits !== undefined) {
           yield* forwarding.value.requireCompactionLimits(scope, target);
         }

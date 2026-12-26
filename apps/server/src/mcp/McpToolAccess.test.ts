@@ -17,6 +17,7 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { CompactionLimits } from "@t3tools/contracts/compactionLimits.fork";
+import { CodexFunding, CodexQuotaWait } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -649,6 +650,8 @@ const linkedProbe = {
     runtimeMode: Schema.optional(RuntimeMode),
     interactionMode: Schema.optional(ProviderInteractionMode),
     compactionLimits: Schema.optional(CompactionLimits),
+    codexFunding: Schema.optional(CodexFunding),
+    codexQuotaWait: Schema.optional(CodexQuotaWait),
   }),
 };
 const LinkedProbeToolkit = Toolkit.make(
@@ -733,6 +736,13 @@ it.layer(makeLinkedProbeServer())("linked tool access", (it) => {
       "writes",
       supervised,
       { environmentId: box, compactionLimits: { autoCompact: 300_000 } },
+      "orchestration_error",
+    ],
+    ["writes", supervised, { environmentId: box, codexFunding: "inherit" }, "orchestration_error"],
+    [
+      "writes",
+      supervised,
+      { environmentId: box, codexQuotaWait: "until-reset" },
       "orchestration_error",
     ],
     ["writes_with_capability", readOnlyClient, { environmentId: box }, "capability_denied"],

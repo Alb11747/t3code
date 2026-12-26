@@ -71,6 +71,7 @@ import {
   remoteQuestionPrefix,
 } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import { codexUsageFields } from "../usage/codexThreadFunding.fork.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -482,6 +483,9 @@ const make = Effect.gen(function* () {
       }
       if (target.account) yield* forwarding.requireLaunchAccount(scope, target.environmentId);
       if (target.planUsageOnly) yield* forwarding.requirePlanUsageOnly(scope, target.environmentId);
+      if (target.codexFunding !== undefined || target.codexQuotaWait !== undefined) {
+        yield* forwarding.requireCodexFunding(scope, target.environmentId);
+      }
       if (target.compactionLimits !== undefined) {
         yield* forwarding.requireCompactionLimits(scope, target.environmentId);
       }
@@ -503,6 +507,7 @@ const make = Effect.gen(function* () {
             ? {}
             : { compactionLimits: target.compactionLimits }),
           ...(target.planUsageOnly === undefined ? {} : { planUsageOnly: target.planUsageOnly }),
+          ...codexUsageFields(target),
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
           // Fork: the environment it runs in resolves the account on its own hub.
