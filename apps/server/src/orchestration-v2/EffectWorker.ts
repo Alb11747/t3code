@@ -638,7 +638,7 @@ export const layerExecutor: Layer.Layer<
                 }
               }
               // Failed interruption or detach must not report the old process stopped.
-              yield* startRun(effect, request.runId, willRetry, options?.codexWakeRevision, options?.launchSlot);
+              return yield* startRun(effect, request.runId, willRetry, options?.codexWakeRevision, options?.launchSlot);
             }).pipe(
               Effect.mapError(
                 (cause) =>
