@@ -174,7 +174,7 @@ When Claude refused to answer a background notice because of its usage limit, a 
 
 ### codex-credit-limits
 
-Plan-only funding works only behind a quota router, which decides whether plan quota is left. T3 follows its answer and holds or starts the run. A Codex login used directly behaves like upstream whatever its funding: T3 judges no quota before a start, Codex itself refuses at its limit, and it can use purchased credits. That refusal ends the run, and the auto-resume setting decides whether it continues after the reset. Only a thread set to wait for the reset holds a start that Codex refused. Pausing Codex holds direct logins too. When the launch config cannot be read, a start never counts as direct.
+Plan-only funding works only behind a quota router, which decides whether plan quota is left. T3 follows its answer and holds or starts the run. A Codex login used directly behaves like upstream whatever its funding: T3 judges no quota before a start, Codex itself refuses at its limit, and it can use purchased credits. That refusal ends the run, and the auto-resume setting decides whether it continues after the reset. Only a thread set to wait for the reset holds a start that Codex refused. On Codex the older `planUsageOnly: true` means `plan-only` funding plus waiting for the reset, `false` means the owner's default and doesn't itself allow credits, and changing it away from Codex never removes a saved `plan-only`. Pausing Codex holds direct logins too. When the launch config cannot be read, a start never counts as direct.
 
 A move keeps plan-only Codex funding even while another provider is selected. Refuse the move if the destination cannot keep that limit. Permission to spend credits never travels with a thread.
 

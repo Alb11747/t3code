@@ -246,6 +246,12 @@ describe("agent settings policy", () => {
     ).toEqual(["providerModelPreferences"]);
   });
 
+  it("lets an agent keep copies of deleted tool calls but not stop keeping them", () => {
+    expect(outcome({ keepDeletedToolCalls: true }).invalid).toEqual([]);
+    expect(outcome({ keepDeletedToolCalls: false }).invalid).toEqual(["keepDeletedToolCalls"]);
+    expect(outcome({ keepDeletedToolCalls: null }).invalid).toEqual(["keepDeletedToolCalls"]);
+  });
+
   it.each([
     ["below the 200k floor", { match: {}, limits: { provider: 150000 } }],
     ["with a match field nothing reads", { match: { branch: "main" }, limits: {} }],

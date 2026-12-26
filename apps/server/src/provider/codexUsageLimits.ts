@@ -225,7 +225,7 @@ export function mergeCodexRateLimits(
   return { ...(samePlan ? previous : {}), ...update };
 }
 
-export function activeCodexUsageLimit(
+function activeCodexUsageLimit(
   snapshot: CodexRateLimitSnapshot | undefined,
   now: DateTime.Utc,
 ) {

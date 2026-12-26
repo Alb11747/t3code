@@ -160,8 +160,11 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   storageCleanup: "user",
   // Deletes old tool calls from threads.
   deleteOldToolCalls: "user",
-  // Without it, that deletion is for good.
-  keepDeletedToolCalls: "user",
+  // Without the copy, that deletion is for good.
+  keepDeletedToolCalls: {
+    agent: (value) =>
+      value === true ? undefined : "can only be turned on by an agent; the user turns it off",
+  },
   // Moves the boundary worktree cleanup deletes inside; the UI also records the old one.
   worktreesDirectory: "user",
   fastWorktreeCheckout: "agent",
