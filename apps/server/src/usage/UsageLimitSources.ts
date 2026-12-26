@@ -60,7 +60,7 @@ import {
 
 const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
-const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
+export const quotaResponseText = Effect.fn("UsageLimitSources.quotaResponseText")(function* (
   response: HttpClientResponse.HttpClientResponse,
 ) {
   let bytes = 0;
@@ -83,8 +83,10 @@ const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResp
       (text, chunk) => text + chunk,
     ),
   );
-  return yield* decodeHttpQuotaJson(text);
+  return text;
 });
+const decodeHttpQuotaResponse = (response: HttpClientResponse.HttpClientResponse) =>
+  quotaResponseText(response).pipe(Effect.flatMap(decodeHttpQuotaJson));
 
 export class UsageLimitSources extends Context.Service<
   UsageLimitSources,

@@ -90,6 +90,7 @@ import {
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
+import { sharedUsageProbe } from "../../usage/antigravityReadings.fork.ts";
 import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
@@ -1158,7 +1159,7 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       probe,
-      probeUsage: usage.probe,
+      probeUsage: yield* sharedUsageProbe(usage),
       usageAccess,
       clearUsage: usage.clear,
       readAccountEmail: usage.accountEmail,

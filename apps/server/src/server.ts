@@ -184,6 +184,7 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
 import * as ThreadUsageCheck from "./usage/ThreadUsageCheck.fork.ts";
 import * as TurnNotices from "./orchestration-v2/turnNotices.fork.ts";
+import * as AntigravityReadings from "./usage/antigravityReadings.fork.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as AgentWorkHook from "./workHook/AgentWorkHook.fork.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
@@ -981,6 +982,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(ProviderRegistry.layer),
     Layer.provideMerge(
       ProviderInstanceRegistryHydration.layer.pipe(
+        Layer.provide(AntigravityReadings.layer.pipe(Layer.provide(UsageLimitSources.layer))),
         Layer.provide(SqlitePersistence.layerConfig),
         Layer.provide(layerNativeTelemetry),
       ),

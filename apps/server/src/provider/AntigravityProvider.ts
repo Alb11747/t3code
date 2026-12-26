@@ -255,7 +255,9 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
-  readonly probeUsage?: Effect.Effect<AntigravityUsageResult>;
+  readonly probeUsage?:
+    | Effect.Effect<AntigravityUsageResult>
+    | ((shown: string | undefined, fresh: boolean) => Effect.Effect<AntigravityUsageResult>);
   /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
   readonly clearUsage?: Effect.Effect<void>;
@@ -390,7 +392,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // Session starts whose account change has not yet published its cleared limits. A read that
   // fails before then would keep the previous account's windows, so reads wait for it.
   let pendingAccountClears = 0;
-  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
+  const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (
+    throttled = false,
+    fresh = false,
+  ) {
     if (!options.probeUsage) return;
     if (!(yield* usageAccess)) return yield* denyUsage;
     if (pendingAccountClears > 0) return;
@@ -403,9 +408,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return;
     }
     lastUsageReadAt = now;
+    const probe = options.probeUsage;
+    const read =
+      typeof probe === "function"
+        ? SubscriptionRef.get(metadata).pipe(
+            Effect.flatMap(({ draft }) => probe(draft.usageLimits?.checkedAt, fresh)),
+          )
+        : probe;
     yield* FiberHandle.run(
       usageRead,
-      withUsageAccess(usageAccess, options.probeUsage).pipe(
+      withUsageAccess(usageAccess, read).pipe(
         Effect.flatMap((result: AntigravityUsageResult) =>
           SubscriptionRef.update(metadata, (state) => {
             const { cliEmail, ...probed } = result;
@@ -861,7 +873,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         if (!fresh) return yield* managed.refreshUsage?.() ?? Effect.void;
         // The managed refresh skips unsupported or missing limits, including after CLI logout.
         const { draft } = yield* SubscriptionRef.get(metadata);
-        if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
+        if (draft.installed && draft.auth.status !== "unauthenticated")
+          yield* refreshUsage(false, fresh);
       }),
     } satisfies ManagedServerProvider,
     onSessionStarted,
