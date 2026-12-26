@@ -19,7 +19,7 @@ Use this checklist when a change affects [live or warm prompt-cache reuse](rules
 New tools and instructions picked up by new or restarted sessions and
 one-time cold starts after a planned restart are fine.
 
-- **Mid-session prefix, runtime instructions, and MCP tool lists:** do not mutate or reorder `systemPrompt.append`, `buildRuntimeInstructions`, `T3_CODE_*_INSTRUCTIONS`, `mcpServers`, `claudeToolSearchOverride`, or Codex developer instructions and MCP servers mid-session for a live session, and keep `MCP_CONNECTION_NONBLOCKING: "0"` on resume (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`, `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`) so an early resumed request does not fire before MCP servers connect; adding a tool or updating instructions for new or restarted sessions is fine.
+- **Mid-session prefix, runtime instructions, and MCP tool lists:** do not mutate or reorder `systemPrompt.append`, `buildRuntimeInstructions`, `T3_CODE_*_INSTRUCTIONS`, `mcpServers`, `claudeToolSearchOverride`, or Codex developer instructions and MCP servers mid-session for a live session, and keep the Claude default `MCP_CONNECTION_NONBLOCKING: "0"` on resume (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`, `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts`) so an early resumed request does not fire before MCP servers connect; adding a tool or updating instructions for new or restarted sessions is fine.
 - **Process restarts and live option updates:** check `canApplyClaudeSelectionLive` (`alwaysThinkingEnabled`, clearing `effort`, `pinnedAlias`, `autoCompactLimit`), `CLAUDE_CODE_PROMPT_CACHE_TTL` / `subagentPromptCacheTtl`, and Codex `thread/resume`, `effort`, and `serviceTier` transitions; unnecessary restarts or option changes can force a cold fill.
 - **Account affinity, pins, and thinking drops:** keep `ThreadAccountRouting.fork.ts` (`prepareTurn` pin renewal, `accountChoice`, `accountMoveDropsThinking`) and the `ThreadAccountService.fork.ts` / `control/next` pre-send guard consistent; a missed pin renewal, stale router alias, or unguarded account switch rewrites the entire context on another account and drops earlier signed thinking blocks.
 - **Idle gaps, keep-warm holds, and question waits:** preserve `ClaudeKeepWarm.fork.ts` (`X-T3-Keep-Warm: 1`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS`, `routerHoldDeadline`, and stall actions) and `ClaudeQuestionWait.fork.ts` (keeping `AskUserQuestion` waits under the reported cache TTL); letting a retry/stall watchdog abort a held request or waiting past cache expiry turns a cheap keep-warm read into a cold rewrite.
@@ -607,8 +607,7 @@ Upstream's Linux steps run `sudo apt-get` and the `setup-apt-mirrors` action;
 handle that in the image (a non-elevating `sudo` that accepts installs of
 packages already present), not in `release-desktop.yml`: every fork line there
 conflicts with upstream's frequent edits.
-Release image checklist: Node 24.13.1-compatible (and download access for the
-native Node 26.8.2 CLI build), Vite+/pnpm 11.10.0, `gh`, Git, Bash, Rust stable
+Release image checklist: Node and pnpm as pinned in the release commit’s root `package.json` (`engines.node` also sets the native CLI build version), Vite+ as pinned in `pnpm-workspace.yaml`, `gh`, Git, Bash, Rust stable
 with Cargo and `x86_64-unknown-linux-gnu`, a C/C++ compiler and Make
 (`build-essential`), Python 3 for node-gyp, `libsecret-1-dev`, `pkg-config`,
 `imagemagick`, `ca-certificates`, `curl`, `tar`, `gzip`, `xz-utils`, `zip`,
