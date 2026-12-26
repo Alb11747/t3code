@@ -506,7 +506,11 @@ export const make = Effect.gen(function* () {
     if (!session || hub === null) return;
     if (choice.movePin?.threadId !== threadId) {
       const pins = yield* pinsOf(choice, session);
-      if (pins === undefined) return;
+      if (pins === undefined) {
+        // This turn proceeds on Automatic. A later attempt could move a warm conversation.
+        yield* saveChoice(threadId, choice, null);
+        return;
+      }
       if (pins.some((pin) => pin.stall !== true)) {
         // Pinned before the router had one-time moves, so the conversation has used the choice. A
         // move now could take it off its warm cache by surprise.

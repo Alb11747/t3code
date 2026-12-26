@@ -560,6 +560,19 @@ describe("ThreadAccountRouting.prepareTurn", () => {
     return { world, start, turn, threadId };
   };
 
+  it.effect("does not move a warm thread when the first pin listing failed", () =>
+    Effect.gen(function* () {
+      const { world, start, turn } = oneTimeMoves({ choice: {} });
+      const routing = yield* start;
+      world.listed = undefined;
+      yield* turn(routing, 1);
+      world.listed = [];
+      yield* turn(routing, 2);
+      expect(world.sent).toEqual([]);
+      expect(world.stored).toBeNull();
+    }),
+  );
+
   it.effect("sends a one-time move once, across a restart, then returns to Automatic", () =>
     Effect.gen(function* () {
       const { world, start, turn, threadId } = oneTimeMoves({ choice: {} });
