@@ -1,14 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  type CompactionLimitsThread,
-  resolveCompactionLimits,
-} from "@t3tools/contracts/resolveCompactionLimits.fork";
-import { DEFAULT_COMPACTION_RULES } from "@t3tools/contracts/compactionLimits.fork";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { McpHttpTransport } from "@t3tools/contracts/agentTools";
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { resolveFyiFlushDelayMs } from "@t3tools/contracts/fyiFlush.fork";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -98,94 +93,6 @@ it.effect("still rejects an out-of-range FYI delay from the agent settings tool"
     assert.equal(result._tag, "Failure");
     const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
     assert.equal(settings.fyiFlushDelays.holdMinutes, 15);
-  }).pipe(Effect.provide(layerServerSettings)),
-);
-
-const oldCompactionSettings = {
-  defaultAutoCompactLimits: { codex: 900_000 },
-  providerInstances: {
-    codex: {
-      driver: "codex",
-      config: { autoCompactLimits: { "gpt-6.3-astra": 260_000, bad: "x" } },
-    },
-    codex_work: { driver: "codex", config: { homePath: "~/.codex-work" } },
-    claudeAgent: {
-      driver: "claudeAgent",
-      config: { launchArgs: "--chrome", autoCompactLimits: { opus: 150_000 } },
-    },
-  },
-  projectSettingsOverrides: {
-    limited: {
-      defaultAutoPull: true,
-      defaultAutoCompactLimits: { claudeAgent: 400_000, codex: 300_000 },
-    },
-  },
-};
-
-it.effect("converts the older compaction defaults to rules with the same effect", () =>
-  Effect.gen(function* () {
-    const { settingsPath } = yield* ServerConfig.ServerConfig;
-    const fs = yield* FileSystem.FileSystem;
-    yield* fs.writeFileString(settingsPath, JSON.stringify(oldCompactionSettings));
-    const service = yield* ServerSettings.ServerSettingsService;
-
-    const check = Effect.gen(function* () {
-      const settings = yield* service.getSettings;
-      const limits = (projectId: string, driver: string, instance: string, model: string) => {
-        const { reminder, autoCompact, provider } = resolveCompactionLimits({
-          thread: {
-            projectId: ProjectId.make(projectId),
-            lineage: {
-              rootThreadId: ThreadId.make("thread"),
-              parentThreadId: null,
-              relationshipToParent: null,
-            },
-          } satisfies CompactionLimitsThread,
-          rules: settings.compactionRules,
-          driver,
-          providerInstanceId: instance,
-          model,
-          models: [],
-        });
-        return [reminder.effective, autoCompact.effective, provider.effective];
-      };
-      const codexLimits = (project: string, instance: string, model = "gpt-6.3-astra") =>
-        limits(project, "codex", instance, model);
-      // On Codex the number only reminded; on Claude it was also the provider's limit.
-      assert.deepEqual(codexLimits("other", "codex"), [260_000, "off", "off"]);
-      assert.deepEqual(codexLimits("other", "codex_work"), [120_000, "off", "off"]);
-      assert.deepEqual(codexLimits("other", "codex", "bad"), [120_000, "off", "off"]);
-      assert.deepEqual(limits("other", "claudeAgent", "claudeAgent", "opus"), [
-        150_000,
-        "off",
-        150_000,
-      ]);
-      // A project's value outranked the model's.
-      assert.deepEqual(codexLimits("limited", "codex"), [300_000, "off", "off"]);
-      assert.deepEqual(codexLimits("limited", "codex_work"), [300_000, "off", "off"]);
-      assert.deepEqual(limits("limited", "claudeAgent", "claudeAgent", "opus"), [
-        400_000,
-        "off",
-        400_000,
-      ]);
-      // The new coordinator and owner defaults come along.
-      assert.deepEqual(
-        settings.compactionRules.slice(0, DEFAULT_COMPACTION_RULES.length),
-        DEFAULT_COMPACTION_RULES,
-      );
-    });
-
-    assert.isTrue((yield* ServerSettings.readServerSettingsFileReport)._tag === "None");
-    yield* check;
-    yield* service.updateSettings({ defaultAutoPull: true });
-    const written = yield* fs.readFileString(settingsPath);
-    assert.notInclude(written, "utoCompactLimits");
-    assert.include(written, "--chrome");
-    assert.isTrue(
-      (yield* service.getSettings).projectSettingsOverrides[ProjectId.make("limited")]
-        ?.defaultAutoPull,
-    );
-    yield* check;
   }).pipe(Effect.provide(layerServerSettings)),
 );
 

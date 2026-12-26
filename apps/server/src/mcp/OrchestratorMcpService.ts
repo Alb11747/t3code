@@ -1330,7 +1330,7 @@ function threadSnooze(
 // turn. The kind and reason are the router's (router rule stall-or-hold).
 function threadStall(
   shell: Pick<OrchestrationV2ThreadShell, "keepWarmHold" | "startHeld">,
-): Pick<OrchestratorMcpThreadListItem, "stalled" | "held" | "accountHold" | "startHeld"> {
+): Pick<OrchestratorMcpThreadListItem, "stalled" | "held" | "startHeld"> {
   const hold = shell.keepWarmHold;
   // T3 holds a start before the router ever sees it, so only one of the two can apply.
   if (!hold) return shell.startHeld === undefined ? {} : { startHeld: shell.startHeld };
@@ -1354,7 +1354,7 @@ function threadStall(
       ...(hold.account === undefined ? {} : { account: hold.account }),
       resetAt: hold.resetUnknown ? null : hold.resetAt,
     };
-    return { held, accountHold: held };
+    return { held };
   }
   return {
     stalled: {
@@ -4924,7 +4924,6 @@ const make = Effect.gen(function* () {
           maxBatchThreads: 20,
           launchAccount: true,
           compactionLimits: true,
-          codexNativeAutoCompactLimit: true,
           planUsageOnly: true,
           codexFunding: true,
         },

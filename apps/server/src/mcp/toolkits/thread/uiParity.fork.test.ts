@@ -554,10 +554,7 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         providerCompactsFirst: true,
       });
 
-      // An older linked environment still sends the old name, which sets only the reminder.
-      expect(succeeded(yield* call("t3_thread_configure", { compactionThreshold: 150_000 }))).toBe(
-        "ok",
-      );
+      expect(yield* configure({ reminder: 150_000 })).toBe("ok");
       expect(yield* configure({ autoCompact: null, provider: null })).toBe("ok");
       expect(yield* read()).toEqual({
         reminder: { saved: 150_000, effective: 150_000, source: "thread" },

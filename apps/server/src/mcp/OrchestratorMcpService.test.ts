@@ -6278,20 +6278,18 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
           [ThreadId.make("thread:b-snoozed"), ProjectId.make("project:b")],
         ],
       );
-      // A keep-warm stall omits its account; a pin hold appears as `held` and, for older
-      // environments, as `accountHold`.
+      // A keep-warm stall omits its account.
       const held = { account: "spare@example.com", resetAt: null, releaseAt: stall.releaseAt };
       assert.deepStrictEqual(
-        listed.threads.map((thread) => [thread.stalled, thread.held, thread.accountHold]),
+        listed.threads.map((thread) => [thread.stalled, thread.held]),
         [
-          [undefined, held, held],
+          [undefined, held],
           [
             {
               kind: "keep_warm",
               ...stall,
               subagentThreadId: ThreadId.make("thread:b-native"),
             },
-            undefined,
             undefined,
           ],
         ],

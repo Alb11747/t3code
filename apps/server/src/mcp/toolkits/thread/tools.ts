@@ -251,9 +251,6 @@ const threadConfiguration = Schema.Struct({
   compactBeforeCacheExpires: CompactBeforeCacheExpiresValue,
   compactAfterIdle: OrchestratorMcpCompactAfterIdle,
   compactionLimits: Schema.optional(ResolvedCompactionLimits),
-  // Fork: only an older linked environment answers with these two.
-  compactionThreshold: Schema.optional(Schema.NullOr(PositiveInt)),
-  codexNativeAutoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
   planUsageOnly: Schema.optional(Schema.Boolean),
   codexFunding: Schema.optional(CodexFunding),
   codexQuotaWait: Schema.optional(CodexQuotaWait),

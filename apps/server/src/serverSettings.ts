@@ -90,7 +90,6 @@ import {
   SECRET_REDACTED,
   type SettingsSecret,
 } from "./settingsSecrets.ts";
-import { readOlderCompactionSettings } from "./olderCompactionSettings.fork.ts";
 
 export {
   resolveReviewGuideModelSelection,
@@ -910,11 +909,7 @@ function decodeSettingsFile(
   const decoded = Exit.isFailure(sanitized)
     ? sanitized
     : decodePersistedServerSettingsExit(
-        managed.withDefaults(
-          readOlderCompactionSettings(
-            readInstanceBinaryPaths(readMcpServerSnippets(sanitized.value.file)),
-          ),
-        ),
+        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(sanitized.value.file))),
       );
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)

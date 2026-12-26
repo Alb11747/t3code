@@ -552,7 +552,6 @@ export function runForkChildLookup<E, F, X>({
         const read = yield* mcp.readThread(client, { threadId: thread.id });
         for (const summary of [list.threads[0]!, read.thread]) {
           assert.deepStrictEqual(summary.held, held);
-          assert.deepStrictEqual(summary.accountHold, held);
         }
       }).pipe(
         Effect.provide(
@@ -704,7 +703,7 @@ export function runForkThreadList<E>({
       assert.equal(first.total, 2);
       assert.equal(first.nextCursor, 1);
       assert.deepStrictEqual(
-        first.threads.map((thread) => thread.accountHold?.account),
+        first.threads.map((thread) => thread.held?.account),
         ["spare@example.com"],
       );
       assert.deepStrictEqual(

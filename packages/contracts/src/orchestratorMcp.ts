@@ -857,8 +857,6 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   snoozedUntil: Schema.NullOr(IsoDateTime),
   stalled: Schema.optional(Schema.NullOr(OrchestratorMcpThreadStall)),
   held: Schema.optional(OrchestratorMcpThreadAccountHold),
-  /** Deprecated: the same as `held`, kept for linked environments that predate it. */
-  accountHold: Schema.optional(OrchestratorMcpThreadAccountHold),
   /** Fork: T3's launch queue has not started this thread's delegated run yet. */
   startHeld: Schema.optional(DelegateStartHold),
   /** Fork: the thread this one reports to; absent when none. */
@@ -1028,8 +1026,6 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   snoozedUntil: Schema.NullOr(IsoDateTime),
   stalled: Schema.optional(Schema.NullOr(OrchestratorMcpThreadStall)),
   held: Schema.optional(OrchestratorMcpThreadAccountHold),
-  /** Deprecated: the same as `held`, kept for linked environments that predate it. */
-  accountHold: Schema.optional(OrchestratorMcpThreadAccountHold),
   /** Fork: T3's launch queue has not started this thread's delegated run yet. */
   startHeld: Schema.optional(DelegateStartHold),
   /** Fork: the thread this one reports to; absent when none. */
@@ -1486,8 +1482,6 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
     codexFunding: Schema.optional(Schema.Boolean),
     /** Fork: threads take `compactionLimits`; absent where they would be ignored. */
     compactionLimits: Schema.optional(Schema.Boolean),
-    /** Fork: the old name of `compactionLimits.provider`, still taken from older environments. */
-    codexNativeAutoCompactLimit: Schema.optional(Schema.Boolean),
   }),
 });
 export type OrchestratorMcpCapabilitiesResult = typeof OrchestratorMcpCapabilitiesResult.Type;
