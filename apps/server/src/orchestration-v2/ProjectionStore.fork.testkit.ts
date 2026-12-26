@@ -28,6 +28,14 @@ import { layerReaderDatabase } from "../persistence/testkit/SqliteRouting.ts";
 import { resolveThreadAddresses } from "../mcp/mcpAddresses.fork.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { codexThreadFunding } from "../usage/codexThreadFunding.fork.ts";
+import {
+  makeProviderThread,
+  makeTurnItem,
+  providerThreadUpdatedEvent,
+  runEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 
 export function runProjectionStoreForkSuite<E>({
   addRolledBackRecoveryCandidate,
@@ -56,6 +64,98 @@ export function runProjectionStoreForkSuite<E>({
       Effect.gen(function* () {
         yield* verifyKeepWarmShell(yield* addRolledBackRecoveryCandidate("keep-warm"), compact);
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  // rules.md#codex-credit-limits. The recovery query cannot call `codexThreadFunding`.
+  it.effect("finds a limit without a reset exactly where the thread's saved funding waits", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("funding-wait");
+      const { runs, thread } = yield* store.getThreadRecords(threadId, ["runs"]);
+      const run = runs[0]!;
+      const now = yield* DateTime.now;
+      const providerThreadId = ProviderThreadId.make("provider-thread:funding-wait");
+      yield* store.apply(
+        providerThreadUpdatedEvent(
+          "event:funding-wait:provider-thread",
+          makeProviderThread(threadId, providerThreadId, now),
+        ),
+      );
+      yield* store.apply(
+        turnItemUpdatedEvent(
+          "event:funding-wait:error",
+          makeTurnItem(threadId, TurnItemId.make("funding-wait:error"), now, {
+            type: "error",
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            ordinal: 2,
+            status: "failed",
+            title: "Usage limit reached",
+            failure: {
+              class: "usage_limit",
+              message: "Plan limit reached.",
+              resetAt: null,
+              code: "usageLimitExceeded",
+              retryable: null,
+            },
+          }),
+        ),
+      );
+      yield* store.apply(
+        runEvent("event:funding-wait:failed", "run.updated", {
+          ...run,
+          providerThreadId,
+          status: "failed",
+        }),
+      );
+      const found: string[] = [];
+      const expected: string[] = [];
+      for (const planUsageOnly of [undefined, false, true])
+        for (const codexFunding of [undefined, "inherit", "plan-only", "allow-credits"] as const)
+          for (const codexQuotaWait of [
+            undefined,
+            "default",
+            "until-reset",
+            "return-error",
+          ] as const) {
+            const saved = { planUsageOnly, codexFunding, codexQuotaWait };
+            const name = `${planUsageOnly} ${codexFunding} ${codexQuotaWait}`;
+            yield* store.apply({
+              id: EventId.make(`event:funding-wait:${name}`),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...thread, ...saved },
+            });
+            const candidates = yield* store.getLimitRecoveryCandidates({
+              now,
+              autoResume: true,
+              snooze: false,
+            });
+            if (candidates.some((candidate) => candidate.id === threadId)) found.push(name);
+            if (codexThreadFunding(saved).wait === "until-reset") expected.push(name);
+          }
+      assert.deepEqual(found, expected);
+      assert.include(found, "true undefined undefined");
+      // Both shells, which clients read, convert the saved flag the same way.
+      yield* store.apply({
+        id: EventId.make("event:funding-wait:old-flag"),
+        type: "thread.metadata-updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...thread, planUsageOnly: true },
+      });
+      const shells = [
+        ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+        (yield* store.getShellSnapshot()).threads.find((shell) => shell.id === threadId),
+      ];
+      for (const shell of shells)
+        assert.deepInclude(shell, {
+          planUsageOnly: true,
+          codexFunding: "plan-only",
+          codexQuotaWait: "until-reset",
+        });
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("phone notifications read a needs-attention mark as the thread list does", () =>

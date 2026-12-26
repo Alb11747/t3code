@@ -305,7 +305,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const preferences = yield* settings.getSettings;
       if (preferences.codexPaused)
         return yield* new TextGenerationError({ operation, detail: CODEX_PAUSED_DETAIL });
-      return codexFundingPolicy(preferences);
+      return codexFundingPolicy(preferences, { funding: "inherit" });
     }).pipe(
       Effect.mapError((cause) =>
         isTextGenerationError(cause)

@@ -216,11 +216,7 @@ export function useThreadActionMenu(input: {
             ? false
             : undefined,
         codexQuotaWait: providerDriver === "codex" ? thread.source.codexQuotaWait : undefined,
-        planUsageOnly:
-          providerDriver === "claudeAgent" ||
-          (providerDriver === "codex" && thread.source.codexFunding === undefined)
-            ? thread.planUsageOnly
-            : undefined,
+        planUsageOnly: providerDriver === "claudeAgent" ? thread.planUsageOnly : undefined,
         isSnoozed,
         canSnoozeNow,
         usageResetSnoozeOptions: usageResetOptions,

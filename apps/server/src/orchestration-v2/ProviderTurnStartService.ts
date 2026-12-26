@@ -105,6 +105,7 @@ import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
+import { codexThreadFunding } from "../usage/codexThreadFunding.fork.ts";
 import { codexFundingPolicy, codexUsageAdmission } from "../usage/codexUsageAdmission.fork.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
@@ -615,15 +616,15 @@ export const layer: Layer.Layer<
         readonly prior?: OrchestrationV2Run["codexUsageHold"];
       }) {
         const preferences = yield* settings.getSettings;
+        const { funding, wait } = codexThreadFunding(input.thread);
         const { planUsageOnly, allowCodexCredits } = codexFundingPolicy(preferences, {
-          funding: input.thread.codexFunding,
-          legacyPlanOnly: input.thread.planUsageOnly,
+          funding,
           creditGrant: input.allowCredits,
         });
         const onlyBlockOffAllowsCredits =
           codexCreditBlockDisabledOf(preferences) &&
           input.allowCredits !== true &&
-          input.thread.codexFunding !== "allow-credits";
+          funding !== "allow-credits";
         const reading: ThreadUsage.UsageVerdict = preferences.codexPaused
           ? { status: "unknown" }
           : yield* threadUsage.check({
@@ -684,8 +685,7 @@ export const layer: Layer.Layer<
           admission: codexUsageAdmission({
             now,
             paused: preferences.codexPaused || (yield* settings.getSettings).codexPaused,
-            wait: input.thread.codexQuotaWait,
-            legacyPlanOnly: input.thread.codexFunding === undefined && input.thread.planUsageOnly,
+            wait,
             priorQuotaHold: wasQuotaHeld && prior?.expectedResetAt === undefined,
             quota:
               keepPrior && prior?.admissionContext !== undefined
@@ -4791,8 +4791,7 @@ export const layer: Layer.Layer<
           const admission = codexUsageAdmission({
             now,
             paused: preferences.codexPaused,
-            wait: thread.codexQuotaWait,
-            legacyPlanOnly: thread.codexFunding === undefined && thread.planUsageOnly,
+            wait: codexThreadFunding(thread).wait,
             priorQuotaHold:
               run.codexUsageHold?.expectedResetAt === undefined &&
               (run.codexUsageHold?.reason === "usage-limit" ||

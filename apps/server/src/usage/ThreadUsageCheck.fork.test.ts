@@ -106,7 +106,7 @@ it.effect.each([true, false])(
         nativeRoute: true,
         context: { route: "native", generation: "direct" },
       });
-      const admission = { now: NOW, paused: false, quota: reading } as const;
+      const admission = { now: NOW, paused: false, wait: "default", quota: reading } as const;
       expect(codexUsageAdmission(admission).kind).toBe("allow");
     }).pipe(
       Effect.scoped,

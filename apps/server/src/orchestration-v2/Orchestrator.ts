@@ -411,7 +411,7 @@ import {
 import { claudeHoldNoticeIsStale } from "./HoldNoticeStale.fork.ts";
 import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
 import { isStartAccountNoticeId } from "./StartAccountNotice.fork.ts";
-import { codexUsageFields } from "../usage/codexThreadFunding.fork.ts";
+import { codexUsageFields, planUsageOnlyPatch } from "../usage/codexThreadFunding.fork.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -6736,14 +6736,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nativeThreadId: ref.nativeId,
     });
 
-  const initialPlanUsagePolicy = (codex: boolean, legacy: boolean | undefined) => {
-    if (legacy === undefined) return {};
-    if (!codex) return { planUsageOnly: legacy };
-    return legacy
-      ? ({ codexFunding: "plan-only", codexQuotaWait: "until-reset" } as const)
-      : ({ codexFunding: "inherit" } as const);
-  };
-
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -6811,7 +6803,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.scheduledTaskId === undefined
         ? {}
         : { scheduledTaskId: command.scheduledTaskId }),
-      ...initialPlanUsagePolicy(codex, command.planUsageOnly),
+      ...planUsageOnlyPatch({}, command.planUsageOnly, codex),
       ...codexUsageFields(command),
       branch: command.branch,
       worktreePath: command.worktreePath,
@@ -8007,10 +7999,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
     const threadDriver = yield* driverOf(thread.providerInstanceId);
-    const codexUsageAlias =
-      command.type === "thread.metadata.update" &&
-      command.planUsageOnly !== undefined &&
-      threadDriver === "codex";
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -8245,23 +8233,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.compactionLimits === undefined
               ? {}
               : patchCompactionLimits(thread, command.compactionLimits)),
-            ...(command.planUsageOnly === undefined || codexUsageAlias
-              ? {}
-              : { planUsageOnly: command.planUsageOnly }),
-            ...(command.codexFunding === undefined && !codexUsageAlias
-              ? {}
-              : {
-                  codexFunding:
-                    command.codexFunding ?? (command.planUsageOnly ? "plan-only" : "inherit"),
-                  ...(codexUsageAlias &&
-                  command.planUsageOnly === true &&
-                  thread.codexQuotaWait === undefined
-                    ? { codexQuotaWait: "until-reset" as const }
-                    : {}),
-                }),
-            ...(command.codexQuotaWait === undefined
-              ? {}
-              : { codexQuotaWait: command.codexQuotaWait }),
+            ...planUsageOnlyPatch(thread, command.planUsageOnly, threadDriver === "codex"),
+            ...codexUsageFields(command),
             ...(command.routerCoordinator === undefined
               ? {}
               : { routerCoordinator: command.routerCoordinator }),
@@ -15066,7 +15039,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.compactionLimits === undefined
           ? {}
           : { compactionLimits: command.compactionLimits }),
-        ...initialPlanUsagePolicy(targetAdapter.driver === "codex", command.planUsageOnly),
+        // The parent's wait doesn't carry over to a child given its own limit.
+        ...planUsageOnlyPatch(
+          { codexFunding: parentProjection.thread.codexFunding },
+          command.planUsageOnly,
+          targetAdapter.driver === "codex",
+        ),
         ...codexUsageFields(command),
       };
       const task: OrchestrationV2Subagent = {

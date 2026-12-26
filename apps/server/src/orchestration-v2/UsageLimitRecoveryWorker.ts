@@ -18,6 +18,7 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
+import { codexThreadFunding } from "../usage/codexThreadFunding.fork.ts";
 import { codexFundingPolicy, codexUsageAdmission } from "../usage/codexUsageAdmission.fork.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -100,15 +101,14 @@ const makeSweep = Effect.gen(function* () {
     });
     const refreshStartedAt = new Map<string, number>();
     let acted = false;
-    for (const candidate of candidates) {
-      let thread = candidate;
+    for (const thread of candidates) {
+      const { funding, wait } = codexThreadFunding(thread);
       let codexHold =
         thread.codex === true &&
         codexUsageAdmission({
           now: DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
           paused: false,
-          wait: thread.codexQuotaWait,
-          legacyPlanOnly: thread.codexFunding === undefined && thread.planUsageOnly,
+          wait,
           quota: { status: "limited", resetAt: thread.usageLimitResetAt ?? null },
         }).kind === "hold";
       const codexReturnsError = thread.codex === true && thread.codexQuotaWait === "return-error";
@@ -118,12 +118,10 @@ const makeSweep = Effect.gen(function* () {
       if (
         codexHold &&
         thread.codexDirectLogin === true &&
-        thread.codexQuotaWait !== "until-reset" &&
+        wait !== "until-reset" &&
         thread.limitRecovery?.runId !== thread.latestRunId
-      ) {
+      )
         codexHold = false;
-        thread = { ...thread, planUsageOnly: false };
-      }
       let command = limitRecoveryCommand(
         thread,
         codexHold || preferences.autoResumeLimitedThreads,
@@ -150,8 +148,7 @@ const makeSweep = Effect.gen(function* () {
             accountChoice: thread.accountChoice,
             ...(thread.codex === true
               ? codexFundingPolicy(preferences, {
-                  funding: thread.codexFunding,
-                  legacyPlanOnly: thread.planUsageOnly,
+                  funding,
                   creditGrant: thread.allowCodexCredits,
                 })
               : {

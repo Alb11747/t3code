@@ -86,6 +86,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
 import { IDLE_COMPACTION_MESSAGE_PREFIX } from "@t3tools/contracts/idleCompactionRun.fork";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
+import { codexThreadFunding } from "../usage/codexThreadFunding.fork.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
@@ -2783,6 +2784,11 @@ function threadPlanUsageOnly(
     : (thread.planUsageOnly ?? false);
 }
 
+const shellCodexFunding = (thread: OrchestrationV2AppThread) => {
+  const { funding, wait } = codexThreadFunding(thread);
+  return { codexFunding: funding, codexQuotaWait: wait };
+};
+
 /**
  * A provider-native subagent thread never gets runs; its work is a runless root turn whose status
  * follows the subagent, so the shell presents that turn as its activity.
@@ -2928,13 +2934,7 @@ export function threadShellFromProjection(
     compactBeforeCacheExpires: projection.thread.compactBeforeCacheExpires ?? null,
     compactOnce: compactOnceApplies(projection.thread.compactOnceRequestedAt, projection.runs),
     planUsageOnly: threadPlanUsageOnly(projection.thread, projection.providerThreads),
-    codexFunding:
-      projection.thread.codexFunding ?? (projection.thread.planUsageOnly ? "plan-only" : "inherit"),
-    codexQuotaWait:
-      projection.thread.codexQuotaWait ??
-      (projection.thread.codexFunding === undefined && projection.thread.planUsageOnly
-        ? "until-reset"
-        : "default"),
+    ...shellCodexFunding(projection.thread),
     ...(activeRun?.status !== "starting" || activeRun.codexUsageHold == null
       ? {}
       : { codexUsageHold: activeRun.codexUsageHold }),
@@ -3288,14 +3288,7 @@ function shellFromState(input: {
     compactBeforeCacheExpires: input.state.thread.compactBeforeCacheExpires ?? null,
     compactOnce: input.state.compactOnce,
     planUsageOnly: input.state.planUsageOnly,
-    codexFunding:
-      input.state.thread.codexFunding ??
-      (input.state.thread.planUsageOnly ? "plan-only" : "inherit"),
-    codexQuotaWait:
-      input.state.thread.codexQuotaWait ??
-      (input.state.thread.codexFunding === undefined && input.state.thread.planUsageOnly
-        ? "until-reset"
-        : "default"),
+    ...shellCodexFunding(input.state.thread),
     ...(input.state.codexUsageHold == null ? {} : { codexUsageHold: input.state.codexUsageHold }),
     ...startHeldField(input.state.startHeld),
     ...(input.state.thread.accountChoice
@@ -8175,6 +8168,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND json_extract(native.payload_json, '$.driver') IS 'codex'
                 AND COALESCE(
                   json_extract(t.payload_json, '$.codexQuotaWait'),
+                  -- As codexThreadFunding, which SQL cannot call.
                   CASE WHEN json_extract(t.payload_json, '$.codexFunding') IS NULL
                     AND json_extract(t.payload_json, '$.planUsageOnly') = 1
                     THEN 'until-reset' ELSE 'default' END

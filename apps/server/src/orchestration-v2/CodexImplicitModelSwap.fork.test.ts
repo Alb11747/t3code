@@ -65,7 +65,7 @@ describe("implicit Codex fallback", () => {
       const seen: unknown[] = [];
       const preview = (
         codexCreditBlockDisabled: boolean,
-        codexFunding?: "plan-only" | "allow-credits",
+        codexFunding?: "inherit" | "plan-only" | "allow-credits",
       ) =>
         implicitCodexFallback({
           ...input(),
@@ -85,11 +85,13 @@ describe("implicit Codex fallback", () => {
       yield* preview(false);
       yield* preview(false, "plan-only");
       yield* preview(false, "allow-credits");
+      yield* preview(false, "inherit");
       yield* preview(true);
       yield* preview(true, "plan-only");
       expect(seen).toEqual([
         { planUsageOnly: true, allowCodexCredits: undefined },
         { planUsageOnly: true, allowCodexCredits: undefined },
+        { planUsageOnly: false, allowCodexCredits: undefined },
         { planUsageOnly: false, allowCodexCredits: undefined },
         { planUsageOnly: false, allowCodexCredits: true },
         { planUsageOnly: false, allowCodexCredits: true },

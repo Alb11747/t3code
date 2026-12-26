@@ -20,24 +20,22 @@ export const CODEX_ROUTING_UNAVAILABLE_DETAIL =
   "Could not verify Codex routing for plan-only text generation.";
 
 export function usesCodexPlanQuota(input: {
-  readonly funding?: CodexFunding | undefined;
-  readonly legacyPlanOnly?: boolean | undefined;
+  readonly funding: CodexFunding;
   readonly defaultPlanOnly: boolean;
   readonly creditGrant?: boolean | undefined;
 }) {
   if (input.creditGrant || input.funding === "allow-credits") return false;
   if (input.funding === "plan-only") return true;
-  return input.defaultPlanOnly || (input.funding === undefined && input.legacyPlanOnly === true);
+  return input.defaultPlanOnly;
 }
 
 /** The funding a Codex request goes out with. Saved preferences stay as they are while the block is off. */
 export function codexFundingPolicy(
   settings: Pick<ServerSettings, "codexPlanUsageOnly" | "codexCreditBlockDisabled">,
   input: {
-    readonly funding?: CodexFunding | undefined;
-    readonly legacyPlanOnly?: boolean | undefined;
+    readonly funding: CodexFunding;
     readonly creditGrant?: boolean | undefined;
-  } = {},
+  },
 ) {
   if (codexCreditBlockDisabledOf(settings))
     return { planUsageOnly: false, allowCodexCredits: true };
@@ -50,8 +48,7 @@ export function codexFundingPolicy(
 export function codexUsageAdmission(input: {
   readonly now: number;
   readonly paused: boolean;
-  readonly wait?: CodexQuotaWait | undefined;
-  readonly legacyPlanOnly?: boolean | undefined;
+  readonly wait: CodexQuotaWait;
   readonly quota:
     | { readonly status: "unknown" | "available" }
     | {
@@ -110,10 +107,10 @@ export function codexUsageAdmission(input: {
   const normalResetNear = reported > input.now && reported - input.now < HOUR_MS;
   // Only a router's quota waits by itself. A direct login returns the error unless asked to wait.
   const direct = quota.context?.route === "native";
-  const wait = input.wait ?? (input.legacyPlanOnly && !direct ? "until-reset" : "default");
   if (
-    wait === "return-error" ||
-    (wait === "default" && (direct || (!holdExpected && !normalResetNear && !input.priorQuotaHold)))
+    input.wait === "return-error" ||
+    (input.wait === "default" &&
+      (direct || (!holdExpected && !normalResetNear && !input.priorQuotaHold)))
   )
     return { kind: "limit", resetAt };
 

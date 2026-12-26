@@ -346,7 +346,7 @@ export const OrchestratorMcpTarget = Schema.Struct({
   planUsageOnly: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "For Codex, true uses subscription quota and holds the child at exhaustion until quota returns. False follows the default and does not grant paid credit.",
+        "For Codex, true is short for `codexFunding: plan-only` with `codexQuotaWait: until-reset`. False means `inherit` and does not grant paid credit. For Claude, true protects subscription quota.",
     }),
   ),
   ...OrchestratorMcpCodexUsageFields,

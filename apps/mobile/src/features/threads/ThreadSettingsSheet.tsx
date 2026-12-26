@@ -1416,9 +1416,7 @@ export function ExistingThreadSettingsRouteScreen({
         });
       }}
       planUsageOnly={
-        threadProvider?.driver === "codex" || threadProvider?.driver === "claudeAgent"
-          ? selectedThread.planUsageOnly
-          : undefined
+        threadProvider?.driver === "claudeAgent" ? selectedThread.planUsageOnly : undefined
       }
       onUpdatePlanUsageOnly={(planUsageOnly) => {
         void updateMetadata({

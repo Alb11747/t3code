@@ -420,7 +420,14 @@ it.effect.each([
     wait: "until-reset",
     arms: true,
   },
-] as const)("with auto-resume off, $name", ({ codexDirectLogin, wait, arms }) =>
+  {
+    name: "a direct login's thread saved with the old flag resumes",
+    codexDirectLogin: true,
+    wait: undefined,
+    planUsageOnly: true,
+    arms: true,
+  },
+] as const)("with auto-resume off, $name", ({ codexDirectLogin, wait, arms, ...saved }) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(nowMs);
     const armed = yield* Ref.make(0);
@@ -428,6 +435,7 @@ it.effect.each([
     const engine = yield* Orchestrator.OrchestratorV2;
     const candidate = {
       ...failedThread(60_000, -30 * 60_000),
+      ...("planUsageOnly" in saved ? { planUsageOnly: saved.planUsageOnly } : {}),
       codex: true,
       codexDirectLogin,
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },

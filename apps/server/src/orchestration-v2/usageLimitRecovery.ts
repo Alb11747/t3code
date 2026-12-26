@@ -2,6 +2,7 @@ import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
+import { codexThreadFunding } from "../usage/codexThreadFunding.fork.ts";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 // Fork: Codex quota waits (native limit, unknown reset) arm here too; upstream's Orchestrator
@@ -21,13 +22,7 @@ export function limitRecoveryCommand(
     (thread.codex === true && thread.codexQuotaWait === "return-error") ||
     !thread.latestRunId ||
     (thread.usageLimitResetAt == null &&
-      !(
-        thread.codex === true &&
-        (thread.codexQuotaWait === "until-reset" ||
-          (thread.codexQuotaWait === undefined &&
-            thread.codexFunding === undefined &&
-            thread.planUsageOnly))
-      )) ||
+      !(thread.codex === true && codexThreadFunding(thread).wait === "until-reset")) ||
     thread.archivedAt !== null ||
     thread.settledOverride === "settled" ||
     thread.pendingRuntimeRequest !== null

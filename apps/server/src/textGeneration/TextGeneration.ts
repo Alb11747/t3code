@@ -140,7 +140,7 @@ export const make = Effect.gen(function* () {
       usage
         .check({
           modelSelection: candidate,
-          ...codexFundingPolicy(preferences),
+          ...codexFundingPolicy(preferences, { funding: "inherit" }),
           cwd,
           refresh,
         })

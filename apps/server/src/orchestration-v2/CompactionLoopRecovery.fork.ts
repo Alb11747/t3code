@@ -34,6 +34,7 @@ import type { ProviderSessionManagerV2Shape } from "./ProviderSessionManager.ts"
 import type { RuntimePolicyV2Shape } from "./RuntimePolicy.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
+import { codexThreadFunding } from "../usage/codexThreadFunding.fork.ts";
 import { codexFundingPolicy, codexUsageAdmission } from "../usage/codexUsageAdmission.fork.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 
@@ -141,10 +142,8 @@ const admitCompactionLoopSample = Effect.fn("CompactionLoopRecovery.admitSample"
     thread,
     modelSelection: input.modelSelection,
   });
-  const { planUsageOnly, allowCodexCredits } = codexFundingPolicy(settings, {
-    funding: thread.codexFunding,
-    legacyPlanOnly: thread.planUsageOnly,
-  });
+  const { funding, wait } = codexThreadFunding(thread);
+  const { planUsageOnly, allowCodexCredits } = codexFundingPolicy(settings, { funding });
   const threadUsage = yield* ThreadUsage.ThreadUsageCheck;
   const reading = yield* threadUsage.check({
     modelSelection: input.modelSelection,
@@ -159,8 +158,7 @@ const admitCompactionLoopSample = Effect.fn("CompactionLoopRecovery.admitSample"
   const admission = codexUsageAdmission({
     now: DateTime.toEpochMillis(yield* DateTime.now),
     paused: settings.codexPaused,
-    wait: thread.codexQuotaWait,
-    legacyPlanOnly: thread.codexFunding === undefined && thread.planUsageOnly,
+    wait,
     quota: reading,
   });
   if (admission.kind !== "allow") return "Codex usage is limited or held for this thread.";

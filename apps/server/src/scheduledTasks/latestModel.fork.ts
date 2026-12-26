@@ -20,7 +20,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-import { codexUsageFields } from "../usage/codexThreadFunding.fork.ts";
+import { codexUsageFields, planUsageOnlyPatch } from "../usage/codexThreadFunding.fork.ts";
 
 // The flags (and fork reportTo and Codex funding) ride in model_selection_json, which ModelSelection decoding ignores, so no column is needed.
 // Risk: an upstream migration that rebuilds this column from ModelSelection's fields (as 016 did
@@ -77,17 +77,14 @@ export function modelSelectionJson(task: {
 
 type TaskFunding = Pick<ScheduledTask, "planUsageOnly" | "codexFunding" | "codexQuotaWait">;
 
-/**
- * The funding a save leaves on a task. Omitted fields keep their stored values. `planUsageOnly`
- * never removes a stored `plan-only`, and turning it on drops a stored choice that would defeat it;
- * only a new `codexFunding` replaces a stored one.
- */
+/** The funding a save leaves on a task. Omitted fields keep their stored values. */
 export function savedTaskFunding(input: TaskFunding, stored: TaskFunding | null): TaskFunding {
-  const kept = codexUsageFields(stored ?? {});
-  if (input.planUsageOnly === true && kept.codexFunding !== "plan-only") delete kept.codexFunding;
+  // A task's provider can change before it runs, so its flag is saved as for any other provider.
+  const saved = stored ?? {};
+  const next = { ...saved, ...planUsageOnlyPatch(saved, input.planUsageOnly, false) };
   return {
-    ...((input.planUsageOnly ?? stored?.planUsageOnly) ? { planUsageOnly: true } : {}),
-    ...kept,
+    ...(next.planUsageOnly ? { planUsageOnly: true } : {}),
+    ...codexUsageFields(next),
     ...codexUsageFields(input),
   };
 }

@@ -13,6 +13,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
+import { codexThreadFunding } from "../usage/codexThreadFunding.fork.ts";
 import { codexFundingPolicy, usesCodexPlanQuota } from "../usage/codexUsageAdmission.fork.ts";
 
 /**
@@ -54,12 +55,12 @@ export const implicitCodexFallback = Effect.fn("CodexImplicitModelSwap.fallback"
       !isProviderAvailable(candidate)
     )
       return undefined;
+    const { funding: threadFunding } = codexThreadFunding(input.thread ?? {});
     const funding = codexCreditBlockDisabledOf(settings)
-      ? codexFundingPolicy(settings)
+      ? codexFundingPolicy(settings, { funding: threadFunding })
       : {
           planUsageOnly: usesCodexPlanQuota({
-            funding: input.thread?.codexFunding,
-            legacyPlanOnly: input.thread?.planUsageOnly,
+            funding: threadFunding,
             defaultPlanOnly: settings.codexPlanUsageOnly,
           }),
         };

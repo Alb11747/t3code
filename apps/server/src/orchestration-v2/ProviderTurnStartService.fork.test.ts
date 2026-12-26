@@ -71,8 +71,17 @@ const prepareStart = Effect.fn("prepareStart")(function* ({
   check,
   quotaWait = "until-reset",
   text = "Resume when quota returns.",
+  prepareThread,
   ...options
 }: ReplayOptions & {
+  /** Replaces the default plan-only setup and returns the thread to start. */
+  prepareThread?: (
+    created: ThreadId,
+  ) => Effect.Effect<
+    ThreadId,
+    Orchestrator.OrchestratorV2Error | EventSink.EventSinkV2Error,
+    Orchestrator.OrchestratorV2 | EventSink.EventSinkV2
+  >;
   messageId?: MessageId;
   prepareTurn?: (typeof ThreadAccountRouting.ThreadAccountRouting.Service)["prepareTurn"];
   check?: (typeof ThreadUsage.ThreadUsageCheck.Service)["check"];
@@ -105,17 +114,19 @@ const prepareStart = Effect.fn("prepareStart")(function* ({
     ),
   );
   return yield* Effect.gen(function* () {
-    const threadId = yield* createThread;
+    const created = yield* createThread;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const sink = yield* EventSink.EventSinkV2;
     const settings = yield* ServerSettings.ServerSettingsService;
-    yield* orchestrator.dispatch({
-      type: "thread.metadata.update",
-      threadId,
-      commandId: CommandId.make("plan"),
-      planUsageOnly: true,
-      codexQuotaWait: quotaWait,
-    });
+    const threadId = prepareThread === undefined ? created : yield* prepareThread(created);
+    if (prepareThread === undefined)
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        threadId,
+        commandId: CommandId.make("plan"),
+        planUsageOnly: true,
+        codexQuotaWait: quotaWait,
+      });
     yield* orchestrator.dispatch({
       type: "message.dispatch",
       threadId,
@@ -511,6 +522,255 @@ effectIt.effect.each([
     expect(checks).toEqual([first]);
     expect(started.at(-1)?.runtimePolicy).toMatchObject(first);
   }),
+);
+
+const claude = {
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  driver: ProviderDriverKind.make("claudeAgent"),
+};
+const claudeSelection = { instanceId: claude.instanceId, model: "claude-opus-5-6" };
+type SavedFunding = Pick<
+  OrchestrationV2ThreadProjection["thread"],
+  "planUsageOnly" | "codexFunding" | "codexQuotaWait"
+>;
+type FundingStep =
+  | { readonly saved: SavedFunding }
+  | { readonly set: SavedFunding }
+  | { readonly to: "claude" | "codex" };
+const applyFundingStep = Effect.fn("applyFundingStep")(function* (
+  threadId: ThreadId,
+  step: FundingStep,
+  key: string,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const commandId = CommandId.make(`funding:${key}`);
+  if ("set" in step) {
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId,
+      threadId,
+      ...step.set,
+    });
+  } else if ("to" in step) {
+    yield* orchestrator.dispatch({
+      type: "thread.model-selection.set",
+      commandId,
+      threadId,
+      modelSelection: step.to === "claude" ? claudeSelection : runSelection,
+    });
+  } else {
+    // As a thread an older T3 Code wrote, not through today's commands.
+    const { thread } = yield* orchestrator.getThreadProjection(threadId);
+    yield* (yield* EventSink.EventSinkV2).write({
+      events: [
+        {
+          type: "thread.metadata-updated",
+          id: EventId.make(`funding:${key}`),
+          threadId,
+          occurredAt: yield* DateTime.now,
+          payload: {
+            ...thread,
+            planUsageOnly: undefined,
+            codexFunding: undefined,
+            codexQuotaWait: undefined,
+            ...step.saved,
+          },
+        },
+      ],
+    });
+  }
+});
+
+// rules.md#codex-credit-limits. Credits are allowed by default, so a lost limit spends them.
+effectIt.effect.each([
+  { name: "a thread saved with the old flag alone", steps: [{ saved: { planUsageOnly: true } }] },
+  { name: "a thread created with the old flag", create: { planUsageOnly: true }, steps: [] },
+  {
+    name: "plan-only, on Claude with the flag turned on and off",
+    steps: [
+      { set: { codexFunding: "plan-only" } },
+      { to: "claude" },
+      { set: { planUsageOnly: true } },
+      { set: { planUsageOnly: false } },
+      { to: "codex" },
+    ],
+    waits: false,
+  },
+  {
+    name: "created with the flag, on Claude with it turned off",
+    create: { planUsageOnly: true },
+    steps: [{ to: "claude" }, { set: { planUsageOnly: false } }, { to: "codex" }],
+  },
+  {
+    name: "a task's plan-only saved again with the flag",
+    create: { planUsageOnly: true, codexFunding: "plan-only" },
+    steps: [],
+  },
+  {
+    name: "a task's plan-only saved again without the flag",
+    create: { codexFunding: "plan-only" },
+    steps: [],
+    waits: false,
+  },
+  {
+    name: "credits allowed, on Claude with the flag turned on",
+    steps: [
+      { set: { codexFunding: "allow-credits" } },
+      { to: "claude" },
+      { set: { planUsageOnly: true } },
+      { to: "codex" },
+    ],
+  },
+] as ReadonlyArray<{
+  readonly name: string;
+  readonly create?: SavedFunding;
+  readonly steps: ReadonlyArray<FundingStep>;
+  readonly waits?: false;
+}>)("stays on plan quota at its first check: $name", ({ create, steps, waits = true }) =>
+  Effect.gen(function* () {
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    yield* TestClock.setTime(now);
+    const resetAt = DateTime.formatIso(DateTime.makeUnsafe(now + 3 * 24 * 60 * 60_000));
+    const checks: unknown[] = [];
+    const { start, read, started, settings } = yield* prepareStart({
+      switchTargets: [claude],
+      prepareThread: (created) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          let threadId = created;
+          if (create !== undefined) {
+            const { projectId, worktreePath } = (yield* orchestrator.getThreadProjection(created))
+              .thread;
+            threadId = ThreadId.make("thread:created-with-funding");
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("funding:create"),
+              threadId,
+              projectId,
+              title: "Funding",
+              modelSelection: runSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath,
+              createdBy: "agent",
+              creationSource: "mcp",
+              ...create,
+            });
+          }
+          for (const [index, step] of steps.entries())
+            yield* applyFundingStep(threadId, step, String(index));
+          return threadId;
+        }),
+      check: ({ planUsageOnly, allowCodexCredits }) =>
+        Effect.sync(() => {
+          checks.push({ planUsageOnly, allowCodexCredits });
+          return { status: "limited", resetAt };
+        }),
+    });
+    yield* settings.updateSettings({ codexPlanUsageOnly: false });
+    yield* start;
+    expect(checks).toEqual([plan]);
+    expect(started).toHaveLength(0);
+    expect((yield* read).codexUsageHold?.reason).toBe(waits ? "usage-limit" : undefined);
+  }),
+);
+
+effectIt.effect(
+  "the old flag set on Codex follows the thread to Claude until it is turned off",
+  () =>
+    Effect.gen(function* () {
+      const limits: Array<unknown> = [];
+      yield* prepareStart({
+        switchTargets: [claude],
+        prepareThread: (threadId) =>
+          Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const steps: ReadonlyArray<FundingStep> = [
+              { set: { planUsageOnly: true } },
+              { to: "claude" },
+              { to: "codex" },
+              { set: { planUsageOnly: false } },
+              { to: "claude" },
+            ];
+            for (const [index, step] of steps.entries()) {
+              yield* applyFundingStep(threadId, step, String(index));
+              const { thread } = yield* orchestrator.getThreadProjection(threadId);
+              limits.push([thread.planUsageOnly, thread.codexFunding, thread.codexQuotaWait]);
+            }
+            return threadId;
+          }),
+        check: () => Effect.succeed({ status: "unknown" }),
+      });
+      const on = [true, "plan-only", "until-reset"];
+      const off = [false, "inherit", "until-reset"];
+      expect(limits).toEqual([on, on, on, off, off]);
+    }),
+);
+
+effectIt.effect.each([true, false])(
+  "a Claude child given the old flag (%s) keeps a plan-only parent's limit on Codex",
+  (planUsageOnly) =>
+    Effect.gen(function* () {
+      const checks: unknown[] = [];
+      const { projection, settings, orchestrator, threadId, startAttempt, sink, runtime } =
+        yield* prepareStart({
+          switchTargets: [claude],
+          check: ({ planUsageOnly, allowCodexCredits }) =>
+            Effect.sync(() => {
+              checks.push({ planUsageOnly, allowCodexCredits });
+              return { status: "unknown" };
+            }),
+        });
+      yield* settings.updateSettings({ codexPlanUsageOnly: false });
+      const parent = (yield* projection).runs[0]!;
+      const commandId = CommandId.make("delegate");
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId,
+        parentThreadId: threadId,
+        parentRunId: parent.id,
+        parentNodeId: parent.rootNodeId!,
+        task: "Review the diff.",
+        modelSelection: claudeSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+        planUsageOnly,
+      });
+      const childId = IdAllocator.derive.delegatedTaskThread({ commandId });
+      const child = orchestrator.getThreadProjection(childId);
+      // Its Claude run ends before it starts, so the next message is its first on Codex.
+      const run = (yield* child).runs[0]!;
+      const occurredAt = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            type: "run.updated",
+            runId: run.id,
+            id: EventId.make("child-run-ended"),
+            threadId: childId,
+            occurredAt,
+            payload: { ...run, status: "cancelled", completedAt: occurredAt },
+          },
+        ],
+      });
+      yield* applyFundingStep(childId, { to: "codex" }, "child").pipe(Effect.provide(runtime));
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        threadId: childId,
+        commandId: CommandId.make("child-message"),
+        messageId: MessageId.make("child-message"),
+        text: "Go on with Codex.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* startAttempt({ threadId: childId, runId: (yield* child).runs.at(-1)!.id });
+      expect(checks).toEqual([plan]);
+    }),
 );
 
 effectIt.effect.each([
