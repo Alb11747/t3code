@@ -190,8 +190,11 @@ export const makeStepRetention = (sql: SqlClient.SqlClient, archive: StepArchive
         let known = 0;
         // A restore takes the newest copy, so only a step that still equals that one may go.
         const seen = new Set<string>();
-        for (const segment of (yield* savedSteps(thread.thread_id)).toReversed()) {
-          const newest = (yield* segment).filter(({ item }) => !seen.has(item.turn_item_id));
+        for (const segment of yield* savedSteps(thread.thread_id)) {
+          const saved = yield* Effect.catch(segment, () => Effect.succeed(null));
+          // Any older copy may be outdated by this file, so the steps still left are saved again.
+          if (saved === null) break;
+          const newest = saved.filter(({ item }) => !seen.has(item.turn_item_id));
           for (const { item } of newest) seen.add(item.turn_item_id);
           known += yield* deleteSaved(newest);
         }

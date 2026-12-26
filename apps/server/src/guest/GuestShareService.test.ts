@@ -1189,8 +1189,8 @@ it.effect("gives a fork's guest the full output of a source command that was sho
     keepsOpen: unused,
     remove: unused,
     restore: () => Effect.void,
-    find: ({ threadId: source, itemId }) =>
-      Effect.succeed(source === threadId ? (saved.get(itemId) ?? null) : null),
+    find: ({ threadId: source, itemId, stored }) =>
+      Effect.succeed(source === threadId ? (saved.get(itemId) ?? stored) : stored),
   };
   return Effect.gen(function* () {
     const { orchestrator, guestShares } = yield* shareThread;

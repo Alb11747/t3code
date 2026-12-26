@@ -49,6 +49,7 @@ interface Disk {
   onSaving: Effect.Effect<void>;
   onSaved: Effect.Effect<void>;
   onRead: Effect.Effect<void>;
+  lockedFile: string | null;
   readonly directory: string;
 }
 
@@ -63,6 +64,7 @@ const setup = Effect.gen(function* () {
     onSaving: Effect.void,
     onSaved: Effect.void,
     onRead: Effect.void,
+    lockedFile: null,
     directory: path.join(directory, "tool-call-archive"),
   };
   const diskError = (method: string) =>
@@ -96,7 +98,11 @@ const setup = Effect.gen(function* () {
     readFile: (file) =>
       Effect.andThen(
         Effect.suspend(() => disk.onRead),
-        real.readFile(file),
+        Effect.suspend(() =>
+          disk.lockedFile !== null && file.endsWith(disk.lockedFile)
+            ? Effect.fail(diskError("readFile"))
+            : real.readFile(file),
+        ),
       ),
     rename: (from, to) =>
       Effect.suspend(() => disk.onSaving).pipe(
@@ -244,9 +250,9 @@ it.effect("deleted steps come back exactly when their thread opens, and go again
       assert.equal((yield* prune).deletedStepCount, 60);
       assert.lengthOf((yield* storedRows).items, 0);
       assert.equal(yield* files, 1);
-      const found = yield* find({ threadId, itemId: TurnItemId.make("step-7") });
+      const found = yield* find({ threadId, itemId: TurnItemId.make("step-7"), stored: null });
       assert.include(JSON.stringify(found), "output 7 🌍");
-      assert.isNull(yield* find({ threadId, itemId: TurnItemId.make("step-99") }));
+      assert.isNull(yield* find({ threadId, itemId: TurnItemId.make("step-99"), stored: null }));
 
       yield* restore(threadId);
       assert.deepEqual(yield* storedRows, before);
@@ -354,7 +360,7 @@ it.effect("a step that changes after it was saved is saved again before it goes"
       assert.equal((yield* prune).deletedStepCount, 60);
       assert.equal(yield* files, 2);
       const { restore, find } = yield* archive;
-      assert.deepInclude(yield* find({ threadId, itemId: TurnItemId.make("step-5") }), {
+      assert.deepInclude(yield* find({ threadId, itemId: TurnItemId.make("step-5"), stored: null }), {
         output: "changed",
       });
       yield* restore(threadId);
@@ -389,37 +395,103 @@ it.effect("a file that cannot be read back deletes nothing", () =>
   ),
 );
 
-it.effect("a step that changed back since it was saved comes back as it was deleted", () =>
+const saveWithoutDeleting = (disk: Disk) =>
+  Effect.gen(function* () {
+    disk.onSaved = Effect.interrupt;
+    yield* Effect.exit(prune);
+    disk.onSaved = Effect.void;
+  });
+
+const outputOfStep5 = Effect.map(
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ readonly output: string }>`
+      SELECT json_extract(payload_json, '$.output') AS output
+      FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'step-5'`,
+  ),
+  (rows) => rows[0]?.output,
+);
+
+const changeStep5 = (output: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`
+      UPDATE orchestration_v2_projection_turn_items
+      SET payload_json = json_set(payload_json, '$.output', ${output})
+      WHERE turn_item_id = 'step-5'`,
+  );
+
+it.effect.each([
+  { files: "readable files", lockedFile: null },
+  { files: "a newer file that is locked", lockedFile: "00000002-steps.jsonl.zst" },
+])("a step that changed back comes back as it was deleted, with $files", ({ lockedFile }) =>
   withArchive((disk) =>
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
       yield* idleThread;
-      const before = yield* storedRows;
-      const crashed = Effect.gen(function* () {
-        disk.onSaved = Effect.interrupt;
-        yield* Effect.exit(prune);
-        disk.onSaved = Effect.void;
-      });
-      yield* crashed;
-      yield* sql`
-        UPDATE orchestration_v2_projection_turn_items
-        SET payload_json = json_set(payload_json, '$.output', 'changed')
-        WHERE turn_item_id = 'step-5'
-      `;
-      // Only the changed step has no matching copy, so the second file holds just that one.
-      yield* crashed;
-      const original = before.items.find((row) => row.turn_item_id === "step-5")!;
-      yield* sql`
-        UPDATE orchestration_v2_projection_turn_items
-        SET payload_json = ${original.payload_json} WHERE turn_item_id = 'step-5'
-      `;
-      yield* prune;
+      yield* changeStep5("first");
+      yield* saveWithoutDeleting(disk);
+      yield* changeStep5("second");
+      yield* saveWithoutDeleting(disk);
+      yield* changeStep5("first");
+      disk.lockedFile = lockedFile;
+      // The steps that never changed went when their first file was found.
+      assert.equal((yield* prune).deletedStepCount, 1);
+      disk.lockedFile = null;
       yield* (yield* archive).restore(threadId);
-      const { items } = yield* storedRows;
-      assert.deepEqual(
-        items.find((row) => row.turn_item_id === "step-5"),
-        original,
-      );
+      assert.equal(yield* outputOfStep5, "first");
+    }),
+  ),
+);
+
+it.effect("a file locked while its thread opens does not bring back an older version", () =>
+  withArchive((disk) =>
+    Effect.gen(function* () {
+      yield* idleThread;
+      yield* saveWithoutDeleting(disk);
+      yield* changeStep5("new");
+      assert.equal((yield* prune).deletedStepCount, 60);
+      const { restore, find } = yield* archive;
+      const step5 = { threadId, itemId: TurnItemId.make("step-5"), stored: null };
+      disk.lockedFile = "00000002-steps.jsonl.zst";
+      yield* Effect.flip(find(step5));
+      yield* restore(threadId);
+      assert.isUndefined(yield* outputOfStep5);
+      disk.lockedFile = null;
+      yield* restore(threadId);
+      assert.equal(yield* outputOfStep5, "new");
+    }),
+  ),
+);
+
+it.effect("a command that was stored cut down is not found as its older version", () =>
+  withArchive((disk) =>
+    Effect.gen(function* () {
+      const itemId = TurnItemId.make("command");
+      const command = (event: string, input: string, output: string, now: DateTime.Utc) => {
+        const {
+          toolName: _toolName,
+          output: _output,
+          ...base
+        } = makeDynamicToolItem(threadId, itemId, now, { ordinal: 1 });
+        const item = { ...base, type: "command_execution" as const, input, output, exitCode: 0 };
+        return turnItemUpdatedEvent(event, capToolItemForStorage(item));
+      };
+      const now = yield* DateTime.now;
+      yield* ingest([
+        threadCreatedEvent("event:thread", makeThread(threadId, now)),
+        command("event:old", "run", "old", now),
+      ]);
+      yield* TestClock.adjust("31 days");
+      yield* saveWithoutDeleting(disk);
+      yield* ingest([command("event:new", "x".repeat(200 * 1024), "new", yield* DateTime.now)]);
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const stored = yield* store.getTurnItem({ threadId, itemId });
+      const saved = yield* archive;
+      const inFull = yield* StepArchive.readInFull(saved, { threadId, itemId }, stored);
+      assert.deepInclude(inFull, { output: "new" });
+      yield* TestClock.adjust("31 days");
+      assert.equal((yield* prune).deletedStepCount, 1);
+      assert.deepInclude(yield* saved.find({ threadId, itemId, stored: null }), { output: "new" });
     }),
   ),
 );
@@ -453,12 +525,12 @@ it.effect("output shortened after a compaction can still be read in full", () =>
       });
       // Opening a busy thread must not refill the database.
       assert.deepInclude(stored, { outputExpired: true });
-      assert.deepEqual(yield* find({ threadId, itemId: tool.id }), tool);
+      assert.deepEqual(yield* find({ threadId, itemId: tool.id, stored: null }), tool);
 
       yield* TestClock.adjust("30 days");
       assert.equal((yield* prune).deletedStepCount, 1);
       assert.equal(yield* files, 2);
-      assert.deepEqual(yield* find({ threadId, itemId: tool.id }), tool);
+      assert.deepEqual(yield* find({ threadId, itemId: tool.id, stored: null }), tool);
     }),
   ),
 );
@@ -494,7 +566,7 @@ it.effect("a command cut down when it was stored is still found with the output 
       assert.equal((yield* prune).expiredOutputCount, 1);
       yield* TestClock.adjust("30 days");
       assert.equal((yield* prune).deletedStepCount, 1);
-      const found = yield* (yield* archive).find({ threadId, itemId });
+      const found = yield* (yield* archive).find({ threadId, itemId, stored: null });
       assert.isTrue(JSON.stringify(found).includes("first line"), "found the shortened copy");
       assert.deepEqual(found, stored);
     }),
@@ -603,7 +675,7 @@ it.effect("a step that changes while its output is shortened is found as it beca
       yield* prune;
       yield* TestClock.adjust("30 days");
       assert.equal((yield* prune).deletedStepCount, 1);
-      const found = yield* (yield* archive).find({ threadId, itemId: TurnItemId.make("tool") });
+      const found = yield* (yield* archive).find({ threadId, itemId: TurnItemId.make("tool"), stored: null });
       assert.deepInclude(found, { output: "new" });
     }),
   ),

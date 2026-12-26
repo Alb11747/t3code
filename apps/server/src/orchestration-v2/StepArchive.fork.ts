@@ -8,6 +8,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -118,10 +119,17 @@ export interface StepArchiveShape {
    * Nothing may leave the database because of them before that.
    */
   readonly flushSaved: (threadId: string) => Effect.Effect<void, StepArchiveError>;
-  /** Reads the files of steps deleted from this thread, oldest first. */
+  /**
+   * Reads the files of steps deleted from this thread, newest first. Null is a damaged file. A file
+   * that cannot be read right now fails instead, or an older version of its steps would pass for
+   * the last one.
+   */
   readonly savedSteps: (
     threadId: string,
-  ) => Effect.Effect<ReadonlyArray<Effect.Effect<ReadonlyArray<SavedStep>>>, StepArchiveError>;
+  ) => Effect.Effect<
+    ReadonlyArray<Effect.Effect<ReadonlyArray<SavedStep> | null, StepArchiveError>>,
+    StepArchiveError
+  >;
   /**
    * Puts back a thread's deleted steps, and those of the threads whose history it shows. A thread
    * must still open without them, so a failure is only logged.
@@ -129,10 +137,11 @@ export interface StepArchiveShape {
   readonly restore: (threadId: ThreadId) => Effect.Effect<void>;
   /** Whether `restore` is running or ran recently, so the thread must keep its steps. */
   readonly keepsOpen: (threadId: string) => Effect.Effect<boolean>;
-  /** The full form of a step the database no longer has. Most readers want `readInFull`. */
+  /** The full form of a step as `stored`, or as deleted. Most readers want `readInFull`. */
   readonly find: (input: {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
+    readonly stored: OrchestrationV2TurnItem | null;
   }) => Effect.Effect<OrchestrationV2TurnItem | null, StepArchiveError>;
   readonly remove: (threadId: string) => Effect.Effect<void, StepArchiveError>;
 }
@@ -151,8 +160,7 @@ export const readInFull = (
 ): Effect.Effect<OrchestrationV2TurnItem | null> =>
   archive === null || (stored !== null && !mayBeShortened(stored))
     ? Effect.succeed(stored)
-    : archive.find(source).pipe(
-        Effect.map((saved) => saved ?? stored),
+    : archive.find({ ...source, stored }).pipe(
         Effect.catch((cause) =>
           Effect.logWarning("Could not read a saved tool call", { cause }).pipe(Effect.as(stored)),
         ),
@@ -211,13 +219,15 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
       Effect.mapError(unreadable),
       Effect.flatMap((data) =>
         Effect.tryPromise({
-          try: async () => decodeSteps(await decompress(data)),
+          try: async (): Promise<ReadonlyArray<SavedStep> | null> =>
+            decodeSteps(await decompress(data)),
           catch: unreadable,
-        }),
-      ),
-      // One damaged file must not hide the others or stop the cleanup, which saves its steps again.
-      Effect.catch((cause) =>
-        Effect.logWarning(cause.message, { cause }).pipe(Effect.as<ReadonlyArray<SavedStep>>([])),
+        }).pipe(
+          // One damaged file must not hide the others.
+          Effect.catch((cause) =>
+            Effect.logWarning(cause.message, { cause }).pipe(Effect.as(null)),
+          ),
+        ),
       ),
     );
   };
@@ -249,10 +259,13 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
   const verify = (file: string, lines: Buffer) =>
     fs.readFile(file).pipe(
       Effect.flatMap((data) =>
-        Effect.tryPromise(async () => {
-          const written = await decompress(data);
-          if (!written.equals(lines)) throw new Error("The file holds something else.");
-          decodeSteps(written);
+        Effect.tryPromise({
+          try: async () => {
+            const written = await decompress(data);
+            if (!written.equals(lines)) throw new Error("The file holds something else.");
+            decodeSteps(written);
+          },
+          catch: (cause) => cause,
         }),
       ),
       Effect.mapError(failed("Could not read back saved tool calls, so none were deleted")),
@@ -332,14 +345,17 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
 
   const savedSteps: StepArchiveShape["savedSteps"] = (threadId) =>
     Effect.map(segments(threadId), (all) =>
-      all.filter(({ kind }) => kind === "steps").map(({ file }) => readSegment(file)),
+      all
+        .filter(({ kind }) => kind === "steps")
+        .toReversed()
+        .map(({ file }) => readSegment(file)),
     );
 
   const putBack = Effect.fnUntraced(function* (threadId: string) {
     const saved = yield* savedSteps(threadId);
     // Newest first: a step saved twice changed in between, and the first insert wins.
-    for (const segment of saved.toReversed()) {
-      const steps = (yield* segment).filter(({ item }) => item.thread_id === threadId);
+    for (const segment of saved) {
+      const steps = ((yield* segment) ?? []).filter(({ item }) => item.thread_id === threadId);
       yield* requireSpace(root, 0);
       for (let start = 0; start < steps.length; start += RESTORE_BATCH_SIZE) {
         const batch = steps.slice(start, start + RESTORE_BATCH_SIZE);
@@ -411,10 +427,11 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
   const find: StepArchiveShape["find"] = Effect.fn("StepArchive.find")(function* ({
     threadId,
     itemId,
+    stored,
   }) {
-    let newest: OrchestrationV2TurnItem | null = null;
+    let newest = stored;
     for (const { kind, file } of (yield* segments(threadId)).toReversed()) {
-      const step = (yield* readSegment(file)).find(
+      const step = (yield* readSegment(file))?.find(
         ({ item }) => item.turn_item_id === itemId && item.thread_id === threadId,
       );
       if (step === undefined) continue;
@@ -422,6 +439,8 @@ export const makeAt = Effect.fnUntraced(function* (databasePath: string) {
         try: () => decodeItem(step.item.payload_json),
         catch: failed(`Could not decode the saved tool call ${itemId}`),
       });
+      // Shortening keeps the time, so a copy with another one is an older version of the step.
+      if (newest !== null && !DateTime.Equivalence(item.updatedAt, newest.updatedAt)) continue;
       // A step shortened before it was deleted has its full output in an older file. The copy there
       // can look shortened as well, because `capToolItemForStorage` leaves the same marks.
       if (kind === "output" || !mayBeShortened(item)) return item;
