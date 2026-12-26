@@ -3037,11 +3037,9 @@ const make = Effect.gen(function* () {
     ),
     getTimelinePage: Effect.fn("ThreadManagementService.getTimelinePage")(
       function (threadId, options) {
-        return (
-          options.view === "messages" && options.itemId === undefined
-            ? ensureProjectionTranscript(threadId)
-            : openTranscript(threadId)
-        ).pipe(
+        // Also for messages alone: positions count steps, so a restore between two pages would
+        // make the reader skip messages.
+        return openTranscript(threadId).pipe(
           Effect.andThen(orchestrator.getTimelinePage(threadId, options)),
           Effect.flatMap((page) =>
             withLiveRows(page.items).pipe(Effect.map((items) => ({ ...page, items }))),

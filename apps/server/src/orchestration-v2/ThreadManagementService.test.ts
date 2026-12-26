@@ -1694,7 +1694,7 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
   );
 });
 
-it.effect("a deleted step asked for by id comes back in the messages view too", () => {
+it.effect("deleted steps come back before the first page, so no later page skips messages", () => {
   const threadId = ThreadId.make("thread:thread-management:deleted-step");
   const itemId = TurnItemId.make("item:thread-management:deleted-step");
   const unused = () => Effect.die("Timeline reads do not need this");
@@ -1711,23 +1711,55 @@ it.effect("a deleted step asked for by id comes back in the messages view too", 
   };
 
   return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
     const eventSink = yield* EventSink.EventSinkV2;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const now = yield* DateTime.now;
+    const messageIds = [2, 3, 4].map((ordinal) => TurnItemId.make(`item:message:${ordinal}`));
     yield* eventSink.write({
-      events: [threadCreatedEvent("event:deleted-step:thread", makeThread(threadId, now))],
-    });
-    putBack = eventSink
-      .write({
-        events: [
+      events: [
+        threadCreatedEvent("event:deleted-step:thread", makeThread(threadId, now)),
+        turnItemUpdatedEvent(
+          "event:deleted-step:item",
+          makeDynamicToolItem(threadId, itemId, now, { ordinal: 1, output: "done" }),
+        ),
+        ...messageIds.map((id, index) =>
           turnItemUpdatedEvent(
-            "event:deleted-step:item",
-            makeDynamicToolItem(threadId, itemId, now, { ordinal: 1, output: "done" }),
+            `event:${id}`,
+            makeTurnItem(threadId, id, now, {
+              type: "assistant_message",
+              messageId: MessageId.make(`message:${index}`),
+              ordinal: index + 2,
+              text: `answer ${index}`,
+              streaming: false,
+            }),
           ),
-        ],
-      })
-      .pipe(Effect.orDie, Effect.asVoid);
-    const page = yield* threads.getTimelinePage(threadId, { view: "messages", itemId, limit: 1 });
-    expect(page.items.map((row) => row.sourceItemId)).toEqual([itemId]);
+        ),
+      ],
+    });
+    for (const table of ["projection_turn_items", "turn_item_positions"]) {
+      const from = sql.literal(`orchestration_v2_${table}`);
+      const copy = sql.literal(`saved_${table}`);
+      yield* sql`CREATE TEMP TABLE ${copy} AS SELECT * FROM ${from} WHERE turn_item_id = ${itemId}`;
+      yield* sql`DELETE FROM ${from} WHERE turn_item_id = ${itemId}`;
+      putBack = Effect.andThen(
+        putBack,
+        Effect.orDie(sql`INSERT OR IGNORE INTO ${from} SELECT * FROM ${copy}`),
+      );
+    }
+    const newest = yield* threads.getTimelinePage(threadId, {
+      view: "messages",
+      limit: 1,
+      beforePosition: Number.MAX_SAFE_INTEGER,
+    });
+    // Reading one step by id restores as well, which must not move the messages under the reader.
+    const step = yield* threads.getTimelinePage(threadId, { view: "messages", itemId, limit: 1 });
+    expect(step.items.map((row) => row.sourceItemId)).toEqual([itemId]);
+    const earlier = yield* threads.getTimelinePage(threadId, {
+      view: "messages",
+      limit: 2,
+      beforePosition: newest.items[0]!.position,
+    });
+    expect([...earlier.items, ...newest.items].map((row) => row.sourceItemId)).toEqual(messageIds);
   }).pipe(Effect.provide(makeLayer().pipe(Layer.provide(Layer.succeed(StepArchive, archive)))));
 });
