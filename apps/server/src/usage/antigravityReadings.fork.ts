@@ -84,8 +84,10 @@ export function makeReadings(
     );
     const windows = limits?.windows.flatMap(({ id, usedPercent, resetsAt }) => {
       const match = buckets.find(([native]) => native === id);
+      // The router reads whole seconds, and any later reset time counts as a change there.
+      const resets_at = resetsAt?.replace(/\.\d+/, "");
       return match
-        ? [{ bucket: match[1], window: match[2], used_percent: usedPercent, resets_at: resetsAt }]
+        ? [{ bucket: match[1], window: match[2], used_percent: usedPercent, resets_at }]
         : [];
     });
     if (
