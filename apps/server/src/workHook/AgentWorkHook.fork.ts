@@ -30,6 +30,13 @@ import { makeHookWorker } from "./hookWorker.fork.ts";
 
 const REASON_LIMIT_CHARS = 2_000;
 
+/** The words in order, so a quote still matches across line breaks, capitals, punctuation and Markdown. */
+const quotedWords = (text: string) =>
+  ` ${text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()} `;
+
 export const layer = Layer.effect(
   AgentWorkHook,
   Effect.gen(function* () {
@@ -65,8 +72,9 @@ export const layer = Layer.effect(
 
     /** The person's message the agent quotes; `confirmed` is null when it may be elsewhere. */
     const findRequest = Effect.fnUntraced(function* (text: string, linked: boolean) {
+      const quote = quotedWords(text);
       const { matches } = yield* messageSearch.search({
-        query: text,
+        query: quote.trim() || text,
         authors: ["user"],
         order: "newest",
         limit: 5,
@@ -76,7 +84,11 @@ export const layer = Layer.effect(
         const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
           messageIds: [messageId],
         });
-        if (messages.some(isPersonMessage))
+        if (
+          messages.some(
+            (message) => isPersonMessage(message) && quotedWords(message.text).includes(quote),
+          )
+        )
           return { text, confirmed: true, at: createdAt, threadId };
       }
       return { text, confirmed: linked ? null : false, at: null, threadId: null };

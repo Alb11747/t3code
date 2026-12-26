@@ -106,7 +106,10 @@ const layerMessages = Layer.effectDiscard(
       },
     });
     const messages = [
-      { creationSource: "web", text: `Fix the tests, then ${personQuote}. Thanks!` },
+      {
+        creationSource: "web",
+        text: `Fix the tests, then ${personQuote}. Thanks! deploy staging not production`,
+      },
       { creationSource: "server", text: `Now ${serverQuote}.` },
     ] as const;
     for (const message of messages) {
@@ -395,6 +398,8 @@ describe("AgentWorkHook", () => {
     ["an important plan at 20%", 80, 72, { ...plan, importance: "high" }, true],
     ["an important plan at 5%", 95, 72, { ...plan, importance: "high" }, false],
     ["what a person asked for at 5%", 95, 72, askedFor(personQuote), true],
+    ["a reordered request at 5%", 95, 72, askedFor("deploy production not staging"), false],
+    ["a reformatted request at 5%", 95, 72, askedFor("Deploy “staging”\nnot production"), true],
     ["an invented request at 5%", 95, 72, askedFor("no such message was ever sent"), false],
     ["a quote that could be from anywhere at 5%", 95, 72, askedFor("tests"), false],
     ["a request T3 wrote itself at 5%", 95, 72, askedFor(serverQuote), false],
