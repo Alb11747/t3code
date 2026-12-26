@@ -370,6 +370,7 @@ import {
   routerWorkQuotaPending,
   accountChoiceMoves,
   recheckRouterPause,
+  limitRecoveryOwnsSnooze,
   routerWorkQuotaReset,
 } from "./RouterQuotaPause.fork.ts";
 import {
@@ -27262,12 +27263,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (thread.limitRecovery.requestId ?? null) !== expectedRequestId
           )
             return;
-          // An automatic arm never shortens a snooze the user chose.
+          // An automatic arm never replaces a snooze the user chose, only an earlier arm's own.
           const keepsSnooze =
             expectedRequestId === undefined &&
             thread.snoozedUntil != null &&
             DateTime.toEpochMillis(thread.snoozedUntil) >
-              Date.parse(update.limitRecovery.nextCheckAt ?? update.limitRecovery.resetAt);
+              DateTime.toEpochMillis(yield* DateTime.now) &&
+            !limitRecoveryOwnsSnooze(thread);
           let command = {
             type: "thread.metadata.update",
             ...update,

@@ -104,10 +104,20 @@ export const accountChoiceMoves = (
   return key(thread.accountChoice) !== key(next);
 };
 
+/** Whether limit recovery set the thread's snooze, rather than the user. */
+export const limitRecoveryOwnsSnooze = ({
+  limitRecovery,
+  snoozedUntil,
+}: Pick<OrchestrationV2AppThread, "limitRecovery" | "snoozedUntil">) =>
+  limitRecovery?.snooze === true &&
+  snoozedUntil != null &&
+  DateTime.toEpochMillis(snoozedUntil) ===
+    Date.parse(limitRecovery.nextCheckAt ?? limitRecovery.resetAt);
+
 /**
  * Makes a router pause's armed wait due now, because its reset belongs to the account the thread
- * left. The router judges the retry, so a full new account only sets a new wait. Any other hold, a
- * snooze the user set and a wait that is already due stay as they are.
+ * left. The router judges the retry, so a full new account only sets a new wait. Any other hold and a
+ * wait that is already due stay as they are, and a snooze the user set still runs out first.
  */
 export const recheckRouterPause = (
   paused: ProjectionLimitRecoveryCandidate | undefined,
@@ -125,13 +135,12 @@ export const recheckRouterPause = (
     recovery.runId !== paused.latestRunId
   )
     return {};
-  const nowMs = DateTime.toEpochMillis(now);
-  const checkMs = Date.parse(recovery.nextCheckAt ?? recovery.resetAt);
-  const snoozedMs = paused.snoozedUntil ? DateTime.toEpochMillis(paused.snoozedUntil) : 0;
-  const ownsSnooze = recovery.snooze === true && snoozedMs === checkMs;
-  if (checkMs <= nowMs || (snoozedMs > nowMs && !ownsSnooze)) return {};
+  if (Date.parse(recovery.nextCheckAt ?? recovery.resetAt) <= DateTime.toEpochMillis(now))
+    return {};
   return {
     limitRecovery: { ...recovery, nextCheckAt: DateTime.formatIso(now), requestId },
-    ...(ownsSnooze ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: now } : {}),
+    ...(limitRecoveryOwnsSnooze(paused)
+      ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: now }
+      : {}),
   };
 };

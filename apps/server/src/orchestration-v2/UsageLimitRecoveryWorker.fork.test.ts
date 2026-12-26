@@ -539,7 +539,13 @@ it.effect.each<{
   readonly name: string;
   readonly choices: ReadonlyArray<ReturnType<typeof accountChoice> | null>;
   readonly wakes: boolean;
-  readonly hold?: "provider" | "codex" | "stopped" | "user-snooze" | "recovery-snooze";
+  readonly hold?:
+    | "provider"
+    | "codex"
+    | "stopped"
+    | "user-snooze"
+    | "earlier-user-snooze"
+    | "recovery-snooze";
   readonly replaces?: boolean;
 }>([
   { name: "another account resumes it once", choices: [accountChoice("b")], wakes: true },
@@ -562,7 +568,13 @@ it.effect.each<{
     wakes: false,
     replaces: true,
   },
-  ...(["provider", "codex", "stopped", "user-snooze"] as const).map((hold) => ({
+  ...(["user-snooze", "earlier-user-snooze"] as const).map((hold) => ({
+    name: `another account resumes it once after the ${hold}`,
+    choices: [accountChoice("b")],
+    wakes: true,
+    hold,
+  })),
+  ...(["provider", "codex", "stopped"] as const).map((hold) => ({
     name: `a ${hold} hold stays`,
     choices: [accountChoice("b")],
     wakes: false,
@@ -636,6 +648,16 @@ it.effect.each<{
         },
       ],
     });
+    const userSnoozes = hold === "user-snooze" || hold === "earlier-user-snooze";
+    const snoozedUntil = DateTime.add(now, { hours: 24 });
+    const snooze = engine.dispatch({
+      type: "thread.snooze",
+      commandId: CommandId.make("command:account:snooze"),
+      threadId,
+      snoozedUntil: DateTime.formatIso(snoozedUntil),
+    });
+    // Before the worker arms the wait, whose own snooze must not replace this one.
+    if (hold === "earlier-user-snooze") yield* snooze;
     yield* Layer.build(
       UsageLimitRecoveryWorker.layer.pipe(
         Layer.provide(
@@ -648,7 +670,7 @@ it.effect.each<{
             }),
             ServerSettings.layerTest({
               autoResumeLimitedThreads: true,
-              snoozeLimitedThreads: hold === "recovery-snooze",
+              snoozeLimitedThreads: hold === "recovery-snooze" || hold === "earlier-user-snooze",
             }),
           ),
         ),
@@ -657,7 +679,14 @@ it.effect.each<{
     const read = engine.getThreadProjection(threadId);
     yield* TestClock.adjust("1 minute");
     assert.isTrue((yield* read).thread.limitRecovery?.autoResume);
-    assert.equal((yield* read).thread.snoozedUntil != null, hold === "recovery-snooze");
+    assert.deepEqual(
+      (yield* read).thread.snoozedUntil ?? null,
+      hold === "recovery-snooze"
+        ? DateTime.makeUnsafe(resetAt)
+        : hold === "earlier-user-snooze"
+          ? snoozedUntil
+          : null,
+    );
     if (hold === "stopped") {
       yield* engine.dispatch({
         type: "thread.stop",
@@ -665,14 +694,7 @@ it.effect.each<{
         threadId,
       });
     }
-    if (hold === "user-snooze") {
-      yield* engine.dispatch({
-        type: "thread.snooze",
-        commandId: CommandId.make("command:account:snooze"),
-        threadId,
-        snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 24 })),
-      });
-    }
+    if (hold === "user-snooze") yield* snooze;
     const before = (yield* read).thread;
     for (const [index, choice] of choices.entries()) {
       yield* engine.dispatch({
@@ -689,6 +711,12 @@ it.effect.each<{
       });
     }
     yield* TestClock.adjust("1 minute");
+    if (userSnoozes) {
+      const snoozed = yield* read;
+      assert.lengthOf(snoozed.runs, 1);
+      assert.deepEqual(snoozed.thread.snoozedUntil, snoozedUntil);
+      yield* TestClock.adjust("24 hours");
+    }
     const after = yield* read;
     assert.lengthOf(after.runs, wakes ? 2 : 1);
     if (wakes) {
