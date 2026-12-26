@@ -123,7 +123,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
-  it.effect("[#65699] Send now on a queued answer keeps it for the session that asked", () => {
+  it.effect("[#65699] only a person's Send now moves a scheduled answer into another session", () => {
     const t = Thread.ref("scheduled-ask-promote");
     return story(
       ...scheduledRunAsks(t),
@@ -131,21 +131,19 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.turnStarts(t, /keep planning$/),
       Story.when(Thread.queue(t, "then summarize")),
       Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
-      // A turn on another session can't take the answer, so Send now only moves it to the front.
+      // Ordinary promotion can move the answer first, but it still waits for its own session.
       Story.when(Thread.promoteQueued(t, 1)),
       Story.when(Thread.promoteQueued(t)),
       Story.rejected("OrchestratorDispatchError", /An answer to a scheduled task's question/),
-      Story.emit(Provider.turnCompleted(t)),
-      Story.turnStarts(t, /Delete these\?\nYes$/),
+      Story.when(Thread.promoteQueued(t, 0, { interrupt: true })),
+      Story.call(Provider.steerTurn, { threadId: t, text: /Delete these\?\nYes$/ }),
+      Story.succeed(Provider.steerTurn),
       Story.emit(Provider.turnCompleted(t)),
       Story.turnStarts(t, "then summarize"),
       Story.projection(t, ({ runs, messages }) => {
-        const sessionOf = (prompt: RegExp) =>
-          runs.find((run) =>
-            prompt.test(messages.find((message) => message.id === run.userMessageId)?.text ?? ""),
-          )?.providerThreadId;
-        assert.equal(sessionOf(/Delete these\?/), runs[1]?.providerThreadId);
-        assert.equal(sessionOf(/^then summarize$/), runs[0]?.providerThreadId);
+        const answer = messages.find((message) => /Delete these\?\nYes$/.test(message.text));
+        assert.equal(answer?.runId, runs[2]?.id);
+        assert.equal(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
       }),
     );
   });

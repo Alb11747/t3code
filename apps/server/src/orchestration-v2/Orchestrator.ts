@@ -18597,10 +18597,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // A steered command replaces the turn's task, so promoting one only moves it first.
     const isCommand = goalCommand !== null || isSlashCommand(queuedMessage);
-    // Only the session that asked knows what the answer is about, so on another session it waits
-    // for its own turn, like a command.
+    // Only a person's explicit Send now can move an answer out of the session that asked.
     const askingSession = askingScheduledSession(projection, queuedMessage.askingProviderThreadId);
     const answerForAnotherSession =
+      !sendNow &&
       askingSession !== undefined &&
       target !== undefined &&
       target.providerThreadId !== askingSession.id;
