@@ -261,6 +261,7 @@ import {
   enabledSkillNames,
 } from "./CodexAdapterSupport.ts";
 import * as CompactionLoop from "./CodexCompactionLoop.fork.ts";
+import { makeMcpReconnect } from "./CodexMcpReconnect.fork.ts";
 import {
   CodexAdmissionConfigUnavailableError,
   makeCodexWorkspaceFunding,
@@ -8048,8 +8049,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }).pipe(Effect.orDie, turnTerminalizationPermit.withPermits(1)),
         );
 
+        const reconnectMcp = makeMcpReconnect(client, scope);
         yield* client.handleServerNotification("item/completed", (payload) =>
           Effect.gen(function* () {
+            yield* reconnectMcp(payload.item);
             if (payload.item.type === "contextCompaction") {
               compactionLoops.compactionCompleted(
                 payload.threadId,

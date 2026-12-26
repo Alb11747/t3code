@@ -4087,6 +4087,55 @@ export function runCodexCancellationForkSuite(
   layerAdapterTest: CodexAdapterTestLayer,
 ) {
   describe("CodexAdapterV2 fork cancellation and retries", () => {
+    it.effect("reloads MCP once for closed transports and ignores other tool errors", () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<{ threadId: string; turnId: string }>();
+        let firstReload = true;
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: "mcp-transport-closed",
+          client: {
+            onRequest: (method, _params, _controller, fallback) => {
+              if (method !== "config/mcpServer/reload" || !firstReload) return fallback();
+              firstReload = false;
+              return Effect.sleep("31 seconds").pipe(Effect.as({}));
+            },
+            onTurnStart: ({ threadId, turnId }) =>
+              Deferred.succeed(started, { threadId, turnId }).pipe(Effect.asVoid),
+          },
+        });
+        const turn = yield* thread.startTurn("Probe the fixture.");
+        const ids = yield* Deferred.await(started);
+        const fail = (id: string, message = "Caused by:\n    Transport closed") =>
+          controller.emitItem({
+            phase: "completed",
+            ...ids,
+            item: {
+              type: "mcpToolCall",
+              id,
+              server: "fixture",
+              tool: "probe",
+              arguments: {},
+              status: "failed",
+              error: { message },
+            },
+          });
+        const reloads = () =>
+          controller.requests().filter((r) => r.method === "config/mcpServer/reload");
+        yield* fail("ordinary", "Invalid arguments");
+        assert.lengthOf(reloads(), 0);
+        yield* fail("closed");
+        yield* TestClock.adjust("30 seconds");
+        yield* fail("still-reloading");
+        assert.lengthOf(reloads(), 1);
+        yield* TestClock.adjust("1 second");
+        yield* fail("closed-again");
+        yield* fail("burst");
+        assert.lengthOf(reloads(), 2);
+        yield* controller.completeTurn({ ...ids, status: "completed" });
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+
     it.effect("interrupts the accepted native turn when Stop abandons its start", () =>
       Effect.gen(function* () {
         const accepted = yield* Deferred.make<void>();
