@@ -123,6 +123,8 @@ export function ThreadAccountSection(props: {
     setError(null);
     const result = await perform();
     setPending(false);
+    if (threadId !== null && AsyncResult.isSuccess(result))
+      noteThreadAccountChange(props.environmentId, threadId);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       setError(cause instanceof Error ? cause.message : gt`Could not change the account.`);
@@ -140,7 +142,6 @@ export function ThreadAccountSection(props: {
   }
   const set = (account: RouterAccountAlias | null, waitWhenOut: boolean) => {
     const stall = canWaitForAccount && waitWhenOut;
-    if (threadId !== null) noteThreadAccountChange(props.environmentId, threadId);
     if (threadId === null) {
       onDraftChange?.(
         account === null
