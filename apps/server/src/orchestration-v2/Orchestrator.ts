@@ -273,6 +273,7 @@ import {
 } from "./RestartBackgroundNote.ts";
 import {
   DELEGATED_COMPLETION_HOLD_PREFIX,
+  REPORT_TO_NOTICE_MESSAGE_PREFIX,
   isReportToHoldNotice,
   recordReportToDeliveryFailure,
   sameReportTo,
@@ -4677,6 +4678,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }).pipe(mapDispatchError({ type: "provider.switch", commandId }));
   };
 
+  // Both a busy owner's queued notice and an idle owner's timer can outlive ownership.
+  // Replace the only copy atomically so the subscription controls whether to wake.
+  const requeueSubscriberReport = (
+    projection: OrchestrationV2ThreadProjection,
+    run: OrchestrationV2Run,
+    message: OrchestrationV2ConversationMessage,
+  ): Effect.Effect<boolean, OrchestratorDispatchError> => {
+    const commandId = CommandId.make(`command:subscription-replace:${run.id}`);
+    return Effect.gen(function* () {
+      const source = message.notification?.source;
+      if (source?.kind !== "reporting_thread" || source.environmentId !== undefined) return false;
+      const sender = yield* findThread(source.childThreadId);
+      if (!sender || canDeliverReportTo(sender, projection.thread)) return false;
+      const report = yield* ThreadSubscriptions.unreadOwnerReport(
+        projectionStore,
+        projection.thread,
+        sender,
+        message,
+      );
+      if (!report) return false;
+      const command = { ...report, commandId };
+      const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
+      const effects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
+      const now = yield* DateTime.now;
+      yield* emitQueuedRunCancellation({ command, events, projection, run, now });
+      yield* dispatchMessage(command, events, effects);
+      yield* eventSink.writeWithEffects({
+        events: yield* Ref.get(events),
+        effects: yield* Ref.get(effects),
+      });
+      return true;
+    }).pipe(mapDispatchError({ type: "message.dispatch", commandId }));
+  };
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -4758,14 +4793,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       let authorizedWakeThread: OrchestrationV2ProviderThread | undefined;
       let currentWake: OrchestrationV2ConversationMessage | undefined;
       while (storedQueuedRun !== undefined) {
+        const queuedMessage = projection.messages.find(
+          (message) => message.id === storedQueuedRun?.userMessageId,
+        );
+        if (
+          projection.thread.subscribeTo?.length &&
+          queuedMessage?.id.startsWith(REPORT_TO_NOTICE_MESSAGE_PREFIX) &&
+          (yield* requeueSubscriberReport(projection, storedQueuedRun, queuedMessage))
+        ) {
+          if (options?.queuedRunId !== undefined) return;
+          return "released" as const;
+        }
         if (
           // A timed compaction could have been queued by the old server during a pacing hold.
           storedQueuedRun.userMessageId.startsWith(TIMED_IDLE_COMPACTION_MESSAGE_PREFIX) ||
           isStalePullRequestWatchWake(projection, storedQueuedRun) ||
-          !(yield* reportToNoticeIsAllowed(
-            projection.messages.find((message) => message.id === storedQueuedRun?.userMessageId),
-            projection.thread,
-          ))
+          !(yield* reportToNoticeIsAllowed(queuedMessage, projection.thread))
         ) {
           yield* writeSystemEvents(
             queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
@@ -25167,48 +25210,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             commandType: command.type,
             cause: "The thread has no due FYI to deliver, or a turn or held queue comes first.",
           });
-        }
-        // A former owner's failure timer must neither wake a quiet subscriber early nor
-        // discard its only copy. Replace it atomically so normal subscription timing applies.
-        if (inboxFlush && selectedRun && thread.subscribeTo?.length) {
-          const message = messages.find((entry) => entry.id === selectedRun.userMessageId);
-          const source = message?.notification?.source;
-          if (
-            source?.kind === "reporting_thread" &&
-            source.environmentId === undefined &&
-            message?.notification?.outcome === "failed" &&
-            !isSubscriptionNotice(message.id)
-          ) {
-            const sender = yield* findThread(source.childThreadId);
-            if (sender && !canDeliverReportTo(sender, thread)) {
-              const report = yield* ThreadSubscriptions.unreadOwnerReport(
-                projectionStore,
-                thread,
-                sender,
-                message,
-              ).pipe(mapDispatchError(command));
-              if (report) {
-                const records = yield* loadProjectionForCommand(command, ["nodes", "attempts"], {
-                  nodeIds: selectedRun.rootNodeId === null ? [] : [selectedRun.rootNodeId],
-                  attemptIds:
-                    selectedRun.activeAttemptId === null ? [] : [selectedRun.activeAttemptId],
-                });
-                yield* emitQueuedRunCancellation({
-                  command,
-                  events,
-                  projection: records,
-                  run: selectedRun,
-                  now: yield* DateTime.now,
-                });
-                yield* dispatchMessage(
-                  { ...report, commandId: command.commandId },
-                  events,
-                  effects,
-                );
-                break;
-              }
-            }
-          }
         }
         if (selectedRunId !== undefined && !inboxFlush) {
           const selectedMessage = projection.messages.find(

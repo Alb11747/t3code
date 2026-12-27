@@ -1395,7 +1395,7 @@ const setupSubscriptions = Effect.gen(function* () {
 const finishSourceTurn = (
   threadId: ThreadId,
   id: string,
-  status: "completed" | "failed" = "completed",
+  status: "completed" | "failed" | "interrupted" = "completed",
 ) =>
   Effect.gen(function* () {
     yield* sendTo(threadId, id);
@@ -1555,6 +1555,8 @@ it.effect.each([
   "resubscribed",
   "two turns",
   "failure",
+  "busy failure",
+  "busy stop",
   "expired failure",
   "timed failure",
 ] as const)(
@@ -1571,10 +1573,11 @@ it.effect.each([
           subscribeTo: [{ threadId: childId }],
           ...(mode === "timed failure" ? { subscriptionDeliverWithinMinutes: 5 } : {}),
         });
+        if (mode.startsWith("busy")) yield* sendTo(ownerId, "owner-work");
         const id = yield* finishSourceTurn(
           childId,
           "shared",
-          mode.endsWith("failure") ? "failed" : "completed",
+          mode === "busy stop" ? "interrupted" : mode.endsWith("failure") ? "failed" : "completed",
         );
         if (mode === "two turns") yield* finishSourceTurn(childId, "second");
         yield* engine.dispatch({
@@ -1583,6 +1586,19 @@ it.effect.each([
           threadId: childId,
           reportTo: null,
         });
+        if (mode.startsWith("busy")) {
+          const work = runFor((yield* runsOf(ownerId)).runs, "owner-work")!;
+          expect((yield* ownerNotices)[0]?.run).toMatchObject({ status: "queued" });
+          const now = yield* DateTime.now;
+          yield* record({
+            type: "run.updated",
+            id: EventId.make("event:owner-finished"),
+            threadId: ownerId,
+            runId: work.id,
+            occurredAt: now,
+            payload: { ...work, status: "completed", startedAt: now, completedAt: now },
+          });
+        }
         if (mode === "resubscribed") {
           for (const subscribeTo of [[], [{ threadId: childId }]]) {
             yield* engine.dispatch({

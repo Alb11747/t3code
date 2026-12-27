@@ -342,7 +342,7 @@ export const unreadOwnerReport = Effect.fnUntraced(function* (
   message: OrchestrationV2ConversationMessage,
 ) {
   const outcome = message.notification?.outcome;
-  if (outcome !== "completed" && outcome !== "failed") return;
+  if (outcome !== "completed" && outcome !== "failed" && outcome !== "cancelled") return;
   const prefix = `${REPORT_TO_NOTICE_MESSAGE_PREFIX}${encodeURIComponent(source.id)}:`;
   const suffix = outcome === "failed" ? ":failed" : ":finished";
   if (
@@ -354,7 +354,9 @@ export const unreadOwnerReport = Effect.fnUntraced(function* (
   const runId = RunId.make(message.id.slice(prefix.length, -suffix.length));
   const run = yield* store.getRun(source.id, runId);
   if (
-    run?.status !== outcome ||
+    run === undefined ||
+    run.status !== (outcome === "cancelled" ? "interrupted" : outcome) ||
+    (run.status === "interrupted" && run.startedAt === null) ||
     run.completedAt === null ||
     isSubscriptionNotice(run.userMessageId) ||
     !subscriptionAllows(listener, source, run.completedAt)
