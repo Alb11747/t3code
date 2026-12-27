@@ -18,7 +18,7 @@ import {
   findLocalHoldRecipient,
   isLiveReportToRecipient,
 } from "./DispatchModeLimit.ts";
-import { parseClaudeHoldNotice } from "./HoldNotice.fork.ts";
+import { parseClaudeHoldNotice, waitNoticeTooEarly } from "./HoldNotice.fork.ts";
 import { claudeHoldNoticeIsStale } from "./HoldNoticeStale.fork.ts";
 import { coalesceInboxReports, inboxTextPreview } from "./ReportInboxBatch.fork.ts";
 import {
@@ -127,9 +127,11 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
       undefined,
       leadText,
     );
+    const checkedAt = yield* DateTime.now;
     if (
       batch.some(
-        ({ message }) =>
+        ({ run, message }) =>
+          waitNoticeTooEarly(run, checkedAt) ||
           message.notification?.source.kind === "reporting_thread" ||
           parseClaudeHoldNotice(message.id) !== undefined,
       )
@@ -184,7 +186,7 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         Effect.fnUntraced(function* ({ run, message }) {
           const allowed = yield* canIncludeReport(message);
           if (!allowed && isPassiveInboxRun(run)) rejected.push(run);
-          return allowed;
+          return allowed && !waitNoticeTooEarly(run, checkedAt);
         }),
       );
       // Without a rejected report, its thread's other items can take more space.

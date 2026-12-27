@@ -13,12 +13,20 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
-import { CommandId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -321,6 +329,32 @@ describe.each(["claude", "codex"] as const)("the real %s CLI", (cli) => {
   const test = it.live.skipIf(skipped !== undefined);
   const name = (title: string) =>
     skipped === undefined ? title : `${title} (skipped: ${skipped})`;
+
+  test(name("keeps a short delegated wait out of an intervening prompt"), () =>
+    withRealCli(cli, ({ mock, thread }) =>
+      Effect.gen(function* () {
+        yield* thread.send("wait", {
+          messageId: MessageId.make("message:delegated-task-held:codex:child:token"),
+          createdBy: "agent",
+          creationSource: "server",
+          inboxOnly: true,
+          inboxFlushAt: DateTime.add(yield* DateTime.now, { minutes: 15 }),
+          notification: {
+            source: { kind: "delegated_task", taskIds: [NodeId.make("task:child")] },
+            outcome: "updated",
+            summary: "Waiting on quota",
+          },
+        });
+        yield* thread.send("work");
+        const { runs } = yield* thread.completed(2);
+        assert.equal(runs[0]?.status, "queued");
+        assert.notInclude(
+          mock.requests.find((r) => r.prompt === "work")?.conversation,
+          mockPrompt("wait"),
+        );
+      }),
+    ),
+  );
 
   test(name("reads a steer inside the running turn"), () =>
     withRealCli(cli, ({ mock, thread }) =>

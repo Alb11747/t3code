@@ -5,6 +5,9 @@ import {
 } from "@t3tools/contracts/claudeKeepWarm.fork";
 import { CommandId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
+
 import { DELEGATED_CODEX_HOLD_PREFIX } from "./CodexHoldNotice.fork.ts";
 
 /**
@@ -78,6 +81,14 @@ export const sameClaudeWait = (
 ) =>
   notice.kind === claudeWaitKind(hold) &&
   (notice.kind === "stalled" || notice.account === hold.account);
+
+/** Active waits use the deadline as a minimum delay, even on an unrelated prompt. */
+export const waitNoticeTooEarly = (run: OrchestrationV2Run, now: DateTime.Utc) =>
+  run.inboxFlushAt !== undefined &&
+  DateTime.isGreaterThan(run.inboxFlushAt, now) &&
+  (run.userMessageId.startsWith(HOLD_NOTICE_PREFIX) ||
+    run.userMessageId.startsWith(DELEGATED_CODEX_HOLD_PREFIX) ||
+    /^message:report-to:[^:]+:hold:codex:/.test(run.userMessageId));
 
 /** Router work-quota pause notices to a delegated owner, one per paused run. */
 export const DELEGATED_ROUTER_PAUSE_PREFIX = "message:delegated-router-quota-pause:";

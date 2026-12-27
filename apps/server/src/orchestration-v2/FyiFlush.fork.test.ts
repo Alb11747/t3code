@@ -414,6 +414,7 @@ it.effect("sends one notice per wait across re-checks and delivers it at its dea
       const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 5 }));
       yield* observe(yield* waitItem(run, "item:stall-1", stall(resetAt)));
       yield* TestClock.adjust(30_000);
+      expect(yield* (yield* FyiFlush.FyiFlush).flush(ownerId)).toBe(false);
       yield* observe(yield* waitItem(run, "item:stall-1", stall(resetAt), "completed"));
       yield* TestClock.adjust(10_000);
       yield* observe(yield* waitItem(run, "item:stall-2", stall(resetAt)));
@@ -848,44 +849,50 @@ it.effect("cancels a linked owner's notice of a wait that ended in a restart", (
   ).pipe(Effect.provide(layerFor(undefined, codexAdapter, { peer })));
 });
 
-it.effect("keeps the notice of a wait that ended in a restart out of the owner's next turn", () =>
+const prepareOwnerPrompt = Effect.gen(function* () {
+  yield* sendTo(ownerId, "user-prompt");
+  const owner = yield* runsOf(ownerId);
+  const now = yield* DateTime.now;
+  const started = {
+    ...runFor(owner.runs, "user-prompt")!,
+    status: "running" as const,
+    startedAt: now,
+  };
+  yield* record({
+    type: "run.updated",
+    id: EventId.make("event:owner-running"),
+    threadId: ownerId,
+    runId: started.id,
+    occurredAt: now,
+    payload: started,
+  });
+  return yield* prepareQueuedAgentReportDelivery({
+    store: yield* ProjectionStore.ProjectionStoreV2,
+    sink: yield* EventSink.EventSinkV2,
+    ids: yield* IdAllocator.IdAllocatorV2,
+    run: started,
+    message: owner.messages.find(({ id }) => id === started.userMessageId)!,
+    providerText: "Update user-prompt",
+    leadPrefix: "",
+    includeQueuedReports: false,
+  });
+});
+
+it.effect.each([true, false])("keeps an early wait out of the next turn (ended: %s)", (ended) =>
   Effect.scoped(
     Effect.gen(function* () {
       yield* setup;
       const run = yield* childRun("held");
       const hold = stall(DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 5 })));
       yield* observe(yield* waitItem(run, "item:local", hold));
-      yield* record(yield* waitItem(run, "item:local", hold, "completed"));
+      if (ended) yield* record(yield* waitItem(run, "item:local", hold, "completed"));
       yield* (yield* ReportToNotices.ReportToNotices).recover();
       yield* TestClock.adjust(MINUTE_MS);
-      yield* sendTo(ownerId, "user-prompt");
-      const owner = yield* runsOf(ownerId);
-      const now = yield* DateTime.now;
-      const started = {
-        ...runFor(owner.runs, "user-prompt")!,
-        status: "running" as const,
-        startedAt: now,
-      };
-      yield* record({
-        type: "run.updated",
-        id: EventId.make("event:owner-running"),
-        threadId: ownerId,
-        runId: started.id,
-        occurredAt: now,
-        payload: started,
-      });
-      const prepared = yield* prepareQueuedAgentReportDelivery({
-        store: yield* ProjectionStore.ProjectionStoreV2,
-        sink: yield* EventSink.EventSinkV2,
-        ids: yield* IdAllocator.IdAllocatorV2,
-        run: started,
-        message: owner.messages.find(({ id }) => id === started.userMessageId)!,
-        providerText: "Update user-prompt",
-        leadPrefix: "",
-        includeQueuedReports: false,
-      });
+      const prepared = yield* prepareOwnerPrompt;
       expect(prepared).toBeUndefined();
-      expect((yield* ownerNotices).map(({ run }) => run.status)).toEqual(["cancelled"]);
+      expect((yield* ownerNotices).map(({ run }) => run.status)).toEqual([
+        ended ? "cancelled" : "queued",
+      ]);
     }),
   ).pipe(
     Effect.provide(

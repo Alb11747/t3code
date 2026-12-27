@@ -16,6 +16,7 @@ import { forkParked } from "../serverActivation.ts";
 import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import { earliestTimedInboxRun, isTimedInboxRun } from "./FyiInbox.fork.ts";
+import { waitNoticeTooEarly } from "./HoldNotice.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
@@ -23,7 +24,7 @@ import { subscriptionNoticeAllowed } from "./ThreadSubscriptions.fork.ts";
 
 /**
  * Fork: delivers timed FYIs. A thread holding FYIs with deadlines gets one in-memory timer for the
- * earliest; if no turn has started by then, T3 starts one turn that delivers every pending FYI.
+ * earliest; if no turn has started by then, T3 starts one turn that delivers every eligible FYI.
  * A turn that starts sooner consumes them as usual. Idle compaction's cache-expiry check calls
  * `flush` too, so a warm cache sends the waiting FYIs instead of a compaction.
  */
@@ -86,7 +87,9 @@ export const make = Effect.gen(function* () {
       thread,
       lead: earliestTimedInboxRun(wakes),
       /** The lead of a flush right now, which can come before any deadline. */
-      ready: earliestTimedInboxRun(wakes.filter((run) => !snoozed || !isQuiet(run))),
+      ready: earliestTimedInboxRun(
+        wakes.filter((run) => (!snoozed || !isQuiet(run)) && !waitNoticeTooEarly(run, now)),
+      ),
       busy: runs.some(isActiveRun),
       timed: runs.some(isTimedInboxRun),
     };
