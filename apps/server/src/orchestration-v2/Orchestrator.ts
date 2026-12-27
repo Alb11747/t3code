@@ -4627,17 +4627,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
       const append = emit(events, command);
-      for (const { run, inherited } of inheritedQueue(projection, followsCurrentConversation)) {
+      for (const { run, inherited, pin } of inheritedQueue(
+        projection,
+        followsCurrentConversation,
+      )) {
         if (inherited) {
           yield* append({
             type: "message.updated",
             threadId,
             runId: run.id,
             occurredAt: now,
-            payload: { ...inherited, followsThreadSelection: true, updatedAt: now },
+            payload: {
+              ...inherited,
+              followsThreadSelection: pin ? undefined : true,
+              updatedAt: now,
+            },
           });
         }
-        if (
+        if (pin) {
+          yield* append({
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, modelSelection: pin, providerInstanceId: pin.instanceId },
+          });
+        } else if (
           run.afterCompactionMessageId &&
           (yield* prerequisiteCompaction(run)).state === "succeeded"
         ) {

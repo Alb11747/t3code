@@ -1,6 +1,11 @@
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
-import { TurnItemId, type CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  TurnItemId,
+  type CommandId,
+  type MessageId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type * as DateTime from "effect/DateTime";
 import type {
   OrchestrationV2AppThread,
@@ -58,10 +63,28 @@ export function* inheritedQueue(
   follows: (message: OrchestrationV2ConversationMessage) => boolean,
 ) {
   const byId = new Map(projection.messages.map((message) => [message.id, message]));
+  const pinnedCompactions = new Set<MessageId>();
+  for (const run of projection.runs) {
+    if (run.status !== "queued" || !run.afterCompactionMessageId) continue;
+    const message = byId.get(run.userMessageId);
+    if (
+      message &&
+      !follows(message) &&
+      !modelSelectionsEqual(run.modelSelection, projection.thread.modelSelection)
+    )
+      pinnedCompactions.add(run.afterCompactionMessageId);
+  }
   for (const run of projection.runs) {
     if (run.status !== "queued") continue;
     const message = byId.get(run.userMessageId);
     if (!message || isBufferedProviderNotification(message)) continue;
+    // An explicit follow-up pins the prerequisite too. A previous switch may already have
+    // made it follow the thread, in which case its stored reservation can be stale.
+    if (pinnedCompactions.has(run.userMessageId)) {
+      if (message.followsThreadSelection)
+        yield { run, inherited: message, pin: projection.thread.modelSelection };
+      continue;
+    }
     if (follows(message)) yield { run, inherited: undefined };
     else if (modelSelectionsEqual(run.modelSelection, projection.thread.modelSelection))
       yield { run, inherited: message };

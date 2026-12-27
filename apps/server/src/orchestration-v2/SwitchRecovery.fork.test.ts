@@ -281,18 +281,46 @@ it.effect("keeps a stopped compaction pair held over recovery until a manual res
 );
 
 // An earlier prompt lets the pending switch commit before the compact-and-send pair starts.
-it.effect.each(["current", "former"] as const)(
-  "checks an edit against the running compaction instance (%s)",
+it.effect.each(["current", "former", "queued", "queued again", "text only"] as const)(
+  "keeps a follow-up on its compaction instance when edited (%s)",
   (pick) =>
     Effect.gen(function* () {
       const { engine, store, now, read, setStatus, send, defer } = yield* setup;
+      const runningEdit = pick === "current" || pick === "former";
+      if (!runningEdit) yield* defer;
       yield* send("ahead");
+      if (pick === "queued again") yield* send("second");
       yield* send("after", true);
-      yield* defer;
+      if (runningEdit) yield* defer;
+      const edit = (selection?: typeof first) =>
+        Effect.gen(function* () {
+          const after = (yield* read).runs.find((r) => r.userMessageId === "after")!;
+          return yield* Effect.result(
+            engine.dispatch({
+              type: "queued-run.edit",
+              threadId,
+              runId: after.id,
+              commandId: CommandId.make("edit"),
+              ...(selection ? { modelSelection: { ...selection, model: "edited" } } : {}),
+              text: "edited",
+            }),
+          );
+        });
+      if (pick === "queued" || pick === "text only") {
+        expect((yield* edit(pick === "queued" ? first : undefined))._tag).toBe("Success");
+      }
       yield* setStatus("completed");
       yield* engine.resumeQueuedRuns;
       const ahead = (yield* read).runs.find((r) => r.userMessageId === "ahead")!;
       expect(ahead).toMatchObject({ status: "starting", modelSelection: next });
+      if (pick === "queued again") {
+        expect((yield* edit(next))._tag).toBe("Success");
+        const commandId = CommandId.make("switch-again");
+        yield* engine
+          .dispatch({ type: "provider.switch", threadId, commandId, modelSelection: first })
+          .pipe(Effect.provideService(selfSelection, { threadId, commandId }));
+        expect((yield* read).thread.pendingModelSelection).toEqual(first);
+      }
       yield* store.apply({
         id: EventId.make("finish-ahead"),
         type: "run.updated",
@@ -302,24 +330,32 @@ it.effect.each(["current", "former"] as const)(
         payload: { ...ahead, status: "completed", startedAt: now, completedAt: now },
       });
       yield* engine.resumeQueuedRuns;
+      if (pick === "queued again") {
+        const second = (yield* read).runs.find((r) => r.userMessageId === "second")!;
+        expect(second).toMatchObject({ status: "starting", modelSelection: first });
+        yield* store.apply({
+          id: EventId.make("finish-second"),
+          type: "run.updated",
+          threadId,
+          runId: second.id,
+          occurredAt: now,
+          payload: { ...second, status: "completed", startedAt: now, completedAt: now },
+        });
+        yield* engine.resumeQueuedRuns;
+      }
       const { runs } = yield* read;
       const compact = runs.find((r) => r.userMessageId === "after:compact")!;
       const after = runs.find((r) => r.userMessageId === "after")!;
-      expect(compact).toMatchObject({ status: "starting", modelSelection: next });
+      const expected = pick === "queued" ? first : next;
+      expect(compact).toMatchObject({ status: "starting", modelSelection: expected });
       expect(after).toMatchObject({
         status: "queued",
         afterCompactionMessageId: compact.userMessageId,
       });
-      const result = yield* Effect.result(
-        engine.dispatch({
-          type: "queued-run.edit",
-          threadId,
-          runId: after.id,
-          commandId: CommandId.make("edit"),
-          modelSelection: { ...(pick === "current" ? next : first), model: "edited" },
-          text: "edited",
-        }),
-      );
+      if (runningEdit) {
+        const result = yield* edit(pick === "current" ? next : first);
+        expect(result._tag).toBe(pick === "current" ? "Success" : "Failure");
+      }
       yield* store.apply(
         turnItemUpdatedEvent(
           "completed-compaction",
@@ -344,13 +380,16 @@ it.effect.each(["current", "former"] as const)(
       yield* engine.resumeQueuedRuns;
       const followUp = (yield* read).runs.find((r) => r.id === after.id)!;
       expect({
-        edit: result._tag,
-        status: followUp.status,
+        compact: compact.providerInstanceId,
         instance: followUp.providerInstanceId,
+        status: followUp.status,
+        selection: followUp.modelSelection,
       }).toEqual({
-        edit: pick === "current" ? "Success" : "Failure",
+        compact: expected.instanceId,
+        instance: expected.instanceId,
         status: "starting",
-        instance: next.instanceId,
+        selection:
+          pick === "former" || pick === "text only" ? next : { ...expected, model: "edited" },
       });
     }).pipe(Effect.provide(layer)),
 );
