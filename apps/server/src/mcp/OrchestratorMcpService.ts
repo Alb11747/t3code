@@ -257,7 +257,7 @@ import {
 } from "./RunStartOutcome.fork.ts";
 import { followStartAccount, withStartAccount } from "./StartAccount.fork.ts";
 import { summarizeRunUsage } from "./runUsage.fork.ts";
-import { reportOnChoiceOf, resolveReportTo } from "./reportTo.fork.ts";
+import { launchOwnerInspector, reportOnChoiceOf, resolveReportTo } from "./reportTo.fork.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -2175,6 +2175,9 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const forwarding = Option.getOrUndefined(
+    yield* Effect.serviceOption(PeerForwarding.PeerForwarding),
+  );
   const dropReadReportToNotices = (ownerThreadId: ThreadId, messageIds: ReadonlySet<MessageId>) =>
     threadManagement.getThreadRecords(ownerThreadId, ["runs"], { runStatuses: ["queued"] }).pipe(
       Effect.flatMap(({ runs }) =>
@@ -5612,7 +5615,7 @@ const make = Effect.gen(function* () {
             return yield* launchAccountChoice(target.modelSelection.instanceId, request.target);
           }),
         );
-        const created = yield* Effect.forEach(
+        const prepared = yield* Effect.forEach(
           input.threads,
           (request, index) =>
             Effect.gen(function* () {
@@ -5686,6 +5689,12 @@ const make = Effect.gen(function* () {
                 request.reportTo === undefined || isRetryOfAcceptedCreation
                   ? undefined
                   : yield* resolveReportTo({
+                      inspectPeerOwner: launchOwnerInspector(
+                        forwarding,
+                        scope,
+                        { runtimeMode, interactionMode },
+                        request.reportOn,
+                      ),
                       reportTo: request.reportTo,
                       reportOn: request.reportOn,
                       callerThreadId: scope.thread.threadId,
@@ -5693,6 +5702,38 @@ const make = Effect.gen(function* () {
                       threadId,
                       threads: threadManagement,
                     });
+              return {
+                commandId,
+                threadId,
+                isRetryOfAcceptedCreation,
+                target,
+                runtimeMode,
+                interactionMode,
+                title,
+                initialMessage,
+                reportTo,
+                request,
+              };
+            }),
+          { concurrency: 1 },
+        );
+        // No creation may escape before all reporting owners have passed validation.
+        const created = yield* Effect.forEach(
+          prepared,
+          (creationInput, index) =>
+            Effect.gen(function* () {
+              const {
+                commandId,
+                threadId,
+                isRetryOfAcceptedCreation,
+                target,
+                runtimeMode,
+                interactionMode,
+                title,
+                initialMessage,
+                reportTo,
+                request,
+              } = creationInput;
               const accountChoice = accountChoices[index];
               const created = yield* threadManagement
                 .dispatch({

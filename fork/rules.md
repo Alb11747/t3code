@@ -52,7 +52,7 @@ A start receipt never proves a message was read. Early holds preserve later comp
 
 ### reporting-owner
 
-Self-reporting, cycles and delegated recipients are invalid. Local bindings survive a reporter's mode reduction. Peer delivery remains within both reporter and link permissions. Delegates start without an inherited reporting owner. Even silent reporting bindings remain subject to hold and stall notices. A reporting relationship creates no delegated task.
+Self-reporting, cycles and delegated recipients are invalid. Launch validates owners before creating any thread and binds them before the first turn. Accepted retries keep their original binding. Local bindings survive a reporter's mode reduction. Peer delivery remains within both reporter and link permissions. Delegates start without an inherited reporting owner. Even silent reporting bindings remain subject to hold and stall notices. A reporting relationship creates no delegated task.
 
 Notices are unique per run or request across retries and restarts. Answered requests and superseded notices disappear. Linked reports retain sender identity through outages. Blocked, inactive or unconfirmed reporting is visible with a reason.
 

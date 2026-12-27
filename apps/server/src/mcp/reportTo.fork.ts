@@ -11,6 +11,9 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import type { PeerForwarding } from "../peer/PeerForwarding.ts";
+import { PeerReportToTool } from "../peer/reportToProtocol.fork.ts";
 import { isReportToRecipient } from "../orchestration-v2/DispatchModeLimit.ts";
 import { readThreadAddressLink } from "./mcpAddresses.fork.ts";
 import { assertSameLink } from "./linkOrigin.ts";
@@ -151,3 +154,35 @@ export const resolveReportTo = Effect.fn("mcp.resolveReportTo")(function* (input
 
 export const reportOnChoiceOf = (reportTo: ThreadReportTo): OrchestratorMcpReportOnChoice =>
   reportTo.on ?? DEFAULT_THREAD_REPORT_ON;
+
+// Scope relative addresses before crossing the link, including legacy links without an environment.
+export const forwardedLaunchOwner = (
+  reportTo: string,
+  environmentId: EnvironmentId,
+  callerId: ThreadId | undefined,
+) => {
+  const link = readThreadAddressLink(reportTo);
+  const threadId = CALLER_ALIASES.has(reportTo)
+    ? callerId
+    : (link?.threadId ?? (reportTo as ThreadId));
+  return threadId === undefined
+    ? Effect.fail(invalid('reportTo "caller" needs a calling thread; pass a thread id instead.'))
+    : Effect.succeed(
+        formatThreadLink({ environmentId: link?.environmentId ?? environmentId, threadId }),
+      );
+};
+
+export const launchOwnerInspector =
+  (
+    forwarding: PeerForwarding["Service"] | undefined,
+    scope: Caller["scope"],
+    modes: Pick<OrchestrationV2ThreadShell, "runtimeMode" | "interactionMode">,
+    reportOn: OrchestratorMcpReportOnChoice | undefined,
+  ) =>
+  (environmentId: EnvironmentId, threadId: ThreadId) =>
+    forwarding === undefined
+      ? Effect.fail(invalid("Linked reporting is unavailable. No thread was created."))
+      : forwarding.call(scope, PeerReportToTool, environmentId, {
+          threadId,
+          ...(reportOn === "never" ? {} : { reporterModes: modes }),
+        });

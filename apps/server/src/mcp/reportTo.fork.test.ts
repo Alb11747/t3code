@@ -9,7 +9,7 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
-import { reportOnChoiceOf, resolveReportTo } from "./reportTo.fork.ts";
+import { forwardedLaunchOwner, reportOnChoiceOf, resolveReportTo } from "./reportTo.fork.ts";
 
 const id = ThreadId.make;
 const threadsWith = (
@@ -230,4 +230,18 @@ it.effect.each(["never", DEFAULT_THREAD_REPORT_ON, "settle", "turn"] as const)(
       });
       if ("ok" in result) expect(reportOnChoiceOf(result.ok)).toBe(mode);
     }),
+);
+
+it.effect("scopes a forwarded launch owner to the caller unless a link names another host", () =>
+  Effect.gen(function* () {
+    const here = EnvironmentId.make("here");
+    const caller = id("owner");
+    const link = "<t3-thread://v2/here/owner>";
+    expect(yield* forwardedLaunchOwner("caller", here, caller)).toBe(link);
+    expect(yield* forwardedLaunchOwner("owner", here, undefined)).toBe(link);
+    expect(yield* forwardedLaunchOwner(link, EnvironmentId.make("other"), caller)).toBe(link);
+    expect((yield* Effect.flip(forwardedLaunchOwner("caller", here, undefined))).code).toBe(
+      "invalid_request",
+    );
+  }),
 );

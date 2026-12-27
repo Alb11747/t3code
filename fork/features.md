@@ -44,7 +44,7 @@ A GitHub issue watch survives turn completion and counts as awaited work. Anothe
 
 ### Reporting owners
 
-A thread can bind, change or clear one authorized local or linked owner. Default `fyi` puts ordinary results in the inbox and wakes on settlement or interruption. `settle` reports when no work is ready, `turn` after each turn and `never` retains lineage without ordinary reports. [Reporting boundaries](rules.md#reporting-owner)
+A thread can bind one authorized local or linked owner at launch, change it or clear it. When launching elsewhere, "caller" and bare owner IDs refer to the calling environment. Default `fyi` puts ordinary results in the inbox and wakes on settlement or interruption. `settle` reports when no work is ready, `turn` after each turn and `never` retains lineage without ordinary reports. [Reporting boundaries](rules.md#reporting-owner)
 
 Thread lists on web, desktop and `apps/mobile` can fold reporting threads into a folder under their owner. Snoozing the owner takes the folder along: finished threads, also failed or limited ones, stay hidden until it wakes. Threads that need the user, are pinned or are still working, and the open thread, keep showing outside it. Settling an owner does not hide its reporting threads, because a settled owner never wakes to bring them back.
 

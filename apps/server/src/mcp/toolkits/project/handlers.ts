@@ -75,7 +75,7 @@ import {
   runReceiptStatus,
   startupOutcomeInEnvironment,
 } from "../../RunStartOutcome.fork.ts";
-import { resolveReportTo } from "../../reportTo.fork.ts";
+import { launchOwnerInspector, resolveReportTo } from "../../reportTo.fork.ts";
 import { checkCodexFunding } from "../../codexFundingAccess.fork.ts";
 import { codexUsageFields } from "../../../usage/codexThreadFunding.fork.ts";
 import {
@@ -687,6 +687,12 @@ const launchesThread = McpToolAccess.startsThreads(
         replaying || input.reportTo === undefined
           ? undefined
           : yield* resolveReportTo({
+              inspectPeerOwner: launchOwnerInspector(
+                Option.getOrUndefined(yield* Effect.serviceOption(PeerForwarding.PeerForwarding)),
+                scope,
+                { runtimeMode, interactionMode },
+                input.reportOn,
+              ),
               reportTo: input.reportTo,
               reportOn: input.reportOn,
               callerThreadId: caller?.id,
