@@ -103,6 +103,33 @@ it.effect("reads native turns without attempts on the migrated indexed tables", 
       priced: 0,
       calibrated: 0,
     });
+    yield* sql`INSERT INTO orchestration_v2_projection_threads
+      (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,deleted_at,payload_json)
+      VALUES ('removed','project','Hidden title','codex','default','default','','','deleted','{"lineage":{"rootThreadId":"root","parentThreadId":"root","relationshipToParent":"subagent"}}'),
+      ('empty','project','Also hidden','codex','default','default','','','deleted','{"lineage":{"rootThreadId":"root","parentThreadId":"root","relationshipToParent":"subagent"}}'),
+      ('nested','project','Nested','codex','default','default','','',null,'{"lineage":{"rootThreadId":"root","parentThreadId":"removed","relationshipToParent":"subagent"}}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+      (provider_turn_id,thread_id,provider_thread_id,node_id,ordinal,status,payload_json)
+      VALUES ('old','removed','old','node',1,'completed',${JSON.stringify({ turnTokenUsage: usage })}),
+      ('new','nested','new','node',1,'completed',${JSON.stringify({ turnTokenUsage: usage })})`;
+    yield* sql`INSERT INTO orchestration_v2_projection_subagents
+      (subagent_id,thread_id,parent_node_id,provider,origin,status,updated_at,payload_json)
+      VALUES ('remote','root','node','codex','app_owned','completed','','{"remoteChild":{}}'),
+      ('malformed','root','node','codex','app_owned','completed','','{')`;
+    const report = yield* read("root");
+    expect(report).toMatchObject({
+      childCount: 3,
+      deletedWithoutReceipts: 1,
+      remote: 1,
+      total: { input: 300 },
+      descendants: { input: 200 },
+    });
+    expect(report.children.map((child) => child.label).sort()).toEqual([
+      "Deleted subagent",
+      "Deleted subagent",
+      "Nested",
+    ]);
+    expect(yield* Effect.flip(read("removed"))).toMatchObject({ _tag: "UsageReadError" });
     expect(yield* Effect.flip(read("absent"))).toMatchObject({ _tag: "UsageReadError" });
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
@@ -153,4 +180,20 @@ it("withholds Pro points for changed prices, missing cache counts or mixed model
     unknownOutput: true,
     partial: 1,
   });
+});
+
+it("prices cache writes at their API premium but treats them as standard input for Pro points", () => {
+  const premium = parseRateTable({
+    "gpt-6.3-astra": {
+      input_cost_per_token: 8e-6,
+      output_cost_per_token: 40e-6,
+      cache_read_input_token_cost: 4e-7,
+      cache_creation_input_token_cost: 16e-6,
+    },
+  });
+  const a = accumulator("root", premium);
+  a.add("root", row("write", { cacheCreationTokens: 40 }));
+  const c = a.finish(new Map(), 0, false).total;
+  expect(c.usd).toBeCloseTo((40 * 8 + 40 * 16 + 20 * 0.4 + 10 * 40) / 1e6, 10);
+  expect(c.points).toBeCloseTo((((80 * 8 + 20 * 0.4 + 10 * 40) / 1e6) * 0.5) / 11.3, 10);
 });

@@ -28,6 +28,7 @@ export const ThreadUsage = Schema.Struct({
   models: Schema.Array(Row),
   children: Schema.Array(Row),
   childCount: Schema.Number,
+  deletedWithoutReceipts: Schema.Number,
   remote: Schema.Number,
   truncated: Schema.Boolean,
 });

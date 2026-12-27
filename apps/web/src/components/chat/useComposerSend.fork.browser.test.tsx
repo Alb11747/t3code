@@ -1,11 +1,20 @@
 import { useImperativeHandle } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  ProviderThreadId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { act, render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
-import { composerTargetKey } from "../../composerDraftStore";
+import {
+  composerTargetKey,
+  readComposerDraftPrompt,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
   addPreparingComposerImages,
@@ -476,4 +485,45 @@ it.each(["ready", "running"] as const)("opens /usage locally while %s", async (p
   expect(mocks.startTurn).not.toHaveBeenCalled();
   expect(input.beginLocalDispatch).not.toHaveBeenCalled();
   expect(input.promptRef.current).toBe("");
+});
+
+it.each(["/usage", "/usage-limits"])("clears %s from the custom answer only", async (command) => {
+  const { input, sender } = setup(ProviderDriverKind.make("codex"), command);
+  const handle = input.composerRef.current!;
+  const context = handle.getSendContext();
+  const clearCommandAnswer = vi.fn(() => true);
+  const openUsageLimits = vi.fn(() => true);
+  useComposerDraftStore.getState().setPrompt(input.composerDraftTarget, "Saved draft");
+  await using _screen = await render(
+    <Harness
+      input={{
+        ...input,
+        composerRef: {
+          current: {
+            ...handle,
+            clearCommandAnswer,
+            getSendContext: () => ({ ...context, answeringPendingUserInput: true }),
+          },
+        },
+        activePendingUserInput: {
+          requestId: RuntimeRequestId.make("request"),
+          createdAt: "2026-12-27T10:00:00Z",
+          questions: [],
+          responseCapability: "live",
+          dismissible: false,
+        },
+        usageLimitsOffered: true,
+        usageLimitsKey: "test",
+        openUsageLimits,
+      }}
+      sender={sender}
+    />,
+  );
+  await sender.current!.onSend();
+  expect(command === "/usage" ? input.openThreadUsage : openUsageLimits).toHaveBeenCalledOnce();
+  expect(clearCommandAnswer).toHaveBeenCalledWith(command);
+  expect(readComposerDraftPrompt(input.composerDraftTarget)).toBe("Saved draft");
+  expect(input.onAdvanceActivePendingUserInput).not.toHaveBeenCalled();
+  expect(mocks.startTurn).not.toHaveBeenCalled();
+  useComposerDraftStore.getState().setPrompt(input.composerDraftTarget, "");
 });

@@ -16,14 +16,14 @@ import {
 } from "../ui/dialog";
 
 type Counts = ThreadUsage["total"];
-const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 });
+const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4 });
 const tokens = (n: number) => n.toLocaleString();
 function UsageRow({ label, counts: c }: { label: string; counts: Counts }) {
   return (
     <tr className="border-b align-top">
       <th className="max-w-48 py-2 pr-3 text-left font-medium wrap-anywhere">
         {label}
-        {c.partial + c.missing > 0 && (
+        {(c.partial + c.missing + c.otherInput + c.otherOutput > 0 || c.unknownOther) && (
           <div className="text-xs text-muted-foreground">
             <T>Partial</T>
           </div>
@@ -31,8 +31,22 @@ function UsageRow({ label, counts: c }: { label: string; counts: Counts }) {
       </th>
       <td>{c.measured && (!c.unknownInput || c.input) ? tokens(c.input) : "–"}</td>
       <td>{c.measured && (!c.unknownOutput || c.output) ? tokens(c.output) : "–"}</td>
-      <td>{c.priced ? "$" + number.format(c.usd) : "–"}</td>
-      <td>{c.calibrated ? number.format(c.points) : "–"}</td>
+      <td>
+        {c.priced ? "$" + number.format(c.usd) : "–"}
+        {c.priced > 0 && c.priced < c.input + c.output && (
+          <div className="text-muted-foreground">
+            <T>Partial</T>
+          </div>
+        )}
+      </td>
+      <td>
+        {c.calibrated ? number.format(c.points) : "–"}
+        {c.calibrated > 0 && c.calibrated < c.input + c.output && (
+          <div className="text-muted-foreground">
+            <T>Partial</T>
+          </div>
+        )}
+      </td>
     </tr>
   );
 }
@@ -41,13 +55,20 @@ function Report({ data }: { data: ThreadUsage }) {
   const gt = useGT();
   const c = data.total;
   const sum = c.input + c.output;
-  if (!c.measured && !c.missing && !data.remote && !data.truncated) return <T>No usage yet.</T>;
+  if (!c.measured && !c.missing && !data.remote && !data.deletedWithoutReceipts && !data.truncated)
+    return <T>No usage yet.</T>;
   return (
     <div className="space-y-3 text-sm tabular-nums">
       <p>
         <T>Lifetime on this machine</T> · {c.measured} <T>measured turns</T> ({c.partial}{" "}
         <T>partial</T>) · {c.missing} <T>unmeasured</T>
       </p>
+      {data.deletedWithoutReceipts > 0 && (
+        <p>
+          {data.deletedWithoutReceipts}{" "}
+          <T>deleted subagents have no retained usage receipts. Totals are partial.</T>
+        </p>
+      )}
       {data.truncated && (
         <p>
           <T>Read limit reached. Totals are partial.</T>

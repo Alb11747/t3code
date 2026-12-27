@@ -176,7 +176,7 @@ When Claude refused to answer a background notice because of its usage limit, a 
 
 ### thread-usage
 
-Count stored provider turn receipts once across the selected thread and its local subagent descendants. Exclude forks, siblings, local commands and remote work. Report incomplete coverage and keep Claude native work and compaction separate. Cache tokens are part of input and reasoning is part of output. Estimate API value at standard base rates only for a single reported model. A Codex Pro weekly equivalent requires a calibrated model and matching base prices. Never assign account deltas or actual funding to a thread.
+Count stored provider turn receipts once across the selected thread and its local subagent descendants. Include retained receipts through deleted descendants without exposing their titles. Refuse a deleted root. Exclude forks, siblings, local commands and remote work. Report incomplete coverage and keep Claude native work and compaction separate. Cache tokens are part of input and reasoning is part of output. Estimate API value at standard base rates only for a single reported model. A Codex Pro weekly equivalent requires a calibrated model and matching base prices. Never assign account deltas or actual funding to a thread.
 
 ### codex-credit-limits
 

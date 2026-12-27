@@ -4,6 +4,7 @@ import { UsageReadError } from "@t3tools/contracts/usage";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { REMOTE_DELEGATED_TASK_CONDITION } from "../orchestration-v2/remoteDelegatedTask.ts";
 import { lookupRate, type RateTable, type TokenRates } from "./usagePricing.ts";
 import { priceStoredTurn } from "./threadPricing.fork.ts";
 
@@ -29,7 +30,12 @@ const empty = () => ({
   unknownCache: false,
 });
 type Counts = ReturnType<typeof empty>;
-type Member = { id: string; parent: string | null; title: string; relationship: string | null };
+type Member = {
+  id: string;
+  parent: string | null;
+  title: string | null;
+  relationship: string | null;
+};
 type Receipt = {
   id: string;
   driver: string;
@@ -130,7 +136,11 @@ export function accumulator(root: string, rates: RateTable | null) {
           : null;
       const points =
         row.driver === "codex" && rate && model && usd !== null
-          ? weeklyPoints(model, rate, usd)
+          ? weeklyPoints(
+              model,
+              rate,
+              priceStoredTurn(rate, input, output, { cachedInputTokens: usage?.cachedInputTokens }),
+            )
           : null;
       for (const counts of child ? [child, descendants, total, group] : [self, total, group]) {
         if (row.driver === "claudeAgent" && !usage?.otherUsage) counts.unknownOther = true;
@@ -176,7 +186,10 @@ export function accumulator(root: string, rates: RateTable | null) {
         .slice(0, 20)
         .map(([id, counts]) => ({
           id,
-          label: (rows === children ? (members.get(id)?.title ?? "Subagent") : id).slice(0, 160),
+          label: (rows === children ? (members.get(id)?.title ?? "Deleted subagent") : id).slice(
+            0,
+            160,
+          ),
           counts,
         }));
     return {
@@ -186,6 +199,9 @@ export function accumulator(root: string, rates: RateTable | null) {
       models: largest(models),
       children: largest(children),
       childCount: children.size,
+      deletedWithoutReceipts: [...children].filter(
+        ([id, c]) => members.get(id)?.title === null && !c.measured && !c.missing,
+      ).length,
       remote,
       truncated,
     };
@@ -206,11 +222,12 @@ export function makeThreadUsageReader(
       FROM orchestration_v2_projection_threads WHERE thread_id=${thread} AND deleted_at IS NULL`;
     if (!root) return yield* failed();
     const family = yield* sql<Member>`
-      SELECT thread_id AS id,title,json_extract(payload_json,'$.lineage.parentThreadId') AS parent,
+      SELECT thread_id AS id,CASE WHEN deleted_at IS NULL THEN title END AS title,
+        json_extract(payload_json,'$.lineage.parentThreadId') AS parent,
         json_extract(payload_json,'$.lineage.relationshipToParent') AS relationship
       FROM orchestration_v2_projection_threads INDEXED BY orchestration_v2_projection_threads_root_thread_idx
       WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lineage.rootThreadId') END = ${root.familyId ?? thread}
-      AND deleted_at IS NULL LIMIT 5001`;
+      LIMIT 5001`;
     const members = subtree(root, family.slice(0, 5000));
     const summary = accumulator(thread, yield* readRates);
     let remote = 0,
@@ -223,11 +240,12 @@ export function makeThreadUsageReader(
         break;
       }
       if (edges) {
-        const tasks = yield* sql<{ remote: number }>`
-          SELECT (origin='app_owned' AND child_thread_id IS NULL AND json_type(payload_json,'$.remoteChild')='object') AS remote
-          FROM orchestration_v2_projection_subagents WHERE thread_id=${id} LIMIT ${edges}`;
-        edges -= tasks.length;
-        for (const task of tasks) remote += task.remote ?? 0;
+        const [tasks] = yield* sql<{ scanned: number; remote: number }>`
+          SELECT count(*) AS scanned, count(*) FILTER (WHERE ${sql.literal(REMOTE_DELEGATED_TASK_CONDITION)}) AS remote
+          FROM (SELECT origin,child_thread_id,payload_json FROM orchestration_v2_projection_subagents
+            WHERE thread_id=${id} LIMIT ${edges})`;
+        edges -= tasks?.scanned ?? 0;
+        remote += tasks?.remote ?? 0;
         if (!edges) truncated = true;
       }
       // Page by indexed rowid. Dedupe across pages and threads before grouping so a late
@@ -238,13 +256,13 @@ export function makeThreadUsageReader(
         const rows = yield* sql<Receipt>`
           SELECT t.rowid AS cursor,t.provider_turn_id AS id,coalesce(p.driver,p.provider,'unknown') AS driver,
             coalesce(p.provider_instance_id,p.provider,'unknown') AS instance,
-            coalesce(CASE WHEN json_extract(t.payload_json,'$.nativeThreadRef.strength')='strong'
+            coalesce(CASE WHEN json_valid(t.payload_json) AND json_extract(t.payload_json,'$.nativeThreadRef.strength')='strong'
               THEN json_extract(t.payload_json,'$.nativeThreadRef.nativeId') END,
-              json_extract(a.payload_json,'$.nativeThreadId')) AS nativeThread,
-            CASE WHEN json_extract(t.payload_json,'$.nativeTurnRef.strength')='strong'
+              CASE WHEN json_valid(a.payload_json) THEN json_extract(a.payload_json,'$.nativeThreadId') END) AS nativeThread,
+            CASE WHEN json_valid(t.payload_json) AND json_extract(t.payload_json,'$.nativeTurnRef.strength')='strong'
               THEN json_extract(t.payload_json,'$.nativeTurnRef.nativeId') END AS nativeTurn,
-            json_extract(t.payload_json,'$.model') AS requested,
-            json_extract(t.payload_json,'$.turnTokenUsage') AS usage
+            CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json,'$.model') END AS requested,
+            CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json,'$.turnTokenUsage') END AS usage
           FROM orchestration_v2_projection_provider_turns t INDEXED BY orchestration_v2_projection_provider_turns_thread_idx
           LEFT JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id=t.provider_thread_id
           LEFT JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id=t.run_attempt_id
@@ -261,21 +279,5 @@ export function makeThreadUsageReader(
     }
     return summary.finish(members, remote, truncated);
   });
-  const pending = new Map<string, Effect.Effect<ThreadUsage, UsageReadError>>();
-  return Effect.fnUntraced(function* (thread: string) {
-    const existing = pending.get(thread);
-    if (existing) return yield* existing;
-    const shared = yield* Effect.cached(
-      read(thread).pipe(
-        Effect.mapError(failed),
-        Effect.ensuring(
-          Effect.sync(() => {
-            pending.delete(thread);
-          }),
-        ),
-      ),
-    );
-    pending.set(thread, shared);
-    return yield* shared;
-  });
+  return (thread: string) => read(thread).pipe(Effect.mapError(failed));
 }

@@ -544,6 +544,16 @@ export function useComposerSend(input: ComposerSendInput) {
             countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0)
         )
           return false;
+        // While answering, promptRef holds the custom answer. The thread draft is separate.
+        if (
+          activePendingUserInput &&
+          composerRef.current?.getSendContext().answeringPendingUserInput !== false
+        ) {
+          return (
+            isCurrentRouteThread() &&
+            (composerRef.current?.clearCommandAnswer(promptAtSend) ?? false)
+          );
+        }
         setComposerDraftPrompt(composerDraftTarget, "");
         if (isCurrentRouteThread()) {
           promptRef.current = "";

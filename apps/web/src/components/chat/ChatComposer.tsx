@@ -503,6 +503,7 @@ export interface ChatComposerHandle {
     expandedCursor: number;
     contextIds: string[];
   };
+  clearCommandAnswer: (expected: string) => boolean;
   resetCursorState: (options?: {
     cursor?: number;
     prompt?: string;
@@ -4973,6 +4974,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readSnapshot: () => {
         return readComposerSnapshotStable();
       },
+      clearCommandAnswer: (expected) =>
+        Boolean(activePendingProgress?.activeQuestion) &&
+        promptRef.current === expected &&
+        applyPromptReplacementStable(0, expected.length, "", {
+          expectedText: expected,
+          focusEditorAfterReplace: false,
+        }),
       resetCursorState: (options?: {
         cursor?: number;
         prompt?: string;
