@@ -4579,6 +4579,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  // Direct sends, live steers and restart steers all write the thread picker. A
+  // steering projection can omit queued groups, so load them on an instance change.
+  const emitMessageSelection = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    thread: OrchestrationV2AppThread,
+    modelSelection: ModelSelection,
+    now: DateTime.Utc,
+  ) {
+    const instanceChanged = thread.providerInstanceId !== modelSelection.instanceId;
+    if (instanceChanged) yield* preserveCompactionGroups(command, events, now);
+    yield* emit(
+      events,
+      command,
+    )({
+      type: instanceChanged ? "thread.provider-switched" : "thread.model-selection-updated",
+      threadId: thread.id,
+      providerInstanceId: modelSelection.instanceId,
+      occurredAt: now,
+      payload: {
+        ...thread,
+        pendingModelSelection: undefined,
+        providerInstanceId: modelSelection.instanceId,
+        modelSelection,
+        updatedAt: now,
+      },
+    });
+  });
+
   // A turn can end without a queue, or a direct send can beat its run-end reaction.
   // All callers hold the thread lock. Commit the normal switch and queue edits together.
   const applyPendingSelection = (
@@ -10681,19 +10710,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (instanceChanged ||
           !modelSelectionsEqual(input.projection.thread.modelSelection, input.modelSelection))
       ) {
-        yield* emitEvent({
-          type: instanceChanged ? "thread.provider-switched" : "thread.model-selection-updated",
-          threadId: input.command.threadId,
-          providerInstanceId: input.modelSelection.instanceId,
-          occurredAt: now,
-          payload: {
-            ...input.projection.thread,
-            pendingModelSelection: undefined,
-            providerInstanceId: input.modelSelection.instanceId,
-            modelSelection: input.modelSelection,
-            updatedAt: now,
-          },
-        });
+        yield* emitMessageSelection(
+          input.command,
+          input.events,
+          input.projection.thread,
+          input.modelSelection,
+          now,
+        );
       }
       // User steers unblock a waiting `request_secret` call; background wakes and scheduled runs leave the card open.
       if (
@@ -11067,21 +11090,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (selectionChanged) {
-      yield* emitEvent({
-        type: providerInstanceChanged
-          ? "thread.provider-switched"
-          : "thread.model-selection-updated",
-        threadId: input.command.threadId,
-        providerInstanceId: input.modelSelection.instanceId,
-        occurredAt: now,
-        payload: {
-          ...input.projection.thread,
-          pendingModelSelection: undefined,
-          providerInstanceId: input.modelSelection.instanceId,
-          modelSelection: input.modelSelection,
-          updatedAt: now,
-        },
-      });
+      yield* emitMessageSelection(
+        input.command,
+        input.events,
+        input.projection.thread,
+        input.modelSelection,
+        now,
+      );
     }
     if (requiresProviderThreadHandoff || requiresProviderSessionRestart) {
       yield* emitEvent({
@@ -13734,31 +13749,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
       projection.thread.providerInstanceId !== modelSelection.instanceId
     ) {
-      if (
-        projection.thread.providerInstanceId !== modelSelection.instanceId &&
-        projection.runs.some((run) => run.status === "queued" && run.afterCompactionMessageId)
-      ) {
-        yield* preserveCompactionGroups(command, events, now);
-      }
-      yield* emit(
-        events,
-        command,
-      )({
-        type:
-          projection.thread.providerInstanceId === modelSelection.instanceId
-            ? "thread.model-selection-updated"
-            : "thread.provider-switched",
-        threadId: command.threadId,
-        providerInstanceId: modelSelection.instanceId,
-        occurredAt: now,
-        payload: {
-          ...projection.thread,
-          pendingModelSelection: undefined,
-          providerInstanceId: modelSelection.instanceId,
-          modelSelection,
-          updatedAt: now,
-        },
-      });
+      yield* emitMessageSelection(command, events, projection.thread, modelSelection, now);
     }
     if (
       freshContext &&

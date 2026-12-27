@@ -4,16 +4,17 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  ProviderTurnId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+import { makeScriptedProviderAdapter } from "../../testkit/McpToolkitSupport.ts";
 import { makeTurnItem, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -24,6 +25,7 @@ import { OrchestratorV2 } from "./Orchestrator.ts";
 import { selfSelection } from "./PendingSelection.fork.ts";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import * as Registry from "./ProviderAdapterRegistry.ts";
+import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 
 const threadId = ThreadId.make("thread:recovery");
 const first = { instanceId: ProviderInstanceId.make("codex"), model: "old" };
@@ -31,15 +33,15 @@ const next = { instanceId: ProviderInstanceId.make("alternate"), model: "new" };
 const layer = ProviderReplayHarness.layerWithRegistry(
   { name: "switch-recovery" },
   Registry.layerFromAdapters(
-    [first, next].map(
-      ({ instanceId }) =>
-        ({
-          instanceId,
-          driver: ProviderDriverKind.make("codex"),
-          getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
-          planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-          openSession: () => Effect.die("No provider process in recovery tests"),
-        }) as ProviderAdapter.ProviderAdapter["Service"],
+    [first, next].map(({ instanceId, model }) =>
+      makeScriptedProviderAdapter({
+        instanceId,
+        model,
+        driver: ProviderDriverKind.make("codex"),
+        capabilities: CodexProviderCapabilities,
+        cwd: process.cwd(),
+        turns: [],
+      }),
     ),
   ),
   { runEffectWorker: false },
@@ -501,6 +503,9 @@ it.effect.each([
   "held",
   "unchanged held",
   "send past hold",
+  "steer",
+  "send now",
+  "unchanged steer",
 ] as const)(
   "keeps compact-and-send together when the model changes before it starts (%s)",
   (scenario) =>
@@ -510,12 +515,17 @@ it.effect.each([
       const c = { ...(scenario === "same" ? next : first), model: "C" };
       const held =
         scenario === "held" || scenario === "unchanged held" || scenario === "send past hold";
-      const cross = scenario === "cross" || (held && scenario !== "unchanged held");
+      const restart =
+        scenario === "steer" || scenario === "send now" || scenario === "unchanged steer";
+      const cross =
+        scenario === "cross" ||
+        (held && scenario !== "unchanged held") ||
+        (restart && scenario !== "unchanged steer");
       const distinct = cross || scenario === "same";
       const edited = { ...next, model: "edited" };
       yield* defer;
       yield* send("ahead");
-      if (!held) yield* send("C", undefined, c);
+      if (!held && !restart) yield* send("C", undefined, c);
       yield* send("after", true);
       yield* send("sibling", true);
       yield* setStatus("completed");
@@ -565,8 +575,94 @@ it.effect.each([
           yield* engine.resumeQueuedRuns;
           return run.modelSelection;
         });
-      if (held) {
-        yield* engine.dispatch({ type: "thread.stop", threadId, commandId: CommandId.make("stop") });
+      if (restart) {
+        const target = switched.runs.find((r) => r.userMessageId === "ahead")!;
+        const provider = switched.providerThreads.find((t) => t.id === target.providerThreadId)!;
+        yield* (yield* ProviderSessionManagerV2).open({
+          threadId,
+          providerSessionId: provider.providerSessionId!,
+          modelSelection: next,
+          runtimePolicy: {
+            cwd: process.cwd(),
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          },
+        });
+        yield* store.apply({
+          type: "run.updated",
+          id: EventId.make("ahead-running"),
+          threadId,
+          runId: target.id,
+          occurredAt: now,
+          payload: { ...target, status: "running", startedAt: now },
+        });
+        yield* store.apply({
+          type: "provider-turn.updated",
+          id: EventId.make("ahead-turn"),
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: ProviderTurnId.make("ahead-turn"),
+            providerThreadId: provider.id,
+            nodeId: target.rootNodeId!,
+            runAttemptId: target.activeAttemptId!,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+        });
+        const commandId = CommandId.make("steer-C");
+        const targetRunId = target.id;
+        if (scenario === "send now") {
+          yield* send("C", undefined, c);
+          const queued = (yield* read).runs.find((r) => r.userMessageId === "C")!;
+          yield* engine.dispatch({
+            type: "queued-message.promote-to-steer",
+            commandId,
+            threadId,
+            queuedRunId: queued.id,
+            targetRunId,
+            interrupt: true,
+          });
+        } else {
+          yield* engine.dispatch({
+            type: "message.dispatch",
+            commandId,
+            threadId,
+            messageId: MessageId.make("C"),
+            text: "C",
+            attachments: [],
+            modelSelection: c,
+            dispatchMode: { type: "steer_active", targetRunId },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+        const effects = yield* outbox.listByCommandId(commandId);
+        expect(effects.filter((e) => e.request.type === "provider-turn.restart")).toHaveLength(1);
+        const restarted = (yield* read).runs.find((r) => r.id === targetRunId)!;
+        expect(restarted).toMatchObject({
+          status: "starting",
+          modelSelection: c,
+          userMessageId: "C",
+        });
+        yield* store.apply({
+          type: "run.updated",
+          id: EventId.make("restart-finished"),
+          threadId,
+          runId: targetRunId,
+          occurredAt: now,
+          payload: { ...restarted, status: "completed", startedAt: now, completedAt: now },
+        });
+        yield* engine.resumeQueuedRuns;
+      } else if (held) {
+        yield* engine.dispatch({
+          type: "thread.stop",
+          threadId,
+          commandId: CommandId.make("stop"),
+        });
         if (scenario === "send past hold") {
           yield* send("C", undefined, c);
         } else {
@@ -585,7 +681,7 @@ it.effect.each([
       } else {
         expect(yield* finish("ahead")).toEqual(next);
       }
-      if (!held || scenario === "send past hold") {
+      if ((!held && !restart) || scenario === "send past hold") {
         expect((yield* delivery("C")).thread).toEqual(c);
         expect(yield* finish("C")).toEqual(c);
       }
