@@ -221,7 +221,15 @@ const rolledUpRequest = (
 /** A side chat asks its user directly, so questions roll up to the parent as well as approvals. */
 function sideChatRequest(thread: OrchestrationV2ThreadShell): PendingSubagentRequest | null {
   if (thread.lineage.sideChat !== true) return null;
-  return requestOf(thread) ?? (waitsOnUser(thread) ? "user_input" : null);
+  const request = requestOf(thread);
+  if (
+    thread.lineage.promptHelper &&
+    request === "user_input" &&
+    thread.pendingRuntimeRequest?.blocking === false
+  ) {
+    return null;
+  }
+  return request ?? (waitsOnUser(thread) ? "user_input" : null);
 }
 
 const asksParent = (thread: OrchestrationV2ThreadShell) =>

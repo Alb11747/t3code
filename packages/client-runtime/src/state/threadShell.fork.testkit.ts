@@ -1,10 +1,13 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it } from "vite-plus/test";
-import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import { createEnvironmentThreadShellAtoms } from "./threadShell.ts";
+import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import {
+  createEnvironmentThreadShellAtoms,
+  pendingSubagentRequestsByThread,
+} from "./threadShell.ts";
 
 export function runThreadShellForkSuite({
   makeHarness,
@@ -17,6 +20,33 @@ export function runThreadShellForkSuite({
     snapshotAtom: (id: EnvironmentId) => Atom.Writable<OrchestrationV2ShellSnapshot | null>;
   };
 }) {
+  it("stops flagging the parent when a prompt helper continues without an answer", () => {
+    const helper = {
+      ...v2ThreadShell,
+      id: ThreadId.make("helper"),
+      lineage: {
+        ...v2ThreadShell.lineage,
+        parentThreadId: v2ThreadShell.id,
+        relationshipToParent: "fork" as const,
+        sideChat: true,
+        promptHelper: true,
+      },
+    };
+    const request = {
+      id: RuntimeRequestId.make("ask"),
+      createdAt: v2Now,
+      kind: "user_input" as const,
+    };
+    const parentRequest = (status: "running" | "completed", blocking: boolean) =>
+      pendingSubagentRequestsByThread([
+        v2ThreadShell,
+        { ...helper, status, pendingRuntimeRequest: { ...request, blocking } },
+      ]).get(v2ThreadShell.id);
+    expect(parentRequest("running", true)).toBe("user_input");
+    expect(parentRequest("running", false)).toBeUndefined();
+    expect(parentRequest("completed", false)).toBeUndefined();
+  });
+
   it("rolls a held subagent up its parent chain, but not a held side chat", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const child = {
