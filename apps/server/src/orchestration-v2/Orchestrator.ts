@@ -23050,10 +23050,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
       const task = { ...ownTask, runId: options.reportRunId ?? ownTask.runId };
-      // The quota recovery worker owns this continuation. Keep the task open for its result.
+      // A parent Stop disposes delivery before its effect disables the child's retry.
+      // Recovery between those writes must leave the task open for the child Stop.
       if (
         task.cancelledRunId === undefined &&
-        task.completionDelivery?.state !== "disposed" &&
         routerWorkQuotaPending(
           childRun,
           childResult.thread,
@@ -23076,6 +23076,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       if ((cancelled || stopped) && terminalStatus === "completed")
         outcome = terminalStatus = "interrupted";
+      // Stop interrupts the task's pending retry, even though its refused run remains failed.
+      const recovery = childResult.thread.limitRecovery;
+      if (
+        terminalStatus === "failed" &&
+        task.completionDelivery?.state === "disposed" &&
+        recovery?.runId === childRun.id &&
+        !recovery.autoResume &&
+        recovery.requestId?.endsWith(`:stop:${childThreadId}`) &&
+        routerWorkQuotaReset(latestRootProviderFailure(childRun, childResult.turnItems)) !==
+          undefined
+      )
+        terminalStatus = "interrupted";
       // Every result the child sent is among its own transfers, far fewer than the parent's.
       const childTransfers = yield* projectionStore.getThreadRecords(childThreadId, [
         "contextTransfers",
@@ -25890,23 +25902,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return swapped;
   });
 
-  // Fork: archive and settle end a router-paused child's task now (routerWorkQuotaPending), after the
-  // child's lock is released: the parent's lock comes first. Callers dispatching archive or settle
-  // must not hold the parent's lock, or this deadlocks. One-way: unsettling does not reopen the task.
-  const finalizeExitedDelegatedChild = (childThreadId: ThreadId): Effect.Effect<void> =>
-    appOwnedSubagentParentThreadId(childThreadId).pipe(
-      Effect.flatMap((parentThreadId) =>
-        parentThreadId === undefined
-          ? Effect.void
-          : threadDispatch.withLock(parentThreadId, finalizeAppOwnedSubagent(childThreadId)),
+  // task_cancel holds the cancelled child's lock while stopping its own children.
+  const lockedStopParent = Context.Reference<ThreadId | undefined>(
+    "t3/orchestration-v2/LockedStopParent",
+    { defaultValue: () => undefined },
+  );
+
+  // Finalize after releasing the child's lock. The parent's lock comes first.
+  const finalizeExitedDelegatedChild: (childThreadId: ThreadId) => Effect.Effect<void> = Effect.fn(
+    "Orchestrator.finalizeExitedDelegatedChild",
+  )(
+    function* (childThreadId: ThreadId) {
+      const parentThreadId = yield* appOwnedSubagentParentThreadId(childThreadId);
+      if (parentThreadId === undefined) return;
+      const finalize = finalizeAppOwnedSubagent(childThreadId);
+      yield* (yield* lockedStopParent) === parentThreadId
+        ? finalize
+        : threadDispatch.withLock(parentThreadId, finalize);
+    },
+    (effect, childThreadId) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to finalize a delegated task after its child exited", {
+            childThreadId,
+            cause,
+          }),
+        ),
       ),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Failed to finalize a delegated task after its child exited", {
-          childThreadId,
-          cause,
-        }),
-      ),
-    );
+  );
 
   // Unlike settle, thread.archive accepts a busy thread and cancels its work, and an archived thread
   // refuses the follow-ups still on their way. An agent's archive of its own thread waits for both.
@@ -26113,7 +26136,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (command.type === "thread.archive") yield* finalizeExitedDelegatedChild(command.threadId);
       return result;
     }
-    if (command.type === "thread.settle" || command.type === "thread.auto-settle") {
+    if (
+      command.type === "thread.stop" ||
+      command.type === "thread.settle" ||
+      command.type === "thread.auto-settle"
+    ) {
       const result = yield* dispatch;
       yield* finalizeExitedDelegatedChild(command.threadId);
       return result;
@@ -27164,11 +27191,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.threadId,
           Effect.gen(function* () {
             // Hold intake closed until descendants stop and this thread's Stop commits.
-            yield* input.stopDescendants((command) =>
-              commandThreadId(command) === input.command.threadId
-                ? dispatchWithReceiptEffect(command)
-                : dispatchWithReceipt(command),
-            );
+            yield* input
+              .stopDescendants((command) =>
+                commandThreadId(command) === input.command.threadId
+                  ? dispatchWithReceiptEffect(command)
+                  : dispatchWithReceipt(command),
+              )
+              .pipe(Effect.provideService(lockedStopParent, command.threadId));
             // Plan the marker and the Stop from the same child snapshot and commit them together.
             yield* dispatchWithReceiptEffect(command, [], task);
           }),

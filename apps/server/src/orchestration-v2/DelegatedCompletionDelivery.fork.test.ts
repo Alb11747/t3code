@@ -42,7 +42,11 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
-import { delegatedTaskRuns } from "./RestartBackgroundNote.ts";
+import {
+  delegatedTaskRuns,
+  pendingStoppedDelegatedTasks,
+  stoppedDelegatedTasksNote,
+} from "./RestartBackgroundNote.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -2483,7 +2487,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         ),
     );
 
-    it.effect.each(["thread.settle", "thread.archive"] as const)(
+    it.effect.each(["thread.settle", "thread.archive", "thread.stop", "task_cancel"] as const)(
       "ends a router-paused child's task once %s stops its recovery",
       (exit) =>
         Effect.gen(function* () {
@@ -2569,6 +2573,68 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             );
           assert.isNull(yield* taskResult);
 
+          if (exit === "thread.stop" || exit === "task_cancel") {
+            yield* orchestrator.autoArmLimitRecovery({
+              commandId: CommandId.make(`command:${name}-arm`),
+              threadId: child.childThreadId,
+              limitRecovery: {
+                runId: childRun.id,
+                resetAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+                autoResume: true,
+              },
+            });
+            const recovery = orchestrator
+              .getThreadProjection(child.childThreadId)
+              .pipe(Effect.map(({ thread }) => thread.limitRecovery?.autoResume));
+            assert.isTrue(yield* recovery);
+            if (exit === "task_cancel") {
+              yield* orchestrator.cancelDelegatedTask({
+                parentThreadId,
+                taskId: child.taskId,
+                command: {
+                  type: "thread.stop",
+                  commandId: CommandId.make(`command:${name}`),
+                  threadId: child.childThreadId,
+                  stopDelegatedTasks: false,
+                },
+                stopDescendants: () => Effect.void,
+              });
+              assert.isFalse(yield* recovery);
+              assert.isNotNull(yield* taskResult);
+              return;
+            }
+            yield* orchestrator.dispatch({
+              type: exit,
+              commandId: CommandId.make(`command:${name}`),
+              threadId: parentThreadId,
+            });
+            // Startup recovers terminal children before replaying the parent's Stop effect.
+            yield* orchestrator.recoverDelegatedTasks;
+            assert.isNull(yield* taskResult);
+            yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+            assert.isFalse(yield* recovery);
+            assert.isNotNull(yield* taskResult);
+            const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+            // A sibling that failed before Stop can also have its pending delivery disposed.
+            const failed = {
+              ...parent.subagents.find((task) => task.id === child.taskId)!,
+              id: NodeId.make("node:failed-before-stop"),
+              status: "failed" as const,
+              completedAt: now,
+            };
+            const tasks = pendingStoppedDelegatedTasks({
+              ...parent,
+              subagents: [...parent.subagents, failed],
+              providerThreadId: parentProviderThreadId(parentThreadId),
+              compactionMessageIds: new Set(),
+            });
+            assert.deepEqual(
+              tasks.map((task) => task.id),
+              [child.taskId],
+            );
+            assert.include(stoppedDelegatedTasksNote(tasks), child.taskId);
+            return;
+          }
           yield* orchestrator.dispatch({
             type: exit,
             commandId: CommandId.make(`command:${name}`),
