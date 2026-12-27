@@ -95,7 +95,7 @@ export const make = Effect.gen(function* () {
   const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
   const threadAccounts = yield* ThreadAccountService.ThreadAccounts;
 
-  const run = Effect.fn("ClaudeKeepWarmActions.run")(function* (
+  const runAction = Effect.fn("ClaudeKeepWarmActions.run")(function* (
     requested: ClaudeKeepWarmActionInput,
   ) {
     // `allow_fallback` is the agent-facing name; clients still send `stop_waiting`.
@@ -293,6 +293,13 @@ export const make = Effect.gen(function* () {
       }
     }
   });
+
+  const run = (input: ClaudeKeepWarmActionInput) => {
+    const action = runAction(input);
+    return keepWarm.withReleaseLock && (input.action === "restore" || input.action === "release")
+      ? keepWarm.withReleaseLock(input.threadId, action)
+      : action;
+  };
 
   /**
    * Run now for a delegate's turn the router refused with a cold cache: that ended the turn, so no

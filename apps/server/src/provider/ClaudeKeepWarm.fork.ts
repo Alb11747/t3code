@@ -15,6 +15,7 @@ import type {
 import type { OrchestratorMcpRunStartOutcome } from "@t3tools/contracts/orchestratorMcp";
 import type { ProviderTurnId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -249,6 +250,7 @@ export interface ClaudeKeepWarmSession {
 }
 
 export class ClaudeKeepWarm extends Context.Reference<{
+  readonly withReleaseLock?: KeyedLock.KeyedLock<ThreadId>["withLock"];
   readonly register: (session: ClaudeKeepWarmSession) => Effect.Effect<void, never, Scope.Scope>;
   readonly find: (threadId: ThreadId) => Effect.Effect<{
     readonly session: ClaudeKeepWarmSession;
@@ -480,6 +482,7 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const releaseLocks = yield* KeyedLock.make<ThreadId>();
   const holdChecks = yield* Semaphore.make(1);
   const readHolds = Effect.fnUntraced(function* (maxAgeMs: number) {
     const now = yield* Clock.currentTimeMillis;
@@ -993,7 +996,8 @@ export const make = Effect.gen(function* () {
     overrideUsageHold,
     releaseIdleSession,
     endReleases,
-    carryRelease,
+    withReleaseLock: releaseLocks.withLock,
+    carryRelease: (input) => releaseLocks.withLock(input.threadId, carryRelease(input)),
     idleCompactionSupport,
     endpointReachable,
     readCacheExpiry,

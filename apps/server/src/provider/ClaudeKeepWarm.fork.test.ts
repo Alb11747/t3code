@@ -14,6 +14,7 @@ import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
@@ -51,6 +52,7 @@ function fixture(
     status: number;
     body: unknown;
     conflict?: boolean;
+    delaySecondRead?: boolean;
     failDelete?: boolean;
     usageOverride?: boolean;
     unconfirmed?: boolean;
@@ -61,7 +63,11 @@ function fixture(
   const requests: Array<{ method: string; path: string; body: unknown }> = [];
   const mutations: Array<string> = [];
   const http = HttpClient.make((request) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
+      if (control.delaySecondRead && requests.length === 1) {
+        control.delaySecondRead = false;
+        yield* Effect.sleep("1 second");
+      }
       const url = new URL(request.url);
       const body =
         request.body._tag === "Uint8Array"
@@ -1821,4 +1827,32 @@ it.effect("changes a running Run now in one step and then ends its older copies"
     assert.isUndefined(permanent.overrideUntil);
     assert.isUndefined(permanent.maxUsedPercent);
   }).pipe(Effect.provide(Layer.merge(layer, threadSessions("older", "root"))), Effect.scoped);
+});
+
+it.effect("finishes moving a permanent release before turning it off", () => {
+  const { layer, requests } = fixture({
+    status: 200,
+    delaySecondRead: true,
+    usageOverride: true,
+    body: {
+      usage_override: true,
+      keep_warm_releases: [{ session: "old", permanent: true, override: true }],
+    },
+  });
+  return Effect.gen(function* () {
+    const service = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const actions = yield* ClaudeKeepWarmActions.make;
+    const move = yield* Effect.forkChild(
+      service.carryRelease!({ threadId, from: "old", to: "next" }),
+    );
+    yield* TestClock.adjust("100 millis");
+    const stop = yield* Effect.forkChild(actions.run({ threadId, action: "restore" }));
+    yield* TestClock.adjust("1 second");
+    yield* Fiber.join(move);
+    yield* Fiber.join(stop);
+    assert.deepEqual(
+      requests.filter((r) => r.method !== "GET").map((r) => r.method),
+      ["POST", "DELETE", "DELETE"],
+    );
+  }).pipe(Effect.provide(Layer.merge(layer, threadSessions("old", "next"))), Effect.scoped);
 });
