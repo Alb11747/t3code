@@ -39,6 +39,7 @@ interface FakeGitHub {
   settledAt: string | null;
   settledOverride: "settled" | null;
   issueWatches: ReadonlyArray<OrchestrationV2IssueWatch>;
+  viewer: string;
   dispatchFailures: number;
 }
 
@@ -49,13 +50,14 @@ const setup = () => {
     settledAt: null,
     settledOverride: null,
     issueWatches: [],
+    viewer: "agent",
     dispatchFailures: 0,
   };
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
   const apiCalls: Array<string> = [];
   const respond = (apiPath: string) => {
     apiCalls.push(apiPath);
-    if (apiPath === "user") return { login: "agent" };
+    if (apiPath === "user") return { login: github.viewer };
     const [route, query = ""] = apiPath.split("?");
     if (route?.startsWith("repos/acme/app/issues/") && !route.endsWith("/comments"))
       return github.issue;
@@ -198,9 +200,10 @@ describe("IssueWatchService", () => {
       expect(wakes()).toEqual([]);
       expect(dispatched).toHaveLength(1);
 
+      github.viewer = "second-account";
       github.issue = { state: "open", updated_at: "2026-10-01T00:10:00Z" };
       github.comments.push(
-        { id: 2, updated_at: "2026-10-01T00:05:00Z", login: "agent", body: "my reply" },
+        { id: 2, updated_at: "2026-10-01T00:05:00Z", login: "second-account", body: "my reply" },
         { id: 3, updated_at: "2026-10-01T00:10:00Z", login: "bob", body: "Still broken on 1.2" },
       );
       yield* watches.sweep;

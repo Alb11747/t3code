@@ -7,6 +7,7 @@ import type { VcsError } from "@t3tools/contracts/vcs";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -202,18 +203,11 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  // gh posts as this account, so its own comments (usually the agent's) never wake the thread.
-  const viewers = new Map<string, string>();
-  const viewerOf = (host: string) =>
-    viewers.has(host)
-      ? Effect.succeed(viewers.get(host)!)
-      : gh("readViewer", host, "user").pipe(
-          Effect.flatMap(Schema.decodeUnknownEffect(GitHubUser)),
-          Effect.map(({ login }) => {
-            viewers.set(host, login);
-            return login;
-          }),
-        );
+  const readViewer = (host: string) =>
+    gh("readViewer", host, "user").pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(GitHubUser)),
+      Effect.map(({ login }) => login),
+    );
 
   const findWatch = Effect.fn("IssueWatchService.findWatch")(function* (
     threadId: ThreadId,
@@ -315,7 +309,10 @@ export const make = Effect.gen(function* () {
 
   const readFailures = new Map<string, number>();
 
-  const check = Effect.fn("IssueWatchService.check")(function* (watch: IssueWatch) {
+  const check = Effect.fn("IssueWatchService.check")(function* (
+    watch: IssueWatch,
+    viewerOf: typeof readViewer,
+  ) {
     // Ends with its thread, as a pull request watch does.
     if (inactive(yield* projections.getThreadShell(watch.threadId))) {
       yield* settle(watch, null);
@@ -381,12 +378,14 @@ export const make = Effect.gen(function* () {
     const all = threads.flatMap((thread) =>
       (thread.issueWatches ?? []).map((watch) => ({ ...watch, threadId: thread.id })),
     );
+    // Concurrent watches share one lookup per host, but gh can switch accounts between sweeps.
+    const viewers = yield* Cache.make({ capacity: Infinity, lookup: readViewer });
     const present = new Set(all.map(keyOf));
     for (const key of readFailures.keys()) if (!present.has(key)) readFailures.delete(key);
     yield* Effect.forEach(
       all,
       (watch) =>
-        check(watch).pipe(
+        check(watch, (host) => Cache.get(viewers, host)).pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.interrupt
