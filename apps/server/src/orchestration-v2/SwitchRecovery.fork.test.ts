@@ -393,3 +393,100 @@ it.effect.each(["current", "former", "queued", "queued again", "text only"] as c
       });
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect.each([
+  "edit first",
+  "edit second",
+  "unchanged picker",
+  "text only",
+  "completed",
+] as const)("keeps two follow-ups with their shared queued compaction (%s)", (scenario) =>
+  Effect.gen(function* () {
+    const { engine, store, now, read, setStatus, send, defer } = yield* setup;
+    yield* defer;
+    const completed = scenario === "completed";
+    if (!completed) yield* send("ahead");
+    yield* send("one", true);
+    yield* send("two", true);
+    const queued = yield* read;
+    const dependents = queued.runs.filter((r) => r.afterCompactionMessageId === "one:compact");
+    expect(dependents.map((r) => r.userMessageId)).toEqual(["one", "two"]);
+    const distinct = scenario === "edit first" || scenario === "edit second" || completed;
+    const edited = dependents[scenario === "edit second" || completed ? 1 : 0]!;
+    const selection = distinct ? { ...first, model: "edited" } : first;
+    yield* engine.dispatch({
+      type: "queued-run.edit",
+      threadId,
+      runId: edited.id,
+      commandId: CommandId.make("edit"),
+      ...(scenario === "text only" ? {} : { modelSelection: selection }),
+      text: "edited",
+    });
+    const finish = (id: string) =>
+      Effect.gen(function* () {
+        const run = (yield* read).runs.find((r) => r.userMessageId === id)!;
+        expect(run.status).toBe("starting");
+        yield* store.apply({
+          id: EventId.make("finish-" + id),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+        });
+        yield* engine.resumeQueuedRuns;
+        return run;
+      });
+    yield* setStatus("completed");
+    yield* engine.resumeQueuedRuns;
+    const switched = yield* read;
+    if (!completed) expect((yield* finish("ahead")).modelSelection).toEqual(next);
+    const compact = (yield* read).runs.find((r) => r.userMessageId === "one:compact")!;
+    const target = distinct ? first : next;
+    expect(compact.modelSelection).toEqual(target);
+    yield* store.apply(
+      turnItemUpdatedEvent(
+        "completed-compaction",
+        makeTurnItem(threadId, TurnItemId.make("compact"), now, {
+          type: "compaction",
+          driver: ProviderDriverKind.make("codex"),
+          ordinal: 10,
+          nodeId: compact.rootNodeId,
+          runId: compact.id,
+          providerThreadId: compact.providerThreadId,
+        }),
+      ),
+    );
+    yield* finish("one:compact");
+    if (completed) {
+      // The follow-up that kept its prerequisite has priority over the detached sibling.
+      const snapshot = yield* read;
+      const detached = snapshot.runs.find((r) => r.userMessageId === "one")!;
+      expect(detached.afterCompactionMessageId).toBeUndefined();
+      expect(snapshot.messages.find((m) => m.id === "one")?.followsThreadSelection).toBe(true);
+      expect((yield* finish("two")).modelSelection).toEqual(selection);
+      yield* finish("one");
+      return;
+    }
+    const one = yield* finish("one");
+    const two = yield* finish("two");
+    expect([one.providerInstanceId, two.providerInstanceId]).toEqual([
+      target.instanceId,
+      target.instanceId,
+    ]);
+    if (distinct) {
+      expect((edited.id === one.id ? one : two).modelSelection).toEqual(selection);
+      expect((edited.id === one.id ? two : one).modelSelection).toEqual(first);
+    }
+    const queuedSelections = ["one:compact", "one", "two"].map((id) => {
+      const run = switched.runs.find((r) => r.userMessageId === id)!;
+      const message = switched.messages.find((m) => m.id === id)!;
+      return message.followsThreadSelection ? switched.thread.modelSelection : run.modelSelection;
+    });
+    expect(queuedSelections.map((pick) => pick.instanceId)).toEqual([
+      target.instanceId,
+      target.instanceId,
+      target.instanceId,
+    ]);
+  }).pipe(Effect.provide(layer)),
+);

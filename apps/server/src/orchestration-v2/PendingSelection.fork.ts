@@ -64,8 +64,11 @@ export function* inheritedQueue(
 ) {
   const byId = new Map(projection.messages.map((message) => [message.id, message]));
   const pinnedCompactions = new Set<MessageId>();
+  const queued = new Set<MessageId>();
   for (const run of projection.runs) {
-    if (run.status !== "queued" || !run.afterCompactionMessageId) continue;
+    if (run.status !== "queued") continue;
+    queued.add(run.userMessageId);
+    if (!run.afterCompactionMessageId) continue;
     const message = byId.get(run.userMessageId);
     if (
       message &&
@@ -78,9 +81,10 @@ export function* inheritedQueue(
     if (run.status !== "queued") continue;
     const message = byId.get(run.userMessageId);
     if (!message || isBufferedProviderNotification(message)) continue;
-    // An explicit follow-up pins the prerequisite too. A previous switch may already have
-    // made it follow the thread, in which case its stored reservation can be stale.
-    if (pinnedCompactions.has(run.userMessageId)) {
+    // Keep the whole group together until compaction runs. Completed prerequisites must
+    // still detach when the switch applies. A previous switch can leave reservations stale.
+    const group = run.afterCompactionMessageId ?? run.userMessageId;
+    if (pinnedCompactions.has(group) && queued.has(group)) {
       if (message.followsThreadSelection)
         yield { run, inherited: message, pin: projection.thread.modelSelection };
       continue;
