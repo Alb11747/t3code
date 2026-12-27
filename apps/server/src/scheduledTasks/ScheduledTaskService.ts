@@ -1871,6 +1871,7 @@ export const layer = Layer.effect(
         // failure shows on the task without ending the watch on that occurrence.
         const open = yield* openDelivery(freshSession);
         if (open !== null && boundThreadId !== null) {
+          const requestedModel = evaluation?.decision?.modelSelection;
           const promotes =
             scriptFailure === null &&
             open.state === "queued" &&
@@ -1892,6 +1893,9 @@ export const layer = Layer.effect(
                   `scheduled-task-steer-queued:${open.runId}:${startedAtIso}`,
                 ),
                 queuedRunId: open.runId,
+                ...(requestedModel == null || open.message.text !== prompt
+                  ? {}
+                  : { requiredModel: requestedModel }),
               })
               .pipe(
                 Effect.catch((error) =>
@@ -1902,8 +1906,8 @@ export const layer = Layer.effect(
                   }).pipe(Effect.as(false)),
                 ),
               ));
-          // The waiting copy carries this run's report only if it says the same.
-          const sent = steered && open.message.text === prompt;
+          // Steering the old copy cannot perform a newly requested compaction.
+          const sent = steered && open.message.text === prompt && !evaluation?.decision?.compact;
           if (sent) yield* saveSentScriptState;
           yield* rescheduleMissedRun(
             active,

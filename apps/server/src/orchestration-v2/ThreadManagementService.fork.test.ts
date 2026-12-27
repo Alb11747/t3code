@@ -68,6 +68,7 @@ it.effect.each([
   const activeAttemptId = "attempt:thread-management:router-hold";
   const active = {
     id: runId,
+    modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "test" },
     ordinal: 1,
     status: "running",
     activeAttemptId,
@@ -195,6 +196,15 @@ it.effect.each([
       expect(yield* promote).toBe(false);
       expect(dispatched).toHaveLength(1);
       heldTurn.hold.released = true;
+      expect(
+        yield* threads.steerQueuedRun({
+          threadId,
+          commandId,
+          queuedRunId,
+          requiredModel: { ...active.modelSelection, model: "different" },
+        }),
+      ).toBe(false);
+      expect(dispatched).toHaveLength(1);
       expect(yield* promote).toBe(true);
       expect(dispatched[1]).toMatchObject({ type: "queued-message.promote-to-steer", queuedRunId });
     }

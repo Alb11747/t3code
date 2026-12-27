@@ -15,6 +15,7 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2SearchThreadInput,
@@ -649,6 +650,7 @@ export interface ThreadManagementServiceShape {
   readonly steerQueuedRun: (input: {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
+    readonly requiredModel?: ModelSelection;
     readonly queuedRunId: RunId;
   }) => Effect.Effect<
     boolean,
@@ -1541,6 +1543,12 @@ const make = Effect.gen(function* () {
     const steerableRun = latestSteerableRun(target);
     // Early exits only; the orchestrator decides again under the thread lock.
     if (steerableRun === undefined) return false;
+    if (
+      input.requiredModel &&
+      !modelSelectionsEqual(steerableRun.modelSelection, input.requiredModel)
+    ) {
+      return false;
+    }
     // Fork: `sendToThread` queues scheduled prompts behind a router-held turn, so they stay there.
     const routerHold = yield* keepWarm.find(input.threadId);
     if (routerHold?.turn.runId === steerableRun.id && routerHold.turn.hold.released !== true) {

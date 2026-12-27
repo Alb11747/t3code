@@ -141,7 +141,8 @@ const harness = Effect.gen(function* () {
           acceptedThreadForCommand: (commandId) =>
             Effect.sync(() => receipts.get(commandId) ?? null),
           hasUnreadSteer: () => Ref.get(unreadSteer),
-          steerQueuedRun: () => Effect.succeed(true),
+          steerQueuedRun: ({ requiredModel }) =>
+            Effect.succeed(!requiredModel || requiredModel.model === input.modelSelection.model),
           getThreadRecords: () =>
             // Reads before the script only fill its `ctx.checkOnly`.
             Ref.get(seen).pipe(
@@ -565,9 +566,22 @@ it.effect("an item found while the last delivery is open is reported once that e
 it.effect.each([
   { waiting: "Item 5 failed.", state: '{"seen":5}', hours: 10 },
   { waiting: "Item 4 failed.", state: null, hours: 2 },
+  {
+    waiting: "Item 5 failed.",
+    modelSelection: input.modelSelection as ModelSelection,
+    state: '{"seen":5}',
+    hours: 10,
+  },
+  { waiting: "Item 5 failed.", compact: true, state: null, hours: 2 },
+  {
+    waiting: "Item 5 failed.",
+    modelSelection: { instanceId: "codex" as never, model: "gpt-6-luna" },
+    state: null,
+    hours: 2,
+  },
 ])(
-  "steering the waiting copy ($waiting) saves the state only if it says the same",
-  ({ waiting, state, hours }) =>
+  "steering the waiting copy saves state only for a matching delivery ($#)",
+  ({ waiting, state, hours, ...requirements }) =>
     run((service, test) =>
       Effect.gen(function* () {
         const { task } = yield* service.upsert(
@@ -590,6 +604,7 @@ it.effect.each([
         yield* Ref.set(
           test.next,
           evaluation({
+            ...requirements,
             prompt: "Item 5 failed.",
             stateJson: '{"seen":5}',
             nextRunAtMs: NOW + 10 * 3_600_000,
