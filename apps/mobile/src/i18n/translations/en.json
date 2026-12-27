@@ -8168,5 +8168,9 @@
   "4bf8da805ed18a48": "Claude's native queue",
   "a07f211561b09cb7": "At tool boundary",
   "f8935e4b0c643882": "Use subscription quota unless a Codex thread explicitly allows paid credits. Works only behind a quota router: a direct Codex login can use purchased credits.",
-  "62e921486580d2e0": ["The cache stays warm until ", ["expires"], ". Switching accounts rewrites the context."]
+  "62e921486580d2e0": ["The cache stays warm until ", ["expires"], ". Switching accounts rewrites the context."],
+  "286cecbdc9dc25a1": "Checked for T3 Code updates",
+  "55988ec28d33f469": "Tried to check for T3 Code updates",
+  "fe38805c40790466": "Requested a T3 Code update",
+  "2282e9b02bec6898": "Tried to request a T3 Code update"
 }

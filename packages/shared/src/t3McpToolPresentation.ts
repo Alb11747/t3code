@@ -51,6 +51,8 @@ export type T3McpToolSummaryAction =
   | "project-update"
   | "project-delete"
   | "project-clone"
+  | "update-check"
+  | "update-install"
   | "environment-read"
   | "environment-links"
   | "environment-link"
@@ -129,6 +131,11 @@ const T3_MCP_SERVER_ALIASES = new Set([
 const MCP_SERVER_REMOVE = tool(
   ["Remove", "Removing", "Removed", "an MCP server"],
   "mcp-server-remove",
+);
+
+const T3_INSTALL = tool(
+  ["Request", "Requesting", "Requested", "a T3 Code update"],
+  "update-install",
 );
 
 const PULL_REQUEST_SEARCH = tool(
@@ -443,6 +450,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
   t3_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   t3_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
+  t3_update: tool(["Check", "Checking", "Checked", "for T3 Code updates"], "update-check"),
   t3_environment_read: tool(
     ["Read", "Reading", "Read", "environment preferences"],
     "environment-read",
@@ -610,6 +618,11 @@ export function resolveT3McpToolDefinition(
     const query = fields?.query ?? asSummaryInput(fields?.args)?.query;
     if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
   }
+  if (
+    name === "t3_update" &&
+    (fields?.action ?? asSummaryInput(fields?.args)?.action) === "install"
+  )
+    return T3_INSTALL;
   if (name === "t3_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
   if (
     name === "t3_thread_configure" &&

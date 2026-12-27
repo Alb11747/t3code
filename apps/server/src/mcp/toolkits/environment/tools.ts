@@ -24,6 +24,7 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { UpdateTool } from "./updateTool.fork.ts";
 
 const PreferenceFields = {
   environmentName: ServerSettings.fields.environmentName,
@@ -165,4 +166,5 @@ export const EnvironmentToolkit = Toolkit.make(
   EnvironmentPreferencesTool,
   McpServersReadTool,
   McpServerUpdateTool,
+  UpdateTool,
 );

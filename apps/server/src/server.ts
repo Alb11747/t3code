@@ -128,6 +128,7 @@ import * as RouterAccountSwitchNotices from "./usage/RouterAccountSwitchNotices.
 import * as ThreadAccountService from "./usage/ThreadAccountService.fork.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
+import * as AgentUpdate from "./mcp/toolkits/environment/agentUpdate.fork.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -1161,6 +1162,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   McpHttpServer.layer.pipe(
+    Layer.provide(AgentUpdate.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver))),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),

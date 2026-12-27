@@ -29,6 +29,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpSignInNotices from "../../McpSignInNotices.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import * as AgentUpdate from "./agentUpdate.fork.ts";
 import * as EnvironmentHandlers from "./handlers.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
@@ -141,6 +142,7 @@ const layerEnvironment = (
   );
 
   return McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+    Layer.provideMerge(AgentUpdate.layerTest),
     Layer.provideMerge(
       Layer.mergeAll(
         layerSignIn,

@@ -29,6 +29,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as AgentUpdate from "../mcp/toolkits/environment/agentUpdate.fork.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -563,6 +564,39 @@ const runStates = (threadId: ThreadId) =>
         `${run.status}${run.restartContinuationOfRunId === undefined ? "" : ` resume of ${runs.findIndex(({ id }) => id === run.restartContinuationOfRunId)}`}`,
     );
   });
+
+it.effect("resumes the calling turn once after a desktop updater handoff", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("update-caller");
+    yield* createWatchingThread(threadId, 1);
+    yield* send(threadId, "update", "start_immediately");
+    yield* (yield* EventSink.EventSinkV2).write({ events: yield* resumableTurnEvents(threadId) });
+    const accepted = yield* Deferred.make<string>();
+    const service = yield* AgentUpdate.make({
+      installedVersion: "1.0.0",
+      desktop: true,
+      blocked: undefined,
+      check: Effect.die("Install asks the desktop to check its own feed"),
+      prepare: () => Effect.succeed({ sent: [], skipped: [], timedOut: false }),
+      updater: {
+        update: () =>
+          Effect.succeed({
+            method: "desktop-app",
+            targetVersion: "1.0.1",
+            desktopUpdateToken: "handoff",
+          }),
+        commitDesktopUpdate: (id) =>
+          Deferred.succeed(accepted, id).pipe(Effect.andThen(Effect.never)),
+      },
+    });
+    const caller = yield* service.install(Effect.void).pipe(Effect.forkChild);
+    assert.equal(yield* Deferred.await(accepted), "handoff");
+    yield* Fiber.interrupt(caller);
+    yield* (yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService).recover;
+    yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).runOnce();
+    assert.sameMembers(yield* runStates(threadId), ["cancelled", "starting resume of 0"]);
+  }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }))),
+);
 
 // Any other automatic message took the place of the resumed turn in the same way.
 it.effect.each([1, 2])(

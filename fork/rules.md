@@ -262,6 +262,10 @@ The thread, its owners and the stored link are checked again when the turn ends 
 
 Development runs never use the live data home or resume copied live work. Archived settled tool output remains identifiable and byte-for-byte restorable. With a copy kept, a step leaves the database only once its file is flushed to disk and read back, and only while it still equals its newest saved copy. If saving fails, nothing is deleted and the log says why. Machine-readable results and unfinished commands stay intact. Database repair keeps temporary copies beside the database.
 
+### agent-updates
+
+Agents can check local T3 Code versions without changing the installation. Installing requires the same live authority as changing environment MCP servers. Neither action crosses a linked environment. Only one agent install proceeds at a time. Restart preparation has a time limit and failures are logged without blocking installation. The app’s updater enforces release policy and fork lineage. Interrupted turns follow [restart delivery](#restart-delivery).
+
 ### update-privileges
 
 The desktop app and server each retain their own privilege level across updates. On Windows, an elevated process restarts elevated and a non-elevated process restarts non-elevated, regardless of installer or updater privileges.

@@ -246,4 +246,6 @@ A provider update that someone starts while the provider is working waits up to 
 
 ### Fork updates
 
+Agents use `t3_update` on the machine hosting their thread. `check` reads the desktop app’s last update report (including its check time) or looks up the background service’s current release channel. `install` asks the updater to check its feed and install the update. A successful update interrupts the turn. Normal restart recovery resumes it when enabled and safe. For another machine, ask a thread there.
+
 Fork Nightly versions retain their upstream base and fork revision. Release links follow the configured source. Notes distinguish upstream changes from new or revised fork patches since the previous release. The separate Android fork preserves app data and signing identity across verified APK updates. Installation remains a user choice. Fork installations update only to fork releases, even when switching tracks. [Privilege preservation](rules.md#update-privileges), [release continuity](rules.md#release-continuity)

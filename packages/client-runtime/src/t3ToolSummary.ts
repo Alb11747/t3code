@@ -1580,6 +1580,16 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "update-check":
+      label = done
+        ? resolve(msg`Checked for T3 Code updates`)
+        : resolve(msg`Tried to check for T3 Code updates`);
+      break;
+    case "update-install":
+      label = done
+        ? resolve(msg`Requested a T3 Code update`)
+        : resolve(msg`Tried to request a T3 Code update`);
+      break;
     case "environment-read": {
       const count = selected.length;
       label = done
