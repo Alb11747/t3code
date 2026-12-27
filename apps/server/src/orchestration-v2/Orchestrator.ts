@@ -274,6 +274,7 @@ import {
   DELEGATED_COMPLETION_HOLD_PREFIX,
   isReportToHoldNotice,
   recordReportToDeliveryFailure,
+  sameReportTo,
   reportToHoldNoticePrefix,
   reportToDeliveryFailureEvent,
   reportToMessageDeliveryFailure,
@@ -8500,7 +8501,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       : {
                           ...command.reportTo,
                           on: command.reportTo.on ?? DEFAULT_THREAD_REPORT_ON,
-                          boundAt: DateTime.formatIso(now),
+                          boundAt: sameReportTo(thread.reportTo, command.reportTo)
+                            ? thread.reportTo?.boundAt
+                            : DateTime.formatIso(now),
                         },
                   reportToClearedAt:
                     command.reportTo !== null
@@ -9045,10 +9048,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (
       command.type === "thread.metadata.update" &&
-      (thread.reportTo?.threadId !== updatedThread.reportTo?.threadId ||
-        thread.reportTo?.environmentId !== updatedThread.reportTo?.environmentId ||
-        (thread.reportTo?.on ?? DEFAULT_THREAD_REPORT_ON) !==
-          (updatedThread.reportTo?.on ?? DEFAULT_THREAD_REPORT_ON))
+      !sameReportTo(thread.reportTo, updatedThread.reportTo)
     ) {
       const reportTo = updatedThread.reportTo;
       const link =

@@ -443,6 +443,18 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as 
         EffectOutbox.peerReportEffectPrefix(reporter!.reportTo!, "send", held !== undefined) +
         messageId;
       expect(Option.getOrThrow(yield* outbox.get(effectId)).status).toBe("pending");
+      if (held === undefined) {
+        yield* updateThread(childId, {
+          reportTo: {
+            threadId: ownerId,
+            environmentId: destinationId,
+            on: mode === "turn" ? "turn" : DEFAULT_THREAD_REPORT_ON,
+          },
+        });
+        expect((yield* engine.getThreadShell(childId))?.reportTo?.boundAt).toBe(
+          reporter!.reportTo!.boundAt,
+        );
+      }
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* remote.start();
@@ -715,7 +727,7 @@ it.effect.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
     Effect.gen(function* () {
       const notices = yield* ReportToNotices.ReportToNotices;
       const engine = yield* Orchestrator.OrchestratorV2;
-      yield* setup({ threadId: ownerId });
+      yield* setup({ threadId: ownerId, on: "settle" });
       yield* send(childId, "previous-binding");
       const [previous] = yield* childRuns;
       yield* endRun(previous!, "completed");

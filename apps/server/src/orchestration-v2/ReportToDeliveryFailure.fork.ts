@@ -3,6 +3,10 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
+import {
+  DEFAULT_THREAD_REPORT_ON,
+  type ThreadReportTo,
+} from "@t3tools/contracts/threadReportTo.fork";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -11,6 +15,14 @@ import type { EventSinkV2Shape } from "./EventSink.ts";
 import { holdNoticePrefix } from "./HoldNotice.fork.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
+
+export const sameReportTo = (
+  a: ThreadReportTo | null | undefined,
+  b: ThreadReportTo | null | undefined,
+) =>
+  a?.threadId === b?.threadId &&
+  a?.environmentId === b?.environmentId &&
+  (a?.on ?? DEFAULT_THREAD_REPORT_ON) === (b?.on ?? DEFAULT_THREAD_REPORT_ON);
 
 type Failure = {
   readonly reporterId: ThreadId;
