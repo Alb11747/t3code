@@ -25168,6 +25168,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: "The thread has no due FYI to deliver, or a turn or held queue comes first.",
           });
         }
+        // A former owner's failure timer must neither wake a quiet subscriber early nor
+        // discard its only copy. Replace it atomically so normal subscription timing applies.
+        if (inboxFlush && selectedRun && thread.subscribeTo?.length) {
+          const message = messages.find((entry) => entry.id === selectedRun.userMessageId);
+          const source = message?.notification?.source;
+          if (
+            source?.kind === "reporting_thread" &&
+            source.environmentId === undefined &&
+            message?.notification?.outcome === "failed" &&
+            !isSubscriptionNotice(message.id)
+          ) {
+            const sender = yield* findThread(source.childThreadId);
+            if (sender && !canDeliverReportTo(sender, thread)) {
+              const report = yield* ThreadSubscriptions.unreadOwnerReport(
+                projectionStore,
+                thread,
+                sender,
+                message,
+              ).pipe(mapDispatchError(command));
+              if (report) {
+                const records = yield* loadProjectionForCommand(command, ["nodes", "attempts"], {
+                  nodeIds: selectedRun.rootNodeId === null ? [] : [selectedRun.rootNodeId],
+                  attemptIds:
+                    selectedRun.activeAttemptId === null ? [] : [selectedRun.activeAttemptId],
+                });
+                yield* emitQueuedRunCancellation({
+                  command,
+                  events,
+                  projection: records,
+                  run: selectedRun,
+                  now: yield* DateTime.now,
+                });
+                yield* dispatchMessage(
+                  { ...report, commandId: command.commandId },
+                  events,
+                  effects,
+                );
+                break;
+              }
+            }
+          }
+        }
         if (selectedRunId !== undefined && !inboxFlush) {
           const selectedMessage = projection.messages.find(
             (message) => message.id === selectedRun?.userMessageId,

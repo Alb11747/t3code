@@ -1,4 +1,9 @@
-import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type EnvironmentId,
+  RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2Command,
@@ -29,7 +34,7 @@ import {
   visitPeer,
 } from "./LinkedSubscriptions.fork.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
-import { sameReportTo } from "./ReportToDeliveryFailure.fork.ts";
+import { REPORT_TO_NOTICE_MESSAGE_PREFIX, sameReportTo } from "./ReportToDeliveryFailure.fork.ts";
 import {
   FINAL_MESSAGE_MARKER,
   fitLatestReportResult,
@@ -326,6 +331,41 @@ export const reportResult = Effect.fnUntraced(function* (
     },
   );
   return subagentResultForRun(records, run);
+});
+
+/** A dual-role listener has only the owner's copy. Rebuild the quiet excerpt for that
+ * exact turn if ownership ended before delivery, without carrying the owner's prompt. */
+export const unreadOwnerReport = Effect.fnUntraced(function* (
+  store: Pick<ProjectionStoreV2Shape, "getRun" | "getThreadRecords">,
+  listener: ThreadSubscriptionEndpoint & Subscriber,
+  source: ThreadSubscriptionEndpoint & Pick<OrchestrationV2ThreadShell, "title">,
+  message: OrchestrationV2ConversationMessage,
+) {
+  const outcome = message.notification?.outcome;
+  if (outcome !== "completed" && outcome !== "failed") return;
+  const prefix = `${REPORT_TO_NOTICE_MESSAGE_PREFIX}${encodeURIComponent(source.id)}:`;
+  const suffix = outcome === "failed" ? ":failed" : ":finished";
+  if (
+    !message.id.startsWith(prefix) ||
+    !message.id.endsWith(suffix) ||
+    !subscriptionAllows(listener, source, message.createdAt)
+  )
+    return;
+  const runId = RunId.make(message.id.slice(prefix.length, -suffix.length));
+  const run = yield* store.getRun(source.id, runId);
+  if (
+    run?.status !== outcome ||
+    run.completedAt === null ||
+    isSubscriptionNotice(run.userMessageId) ||
+    !subscriptionAllows(listener, source, run.completedAt)
+  )
+    return;
+  return subscriptionReport({
+    listener,
+    source,
+    run: { ...run, completedAt: run.completedAt },
+    result: (yield* reportResult(store, run)).text?.trim(),
+  });
 });
 
 /** The passive report `listener` gets when a turn of `source` ends. */

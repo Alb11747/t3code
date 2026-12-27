@@ -1,4 +1,4 @@
-import { EventId, RunId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { EventId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
@@ -22,7 +22,6 @@ import { parseClaudeHoldNotice, waitNoticeTooEarly } from "./HoldNotice.fork.ts"
 import { claudeHoldNoticeIsStale } from "./HoldNoticeStale.fork.ts";
 import { coalesceInboxReports, inboxTextPreview } from "./ReportInboxBatch.fork.ts";
 import {
-  REPORT_TO_NOTICE_MESSAGE_PREFIX,
   isReportToHoldNotice,
   reportToHoldNoticePrefix,
   recordReportToDeliveryFailure,
@@ -30,12 +29,7 @@ import {
 import { activeCodexHoldNotice, CODEX_HOLD_KEY } from "./CodexHoldNotice.fork.ts";
 import { receivingTurnAccepted } from "./ProviderTurnAcceptance.fork.ts";
 import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
-import {
-  reportResult,
-  subscriptionAllows,
-  subscriptionNoticeAllowed,
-  subscriptionReport,
-} from "./ThreadSubscriptions.fork.ts";
+import { subscriptionNoticeAllowed, unreadOwnerReport } from "./ThreadSubscriptions.fork.ts";
 import {
   fitQueuedBatch,
   isPassiveInboxRun,
@@ -184,34 +178,9 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
             ))
           );
         }
-        // A dual-role listener has only the owner's queued copy. Keep its receipt identity,
-        // but rebuild the quiet excerpt from the exact turn, without the owner's prompt.
-        const prefix = `${REPORT_TO_NOTICE_MESSAGE_PREFIX}${encodeURIComponent(source.childThreadId)}:`;
-        if (
-          sender !== null &&
-          recipient !== null &&
-          isPassiveInboxRun(queued) &&
-          message.notification?.outcome === "completed" &&
-          message.id.startsWith(prefix) &&
-          message.id.endsWith(":finished") &&
-          subscriptionAllows(recipient, sender, message.createdAt)
-        ) {
-          const runId = RunId.make(message.id.slice(prefix.length, -":finished".length));
-          const turn = yield* store.getRun(sender.id, runId);
-          if (
-            turn?.status === "completed" &&
-            turn.completedAt !== null &&
-            !isSubscriptionNotice(turn.userMessageId) &&
-            subscriptionAllows(recipient, sender, turn.completedAt)
-          ) {
-            const report = subscriptionReport({
-              listener: recipient,
-              source: sender,
-              run: { ...turn, completedAt: turn.completedAt },
-              result: (yield* reportResult(store, turn)).text?.trim(),
-            });
-            return { ...message, text: report.text, notification: report.notification };
-          }
+        if (sender !== null && recipient !== null && isPassiveInboxRun(queued)) {
+          const report = yield* unreadOwnerReport(store, recipient, sender, message);
+          if (report) return { ...message, text: report.text, notification: report.notification };
         }
         if (sender?.reportTo?.on === "never" && !operationalHold) return false;
         yield* recordReportToDeliveryFailure(store, sink, {

@@ -1392,7 +1392,11 @@ const setupSubscriptions = Effect.gen(function* () {
   yield* (yield* FyiFlush.FyiFlush).start();
 });
 
-const finishSourceTurn = (threadId: ThreadId, id: string) =>
+const finishSourceTurn = (
+  threadId: ThreadId,
+  id: string,
+  status: "completed" | "failed" = "completed",
+) =>
   Effect.gen(function* () {
     yield* sendTo(threadId, id);
     const run = runFor((yield* runsOf(threadId)).runs, id)!;
@@ -1403,7 +1407,7 @@ const finishSourceTurn = (threadId: ThreadId, id: string) =>
       threadId,
       runId: run.id,
       occurredAt: now,
-      payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+      payload: { ...run, status, startedAt: now, completedAt: now },
     });
     yield* TestClock.adjust(1);
     return run.id;
@@ -1546,7 +1550,14 @@ it.effect.each(["at its deadline", "early, before the cache expires"] as const)(
     ).pipe(Effect.provide(layerFor())),
 );
 
-it.effect.each(["subscribed", "resubscribed", "two turns"] as const)(
+it.effect.each([
+  "subscribed",
+  "resubscribed",
+  "two turns",
+  "failure",
+  "expired failure",
+  "timed failure",
+] as const)(
   "rechecks a subscriber's unread owner report at delivery (%s)",
   (mode) =>
     Effect.scoped(
@@ -1558,8 +1569,13 @@ it.effect.each(["subscribed", "resubscribed", "two turns"] as const)(
           commandId: CommandId.make("subscribe:also-owner"),
           threadId: ownerId,
           subscribeTo: [{ threadId: childId }],
+          ...(mode === "timed failure" ? { subscriptionDeliverWithinMinutes: 5 } : {}),
         });
-        const id = yield* finishSourceTurn(childId, "shared");
+        const id = yield* finishSourceTurn(
+          childId,
+          "shared",
+          mode.endsWith("failure") ? "failed" : "completed",
+        );
         if (mode === "two turns") yield* finishSourceTurn(childId, "second");
         yield* engine.dispatch({
           type: "thread.metadata.update",
@@ -1575,6 +1591,20 @@ it.effect.each(["subscribed", "resubscribed", "two turns"] as const)(
               threadId: ownerId,
               subscribeTo,
             });
+          }
+        }
+        if (mode === "expired failure" || mode === "timed failure") {
+          yield* TestClock.adjust(2 * MINUTE_MS);
+          const pending = (yield* runsOf(ownerId)).runs.filter((run) => run.status !== "cancelled");
+          expect(pending.map((run) => run.status)).toEqual(["queued"]);
+          if (mode === "timed failure") {
+            yield* TestClock.adjust(3 * MINUTE_MS);
+            const started = (yield* runsOf(ownerId)).runs.filter(
+              (run) => run.status === "starting",
+            );
+            expect(started.map((run) => run.userMessageId)).toEqual([pending[0]!.userMessageId]);
+            expect(isSubscriptionNotice(pending[0]!.userMessageId)).toBe(true);
+            return;
           }
         }
         const prepared = yield* prepareOwnerPrompt;
