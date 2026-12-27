@@ -3170,13 +3170,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     threadId: ThreadId,
     runIds: ReadonlyArray<RunId>,
     projection: OrchestrationV2ThreadProjection,
+    source: OrchestrationV2ProviderThread | undefined,
+    isSideSession: ReturnType<typeof scheduledSideSessions>,
   ) =>
     projectionStore
-      .getProviderSwitchHistory(threadId, runIds, {
-        excludeSideSessions: projection.providerThreads
-          .filter(scheduledSideSessions(projection))
-          .map((thread) => thread.id),
-      })
+      .getProviderSwitchHistory(
+        threadId,
+        runIds,
+        // A side session must never receive the main conversation's private summary.
+        source === undefined || isSideSession(source)
+          ? undefined
+          : {
+              excludeSideSessions: projection.providerThreads
+                .filter(isSideSession)
+                .map((t) => t.id),
+            },
+      )
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
   const readHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>
@@ -5474,6 +5483,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         threadId,
                         coveredRuns.map((run) => run.id),
                         projection,
+                        activeProviderThread,
+                        isSideSession,
                       )),
                 ],
                 createdAt: now,
@@ -12675,6 +12686,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     // The session was checked above; the projection may have been read again since.
+    const personalReply =
+      command.manualContinuationOfRunId === undefined &&
+      command.usageLimitContinuationOfRunId === undefined &&
+      isPersonalReply(command, command.messageId);
     const activeProviderThread =
       authorizedWakeThread ??
       (askingProviderThreadId === undefined
@@ -12682,7 +12697,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             projection,
             { ...command, delegatedCompletion },
             freshContext,
-            isPersonalReply(command, command.messageId),
+            personalReply,
           )
         : projection.providerThreads.find((candidate) => candidate.id === askingProviderThreadId));
     const activeRun = projection.runs.find(isActiveRun);
@@ -14472,6 +14487,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 command.threadId,
                 providerSwitchCoveredRuns.map((run) => run.id),
                 projection,
+                activeProviderThread,
+                scheduledSideSessions(projection, personalReply),
               )),
         ];
     const providerSwitchTransferId =
