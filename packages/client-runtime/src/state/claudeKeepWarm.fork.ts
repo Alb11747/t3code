@@ -581,9 +581,17 @@ export function keepWarmHoldCopy(
 ): { readonly title: string; readonly description: string } {
   const { title, description } = holdWaitCopy(hold, formatTime, resolve);
   // First, because the banner shows only the start of its description.
-  return hold.released
-    ? { title, description }
-    : { title, description: [...holdQuotaText(hold, resolve), description].join(" ") };
+  if (hold.released) return { title, description };
+  const parts = [...holdQuotaText(hold, resolve), description];
+  if (hold.kind === "pin" && hold.cache === "warm" && hold.cacheExpiresAt) {
+    const expires = formatTime(hold.cacheExpiresAt);
+    parts.push(
+      resolve(
+        msg`The cache stays warm until ${{ expires }}. Switching accounts rewrites the context.`,
+      ),
+    );
+  }
+  return { title, description: parts.join(" ") };
 }
 
 function holdWaitCopy(

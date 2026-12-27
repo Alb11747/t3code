@@ -540,6 +540,13 @@ describe("keepWarmHoldCopy", () => {
       title: "Usage limit reached",
       description: `${HELD}'s limit resets <time>.`,
     });
+    const expires = "2026-12-24T17:25:00Z";
+    const copy = keepWarmHoldCopy({ ...spent, cache: "warm", cacheExpiresAt: expires }, (iso) =>
+      iso === expires ? "17:25" : "<reset>",
+    );
+    expect(copy.description).toContain("17:25");
+    expect(copy.description).toContain("Switching accounts");
+    expect(copy.description).toContain("<reset>");
     const { kind: _kind, ...warm } = spent;
     expect(keepWarmHoldCopy({ ...warm, window: "7d" }, () => "<time>")).toEqual({
       title: "Usage limit reached",
