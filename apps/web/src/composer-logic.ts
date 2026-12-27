@@ -34,6 +34,7 @@ export type ComposerSlashCommand =
   | "btw"
   | "clear"
   | "fork"
+  | "usage"
   | "wrapped";
 /** `compact` compacts the thread first and sends the message as the next turn after it. */
 export type ComposerSubmissionIntent =

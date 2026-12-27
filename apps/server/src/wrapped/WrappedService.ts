@@ -1,3 +1,4 @@
+import { priceStoredTurn } from "../usage/threadPricing.fork.ts";
 import {
   type WrappedHistory,
   type WrappedModel,
@@ -236,18 +237,7 @@ const make = Effect.gen(function* () {
       const named = resolveModel(row.model);
       const rate = rateFor(rateTable, row.model, named?.slug);
       if (rate === null) continue;
-      // Stored counts are per-turn totals (not per-request), so use base rates to avoid overcharging.
-      const cachedTokens = Math.min(inputTokens, Math.max(0, row.cachedInputTokens ?? 0));
-      const cacheWrite = Math.min(
-        Math.max(0, inputTokens - cachedTokens),
-        Math.max(0, row.cacheCreationTokens ?? 0),
-      );
-      const uncached = Math.max(0, inputTokens - cachedTokens - cacheWrite);
-      const usd =
-        uncached * rate.inputCostPerToken +
-        cachedTokens * (rate.cacheReadCostPerToken ?? rate.inputCostPerToken) +
-        cacheWrite * rate.cacheCreationCostPerToken +
-        outputTokens * rate.outputCostPerToken;
+      const usd = priceStoredTurn(rate, inputTokens, outputTokens, row);
       if (!(usd > 0) || !Number.isFinite(usd)) continue;
       if (Number.isFinite(endedAt) && endedAt < earliestAt) earliestAt = endedAt;
       const t = thread(row.threadId);

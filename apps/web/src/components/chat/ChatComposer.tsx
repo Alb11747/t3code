@@ -582,6 +582,7 @@ export interface ChatComposerProps {
   /** Compact and send can run on this thread now. */
   compactAndSendAvailable: boolean;
   onToggleKeepFullHistory: () => void;
+  onThreadUsageCommand?: (() => void) | undefined;
   onUsageLimitsCommand?: (() => void) | undefined;
   sideChatAvailable?: boolean;
   sideChatDisabledReason?: string | null;
@@ -1638,6 +1639,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     threadPullRequests,
     sideChatAvailable: props.sideChatAvailable === true,
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
+    threadUsageAvailable:
+      props.onThreadUsageCommand !== undefined &&
+      !isEditingQueuedMessage &&
+      !composerDraftHasNonPromptContent(composerDraft),
     forkAvailable: props.onForkLatest !== undefined,
     secretAvailable: canStorePastedSecrets && !requiresSelections,
     freshSessionAvailable: props.onFreshSession !== undefined,
@@ -2763,14 +2768,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
-      if (item.command === "wrapped") {
+      if (item.command === "wrapped" || item.command === "usage") {
+        if (
+          item.command === "usage" &&
+          (isEditingQueuedMessage ||
+            composerDraftHasNonPromptContent(getComposerDraft(composerDraftTarget)))
+        )
+          return;
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
           focusEditorAfterReplace: false,
         });
         if (applied) {
           setComposerHighlightedItemId(null);
-          void navigate({ to: "/wrapped" });
+          if (item.command === "usage") props.onThreadUsageCommand?.();
+          else void navigate({ to: "/wrapped" });
         }
         return;
       }
@@ -3703,6 +3715,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     commandText: composerSendState.trimmedPrompt,
     holdsOnlyText: holdsNoAttachedContext && replyTo === null,
     sideChat: props.sideChatAvailable === true || (props.sideChatDisabledReason ?? null) !== null,
+    threadUsage: props.onThreadUsageCommand !== undefined && !isEditingQueuedMessage,
     usageLimits:
       props.onUsageLimitsCommand !== undefined && !composerDraftHasNonPromptContent(composerDraft),
     codexFeedback: codexFeedbackOffered,

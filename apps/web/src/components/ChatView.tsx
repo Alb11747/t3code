@@ -87,6 +87,7 @@ import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/stat
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import {
+  AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
@@ -402,6 +403,7 @@ import type {
   TimelineTurnNavigation,
 } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
+import { ThreadUsageDialog, useThreadUsage } from "./chat/ThreadUsageDialog.fork";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
@@ -1790,7 +1792,18 @@ export default function ChatView(props: ChatViewProps) {
     providers: providerStatuses,
     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
   });
-  // Updating a queued message saves `/usage-limits` as its text.
+  const canReadUsage = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const {
+    open: openThreadUsage,
+    close: closeThreadUsage,
+    data: threadUsage,
+  } = useThreadUsage(
+    environmentId,
+    isServerThread ? activeThreadId : null,
+    routeThreadKey,
+    canReadUsage,
+  );
+  // Updating a queued message saves the command as its text.
   const usageLimitsOffered = providerOffersUsageLimits && !queuedRunEdit.isEditing;
   const {
     beginLocalDispatch,
@@ -3898,6 +3911,7 @@ export default function ChatView(props: ChatViewProps) {
     resumeCompaction,
     usageLimitsKey,
     usageLimitsOffered,
+    openThreadUsage,
     openUsageLimits,
     clearUsageLimitsFor,
     needsLoadBalancing,
@@ -4837,6 +4851,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
                                 }
+                                onThreadUsageCommand={openThreadUsage}
                                 onUsageLimitsCommand={
                                   usageLimitsOffered && usageLimitsKey !== null
                                     ? openUsageLimits
@@ -5275,6 +5290,15 @@ export default function ChatView(props: ChatViewProps) {
         <ThreadHandoffFollower shell={activeThreadShell} />
       )}
       <ThreadVisitWatermark threadRef={routeThreadRef} />
+      {threadUsage !== null && (
+        <ThreadUsageDialog
+          data={threadUsage}
+          refresh={openThreadUsage}
+          allowed={canReadUsage}
+          onClose={closeThreadUsage}
+          onLimits={usageLimitsOffered && usageLimitsKey !== null ? openUsageLimits : undefined}
+        />
+      )}
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}

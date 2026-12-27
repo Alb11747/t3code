@@ -68,6 +68,7 @@ export function composerRunsDraftLocally(input: {
   readonly commandText?: string;
   readonly holdsOnlyText: boolean;
   readonly sideChat: boolean;
+  readonly threadUsage?: boolean;
   readonly usageLimits: boolean;
   readonly codexFeedback: boolean;
   readonly freshSession: boolean;
@@ -77,6 +78,7 @@ export function composerRunsDraftLocally(input: {
   if (!input.holdsOnlyText) return false;
   const commandText = input.commandText ?? input.text;
   return (
+    (input.threadUsage === true && input.text.trim() === "/usage") ||
     (input.usageLimits && isUsageLimitsCommand(input.text)) ||
     (input.codexFeedback && parseCodexFeedbackCommand(commandText) !== null) ||
     (input.fork && isForkComposerCommand(commandText)) ||

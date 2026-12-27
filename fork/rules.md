@@ -174,6 +174,10 @@ Choosing a model on another provider or account in the composer never moves a th
 
 When Claude refused to answer a background notice because of its usage limit, a later turn on that conversation in which the model answers has the notice, so the notice's own run then ends without repeating the refusal. A failed turn, a local command, `/compact`, `/clear` or a rollback proves nothing, and the run then fails visibly instead of dropping the notice.
 
+### thread-usage
+
+Count stored provider turn receipts once across the selected thread and its local subagent descendants. Exclude forks, siblings, local commands and remote work. Report incomplete coverage and keep Claude native work and compaction separate. Cache tokens are part of input and reasoning is part of output. Estimate API value at standard base rates only for a single reported model. A Codex Pro weekly equivalent requires a calibrated model and matching base prices. Never assign account deltas or actual funding to a thread.
+
 ### codex-credit-limits
 
 Plan-only funding works only behind a quota router, which decides whether plan quota is left. T3 follows its answer and holds or starts the run. A Codex login used directly behaves like upstream whatever its funding: T3 judges no quota before a start, Codex itself refuses at its limit, and it can use purchased credits. That refusal ends the run, and the auto-resume setting decides whether it continues after the reset. Only a thread set to wait for the reset holds a start that Codex refused. On Codex the older `planUsageOnly: true` means `plan-only` funding plus waiting for the reset, `false` means the owner's default and doesn't itself allow credits, and changing it away from Codex never removes a saved `plan-only`. Pausing Codex holds direct logins too. When the launch config cannot be read, a start never counts as direct.

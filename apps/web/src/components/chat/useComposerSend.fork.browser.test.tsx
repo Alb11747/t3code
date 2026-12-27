@@ -196,6 +196,7 @@ function setup(
     getAttachmentTargetKey: () => composerTargetKey(target),
   };
   const input: SendInput = {
+    openThreadUsage: vi.fn(),
     onForkLatest: undefined,
     environmentId,
     routeThreadKey: key,
@@ -465,4 +466,14 @@ describe("resume compaction dispatch", () => {
       });
     },
   );
+});
+
+it.each(["ready", "running"] as const)("opens /usage locally while %s", async (phase) => {
+  const { input, sender } = setup(ProviderDriverKind.make("codex"), " /usage ");
+  await using _screen = await render(<Harness input={{ ...input, phase }} sender={sender} />);
+  await sender.current!.onSend();
+  expect(input.openThreadUsage).toHaveBeenCalledOnce();
+  expect(mocks.startTurn).not.toHaveBeenCalled();
+  expect(input.beginLocalDispatch).not.toHaveBeenCalled();
+  expect(input.promptRef.current).toBe("");
 });

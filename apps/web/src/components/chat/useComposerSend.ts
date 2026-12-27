@@ -312,6 +312,7 @@ interface ComposerSendInput {
   readonly resumeCompaction: ResumeCompaction | null;
   readonly usageLimitsKey: string | null;
   readonly usageLimitsOffered: boolean;
+  readonly openThreadUsage: () => void;
   readonly openUsageLimits: UsageLimitsPanel["open"];
   readonly clearUsageLimitsFor: UsageLimitsPanel["clearFor"];
   readonly needsLoadBalancing: boolean;
@@ -415,6 +416,7 @@ export function useComposerSend(input: ComposerSendInput) {
     resumeCompaction,
     usageLimitsKey,
     usageLimitsOffered,
+    openThreadUsage,
     openUsageLimits,
     clearUsageLimitsFor,
     needsLoadBalancing,
@@ -520,13 +522,15 @@ export function useComposerSend(input: ComposerSendInput) {
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
     const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
+    const usage = !queuedRunEdit.isEditing && promptAtSend.trim() === "/usage";
     const fork =
       !queuedRunEdit.isEditing &&
       !activePendingUserInput &&
       pendingApprovals.length === 0 &&
       isForkComposerCommand(promptAtSend);
     if (
-      (fork ||
+      (usage ||
+        fork ||
         (usageLimitsOffered && usageLimitsKey !== null && isUsageLimitsCommand(promptAtSend))) &&
       !directAnnotation &&
       !draftHasNonPromptContent(composerDraftTarget) &&
@@ -547,6 +551,13 @@ export function useComposerSend(input: ComposerSendInput) {
         }
         return true;
       };
+      if (usage) {
+        if (isCurrentRouteThread()) {
+          openThreadUsage();
+          clearCommand();
+        }
+        return;
+      }
       if (!fork) {
         if (openUsageLimits()) clearCommand();
         return;
