@@ -178,9 +178,14 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
             ))
           );
         }
-        if (sender !== null && recipient !== null && isPassiveInboxRun(queued)) {
+        if (sender !== null && recipient !== null) {
           const report = yield* unreadOwnerReport(store, recipient, sender, message);
-          if (report) return { ...message, text: report.text, notification: report.notification };
+          if (report) {
+            // A regular queued notice is converted at queue start under the thread lock.
+            // Leave it there without reporting a delivery failure to its source.
+            if (!isPassiveInboxRun(queued)) return false;
+            return { ...message, text: report.text, notification: report.notification };
+          }
         }
         if (sender?.reportTo?.on === "never" && !operationalHold) return false;
         yield* recordReportToDeliveryFailure(store, sink, {

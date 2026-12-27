@@ -59,7 +59,10 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.fork.ts";
 import { queuedAgentReportBatch } from "./QueuedRunOrder.ts";
-import { reportToHoldNoticePrefix } from "./ReportToDeliveryFailure.fork.ts";
+import {
+  reportToDeliveryFailureItemId,
+  reportToHoldNoticePrefix,
+} from "./ReportToDeliveryFailure.fork.ts";
 import * as ReportToNotices from "./ReportToNotices.fork.ts";
 import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -1556,6 +1559,7 @@ it.effect.each([
   "two turns",
   "failure",
   "busy failure",
+  "busy batch failure",
   "busy stop",
   "expired failure",
   "timed failure",
@@ -1577,7 +1581,19 @@ it.effect.each([
           ? { subscriptionDeliverWithinMinutes: 5 }
           : {}),
       });
-      if (mode.startsWith("busy")) yield* sendTo(ownerId, "owner-work");
+      if (mode === "busy batch failure") {
+        yield* engine.dispatch({
+          type: "message.dispatch",
+          threadId: ownerId,
+          commandId: CommandId.make("owner-work"),
+          messageId: MessageId.make("owner-work"),
+          text: "Update",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+      } else if (mode.startsWith("busy")) yield* sendTo(ownerId, "owner-work");
       const id = yield* finishSourceTurn(
         childId,
         "shared",
@@ -1631,9 +1647,32 @@ it.effect.each([
         return;
       }
       if (mode.startsWith("busy")) {
-        const work = runFor((yield* runsOf(ownerId)).runs, "owner-work")!;
-        expect((yield* ownerNotices)[0]?.run).toMatchObject({ status: "queued" });
+        const owner = yield* runsOf(ownerId);
+        const work = runFor(owner.runs, "owner-work")!;
+        const notice = (yield* ownerNotices)[0]!;
+        expect(notice.run).toMatchObject({ status: "queued" });
         const now = yield* DateTime.now;
+        if (mode === "busy batch failure") {
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          const run = { ...work, status: "running" as const, startedAt: now };
+          const message = owner.messages.find((m) => m.id === work.userMessageId)!;
+          expect(queuedAgentReportBatch(owner, run, message)).toHaveLength(1);
+          yield* prepareQueuedAgentReportDelivery({
+            store,
+            sink: yield* EventSink.EventSinkV2,
+            ids: yield* IdAllocator.IdAllocatorV2,
+            run,
+            message,
+            providerText: message.text,
+            leadPrefix: "",
+            includeQueuedReports: true,
+          });
+          const failure = yield* store.getTurnItem({
+            threadId: childId,
+            itemId: reportToDeliveryFailureItemId(notice.message.id),
+          });
+          expect(failure).toBeNull();
+        }
         yield* record({
           type: "run.updated",
           id: EventId.make("event:owner-finished"),
