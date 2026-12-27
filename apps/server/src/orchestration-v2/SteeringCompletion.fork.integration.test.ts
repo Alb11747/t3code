@@ -9194,7 +9194,7 @@ const makeFirstRunScheduled = Effect.fnUntraced(function* (threadId: ThreadId, f
 });
 
 it.effect.each(["a conversation of its own", "only scheduled sessions"] as const)(
-  "a message behind a fresh scheduled run waits for the moved chat's background work (%s)",
+  "a message behind a fresh scheduled run waits only for its destination's work (%s)",
   (kind) =>
     Effect.gen(function* () {
       const f = yield* movedWithBackgroundWork(`account-move-${kind.replaceAll(" ", "-")}`);
@@ -9214,13 +9214,17 @@ it.effect.each(["a conversation of its own", "only scheduled sessions"] as const
         });
         yield* f.send(threadId, "next");
         yield* finishBatchFixtureTurn(harness, threadId, 2);
-        assert.deepEqual(sent(), ["chat", "daily check"]);
-        assert.deepEqual(yield* f.queue(threadId), [["next", ["build"]]]);
-
-        yield* f.endWork(threadId);
+        if (kind === "a conversation of its own") {
+          assert.deepEqual(sent(), ["chat", "daily check"]);
+          assert.deepEqual(yield* f.queue(threadId), [["next", ["build"]]]);
+          yield* f.endWork(threadId);
+        } else {
+          assert.deepEqual(yield* f.queue(threadId), []);
+        }
         assert.deepEqual(sent(), ["chat", "daily check", "next"]);
         const [first, chat, daily, next] = harness.started.map((turn) => turn.providerThread.id);
-        assert.deepEqual([chat, next], [first, first]);
+        assert.equal(chat, first);
+        assert.equal(next, kind === "only scheduled sessions" ? daily : first);
         assert.notEqual(daily, first);
       }).pipe(Effect.provide(f.layer));
     }),

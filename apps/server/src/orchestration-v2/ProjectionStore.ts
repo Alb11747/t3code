@@ -1332,6 +1332,7 @@ export interface ProjectionStoreV2Shape {
       | "turnItems"
     > & {
       readonly omittedCompletedRuns: boolean;
+      readonly earlierChatInAnotherSession?: boolean;
       readonly hasConversation: boolean;
       readonly routableSubagents: ReadonlyArray<ProjectionRoutableSubagent>;
     },
@@ -5951,8 +5952,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE session.thread_id = ${threadId} AND session.owner_node_id IS NULL
           AND session.last_run_ordinal IS NOT NULL`;
       if (sessions?.only_fresh !== 1) return [];
-      return yield* sql<{ readonly run_id: RunId }>`
-        SELECT item.run_id FROM orchestration_v2_projection_turn_items AS item
+      return yield* sql<{ readonly run_id: RunId; readonly ordinal: number }>`
+        SELECT item.run_id, run.ordinal FROM orchestration_v2_projection_turn_items AS item
           INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
         CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
         WHERE item.thread_id = ${threadId} AND item.type = 'user_message'
@@ -9319,7 +9320,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       OR json_array_length(payload_json, '$.attachments') > 0)
               ) AS present
             `;
+            const firstOrdinal = providerThread?.firstRunOrdinal;
+            const earlierChatInAnotherSession =
+              firstOrdinal != null &&
+              firstOrdinal > 1 &&
+              run?.freshContext !== true &&
+              messages.some(
+                (message) => message.id === run?.userMessageId && message.createdBy === "user",
+              ) &&
+              freshContextPrompts.some(
+                (prompt) =>
+                  prompt.type === "user_message" &&
+                  prompt.providerThreadId === providerThread?.id &&
+                  prompt.scheduledTaskId !== undefined,
+              ) &&
+              (yield* latestChatRun(threadId)).some((chat) => chat.ordinal < firstOrdinal);
             return {
+              earlierChatInAnotherSession,
               omittedCompletedRuns,
               hasConversation:
                 conversation[0]?.present === 1 ||

@@ -2118,14 +2118,18 @@ const isOrdinaryPrompt = (
 function chattedProviderThread(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
   sessions: ReadonlyArray<OrchestrationV2ProviderThread>,
-): OrchestrationV2ProviderThread | undefined {
+) {
   const runs = new Map(
     projection.runs
       .filter((run) => isHandoffSourceRun(run) && run.startedAt !== null)
       .map((run) => [run.id, run]),
   );
   let latest:
-    | { readonly ordinal: number; readonly session: OrchestrationV2ProviderThread }
+    | {
+        readonly ordinal: number;
+        readonly runOrdinal: number;
+        readonly session: OrchestrationV2ProviderThread;
+      }
     | undefined;
   for (const item of projection.turnItems) {
     if (
@@ -2139,10 +2143,10 @@ function chattedProviderThread(
       continue;
     const run = runs.get(item.runId);
     const session = sessions.find((candidate) => candidate.id === run?.providerThreadId);
-    if (session === undefined || session.firstRunOrdinal === run?.ordinal) continue;
-    latest = { ordinal: item.ordinal, session };
+    if (!run || session === undefined || session.firstRunOrdinal === run.ordinal) continue;
+    latest = { ordinal: item.ordinal, runOrdinal: run.ordinal, session };
   }
-  return latest?.session;
+  return latest;
 }
 
 /** The private session of a fresh-session schedule run, which never saw the thread's conversation. */
@@ -2178,6 +2182,7 @@ function scheduledSideSessions(
     OrchestrationV2ThreadProjection,
     "thread" | "providerThreads" | "runs" | "turnItems"
   >,
+  personalReply = false,
 ) {
   const runAt = new Map(projection.runs.map((run) => [run.ordinal, run]));
   // Thousands of runs can each have their own session, and only run 1 depends on the others.
@@ -2192,9 +2197,24 @@ function scheduledSideSessions(
     );
   };
   const current = currentRootProviderThreads(projection);
-  const conversation = current.every(startedBySchedule)
-    ? chattedProviderThread(projection, current)
-    : undefined;
+  let conversation: OrchestrationV2ProviderThread | undefined;
+  if (current.every(startedBySchedule)) {
+    const chat = chattedProviderThread(projection, current);
+    conversation = chat?.session;
+    // A later wake can make an older session active. Compare the schedule's start to the
+    // person's last turn, not either session's last activity.
+    if (personalReply) {
+      let newest = chat?.runOrdinal ?? 0;
+      for (const session of current) {
+        const ordinal = session.firstRunOrdinal ?? 0;
+        if (ordinal <= newest) continue;
+        const run = runAt.get(ordinal);
+        if (run?.startedAt == null || run.status === "rolled_back") continue;
+        conversation = session;
+        newest = ordinal;
+      }
+    }
+  }
   return (providerThread: OrchestrationV2ProviderThread) =>
     providerThread.id !== conversation?.id && startedBySchedule(providerThread);
 }
@@ -2222,8 +2242,9 @@ function conversationProviderThread(
     OrchestrationV2ThreadProjection,
     "thread" | "providerThreads" | "runs" | "turnItems"
   >,
+  personalReply = false,
 ): OrchestrationV2ProviderThread | undefined {
-  const isSideSession = scheduledSideSessions(projection);
+  const isSideSession = scheduledSideSessions(projection, personalReply);
   const active = projection.providerThreads.find(
     (candidate) => candidate.id === projection.thread.activeProviderThreadId,
   );
@@ -2322,6 +2343,28 @@ function askingScheduledSession(
     : undefined;
 }
 
+function isPersonalReply(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    | "createdBy"
+    | "scheduledTaskId"
+    | "notification"
+    | "delegatedCompletion"
+    | "text"
+    | "attachments"
+  >,
+  id: MessageId,
+) {
+  return (
+    message.createdBy === "user" &&
+    message.scheduledTaskId === undefined &&
+    message.notification === undefined &&
+    message.delegatedCompletion === undefined &&
+    !id.startsWith("async-answer:") &&
+    !isCompactionCommandMessage({ ...message, role: "user" })
+  );
+}
+
 /**
  * Wakes and fresh starts act on the active session; a message continues the conversation. A
  * delegated task's completion goes back to the session its dispatching run ran on, and a resumed
@@ -2338,6 +2381,7 @@ function dispatchProviderThread(
   > &
     Pick<OrchestrationV2Run, "manualContinuationOfRunId" | "usageLimitContinuationOfRunId">,
   freshContext: boolean,
+  personalReply: boolean,
 ): OrchestrationV2ProviderThread | undefined {
   if (freshContext || message.notification !== undefined) {
     return projection.providerThreads.find(
@@ -2360,7 +2404,7 @@ function dispatchProviderThread(
   return parentProviderThread !== undefined &&
     !providerThreadPredatesBoundary(parentProviderThread, contextBoundaryOrdinal(projection))
     ? parentProviderThread
-    : conversationProviderThread(projection);
+    : conversationProviderThread(projection, parentRunId === undefined && personalReply);
 }
 
 /** Threads with no started run (imported, or reserved by another queued run) never cross it. */
@@ -2451,15 +2495,25 @@ function isHandoffSourceRun(run: OrchestrationV2Run): boolean {
 /** Each source model once, ordered by last use, so the model that ran last sits next to the target. */
 function handoffSourceModelSelections(
   runs: ReadonlyArray<OrchestrationV2Run>,
+  target: ModelSelection,
+  conversation?: OrchestrationV2ProviderThread,
 ): ReadonlyArray<ModelSelection> {
   const selections = new Map<string, ModelSelection>();
-  for (const { modelSelection } of runs) {
+  // Full history can reach much further back than the conversation being handed over.
+  const since = Math.max(
+    conversation?.firstRunOrdinal ?? 0,
+    runs.findLast((run) => run.contextHandoffId !== null)?.ordinal ?? 0,
+  );
+  for (const { modelSelection, ordinal } of runs) {
+    if (ordinal < since) continue;
     const key = `${modelSelection.instanceId}\0${modelSelection.model}`;
     // Setting an existing key would keep its first position.
     selections.delete(key);
     selections.set(key, modelSelection);
   }
-  return Array.from(selections.values());
+  const sources = Array.from(selections.values());
+  const other = sources.filter((source) => source.model !== target.model);
+  return other.length > 0 ? other : sources;
 }
 
 function lastDeliveredRunForProviderThread(
@@ -4904,6 +4958,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         freshContext && queuedMessage.scheduledTaskId === undefined
           ? pendingForkTransferForThread(projection)
           : undefined;
+      const personalReply =
+        queuedRun.manualContinuationOfRunId === undefined &&
+        queuedRun.usageLimitContinuationOfRunId === undefined &&
+        isPersonalReply(queuedMessage, queuedMessage.id);
       const dispatchThread = dispatchProviderThread(
         projection,
         {
@@ -4912,6 +4970,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           usageLimitContinuationOfRunId: queuedRun.usageLimitContinuationOfRunId,
         },
         freshContext,
+        personalReply,
       );
       const contextBoundary = freshContext ? ordinal : contextBoundaryOrdinal(projection);
       // Read at delivery: another instance may have compacted since this run reserved its session.
@@ -4953,7 +5012,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (thread) => thread.id === projection.thread.activeProviderThreadId,
           ),
         ) !== undefined;
-      const isSideSession = scheduledSideSessions(projection);
+      const isSideSession = scheduledSideSessions(projection, personalReply);
       const followsLatestContext =
         !freshContext &&
         (followsCurrent ||
@@ -5520,7 +5579,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ),
               ),
               toProviderInstanceId: queuedRun.providerInstanceId,
-              fromModelSelections: handoffSourceModelSelections(coveredRuns),
+              fromModelSelections: handoffSourceModelSelections(
+                coveredRuns,
+                queuedRun.modelSelection,
+                activeProviderThread,
+              ),
               toModel: queuedRun.modelSelection.model,
               strategy: activeHandoff.strategy,
               summary: activeHandoff.summaryText,
@@ -10866,7 +10929,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             new Set(coveredRuns.map((run) => run.providerInstanceId)),
           ),
           toProviderInstanceId: input.modelSelection.instanceId,
-          fromModelSelections: handoffSourceModelSelections(coveredRuns),
+          fromModelSelections: handoffSourceModelSelections(coveredRuns, input.modelSelection),
           toModel: input.modelSelection.model,
           strategy: restartHandoff.strategy,
           summary: restartHandoff.summaryText,
@@ -11257,7 +11320,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) ||
         [
           askingSession ??
-            dispatchProviderThread(projection, command, command.freshContext === true),
+            dispatchProviderThread(
+              projection,
+              command,
+              command.freshContext === true,
+              isPersonalReply(command, command.messageId),
+            ),
           ...(command.delegatedCompletion === undefined
             ? []
             : [conversationProviderThread(projection)]),
@@ -12431,7 +12499,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const activeProviderThread =
       authorizedWakeThread ??
       (askingProviderThreadId === undefined
-        ? dispatchProviderThread(projection, { ...command, delegatedCompletion }, freshContext)
+        ? dispatchProviderThread(
+            projection,
+            { ...command, delegatedCompletion },
+            freshContext,
+            isPersonalReply(command, command.messageId),
+          )
         : projection.providerThreads.find((candidate) => candidate.id === askingProviderThreadId));
     const activeRun = projection.runs.find(isActiveRun);
     // Messages after failed or stopped worktree setup must wait for a worktree,
@@ -14596,7 +14669,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? []
             : [mergeBackSourceRun]
           : providerSwitchCoveredRuns;
-    const handoffFromModelSelections = handoffSourceModelSelections(handoffSourceRuns);
+    const handoffFromModelSelections = handoffSourceModelSelections(
+      handoffSourceRuns,
+      modelSelection,
+      providerSwitchHandoff === null ? undefined : activeProviderThread,
+    );
     const handoffTurnItem: OrchestrationV2TurnItem | null =
       activeHandoff === null
         ? null

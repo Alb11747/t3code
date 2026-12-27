@@ -2925,6 +2925,14 @@ export const layer: Layer.Layer<
         stoppedPullRequestWatches.length === 0
           ? ""
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
+        projection.earlierChatInAnotherSession &&
+        eligibleReply(providerMessage) &&
+        !providerMessage.id.startsWith("async-answer:") &&
+        !manualResume &&
+        handoffs.length === 0 &&
+        continuedScheduledSession(run)
+          ? "Earlier messages from the user are in another session of this thread. Read them with t3_thread_read."
+          : "",
         scheduledContext,
       ]
         .filter((part) => part !== "")

@@ -94,6 +94,43 @@ const handoffRun = (status: OrchestrationV2RunStatus, extra: Partial<RunShape> =
   });
 
 describe("pending handoff follows the active provider conversation", () => {
+  it.each(["immediate", "queue"] as const)(
+    "uses the newest scheduled session for a person's %s reply after an older chat",
+    (delivery) => {
+      const daily = {
+        ...handoffRun("completed", { startedAt: "2026-12-13T00:00:00Z", contextHandoffId: null }),
+        id: RunId.make("run:3"),
+        ordinal: 3,
+        freshContext: true,
+      };
+      const thread = project({
+        active: astraThread,
+        runs: [claudeCompleted, { ...claudeCompleted, id: RunId.make("run:2"), ordinal: 2 }, daily],
+      });
+      const scheduled = {
+        ...thread,
+        providerThreads: thread.providerThreads.map((session) =>
+          session.id === astraThread
+            ? { ...session, firstRunOrdinal: 3, lastRunOrdinal: 3 }
+            : { ...session, lastRunOrdinal: 2 },
+        ),
+        runs: thread.runs.map((run) => (run.ordinal === 1 ? { ...run, freshContext: true } : run)),
+        visibleTurnItems: thread.runs.map((run) => ({
+          item: {
+            type: "user_message",
+            runId: run.id,
+            createdBy: "user",
+            ...(run.ordinal === 2 ? { text: "ok" } : { scheduledTaskId: "task" }),
+          },
+        })),
+      } as unknown as OrchestrationV2ThreadProjection;
+      expect(resolvePendingHandoff(scheduled, pickAstra, [], false, delivery)).toBeNull();
+      expect(resolvePendingHandoff(scheduled, pickClaude, [], false, delivery)?.from).toEqual([
+        pickAstra,
+      ]);
+    },
+  );
+
   it.each([
     ["starting", {}],
     ["queued", { queueHeld: true }],

@@ -282,8 +282,8 @@ describe("Spec: A thread whose only sessions came from fresh-session schedule ru
   const chattedAfterSchedule = (t: ThreadId) =>
     [
       ...launchedBySchedule(t),
-      Story.when(Thread.send(t, "remember the color blue")),
-      Story.turnStarts(t, "remember the color blue", { provider: codex }),
+      Story.when(Thread.send(t, "ok")),
+      Story.turnStarts(t, "ok", { provider: codex }),
       Story.emit(Provider.assistantMessage(t, "COLOR_NOTED")),
     ] as const;
 
@@ -291,23 +291,23 @@ describe("Spec: A thread whose only sessions came from fresh-session schedule ru
     { path: "sent after it", end: Provider.turnCompleted, queued: false },
     { path: "queued behind it", end: Provider.turnCompleted, queued: true },
     { path: "sent after the chat was stopped", end: Provider.turnInterrupted, queued: false },
-  ])("keeps the chat after the next run for a message $path", ({ end, queued }) => {
+  ])("continues the latest schedule for a message $path", ({ end, queued }) => {
     const t = Thread.ref("only-scheduled");
     return story(
       ...chattedAfterSchedule(t),
       Story.emit(end(t)),
       Story.when(Thread.send(t, "daily two", daily)),
       Story.turnStarts(t, /daily two/, { provider: codex }),
-      ...(queued ? [Story.when(Thread.queue(t, "which color?"))] : []),
+      ...(queued ? [Story.when(Thread.queue(t, "ack"))] : []),
       Story.emit(Provider.turnCompleted(t)),
-      ...(queued ? [] : [Story.when(Thread.send(t, "which color?"))]),
-      Story.turnStarts(t, /which color\?$/, { provider: codex }),
+      ...(queued ? [] : [Story.when(Thread.send(t, "ack"))]),
+      Story.turnStarts(t, /t3_thread_read[\s\S]*ack$/, { provider: codex }),
       Story.emit(Provider.turnCompleted(t)),
       Story.projection(t, (p) => {
         const runs = ordered(p);
         assert.equal(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
         assert.notEqual(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
-        assert.equal(runs[3]?.providerThreadId, runs[0]?.providerThreadId);
+        assert.equal(runs[3]?.providerThreadId, runs[2]?.providerThreadId);
         assert.lengthOf(p.contextHandoffs, 0);
       }),
     );
@@ -355,7 +355,7 @@ describe("Spec: A thread whose only sessions came from fresh-session schedule ru
         assert.deepEqual(["worker two is done", "about that run", "and one more thing"].map(ran), [
           second,
           second,
-          second,
+          ran("daily three"),
         ]);
         if (first.freshContext) {
           assert.equal(ran("worker one is done"), ran("daily one"));
@@ -367,7 +367,7 @@ describe("Spec: A thread whose only sessions came from fresh-session schedule ru
   it.effect.each([
     { target: "the chat's provider", model: codexModel, provider: codex },
     { target: "the next run's provider", model: claudeModel, provider: claude },
-  ])("keeps the chat after a run elsewhere for a message on $target", ({ model, provider }) => {
+  ])("answers the newest schedule for a message on $target", ({ model, provider }) => {
     const t = Thread.ref("only-scheduled-elsewhere");
     const returns = provider === codex;
     return story(
@@ -380,21 +380,23 @@ describe("Spec: A thread whose only sessions came from fresh-session schedule ru
       Story.turnStarts(t, /daily two/, { provider: claude }),
       Story.emit(Provider.assistantMessage(t, "DAILY_TWO_OK")),
       Story.emit(Provider.turnCompleted(t)),
-      Story.when(Thread.send(t, "which color?", { modelSelection: model })),
+      Story.when(Thread.send(t, "ack", { modelSelection: model })),
       ...(returns
         ? [Story.call(claude.unloadThread, { threadId: t }), Story.succeed(claude.unloadThread)]
         : []),
-      Story.turnStarts(
-        t,
-        returns ? /DAILY_TWO_OK[\s\S]*which color\?/ : /COLOR_NOTED[\s\S]*which color\?/,
-        { provider },
-      ),
+      Story.turnStarts(t, returns ? /DAILY_TWO_OK[\s\S]*ack/ : /t3_thread_read[\s\S]*ack$/, {
+        provider,
+      }),
       Story.emit(Provider.turnCompleted(t)),
       Story.projection(t, (p) => {
         const runs = ordered(p);
         assert.equal(runs[3]?.providerThreadId === runs[0]?.providerThreadId, returns);
-        assert.notEqual(runs[3]?.providerThreadId, runs[2]?.providerThreadId);
-        assert.lengthOf(handoffsTo(p, 3), 1);
+        assert.equal(runs[3]?.providerThreadId === runs[2]?.providerThreadId, !returns);
+        assert.lengthOf(handoffsTo(p, 3), returns ? 1 : 0);
+        if (returns) {
+          const row = p.turnItems.find((item) => item.type === "handoff");
+          assert.deepEqual(row?.fromModelSelections, [claudeModel]);
+        }
       }),
     );
   });
