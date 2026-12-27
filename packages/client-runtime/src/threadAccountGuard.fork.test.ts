@@ -68,8 +68,8 @@ describe("accountMoveNeedsConfirm", () => {
     expect(asks(PRO, 59_999)).toBe(false);
     expect(asks(PRO, null)).toBe(false);
     expect(asks(PRO, 60_000, { ...preview(MAX)!, current: null })).toBe(false);
-    // A hub that cannot tell which account is warm never asks; one that has not answered does.
-    expect(asks(PRO, 60_000, null)).toBe(false);
+    // A timeout can resolve successfully with no preview.
+    expect(asks(PRO, 60_000, null)).toBe(true);
     expect(asks(PRO, 60_000, null, false)).toBe(true);
     // A failed refresh keeps the last answer.
     expect(asks(MAX, 60_000, preview(MAX), false)).toBe(false);

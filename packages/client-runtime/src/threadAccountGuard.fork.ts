@@ -79,12 +79,13 @@ export function accountMoveNeedsConfirm(input: {
   readonly account: RouterAccountAlias;
 }): boolean {
   const { contextTokens, account } = input;
-  const { data, isSuccess } = input.preview;
+  const { data } = input.preview;
   if (contextTokens === null || contextTokens < THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS) {
     return false;
   }
-  if (data === null && !isSuccess) return true;
-  const warm = data?.current ?? null;
+  // A timed-out preview also resolves successfully with null.
+  if (data === null) return true;
+  const warm = data.current;
   return warm !== null && warm !== account;
 }
 
