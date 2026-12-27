@@ -19537,17 +19537,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
-    if (
-      queuedRun.afterCompactionMessageId !== undefined &&
-      command.modelSelection !== undefined &&
-      modelSelection.instanceId !== queuedRun.providerInstanceId
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause:
-          "This message follows a compaction. Cancel and resend it to use another provider instance.",
+    const prerequisiteId = queuedRun.afterCompactionMessageId;
+    if (prerequisiteId !== undefined && command.modelSelection !== undefined) {
+      // A deferred switch can move the compaction without updating the follow-up's reservation.
+      const prerequisite = yield* loadProjectionForCommand(command, ["runs", "messages"], {
+        runForMessageId: prerequisiteId,
+        messageIds: [prerequisiteId],
       });
+      const compact = prerequisite.runs[0];
+      const instanceId =
+        compact?.status === "queued"
+          ? queuedRunModelSelection(prerequisite, compact).instanceId
+          : (compact?.providerInstanceId ?? queuedRun.providerInstanceId);
+      if (modelSelection.instanceId !== instanceId) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "This message follows a compaction. Cancel and resend it to use another provider instance.",
+        });
+      }
     }
     yield* ensureGoalCommandSupported(
       command,
