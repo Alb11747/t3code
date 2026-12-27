@@ -1,0 +1,356 @@
+import { expect, it } from "@effect/vitest";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+
+import { makeTurnItem, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import { CODEX_COMPACTION_LOOP_CODE } from "./Adapters/CodexCompactionLoop.fork.ts";
+import { compactionLoopContinuationId } from "./CompactionLoopRecovery.fork.ts";
+import { OrchestratorV2 } from "./Orchestrator.ts";
+import { selfSelection } from "./PendingSelection.fork.ts";
+import { ProjectionStoreV2 } from "./ProjectionStore.ts";
+import * as Registry from "./ProviderAdapterRegistry.ts";
+
+const threadId = ThreadId.make("thread:recovery");
+const first = { instanceId: ProviderInstanceId.make("codex"), model: "old" };
+const next = { instanceId: ProviderInstanceId.make("alternate"), model: "new" };
+const layer = ProviderReplayHarness.layerWithRegistry(
+  { name: "switch-recovery" },
+  Registry.layerFromAdapters(
+    [first, next].map(
+      ({ instanceId }) =>
+        ({
+          instanceId,
+          driver: ProviderDriverKind.make("codex"),
+          getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+          planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+          openSession: () => Effect.die("No provider process in recovery tests"),
+        }) as ProviderAdapter.ProviderAdapter["Service"],
+    ),
+  ),
+  { runEffectWorker: false },
+);
+
+const setup = Effect.gen(function* () {
+  const engine = yield* OrchestratorV2;
+  const store = yield* ProjectionStoreV2;
+  yield* engine.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make("create"),
+    threadId,
+    projectId: ProjectId.make("project:recovery"),
+    title: "Switch during recovery",
+    modelSelection: first,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const send = (text: string, compactFirst?: true) =>
+    engine.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send:" + text),
+      messageId: MessageId.make(text),
+      threadId,
+      text,
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      ...(compactFirst ? { compactFirst, modelSelection: first } : {}),
+      createdBy: "user",
+      creationSource: "web",
+    });
+  yield* send("start");
+  const read = engine.getThreadProjection(threadId);
+  const run = (yield* read).runs[0]!;
+  const now = yield* DateTime.now;
+  const setStatus = (status: "running" | "failed" | "completed" | "interrupted") =>
+    store.apply({
+      id: EventId.make("run:" + status),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status, startedAt: now, completedAt: status === "running" ? null : now },
+    });
+  yield* setStatus("running");
+  const commandId = CommandId.make("defer");
+  const defer = engine
+    .dispatch({
+      type: "provider.switch",
+      threadId,
+      commandId,
+      modelSelection: next,
+    })
+    .pipe(Effect.provideService(selfSelection, { threadId, commandId }));
+  return { engine, store, now, run, read, setStatus, send, defer };
+});
+
+// Drive the worker's final guarded command before the independent run-end reactor takes the lock.
+it.effect.each(["pending", "applied", "model only", "stop"] as const)(
+  "never spends an old loop verification on a different selection (%s)",
+  (order) =>
+    Effect.gen(function* () {
+      const { engine, store, now, run, read, setStatus, defer } = yield* setup;
+      if (order === "model only") {
+        const commandId = CommandId.make("model-only");
+        const modelSelection = { ...first, model: "replacement" };
+        yield* engine
+          .dispatch({
+            type: "thread.model-selection.set",
+            threadId,
+            commandId,
+            modelSelection,
+          })
+          .pipe(Effect.provideService(selfSelection, { threadId, commandId }));
+        expect((yield* read).thread.modelSelection).toEqual(modelSelection);
+      } else {
+        yield* defer;
+        expect((yield* read).thread.pendingModelSelection).toEqual(next);
+      }
+      yield* store.apply({
+        id: EventId.make("error"),
+        type: "turn-item.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make("item:loop"),
+          type: "error",
+          threadId,
+          runId: run.id,
+          nodeId: run.rootNodeId,
+          providerThreadId: run.providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "failed",
+          title: "Loop",
+          startedAt: now,
+          updatedAt: now,
+          completedAt: now,
+          failure: {
+            class: "provider_error",
+            code: CODEX_COMPACTION_LOOP_CODE,
+            message: "Loop",
+            retryable: false,
+          },
+        },
+      });
+      yield* setStatus("failed");
+      if (order === "applied") yield* engine.resumeQueuedRuns;
+      if (order === "stop")
+        yield* engine.dispatch({
+          type: "thread.stop",
+          threadId,
+          commandId: CommandId.make("stop"),
+        });
+      const messageId = compactionLoopContinuationId(threadId, run.id);
+      const outcome = yield* engine.resumeAfterOutage({
+        threadId,
+        runId: run.id,
+        failureCode: CODEX_COMPACTION_LOOP_CODE,
+        messageId,
+      });
+      const { runs } = yield* read;
+      expect([
+        outcome,
+        ...runs.filter((r) => r.userMessageId === messageId).map((r) => r.modelSelection),
+      ]).toEqual(["skipped"]);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([false, true])(
+  "recovers an unread steer once across a switch unless stopped (stop=%s)",
+  (stop) =>
+    Effect.gen(function* () {
+      const { engine, store, now, run, read, setStatus, send, defer } = yield* setup;
+      yield* send("waiting");
+      // Persist the provider's pending steer exactly at the restart boundary.
+      const { messages, turnItems } = yield* read;
+      const messageId = MessageId.make("steer");
+      const prompt = turnItems.find((item) => item.type === "user_message");
+      if (!prompt || prompt.type !== "user_message") throw new Error("Missing prompt");
+      yield* store.apply({
+        id: EventId.make("steer-message"),
+        type: "message.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: {
+          ...messages.find((m) => m.id === run.userMessageId)!,
+          id: messageId,
+          text: "steer",
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("steer-item"),
+        type: "turn-item.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: {
+          ...prompt,
+          id: derive.userTurnItem({ messageId }),
+          messageId,
+          inputIntent: "steer",
+          text: "steer",
+          status: "pending",
+          ordinal: 3,
+          completedAt: null,
+        },
+      });
+      yield* defer;
+      expect(
+        (yield* read).turnItems.some(
+          (i) => i.type === "user_message" && i.text === "steer" && i.status === "pending",
+        ),
+      ).toBe(true);
+      if (stop)
+        yield* engine.dispatch({
+          type: "thread.stop",
+          threadId,
+          commandId: CommandId.make("stop"),
+        });
+      if (!stop) {
+        yield* store.apply(
+          turnItemUpdatedEvent(
+            "compact-before-recovery",
+            makeTurnItem(threadId, TurnItemId.make("compact-before-recovery"), now, {
+              type: "compaction",
+              driver: ProviderDriverKind.make("codex"),
+              ordinal: 4,
+              nodeId: run.rootNodeId,
+              runId: run.id,
+              providerThreadId: run.providerThreadId,
+            }),
+          ),
+        );
+      }
+      yield* setStatus(stop ? "interrupted" : "completed");
+      yield* engine.recoverUnreadSteers;
+      yield* engine.resumeQueuedRuns;
+      yield* engine.recoverUnreadSteers;
+      yield* engine.resumeQueuedRuns;
+      const { runs } = yield* read;
+      const steer = runs.filter((r) => r.userMessageId === "steer");
+      expect(steer).toHaveLength(stop ? 0 : 1);
+      if (!stop) expect(steer[0]?.modelSelection).toEqual(next);
+      const waiting = runs.find((r) => r.userMessageId === "waiting");
+      if (stop) expect(waiting).toMatchObject({ status: "queued", queueHeld: true });
+      else expect(waiting).toMatchObject({ status: "starting", modelSelection: next });
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps a stopped compaction pair held over recovery until a manual resume", () =>
+  Effect.gen(function* () {
+    const { engine, read, setStatus, send, defer } = yield* setup;
+    yield* send("after", true);
+    yield* defer;
+    yield* engine.dispatch({ type: "thread.stop", threadId, commandId: CommandId.make("stop") });
+    yield* setStatus("interrupted");
+    yield* engine.resumeQueuedRuns;
+    const held = yield* read;
+    expect(held.runs.filter((r) => r.status === "queued" && r.queueHeld)).toHaveLength(2);
+    expect(held.thread.pendingModelSelection).toEqual(next);
+    yield* engine.dispatch({ type: "queue.resume", threadId, commandId: CommandId.make("resume") });
+    const resumed = yield* read;
+    expect(resumed.runs.find((r) => r.userMessageId === "after:compact")).toMatchObject({
+      status: "starting",
+      modelSelection: first,
+    });
+    expect(resumed.runs.find((r) => r.userMessageId === "after")).toMatchObject({
+      status: "queued",
+      afterCompactionMessageId: "after:compact",
+    });
+  }).pipe(Effect.provide(layer)),
+);
+
+// An earlier prompt lets the pending switch commit before the compact-and-send pair starts.
+it.effect.each(["current", "former"] as const)(
+  "checks an edit against the running compaction instance (%s)",
+  (pick) =>
+    Effect.gen(function* () {
+      const { engine, store, now, read, setStatus, send, defer } = yield* setup;
+      yield* send("ahead");
+      yield* send("after", true);
+      yield* defer;
+      yield* setStatus("completed");
+      yield* engine.resumeQueuedRuns;
+      const ahead = (yield* read).runs.find((r) => r.userMessageId === "ahead")!;
+      expect(ahead).toMatchObject({ status: "starting", modelSelection: next });
+      yield* store.apply({
+        id: EventId.make("finish-ahead"),
+        type: "run.updated",
+        threadId,
+        runId: ahead.id,
+        occurredAt: now,
+        payload: { ...ahead, status: "completed", startedAt: now, completedAt: now },
+      });
+      yield* engine.resumeQueuedRuns;
+      const { runs } = yield* read;
+      const compact = runs.find((r) => r.userMessageId === "after:compact")!;
+      const after = runs.find((r) => r.userMessageId === "after")!;
+      expect(compact).toMatchObject({ status: "starting", modelSelection: next });
+      expect(after).toMatchObject({
+        status: "queued",
+        afterCompactionMessageId: compact.userMessageId,
+      });
+      const result = yield* Effect.result(
+        engine.dispatch({
+          type: "queued-run.edit",
+          threadId,
+          runId: after.id,
+          commandId: CommandId.make("edit"),
+          modelSelection: { ...(pick === "current" ? next : first), model: "edited" },
+          text: "edited",
+        }),
+      );
+      yield* store.apply(
+        turnItemUpdatedEvent(
+          "completed-compaction",
+          makeTurnItem(threadId, TurnItemId.make("compact"), now, {
+            type: "compaction",
+            driver: ProviderDriverKind.make("codex"),
+            ordinal: 10,
+            nodeId: compact.rootNodeId,
+            runId: compact.id,
+            providerThreadId: compact.providerThreadId,
+          }),
+        ),
+      );
+      yield* store.apply({
+        id: EventId.make("finish-compact"),
+        type: "run.updated",
+        threadId,
+        runId: compact.id,
+        occurredAt: now,
+        payload: { ...compact, status: "completed", startedAt: now, completedAt: now },
+      });
+      yield* engine.resumeQueuedRuns;
+      const followUp = (yield* read).runs.find((r) => r.id === after.id)!;
+      expect({
+        edit: result._tag,
+        status: followUp.status,
+        instance: followUp.providerInstanceId,
+      }).toEqual({
+        edit: pick === "current" ? "Success" : "Failure",
+        status: "starting",
+        instance: next.instanceId,
+      });
+    }).pipe(Effect.provide(layer)),
+);
