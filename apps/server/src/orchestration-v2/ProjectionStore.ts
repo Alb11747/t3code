@@ -93,6 +93,7 @@ import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
 import { makeThreadFind } from "./ThreadFind.ts";
+import { subscriptionPeers } from "./LinkedSubscriptions.fork.ts";
 import * as ThreadSubscriptions from "./ThreadSubscriptions.fork.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { hydrateCompactionForkSupport } from "./CompactionSupport.fork.ts";
@@ -1255,6 +1256,7 @@ export interface ProjectionStoreV2Shape {
     ownerThreadId?: ThreadId,
     ownerEnvironmentId?: EnvironmentId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2AppThread>, ProjectionStoreV2Error>;
+  readonly subscriptionLinkAllowed?: (id: EnvironmentId) => Effect.Effect<boolean>;
   readonly getSubscriptions: Effect.Effect<
     ThreadSubscriptions.SubscriptionIndex,
     ProjectionStoreV2Error
@@ -3507,6 +3509,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
   ProjectionStoreV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const peers = yield* subscriptionPeers;
     // Fork: a steer can start ahead of an earlier queued run, so ordinals do not order starts.
     const latestStartedRunId = (threadId: ThreadId) => sql`(
       SELECT run_id FROM orchestration_v2_projection_runs
@@ -16654,6 +16657,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadsWithIssueWatches: readOnReader(getThreadsWithIssueWatches),
       getThreadsWithAccountChoices: readOnReader(getThreadsWithAccountChoices),
       getReportingThreads: readOnReader(getReportingThreads),
+      ...(peers ? { subscriptionLinkAllowed: peers.allowed } : {}),
       getSubscriptions: ThreadSubscriptions.loadSubscriptions(sql).pipe(
         NodeSqliteClient.readOnly,
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),

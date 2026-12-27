@@ -8,6 +8,9 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   createThreadSubscriptionsAtoms,
+  editSources,
+  pastedSubscription,
+  subscriptionKey,
   subscriptionCandidates,
   subscriptionDeadlineChoices,
   subscriptionDeadlineLabel,
@@ -18,7 +21,6 @@ import {
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadSubscription } from "@t3tools/contracts/threadSubscriptions.fork";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -95,14 +97,13 @@ function ThreadSubscriptions({ environmentId, threadId }: ScopedThreadRef) {
         mNow(msg("Could not update subscriptions")),
     );
   };
-  const sourceIds = view.subscribeTo.map((entry) => entry.threadId);
-  const saveSources = (ids: ReadonlyArray<ThreadId>) =>
-    void update({ subscribeTo: ids.map((id) => ({ threadId: id })) });
+  const removeSource = (row: ThreadSubscriptionRow) =>
+    void update(editSources(view.subscribeTo, row, true));
 
   const threadRow = (row: ThreadSubscriptionRow, onRemove?: () => void) => {
     const title = row.title ?? m(msg("Unavailable thread"));
     return (
-      <View key={row.threadId} layout={{ flexDirection: "row", alignItems: "center" }}>
+      <View key={subscriptionKey(row)} layout={{ flexDirection: "row", alignItems: "center" }}>
         <View layout={{ flex: 1 }}>
           <GroupedRow
             icon="bubble.left"
@@ -112,7 +113,7 @@ function ThreadSubscriptions({ environmentId, threadId }: ScopedThreadRef) {
               : { subtitle: m(msg`Blocked: ${{ reason: row.blocked }}`) })}
             onPress={() =>
               navigation.replace("Thread", {
-                environmentId,
+                environmentId: row.environmentId ?? environmentId,
                 threadId: row.threadId,
                 title: row.title ?? "",
                 subtitle: "",
@@ -141,10 +142,10 @@ function ThreadSubscriptions({ environmentId, threadId }: ScopedThreadRef) {
         subscribeTo={view.subscribeTo}
         disabled={locked}
         onCancel={() => setPicking(false)}
-        onSelect={(id) => {
+        onSelect={(entry) => {
           dismissKeyboard();
           setPicking(false);
-          saveSources([...sourceIds, id]);
+          void update(editSources(view.subscribeTo, entry));
         }}
       />
     );
@@ -170,14 +171,7 @@ function ThreadSubscriptions({ environmentId, threadId }: ScopedThreadRef) {
           footer={m(msg("Each finished turn of these threads arrives here as one short report."))}
           separated
         >
-          {view.sources.map((row) =>
-            threadRow(
-              row,
-              canEdit
-                ? () => saveSources(sourceIds.filter((id) => id !== row.threadId))
-                : undefined,
-            ),
-          )}
+          {view.sources.map((row) => threadRow(row, canEdit ? () => removeSource(row) : undefined))}
           {canEdit ? (
             <GroupedRow
               key="add"
@@ -230,12 +224,13 @@ function SourcePicker(props: {
   readonly subscribeTo: ReadonlyArray<ThreadSubscription>;
   readonly disabled: boolean;
   readonly onCancel: () => void;
-  readonly onSelect: (id: ThreadId) => void;
+  readonly onSelect: (entry: ThreadSubscription) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.
+  const linked = pastedSubscription(query, props.listener.environmentId, props.subscribeTo);
   const search = useThreadSearch([props.listener.environmentId], query, { titlesOnly: true });
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const projectNameOf = (thread: EnvironmentThreadShell) =>
@@ -289,7 +284,16 @@ function SourcePicker(props: {
           layout={{ flex: 1, height: 40 }}
         />
       </View>
-      {threads.length === 0 ? (
+      {linked ? (
+        <GroupedSection key="linked">
+          <GroupedRow
+            title={linked.threadId}
+            subtitle={linked.environmentId}
+            disabled={props.disabled}
+            onPress={() => props.onSelect(linked)}
+          />
+        </GroupedSection>
+      ) : threads.length === 0 ? (
         <Text key="empty" fontSize={14} color={theme.muted}>
           {search.isPending
             ? m(msg("Searching…"))
@@ -307,7 +311,7 @@ function SourcePicker(props: {
                 title={thread.title.trim() || m(msg("Untitled thread"))}
                 {...(project === undefined ? {} : { subtitle: project })}
                 disabled={props.disabled}
-                onPress={() => props.onSelect(thread.id)}
+                onPress={() => props.onSelect({ threadId: thread.id })}
               />
             );
           })}

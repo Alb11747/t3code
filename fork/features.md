@@ -60,7 +60,7 @@ On web and desktop, the sidebar has two sections above the ordinary threads. Eac
 
 ### Report subscriptions
 
-A thread can subscribe to the finished turns of up to 100 local threads without becoming their owner. Each turn arrives as one short, passive report for a quiet review. Reports wait for the thread's next turn or an optional deadline of up to 24 hours, counted from the oldest unread one. The Subscriptions section in web thread details, and **Subscriptions** in a thread's menu on mobile, adds and removes sources, sets the deadline and lists subscribers. Agents use `t3_thread_configure`. Default: no subscriptions and no deadline. [Subscription boundaries](rules.md#report-subscriptions)
+A thread can subscribe to the finished turns of up to 100 local or linked threads without becoming their owner. Paste a thread link in the source picker to add a linked thread. Both environments need a full-access link to each other. Unsubscribe even when the source is offline. Each turn arrives as one short, passive report for a quiet review. Reports wait for the thread's next turn or an optional deadline of up to 24 hours, counted from the oldest unread one. The Subscriptions section in web thread details, and **Subscriptions** in a thread's menu on mobile, adds and removes sources, sets the deadline and lists subscribers. Agents use `t3_thread_configure`. Default: no subscriptions and no deadline. [Subscription boundaries](rules.md#report-subscriptions)
 
 ### Owner attention
 

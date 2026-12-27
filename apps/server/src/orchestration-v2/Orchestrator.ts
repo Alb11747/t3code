@@ -394,6 +394,7 @@ import {
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import type { PathUseCandidates } from "./threadPathUse.fork.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
+import * as LinkedSubscriptions from "./LinkedSubscriptions.fork.ts";
 import * as ThreadSubscriptions from "./ThreadSubscriptions.fork.ts";
 import { needsAttentionUpdate } from "./ThreadNeedsAttention.fork.ts";
 import {
@@ -2599,6 +2600,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const environment = yield* Effect.serviceOption(ServerEnvironmentIdentity);
+  const subscriptionPeers = yield* LinkedSubscriptions.subscriptionPeers;
   const runtimePolicy = yield* RuntimePolicyV2;
   // Dispatch records the checkpoint root. ProviderTurnStartService discovers the live folders after commit.
   const resolveCheckpointCwd = (thread: OrchestrationV2AppThread, modelSelection: ModelSelection) =>
@@ -4269,7 +4271,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const source = message?.notification?.source;
     if (source?.kind !== "reporting_thread" || message === undefined) return true;
     if (isSubscriptionNotice(message.id))
-      return yield* ThreadSubscriptions.subscriptionNoticeAllowed(message, recipient, findThread);
+      return yield* ThreadSubscriptions.subscriptionNoticeAllowed(
+        message,
+        recipient,
+        findThread,
+        subscriptionPeers?.allowed,
+      );
     if (source.environmentId !== undefined) return isLiveReportToRecipient(recipient);
     const sender = yield* findThread(source.childThreadId);
     const operationalHold = isReportToHoldNotice(source.childThreadId, message.id);
@@ -8252,6 +8259,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       markUnreadVisitedAt = DateTime.subtract(latestResultAt, { milliseconds: 1 });
     }
     const threadDriver = yield* driverOf(thread.providerInstanceId);
+    const registration = yield* LinkedSubscriptions.Registration;
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -8513,6 +8521,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         : DateTime.formatIso(now),
                 }),
             ...ThreadSubscriptions.subscriptionUpdate(thread, command, now),
+            ...LinkedSubscriptions.registrationPatch(thread, registration),
             ...(command.foldChildren === undefined
               ? {}
               : { foldChildren: command.foldChildren ?? true }),
@@ -9040,6 +9049,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedThread,
     });
+    if (command.type === "thread.metadata.update" && command.subscribeTo !== undefined) {
+      const removed = yield* ThreadSubscriptions.removedReports(
+        projectionStore,
+        thread,
+        updatedThread,
+      ).pipe(mapDispatchError(command));
+      if (removed) {
+        const { projection, runs } = removed;
+        for (const run of runs)
+          yield* emitQueuedRunCancellation({ command, events, projection, run, now });
+      }
+    }
     if (command.type === "thread.pull-request.watch" && command.watching) {
       yield* resumeQueuedPullRequestWakes(command, thread, updatedThread, now, events);
     }
@@ -25343,7 +25364,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     if (command.type === "thread.metadata.update")
-      yield* ThreadSubscriptions.validate(command, projectionStore).pipe(mapDispatchError(command));
+      yield* ThreadSubscriptions.validate(
+        command,
+        projectionStore,
+        subscriptionPeers,
+        Option.isSome(environment) ? yield* environment.value.getEnvironmentId : undefined,
+      ).pipe(mapDispatchError(command));
 
     // Recheck under the lock; the user may have raised modes since sender preflight.
     const limit = yield* DispatchModeLimit;

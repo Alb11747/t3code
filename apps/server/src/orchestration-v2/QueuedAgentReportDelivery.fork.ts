@@ -157,7 +157,12 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         const source = message.notification?.source;
         if (source?.kind !== "reporting_thread") return true;
         if (isSubscriptionNotice(message.id))
-          return yield* subscriptionNoticeAllowed(message, recipient, store.getThreadShell);
+          return yield* subscriptionNoticeAllowed(
+            message,
+            recipient,
+            store.getThreadShell,
+            store.subscriptionLinkAllowed,
+          );
         if (source.environmentId !== undefined)
           return recipient !== null && isLiveReportToRecipient(recipient);
         const sender = yield* store.getThreadShell(source.childThreadId);

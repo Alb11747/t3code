@@ -79,7 +79,7 @@ import {
 } from "../../RunStartOutcome.fork.ts";
 import { ThreadToolkit } from "./tools.ts";
 import { messageDeliveryReceipt, pendingDeliveryPage } from "./PendingDelivery.fork.ts";
-import { peerReporters, peerReportTo } from "./peerReportTo.fork.ts";
+import { peerReporters, peerReportTo, peerSubscription } from "./peerReportTo.fork.ts";
 import { checkCodexFunding } from "../../codexFundingAccess.fork.ts";
 import { queueOrigin } from "./queueOrigin.fork.ts";
 
@@ -284,6 +284,7 @@ const threadGroupsOn = McpInvocationContext.McpInvocationContext.pipe(
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   t3_peer_report_to: peerReportTo,
+  t3_peer_subscription: peerSubscription,
   t3_peer_reporters: peerReporters,
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {

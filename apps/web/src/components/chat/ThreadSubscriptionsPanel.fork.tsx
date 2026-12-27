@@ -7,6 +7,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   createThreadSubscriptionsAtoms,
+  editSources,
+  pastedSubscription,
+  subscriptionKey,
   subscriptionDeadlineChoices,
   subscriptionDeadlineLabel,
   subscriptionsShownKey,
@@ -22,11 +25,13 @@ import { BellPlusIcon, ClockIcon, RadioTowerIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useEnvironmentLabel } from "~/state/environments";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { ThreadLinkPicker } from "../ThreadLinkPicker";
+import { CommandItem } from "../ui/command";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -89,10 +94,10 @@ export function ThreadSubscriptionsPanel({
       view={view}
       canEdit={canOperate && view.loaded}
       save={save}
-      openThread={(id) =>
+      openThread={(id, host) =>
         void navigate({
           to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(scopeThreadRef(environmentId, id)),
+          params: buildThreadRouteParams(scopeThreadRef(host ?? environmentId, id)),
         })
       }
     />
@@ -111,7 +116,7 @@ export function ThreadSubscriptionsEditor({
   readonly canEdit: boolean;
   /** Resolves to false when the edit was not saved. */
   readonly save: (edit: ThreadSubscriptionEdit) => Promise<boolean>;
-  readonly openThread: (id: ThreadId) => void;
+  readonly openThread: (id: ThreadId, host?: EnvironmentId) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -128,9 +133,11 @@ export function ThreadSubscriptionsEditor({
     setEditedFrom(shown);
     if (!(await save(edit))) setEditedFrom(null);
   };
-  const sourceIds = view.subscribeTo.map((entry) => entry.threadId);
-  const saveSources = (ids: ReadonlyArray<ThreadId>) =>
-    void update({ subscribeTo: ids.map((id) => ({ threadId: id })) });
+  const add = (id: ThreadId, host?: EnvironmentId) => {
+    setPickerOpen(false);
+    const entry = host === undefined ? { threadId: id } : { threadId: id, environmentId: host };
+    void update(editSources(view.subscribeTo, entry));
+  };
 
   const empty = view.sources.length === 0 && view.subscribers.length === 0;
   if (empty && !canEdit) return null;
@@ -187,12 +194,12 @@ export function ThreadSubscriptionsEditor({
             <ul className="m-0 list-none p-0" aria-label={gt`Subscribed to`}>
               {view.sources.map((row) => (
                 <SubscriptionRow
-                  key={row.threadId}
+                  key={subscriptionKey(row)}
                   row={row}
-                  onOpen={() => openThread(row.threadId)}
+                  onOpen={() => openThread(row.threadId, row.environmentId)}
                   {...(canEdit
                     ? {
-                        onRemove: () => saveSources(sourceIds.filter((id) => id !== row.threadId)),
+                        onRemove: () => void update(editSources(view.subscribeTo, row, true)),
                         removeDisabled: locked,
                       }
                     : {})}
@@ -247,9 +254,9 @@ export function ThreadSubscriptionsEditor({
             <ul className="m-0 list-none p-0" aria-label={gt`Subscribers`}>
               {view.subscribers.map((row) => (
                 <SubscriptionRow
-                  key={row.threadId}
+                  key={subscriptionKey(row)}
                   row={row}
-                  onOpen={() => openThread(row.threadId)}
+                  onOpen={() => openThread(row.threadId, row.environmentId)}
                 />
               ))}
             </ul>
@@ -264,11 +271,25 @@ export function ThreadSubscriptionsEditor({
               <ThreadLinkPicker
                 environmentId={environmentId}
                 pending={locked}
-                isLinked={(thread) => thread.id === threadId || sourceIds.includes(thread.id)}
-                onSelect={(id) => {
-                  setPickerOpen(false);
-                  saveSources([...sourceIds, id]);
+                isLinked={(thread) =>
+                  thread.id === threadId ||
+                  view.subscribeTo.some(
+                    (row) => row.environmentId === undefined && row.threadId === thread.id,
+                  )
+                }
+                renderPastedMatch={(query) => {
+                  const ref = pastedSubscription(query, environmentId, view.subscribeTo);
+                  return ref ? (
+                    <CommandItem
+                      value={ref.threadId}
+                      disabled={locked}
+                      onClick={() => add(ref.threadId, ref.environmentId)}
+                    >
+                      <Var>{ref.environmentId}</Var> / <Var>{ref.threadId}</Var>
+                    </CommandItem>
+                  ) : null;
                 }}
+                onSelect={add}
               />
             </DialogPopup>
           </Dialog>
@@ -290,7 +311,8 @@ function SubscriptionRow({
   readonly removeDisabled?: boolean;
 }) {
   const gt = useGT();
-  const title = row.title ?? gt`Unavailable thread`;
+  const label = useEnvironmentLabel(row.environmentId ?? null);
+  const title = label ? `${label} / ${row.threadId}` : (row.title ?? gt`Unavailable thread`);
   return (
     <li className="flex min-w-0 items-center rounded-lg">
       <ThreadDetailsControl

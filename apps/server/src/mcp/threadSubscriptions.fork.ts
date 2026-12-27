@@ -2,7 +2,10 @@
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ThreadSubscription } from "@t3tools/contracts/threadSubscriptions.fork";
+import {
+  sameSubscription,
+  type ThreadSubscription,
+} from "@t3tools/contracts/threadSubscriptions.fork";
 import { threadSubscriptionBlockReason } from "@t3tools/contracts/threadSubscriptionAccess.fork";
 import * as Effect from "effect/Effect";
 
@@ -24,12 +27,14 @@ export const readSubscriptions = Effect.fn("mcp.readSubscriptions")(function* (
   threads: Threads,
 ) {
   const subscribeTo = yield* Effect.forEach(listener.subscribeTo ?? [], (entry) =>
-    threads.getThreadShell(entry.threadId).pipe(
-      Effect.map((source) => {
-        const blocked = threadSubscriptionBlockReason(listener, source);
-        return blocked === undefined ? entry : { ...entry, blocked };
-      }),
-    ),
+    entry.environmentId !== undefined
+      ? Effect.succeed(entry)
+      : threads.getThreadShell(entry.threadId).pipe(
+          Effect.map((source) => {
+            const blocked = threadSubscriptionBlockReason(listener, source);
+            return blocked === undefined ? entry : { ...entry, blocked };
+          }),
+        ),
   );
   return {
     subscribeTo,
@@ -55,10 +60,14 @@ export const resolveSubscribeTo = Effect.fn("mcp.resolveSubscribeTo")(function* 
       const link = readThreadAddressLink(entry.threadId);
       const threadId: ThreadId = link?.threadId ?? entry.threadId;
       const environmentId = entry.environmentId ?? link?.environmentId ?? undefined;
-      // Saving refuses another environment with its own message.
+      if (link?.environmentId != null && link.environmentId !== environmentId)
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "The subscription link and environmentId disagree.",
+        });
       if (environmentId !== undefined && environmentId !== caller.scope.environmentId)
         return { threadId, environmentId };
-      if (!listener.subscribeTo?.some((kept) => kept.threadId === threadId)) {
+      if (!listener.subscribeTo?.some((kept) => sameSubscription(kept, { threadId }))) {
         const source = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unreadable));
         if (source !== null) {
           yield* assertSameLink(caller, source);

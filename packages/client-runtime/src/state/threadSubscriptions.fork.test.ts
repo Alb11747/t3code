@@ -5,6 +5,8 @@ import { expect, it } from "vite-plus/test";
 import type { EnvironmentThreadShell } from "./models.ts";
 import {
   deriveThreadSubscriptions,
+  editSources,
+  pastedSubscription,
   subscriptionCandidates,
   subscriptionDeadlineChoices,
   subscriptionDeadlineLabel,
@@ -89,4 +91,19 @@ it("keeps a deadline set elsewhere among the choices", () => {
     "Within 90 min",
     "Within 4 h",
   ]);
+});
+
+it("keeps a linked source distinct from the local thread with the same id", () => {
+  const here = EnvironmentId.make("here");
+  const local = { threadId: ThreadId.make("worker") };
+  const link = "[Worker](t3-thread://v2/away/worker)";
+  const remote = pastedSubscription(link, here, [local]);
+  expect(remote).toEqual({ ...local, environmentId: "away" });
+  const both = editSources([local], remote!).subscribeTo!;
+  const listener = shell("reviewer", { subscribeTo: both });
+  const view = deriveThreadSubscriptions(listener.id, [listener, shell("worker")]);
+  expect(view.sources.map((row) => row.title)).toEqual(["worker", "away / worker"]);
+  expect(pastedSubscription(link, here, both)).toBeUndefined();
+  expect(editSources(both, local, true).subscribeTo).toEqual([remote]);
+  expect(editSources(both, remote!, true).subscribeTo).toEqual([local]);
 });

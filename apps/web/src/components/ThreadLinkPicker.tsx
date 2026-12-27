@@ -101,11 +101,13 @@ export function ThreadLinkPicker({
   environmentId,
   pending,
   isLinked,
+  renderPastedMatch,
   onSelect,
 }: {
   environmentId: EnvironmentId;
   pending: boolean;
   isLinked: (thread: EnvironmentThreadShell) => boolean;
+  renderPastedMatch?: (query: string) => React.ReactNode;
   onSelect: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
@@ -125,6 +127,7 @@ export function ThreadLinkPicker({
   );
   const projectNameFor = (thread: EnvironmentThreadShell) =>
     projectNames.get(scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)));
+  const pasted = renderPastedMatch?.(query);
   const matches = threadLinkMatcher(query);
   const { candidates, matchesElsewhere } = threadLinkCandidates(threads, environmentId, (thread) =>
     matches(`${thread.title} ${projectNameFor(thread) ?? ""}`),
@@ -139,7 +142,9 @@ export function ThreadLinkPicker({
     <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt`Choose a thread`}>
       <CommandInput placeholder={gt`Search threads or projects...`} disabled={pending} />
       <CommandList className="max-h-80 overflow-y-auto">
-        {candidates.length === 0 ? (
+        {pasted ? (
+          pasted
+        ) : candidates.length === 0 ? (
           <div role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">
             {notice === "searching" ? (
               gt`Searching…`

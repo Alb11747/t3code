@@ -58,7 +58,7 @@ Notices are unique per run or request across retries and restarts. Answered requ
 
 ### report-subscriptions
 
-Only the listener's list is saved; a source sees its subscribers but cannot change them. A subscription grants no read, reply, approval or control rights and changes no owner, lineage or task state. Self-subscription, loops through local owners and subscribers (archived threads included), delegated listeners, sources above the listener's permission mode, other link sessions and linked environments are refused.
+Only the listener’s list authorizes delivery. A linked source keeps a routing entry, which cannot grant a subscription. A subscription grants no read, reply, approval or control rights and changes no owner, lineage or task state. Self-subscription, loops through local or linked owners and subscribers (archived threads included), delegated listeners, sources above the listener's permission mode and other link sessions are refused. Linked subscriptions require full-access links in both directions.
 
 A source's finished turn gives each subscriber one report across retries, restarts and owner changes, and none if that thread already got the turn's report as owner. Turns that ended before the subscription, that a subscription report started, or that a quota pause cut off, are not reported to subscribers. Permission is rechecked before a wake and at delivery. A report that is no longer allowed is dropped silently and is no delivery issue of its source.
 

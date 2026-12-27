@@ -1,6 +1,7 @@
 import "~/index.css";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import type { ThreadSubscriptionsView } from "@t3tools/client-runtime/state/thread-subscriptions";
@@ -78,4 +79,19 @@ it("unlocks after the server refuses an edit", async () => {
   const remove = screen.getByRole("button", { name: "Unsubscribe from Coordinator" });
   await remove.click();
   await expect.element(remove).toBeEnabled();
+});
+
+it("adds a pasted linked source alongside a local source with the same id", async () => {
+  const save = vi.fn(async () => true);
+  await using screen = await render(editor(subscribedView, { save }));
+  await screen.getByRole("button", { name: "Subscribe to a thread's reports" }).click();
+  await page.getByPlaceholder("Search threads or projects...").fill("<t3-thread://v2/away/worker>");
+  await page.getByText("away / worker").click();
+  expect(save).toHaveBeenCalledExactlyOnceWith({
+    subscribeTo: [
+      { threadId: "coordinator" },
+      { threadId: "worker" },
+      { threadId: "worker", environmentId: "away" },
+    ],
+  });
 });

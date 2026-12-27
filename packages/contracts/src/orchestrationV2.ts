@@ -1976,6 +1976,10 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       kind: Schema.Literal("reporting_thread"),
       childThreadId: ThreadId,
       environmentId: Schema.optional(EnvironmentId),
+      subscriptionCompletedAt: Schema.optional(IsoDateTime),
+      subscriptionModes: Schema.optional(
+        Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
+      ),
     }),
     Schema.Struct({
       kind: Schema.Literal("agent_fyi"),

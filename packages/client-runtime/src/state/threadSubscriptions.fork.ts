@@ -2,7 +2,11 @@ import { threadSubscriptionBlockReason } from "@t3tools/contracts/threadSubscrip
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadSubscription } from "@t3tools/contracts/threadSubscriptions.fork";
+import {
+  sameSubscription,
+  type ThreadSubscription,
+} from "@t3tools/contracts/threadSubscriptions.fork";
+import { parseThreadLinkHref, replaceThreadLinks } from "@t3tools/shared/threadLinks";
 import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -13,6 +17,7 @@ import type { EnvironmentThreadShell } from "./models.ts";
 import { filterSearchableThreads, threadTitleMatchesQuery } from "./threadSearch.ts";
 
 export interface ThreadSubscriptionRow {
+  readonly environmentId?: EnvironmentId;
   readonly threadId: ThreadId;
   readonly title: string | null;
   readonly blocked?: string | undefined;
@@ -20,7 +25,7 @@ export interface ThreadSubscriptionRow {
 
 /** What one save changes; `subscribeTo` replaces the whole list. */
 export interface ThreadSubscriptionEdit {
-  readonly subscribeTo?: ReadonlyArray<{ readonly threadId: ThreadId }>;
+  readonly subscribeTo?: ReadonlyArray<ThreadSubscription>;
   readonly subscriptionDeliverWithinMinutes?: number | null;
 }
 
@@ -49,6 +54,12 @@ export function deriveThreadSubscriptions(
     loaded: listener !== undefined,
     subscribeTo,
     sources: subscribeTo.map((entry) => {
+      if (entry.environmentId !== undefined)
+        return {
+          threadId: entry.threadId,
+          environmentId: entry.environmentId,
+          title: `${entry.environmentId} / ${entry.threadId}`,
+        };
       const source = shells.find((thread) => thread.id === entry.threadId);
       return {
         threadId: entry.threadId,
@@ -62,7 +73,9 @@ export function deriveThreadSubscriptions(
     }),
     deliverWithinMinutes: listener?.subscriptionDeliverWithinMinutes ?? null,
     subscribers: shells
-      .filter((thread) => thread.subscribeTo?.some((entry) => entry.threadId === threadId))
+      .filter((thread) =>
+        thread.subscribeTo?.some((entry) => sameSubscription(entry, { threadId })),
+      )
       .map(({ id, title }) => ({ threadId: id, title })),
   };
 }
@@ -75,7 +88,7 @@ const sameRows = (
   a.every((row, index) => {
     const other = b[index]!;
     return (
-      row.threadId === other.threadId && row.title === other.title && row.blocked === other.blocked
+      sameSubscription(row, other) && row.title === other.title && row.blocked === other.blocked
     );
   });
 
@@ -107,7 +120,43 @@ export function createThreadSubscriptionsAtoms(
 
 /** Changes whenever a saved edit shows, so a client can hold the next edit until then. */
 export const subscriptionsShownKey = (view: ThreadSubscriptionsView): string =>
-  JSON.stringify([view.subscribeTo.map((entry) => entry.threadId), view.deliverWithinMinutes]);
+  JSON.stringify([view.subscribeTo.map(subscriptionKey), view.deliverWithinMinutes]);
+
+export const subscriptionKey = (row: ThreadSubscription) =>
+  JSON.stringify([row.environmentId, row.threadId]);
+
+export function editSources(
+  current: ReadonlyArray<ThreadSubscription>,
+  target: ThreadSubscription,
+  remove = false,
+): ThreadSubscriptionEdit {
+  const kept = current.filter((entry) => !sameSubscription(entry, target));
+  return {
+    subscribeTo: (remove ? kept : [...kept, target]).map(({ threadId, environmentId }) =>
+      environmentId === undefined ? { threadId } : { threadId, environmentId },
+    ),
+  };
+}
+
+export function pastedSubscription(
+  query: string,
+  here: EnvironmentId,
+  current: ReadonlyArray<ThreadSubscription>,
+): ScopedThreadRef | undefined {
+  const text = query.trim();
+  if (!text.includes("://")) return undefined;
+  const bare = parseThreadLinkHref(text);
+  const links = bare === null ? [] : [bare];
+  if (!bare)
+    replaceThreadLinks(text, (link) => {
+      links.push(link);
+      return undefined;
+    });
+  const link = links[0];
+  if (links.length !== 1 || !link?.environmentId || link.environmentId === here) return undefined;
+  const target = { threadId: link.threadId, environmentId: link.environmentId };
+  return current.some((row) => sameSubscription(row, target)) ? undefined : target;
+}
 
 const DEADLINE_CHOICES: ReadonlyArray<number> = [15, 60, 240, 1440];
 
@@ -138,7 +187,10 @@ export function subscriptionCandidates(
   query: string,
   projectNameOf: (thread: EnvironmentThreadShell) => string | undefined,
 ): ReadonlyArray<EnvironmentThreadShell> {
-  const taken = new Set([listener.threadId, ...subscribeTo.map((entry) => entry.threadId)]);
+  const taken = new Set([
+    listener.threadId,
+    ...subscribeTo.flatMap((entry) => (entry.environmentId === undefined ? [entry.threadId] : [])),
+  ]);
   return threadLinkCandidates(
     filterSearchableThreads(threads),
     listener.environmentId,

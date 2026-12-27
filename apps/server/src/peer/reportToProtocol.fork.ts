@@ -48,3 +48,22 @@ export const PeerReportersTool = Tool.make("t3_peer_reporters", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
+// A distinct peer method prevents old hosts from treating a subscription as an owner notice.
+export const PeerSubscriptionTool = Tool.make("t3_peer_subscription", {
+  description: "Check a linked subscription, register a listener or deliver its report.",
+  parameters: Schema.Struct({
+    threadId: ThreadId,
+    action: Schema.Literals(["inspect", "register", "deliver"]),
+    notice: Schema.optional(ReportToNotice),
+  }),
+  success: Schema.Struct({
+    subscribed: Schema.Boolean,
+    next: Schema.Array(Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId })),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [Digest.Digest, McpInvocationContext.McpInvocationContext, ThreadManagementService],
+})
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);

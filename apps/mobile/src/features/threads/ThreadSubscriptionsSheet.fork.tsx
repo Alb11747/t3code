@@ -8,6 +8,9 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   createThreadSubscriptionsAtoms,
+  editSources,
+  pastedSubscription,
+  subscriptionKey,
   subscriptionCandidates,
   subscriptionDeadlineChoices,
   subscriptionDeadlineLabel,
@@ -17,7 +20,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-subscriptions";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadSubscription } from "@t3tools/contracts/threadSubscriptions.fork";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -85,15 +87,14 @@ function ThreadSubscriptions({ environmentId, threadId }: ScopedThreadRef) {
         gt`Could not update subscriptions`,
     );
   };
-  const sourceIds = view.subscribeTo.map((entry) => entry.threadId);
-  const saveSources = (ids: ReadonlyArray<ThreadId>) =>
-    void update({ subscribeTo: ids.map((id) => ({ threadId: id })) });
+  const removeSource = (row: ThreadSubscriptionRow) =>
+    void update(editSources(view.subscribeTo, row, true));
 
   const showsPicker = picking && canEdit;
   const threadRow = (row: ThreadSubscriptionRow, onRemove?: () => void) => {
     const title = row.title ?? gt`Unavailable thread`;
     return (
-      <View key={row.threadId} className="flex-row items-center">
+      <View key={subscriptionKey(row)} className="flex-row items-center">
         <View className="min-w-0 flex-1">
           <ListActionRow
             icon="bubble.left"
@@ -101,7 +102,12 @@ function ThreadSubscriptions({ environmentId, threadId }: ScopedThreadRef) {
             {...(row.blocked === undefined
               ? {}
               : { description: gt`Blocked: ${{ reason: row.blocked }}` })}
-            onPress={() => returnToThread({ environmentId, threadId: row.threadId })}
+            onPress={() =>
+              returnToThread({
+                environmentId: row.environmentId ?? environmentId,
+                threadId: row.threadId,
+              })
+            }
           />
         </View>
         {onRemove === undefined ? null : (
@@ -137,9 +143,9 @@ function ThreadSubscriptions({ environmentId, threadId }: ScopedThreadRef) {
               listener={{ environmentId, threadId }}
               subscribeTo={view.subscribeTo}
               disabled={locked}
-              onSelect={(id) => {
+              onSelect={(entry) => {
                 setPicking(false);
-                saveSources([...sourceIds, id]);
+                void update(editSources(view.subscribeTo, entry));
               }}
             />
           ) : (
@@ -156,12 +162,7 @@ function ThreadSubscriptions({ environmentId, threadId }: ScopedThreadRef) {
                   separated
                 >
                   {view.sources.map((row) =>
-                    threadRow(
-                      row,
-                      canEdit
-                        ? () => saveSources(sourceIds.filter((id) => id !== row.threadId))
-                        : undefined,
-                    ),
+                    threadRow(row, canEdit ? () => removeSource(row) : undefined),
                   )}
                   {canEdit ? (
                     <ListActionRow
@@ -215,12 +216,13 @@ function SourcePicker(props: {
   readonly listener: ScopedThreadRef;
   readonly subscribeTo: ReadonlyArray<ThreadSubscription>;
   readonly disabled: boolean;
-  readonly onSelect: (id: ThreadId) => void;
+  readonly onSelect: (entry: ThreadSubscription) => void;
 }) {
   const gt = useGT();
   const inputRef = useRef<TextInputInstance>(null);
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.
+  const linked = pastedSubscription(query, props.listener.environmentId, props.subscribeTo);
   const search = useThreadSearch([props.listener.environmentId], query, { titlesOnly: true });
   const projects = useProjects();
   const projectNameOf = (thread: EnvironmentThreadShell) =>
@@ -248,7 +250,16 @@ function SourcePicker(props: {
           onChangeText={setQuery}
         />
       </View>
-      {threads.length === 0 ? (
+      {linked ? (
+        <ListSection separated>
+          <ListActionRow
+            label={linked.threadId}
+            description={linked.environmentId}
+            disabled={props.disabled}
+            onPress={() => props.onSelect(linked)}
+          />
+        </ListSection>
+      ) : threads.length === 0 ? (
         <Text className="text-center text-sm text-foreground-muted">
           {search.isPending
             ? gt`Searching…`
@@ -264,7 +275,7 @@ function SourcePicker(props: {
               label={thread.title.trim() || gt`Untitled thread`}
               description={projectNameOf(thread)}
               disabled={props.disabled}
-              onPress={() => props.onSelect(thread.id)}
+              onPress={() => props.onSelect({ threadId: thread.id })}
             />
           ))}
         </ListSection>

@@ -1,4 +1,4 @@
-import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2Command,
@@ -6,9 +6,10 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
-import { ThreadSubscription } from "@t3tools/contracts/threadSubscriptions.fork";
+import { ThreadSubscription, sameSubscription } from "@t3tools/contracts/threadSubscriptions.fork";
 import {
   type ThreadSubscriptionEndpoint,
+  subscriptionWithinModes,
   threadSubscriptionBlockReason,
 } from "@t3tools/contracts/threadSubscriptionAccess.fork";
 import {
@@ -21,6 +22,12 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import {
+  linkedListenerAllowed,
+  nextRecipients,
+  type SubscriptionPeers,
+  visitPeer,
+} from "./LinkedSubscriptions.fork.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import {
   FINAL_MESSAGE_MARKER,
@@ -28,7 +35,11 @@ import {
   inboxTextPreview,
   reportFullTurnPointer,
 } from "./ReportInboxBatch.fork.ts";
-import { QUIET_REVIEW_INSTRUCTION, subscriptionNoticeId } from "./SubscriptionNotice.fork.ts";
+import {
+  isSubscriptionNotice,
+  QUIET_REVIEW_INSTRUCTION,
+  subscriptionNoticeId,
+} from "./SubscriptionNotice.fork.ts";
 
 /** Enough to judge whether the full turn needs reading; the listener may follow many threads. */
 const EXCERPT_LENGTH = 1_200;
@@ -37,10 +48,13 @@ const MAX_REACH = 256;
 
 type Subscriber = Pick<
   OrchestrationV2ThreadShell,
-  "subscribeTo" | "subscriptionDeliverWithinMinutes"
+  "subscribeTo" | "subscriptionDeliverWithinMinutes" | "linkedSubscribers"
 >;
 
 export const subscriptionShellFields = (thread: Subscriber): Subscriber => ({
+  ...(thread.linkedSubscribers === undefined
+    ? {}
+    : { linkedSubscribers: thread.linkedSubscribers }),
   ...(thread.subscribeTo === undefined ? {} : { subscribeTo: thread.subscribeTo }),
   ...(thread.subscriptionDeliverWithinMinutes === undefined
     ? {}
@@ -49,6 +63,7 @@ export const subscriptionShellFields = (thread: Subscriber): Subscriber => ({
 
 /** Every saved subscription, readable from the listener's side and from the source's. */
 export class SubscriptionIndex {
+  readonly linkedSources = new Set<ThreadId>();
   private readonly byListener = new Map<ThreadId, ReadonlySet<ThreadId>>();
   private readonly bySource = new Map<ThreadId, Set<ThreadId>>();
 
@@ -60,7 +75,9 @@ export class SubscriptionIndex {
     }
     this.byListener.delete(listenerId);
     if (subscribeTo === undefined || subscribeTo.length === 0) return;
-    const sources = new Set(subscribeTo.map(({ threadId }) => threadId));
+    const sources = new Set(
+      subscribeTo.flatMap((entry) => (entry.environmentId === undefined ? [entry.threadId] : [])),
+    );
     this.byListener.set(listenerId, sources);
     for (const sourceId of sources) {
       const listeners = this.bySource.get(sourceId) ?? new Set();
@@ -74,7 +91,7 @@ export class SubscriptionIndex {
   }
 
   sources(): ReadonlyArray<ThreadId> {
-    return [...this.bySource.keys()];
+    return [...new Set([...this.bySource.keys(), ...this.linkedSources])];
   }
 }
 
@@ -89,15 +106,24 @@ const decodeSubscribeTo = Schema.decodeUnknownEffect(
 export const loadSubscriptions = Effect.fn("ThreadSubscriptions.load")(function* (
   sql: SqlClient.SqlClient,
 ) {
-  const rows = yield* sql<{ readonly thread_id: ThreadId; readonly subscribe_to: string }>`
-    SELECT thread_id, json_extract(payload_json, '$.subscribeTo') AS subscribe_to
+  const rows = yield* sql<{
+    readonly thread_id: ThreadId;
+    readonly subscribe_to: string | null;
+    readonly linked: number | null;
+  }>`
+    SELECT thread_id, json_extract(payload_json, '$.subscribeTo') AS subscribe_to,
+      json_array_length(payload_json, '$.linkedSubscribers') AS linked
     FROM orchestration_v2_projection_threads
-    WHERE deleted_at IS NULL
-      AND CASE WHEN json_valid(payload_json)
-        THEN json_array_length(payload_json, '$.subscribeTo') END > 0
+    WHERE deleted_at IS NULL AND CASE WHEN json_valid(payload_json) THEN
+      json_array_length(payload_json, '$.subscribeTo') > 0 OR
+      json_array_length(payload_json, '$.linkedSubscribers') > 0 END
   `;
   const index = new SubscriptionIndex();
-  for (const row of rows) index.set(row.thread_id, yield* decodeSubscribeTo(row.subscribe_to));
+  for (const row of rows) {
+    if (row.subscribe_to !== null)
+      index.set(row.thread_id, yield* decodeSubscribeTo(row.subscribe_to));
+    if (row.linked) index.linkedSources.add(row.thread_id);
+  }
   return index;
 });
 
@@ -110,7 +136,9 @@ export function subscriptionAllows(
   source: ThreadSubscriptionEndpoint | null,
   at: DateTime.Utc | undefined,
 ) {
-  const subscription = listener?.subscribeTo?.find(({ threadId }) => threadId === source?.id);
+  const subscription = listener?.subscribeTo?.find(
+    (entry) => entry.environmentId === undefined && entry.threadId === source?.id,
+  );
   if (listener === null || subscription === undefined) return false;
   if (
     at !== undefined &&
@@ -128,8 +156,27 @@ export const subscriptionNoticeAllowed = Effect.fnUntraced(function* <E, R>(
   },
   listener: Parameters<typeof subscriptionAllows>[0],
   lookup: (threadId: ThreadId) => Effect.Effect<ThreadSubscriptionEndpoint | null, E, R>,
+  allowed?: ProjectionStoreV2Shape["subscriptionLinkAllowed"],
 ) {
   const source = message.notification?.source;
+  if (source?.kind === "reporting_thread" && source.environmentId !== undefined) {
+    const modes = source.subscriptionModes;
+    const entry = listener?.subscribeTo?.find(
+      (row) => row.environmentId === source.environmentId && row.threadId === source.childThreadId,
+    );
+    return (
+      listener !== null &&
+      modes !== undefined &&
+      entry !== undefined &&
+      linkedListenerAllowed(listener) &&
+      allowed !== undefined &&
+      (yield* allowed(source.environmentId)) &&
+      subscriptionWithinModes(listener, modes) &&
+      (entry.boundAt === undefined ||
+        (source.subscriptionCompletedAt !== undefined &&
+          Date.parse(source.subscriptionCompletedAt) >= Date.parse(entry.boundAt)))
+    );
+  }
   return (
     source?.kind === "reporting_thread" &&
     subscriptionAllows(listener, yield* lookup(source.childThreadId), message.createdAt)
@@ -148,9 +195,9 @@ export const subscriptionUpdate = (
     ? {}
     : {
         subscribeTo: command.subscribeTo.map(
-          ({ threadId }) =>
-            thread.subscribeTo?.find((kept) => kept.threadId === threadId) ?? {
-              threadId,
+          (entry) =>
+            thread.subscribeTo?.find((kept) => sameSubscription(kept, entry)) ?? {
+              ...entry,
               boundAt: DateTime.formatIso(now),
             },
         ),
@@ -168,44 +215,97 @@ export const subscriptionUpdate = (
 export const validate = Effect.fn("ThreadSubscriptions.validate")(function* (
   command: Pick<MetadataUpdate, "threadId" | "subscribeTo" | "reportTo">,
   store: Pick<ProjectionStoreV2Shape, "getThreadShell" | "getSubscriptions">,
+  peers?: SubscriptionPeers,
+  here?: EnvironmentId,
 ) {
   const { threadId, subscribeTo, reportTo } = command;
   if (!subscribeTo?.length && reportTo == null) return;
   const lookup = store.getThreadShell;
   const thread = yield* lookup(threadId);
   if (thread === null) return;
-  if (subscribeTo !== undefined) {
-    if (subscribeTo.some(({ environmentId }) => environmentId !== undefined))
-      return yield* Effect.fail(
-        "Subscribing to a thread in a linked environment isn't supported yet.",
-      );
-    if (new Set(subscribeTo.map((entry) => entry.threadId)).size < subscribeTo.length)
-      return yield* Effect.fail("subscribeTo names a thread twice.");
-    for (const entry of subscribeTo) {
-      if (thread.subscribeTo?.some((kept) => kept.threadId === entry.threadId)) continue;
-      const reason = threadSubscriptionBlockReason(thread, yield* lookup(entry.threadId));
-      if (reason !== undefined)
-        return yield* Effect.fail(`Cannot subscribe to thread ${entry.threadId}. ${reason}`);
-    }
+  const added = (subscribeTo ?? []).filter(
+    (entry) => !thread.subscribeTo?.some((kept) => sameSubscription(kept, entry)),
+  );
+  if (subscribeTo?.some((entry, i) => subscribeTo.findIndex((r) => sameSubscription(r, entry)) < i))
+    return yield* Effect.fail("subscribeTo names a thread twice.");
+  if (added.length === 0 && reportTo == null) return;
+  for (const entry of added) {
+    if (entry.environmentId !== undefined) continue;
+    const reason = threadSubscriptionBlockReason(thread, yield* lookup(entry.threadId));
+    if (reason !== undefined)
+      return yield* Effect.fail(`Cannot subscribe to thread ${entry.threadId}. ${reason}`);
   }
   const index = yield* store.getSubscriptions;
   if (subscribeTo !== undefined) index.set(threadId, subscribeTo);
-  const visited = new Set<ThreadId>();
-  const pending = [threadId];
-  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
-    if (visited.has(id)) continue;
-    visited.add(id);
+  const visited = new Set<string>();
+  const pending: ThreadSubscription[] = [{ threadId }];
+  for (let ref = pending.pop(); ref !== undefined; ref = pending.pop()) {
+    const key = `${encodeURIComponent(ref.environmentId ?? "")}:${ref.threadId}`;
+    if (visited.has(key)) continue;
+    visited.add(key);
     if (visited.size > MAX_REACH) return yield* Effect.fail("The reporting chain is too long.");
-    const current = id === threadId ? thread : yield* lookup(id);
-    // A deleted thread never runs again, so no report passes through it.
-    if (current === null || current.deletedAt !== null) continue;
-    const owner = id === threadId && reportTo !== undefined ? reportTo : current.reportTo;
-    const next = index.listenersOf(id);
-    if (owner != null && owner.environmentId === undefined && owner.on !== "never")
-      next.push(owner.threadId);
-    if (next.includes(threadId)) return yield* Effect.fail("This would form a reporting loop.");
-    pending.push(...next);
+    let next: ThreadSubscription[];
+    if (ref.environmentId !== undefined) {
+      next = yield* visitPeer(peers, here, thread, ref, false);
+    } else {
+      const current = ref.threadId === threadId ? thread : yield* lookup(ref.threadId);
+      if (current === null || current.deletedAt !== null) continue;
+      next = nextRecipients(
+        current,
+        index.listenersOf(current.id),
+        current.id === threadId && reportTo !== undefined ? reportTo : current.reportTo,
+      );
+    }
+    for (const target of next) {
+      if (
+        (target.environmentId === undefined && target.threadId === threadId) ||
+        added.some((source) => sameSubscription(source, target))
+      )
+        return yield* Effect.fail("This would form a reporting loop.");
+      pending.push(target);
+    }
   }
+  const linked = added.filter((entry) => entry.environmentId !== undefined);
+  // Check every peer before the first write in a batch. A lost acknowledgement can still leave
+  // a stale route, which the receiver refuses and the outbox removes on the next report.
+  if (linked.length > 1) {
+    for (const entry of linked) yield* visitPeer(peers, here, thread, entry, false);
+  }
+  for (const entry of linked) yield* visitPeer(peers, here, thread, entry, true);
+});
+
+/** Remove unread notices in the same commit as the list change, even with no wake scheduled. */
+export const removedReports = Effect.fn("ThreadSubscriptions.removedReports")(function* (
+  store: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  before: OrchestrationV2AppThread,
+  after: OrchestrationV2AppThread,
+) {
+  const removed = before.subscribeTo?.filter(
+    (row) => !after.subscribeTo?.some((entry) => sameSubscription(entry, row)),
+  );
+  if (!removed?.length) return;
+  const { runs } = yield* store.getThreadRecords(before.id, ["runs"], { runStatuses: ["queued"] });
+  const queued = runs.filter((run) => isSubscriptionNotice(run.userMessageId));
+  if (!queued.length) return;
+  const projection = yield* store.getThreadRecords(before.id, ["messages", "nodes", "attempts"], {
+    messageIds: queued.map((run) => run.userMessageId),
+    nodeIds: queued.flatMap((run) => (run.rootNodeId === null ? [] : [run.rootNodeId])),
+    attemptIds: queued.flatMap((run) =>
+      run.activeAttemptId === null ? [] : [run.activeAttemptId],
+    ),
+  });
+  const ids = new Set(
+    projection.messages.flatMap((message) => {
+      const ref = message.notification?.source;
+      return ref?.kind === "reporting_thread" &&
+        removed.some(
+          (row) => row.threadId === ref.childThreadId && row.environmentId === ref.environmentId,
+        )
+        ? [message.id]
+        : [];
+    }),
+  );
+  return { projection, runs: queued.filter((run) => ids.has(run.userMessageId)) };
 });
 
 export const reportResult = Effect.fnUntraced(function* (
@@ -228,6 +328,7 @@ export const reportResult = Effect.fnUntraced(function* (
 
 /** The passive report `listener` gets when a turn of `source` ends. */
 export function subscriptionReport(input: {
+  readonly environmentId?: EnvironmentId | undefined;
   readonly listener: Pick<OrchestrationV2ThreadShell, "id" | "subscriptionDeliverWithinMinutes">;
   readonly source: Pick<OrchestrationV2ThreadShell, "id" | "title">;
   readonly run: OrchestrationV2Run & { readonly completedAt: DateTime.Utc };
@@ -250,7 +351,7 @@ export function subscriptionReport(input: {
     commandId: CommandId.make(`server:${messageId}`),
     messageId,
     threadId: listener.id,
-    text: `[T3 Code: Thread ${formatThreadLink({ environmentId: null, threadId: source.id }, source.title)}, which you subscribe to, ${did} (run ${run.id}). ${QUIET_REVIEW_INSTRUCTION}]${body}${excerpt === result ? "" : reportFullTurnPointer(`threadId ${source.id}`)}`,
+    text: `[T3 Code: Thread ${formatThreadLink({ environmentId: input.environmentId ?? null, threadId: source.id }, source.title)}, which you subscribe to, ${did} (run ${run.id}). ${QUIET_REVIEW_INSTRUCTION}]${body}${excerpt === result ? "" : reportFullTurnPointer(`threadId ${source.id}`)}`,
     notification: {
       source: { kind: "reporting_thread" as const, childThreadId: source.id },
       outcome,

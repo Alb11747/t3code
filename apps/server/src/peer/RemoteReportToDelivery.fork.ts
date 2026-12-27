@@ -3,6 +3,7 @@ import {
   linkOriginIsFenced,
   type OrchestrationV2AppThread,
 } from "@t3tools/contracts/orchestrationV2";
+import { subscriptionWithinModes } from "@t3tools/contracts/threadSubscriptionAccess.fork";
 import type { ThreadReportTo } from "@t3tools/contracts/threadReportTo.fork";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Context from "effect/Context";
@@ -39,13 +40,17 @@ import { claudeHoldNoticeIsStale } from "../orchestration-v2/HoldNoticeStale.for
 import { forkParked } from "../serverActivation.ts";
 import { PeerLinks } from "./PeerLinks.ts";
 import { PeerMcpClient, PeerTransportFailure, unconfirmedReplyDetail } from "./PeerMcpClient.ts";
-import { PeerReportToTool } from "./reportToProtocol.fork.ts";
+import { isSubscriptionNotice } from "../orchestration-v2/SubscriptionNotice.fork.ts";
+import { Registration } from "../orchestration-v2/LinkedSubscriptions.fork.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { PeerReportToTool, PeerSubscriptionTool } from "./reportToProtocol.fork.ts";
 
 type Delivery = Extract<OrchestrationEffectRequestV2, { type: "peer-report-to.deliver" }>;
 
 export class RemoteReportToDelivery extends Context.Service<
   RemoteReportToDelivery,
   {
+    readonly environmentId?: Delivery["environmentId"];
     readonly enqueue: (
       reporter: Pick<OrchestrationV2AppThread, "id">,
       owner: ThreadReportTo & { readonly environmentId: Delivery["environmentId"] },
@@ -64,6 +69,7 @@ export const layer = Layer.effect(
     const projections = yield* ProjectionStoreV2;
     const sink = yield* EventSinkV2;
     const outbox = yield* EffectOutboxV2;
+    const threads = yield* Effect.serviceOption(ThreadManagementService);
     const wake = yield* Queue.dropping<void>(1);
     const environmentId = yield* environment.getEnvironmentId;
 
@@ -78,7 +84,16 @@ export const layer = Layer.effect(
           const codexHold = messageId.startsWith(holdPrefix + CODEX_HOLD_KEY);
           const operationalHold = isReportToHoldNotice(job.threadId, messageId);
           const reporter = yield* projections.findThread(job.threadId);
-          const reportTo = reporter?.reportTo;
+          const subscription = isSubscriptionNotice(messageId);
+          const registration = reporter?.linkedSubscribers?.find(
+            (row) =>
+              row.threadId === request.ownerId &&
+              row.environmentId === request.environmentId &&
+              row.boundAt === request.boundAt,
+          );
+          const reportTo: ThreadReportTo | null | undefined = subscription
+            ? registration
+            : reporter?.reportTo;
           if (
             reporter == null ||
             reporter.deletedAt !== null ||
@@ -124,7 +139,7 @@ export const layer = Layer.effect(
 
           // A cancel that cannot be sent loses the owner no report.
           const failed = (reason: string) =>
-            "send" in notice
+            !subscription && "send" in notice
               ? recordReportToDeliveryFailure(projections, sink, {
                   reporterId: reporter.id,
                   ownerId: request.ownerId,
@@ -142,13 +157,22 @@ export const layer = Layer.effect(
             yield* failed("The owner's environment is no longer linked.");
             return;
           }
+          if (
+            subscription &&
+            (registration === undefined ||
+              link.value.access !== "full-access" ||
+              !subscriptionWithinModes(registration, reporter))
+          )
+            return;
+          const tool = subscription ? PeerSubscriptionTool : PeerReportToTool;
           yield* peers
             .call({
               environmentId: request.environmentId,
-              tool: PeerReportToTool.name,
-              success: PeerReportToTool.successSchema,
+              tool: tool.name,
+              success: tool.successSchema,
               arguments: {
                 threadId: request.ownerId,
+                ...(subscription ? { action: "deliver" } : {}),
                 ...("send" in notice
                   ? {
                       notice: {
@@ -168,6 +192,25 @@ export const layer = Layer.effect(
               Effect.timeoutOrElse({
                 duration: "45 seconds",
                 orElse: () => Effect.fail(PeerTransportFailure.from({ kind: "replyLost" })),
+              }),
+              Effect.tap((reply) => {
+                if (
+                  registration === undefined ||
+                  !("subscribed" in reply) ||
+                  reply.subscribed ||
+                  Option.isNone(threads)
+                )
+                  return Effect.void;
+                return threads.value
+                  .dispatch({
+                    type: "thread.metadata.update",
+                    threadId: reporter.id,
+                    commandId: CommandId.make(`server:unsubscribe:${job.id}`),
+                  })
+                  .pipe(
+                    Effect.provideService(Registration, { entry: registration, remove: true }),
+                    Effect.ignore({ log: "Warn" }),
+                  );
               }),
               Effect.catch(
                 Effect.fnUntraced(function* (error) {
@@ -209,6 +252,7 @@ export const layer = Layer.effect(
       Layer.provide(Layer.succeed(EffectOutboxV2, outbox)),
     );
     return RemoteReportToDelivery.of({
+      environmentId,
       enqueue: Effect.fn("RemoteReportToDelivery.enqueue")(function* (reporter, owner, notice) {
         const reason = "send" in notice ? "send" : "cancel";
         const messageId = "send" in notice ? notice.send.messageId : notice.cancel;

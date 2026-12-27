@@ -47,6 +47,8 @@ import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as Context from "effect/Context";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ServerSettings from "../serverSettings.ts";
+import { subscriptionNoticeId } from "./SubscriptionNotice.fork.ts";
+import { queuedAgentReportBatch } from "./QueuedRunOrder.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import { ThreadManagementService } from "./ThreadManagementService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -68,10 +70,20 @@ import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
-import { peerReportTo, peerReporters } from "../mcp/toolkits/thread/peerReportTo.fork.ts";
-import { PeerReportersTool, PeerReportToTool } from "../peer/reportToProtocol.fork.ts";
+import {
+  peerSubscription,
+  peerReportTo,
+  peerReporters,
+} from "../mcp/toolkits/thread/peerReportTo.fork.ts";
+import {
+  PeerReportersTool,
+  PeerReportToTool,
+  PeerSubscriptionTool,
+} from "../peer/reportToProtocol.fork.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { PeerMcpClient, PeerTransportFailure } from "../peer/PeerMcpClient.ts";
+import * as FyiFlush from "./FyiFlush.fork.ts";
+import { Registration } from "./LinkedSubscriptions.fork.ts";
 import * as ReportToNotices from "./ReportToNotices.fork.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
@@ -288,12 +300,26 @@ it.effect.each(["failed", "interrupted"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
-const PeerReportToolkit = Toolkit.make(PeerReportToTool, PeerReportersTool);
+const testClient = McpSchema.McpServerClient.of({
+  clientId: 1,
+  clientCapabilities: {},
+  clientInfo: { name: "report-to-test", version: "1" },
+  protocolVersion: "2025-06-18",
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "report-to-test", version: "1" },
+  },
+  getClient: Effect.die("unused"),
+});
+
+const PeerReportToolkit = Toolkit.make(PeerReportToTool, PeerReportersTool, PeerSubscriptionTool);
 const layerPeerReportMcp = McpHttpServer.toolkitRegistration(
   PeerReportToolkit,
   McpToolAccess.toLayer(PeerReportToolkit, {
     t3_peer_report_to: peerReportTo,
     t3_peer_reporters: peerReporters,
+    t3_peer_subscription: peerSubscription,
   }),
 ).pipe(Layer.provideMerge(McpHttpServer.layerInProcessMcpServer));
 
@@ -329,18 +355,6 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as 
         ),
       );
       const server = Context.get(registrations, McpServer.McpServer);
-      const client = McpSchema.McpServerClient.of({
-        clientId: 1,
-        clientCapabilities: {},
-        clientInfo: { name: "report-to-test", version: "1" },
-        protocolVersion: "2025-06-18",
-        initializePayload: {
-          protocolVersion: "2025-06-18",
-          capabilities: {},
-          clientInfo: { name: "report-to-test", version: "1" },
-        },
-        getClient: Effect.die("unused"),
-      });
       const sendReceipt = yield* Deferred.make<void>();
       let calls = 0;
       const mockPeer = PeerMcpClient.of({
@@ -356,7 +370,7 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as 
             const result = yield* server
               .callTool({ name: input.tool, arguments: input.arguments })
               .pipe(
-                Effect.provideService(McpSchema.McpServerClient, client),
+                Effect.provideService(McpSchema.McpServerClient, testClient),
                 Effect.provideService(McpInvocationContext, {
                   environmentId: destinationId,
                   capabilities: new Set(["orchestration"] as const),
@@ -417,6 +431,20 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as 
         ),
         ReportToNotices.ReportToNotices,
       );
+      if (mode === "turn") {
+        yield* updateThread(childId, {}).pipe(
+          Effect.provideService(Registration, {
+            entry: {
+              environmentId: destinationId,
+              threadId: ownerId,
+              boundAt: "1970-01-01T00:00:00.000Z",
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            },
+            remove: false,
+          }),
+        );
+      }
       yield* send(childId, "remote-work");
       const [run] = yield* childRuns;
       const held =
@@ -426,6 +454,13 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as 
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const reporter = yield* projections.findThread(childId);
       expect(reporter?.reportTo?.environmentId).toBe(destinationId);
+      if (mode === "turn") {
+        expect(reporter?.linkedSubscribers).toHaveLength(1);
+        const duplicate =
+          EffectOutbox.peerReportEffectPrefix(reporter!.reportTo!, "send") +
+          subscriptionNoticeId(ownerId, childId, run!.id);
+        expect(yield* outbox.get(duplicate)).toEqual(Option.none());
+      }
       expect(yield* projections.getReportingThreads(ownerId)).toHaveLength(0);
       expect(
         (yield* projections.getReportingThreads(ownerId, destinationId)).map(({ id }) => id),
@@ -1737,3 +1772,180 @@ it.effect("refuses subscriptions that loop, repeat, cross environments or exceed
     yield* updateThread(reviewerId, { reportTo: { threadId: ownerId, on: "never" } });
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("registers a linked source, batches its replay once and stops after removal", () => {
+  const away = EnvironmentId.make("away");
+  let revoked = false;
+  let forward: PeerMcpClient["Service"]["call"] | undefined;
+  const links = Layer.mergeAll(
+    Layer.mock(PeerLinks)({
+      disabled: undefined,
+      get: (environmentId) => {
+        if (revoked) return Effect.succeedNone;
+        return Effect.succeedSome({
+          environmentId,
+          label: "Peer",
+          urls: [],
+          access: "full-access",
+          linkedAt: DateTime.makeUnsafe(0),
+          expiresAt: DateTime.makeUnsafe("2100-01-01"),
+          lastReachedAt: null,
+          lastError: null,
+        });
+      },
+    }),
+    Layer.succeed(PeerMcpClient, PeerMcpClient.of({ call: (input) => forward!(input) })),
+    NodeCrypto.layerDigest,
+  );
+  return Effect.gen(function* () {
+    const engine = yield* Orchestrator.OrchestratorV2;
+    const service = Layer.mock(ThreadManagementService)({
+      getThreadShell: engine.getThreadShell,
+      getThreadRecords: engine.getThreadRecords,
+      getSubscriptions: engine.getSubscriptions,
+      dispatch: engine.dispatch,
+    });
+    const server = Context.get(
+      yield* Layer.build(layerPeerReportMcp.pipe(Layer.provide(service))),
+      McpServer.McpServer,
+    );
+    yield* createThread(childId);
+    yield* createThread(ownerId);
+    yield* createThread(reviewerId);
+    const local = { threadId: ownerId };
+    const linked = { threadId: childId, environmentId: away };
+    forward = () =>
+      Effect.fail(PeerTransportFailure.from({ kind: "unreachable", label: "Peer", urls: [] }));
+    yield* updateThread(reviewerId, { subscribeTo: [local, linked] }).pipe(Effect.flip);
+    expect((yield* inboxOf(reviewerId)).thread.subscribeTo).toBeUndefined();
+    forward = (input) =>
+      Effect.gen(function* () {
+        expect(input.tool).toBe(PeerSubscriptionTool.name);
+        const call = server.callTool({ name: input.tool, arguments: input.arguments });
+        // A lost acknowledgement replays the same transport notice.
+        if (input.arguments.action === "deliver") yield* call;
+        const result = yield* call;
+        expect(result.isError).toBeFalsy();
+        const args = yield* decodePeerResult(
+          PeerSubscriptionTool.parametersSchema,
+          input.arguments,
+        );
+        const reply = yield* decodePeerResult(
+          PeerSubscriptionTool.successSchema,
+          result.structuredContent,
+        );
+        // A settle owner may hear about this same turn after the subscription has arrived.
+        if (args.notice && reply.subscribed) {
+          const owner = yield* server.callTool({
+            name: PeerReportToTool.name,
+            arguments: {
+              threadId: args.threadId,
+              notice: { ...args.notice, messageId: args.notice.ownerNoticeId },
+            },
+          });
+          expect(owner.isError).toBeFalsy();
+        }
+        return result.structuredContent;
+      }).pipe(
+        Effect.orDie,
+        Effect.provideService(McpSchema.McpServerClient, testClient),
+        Effect.provideService(McpInvocationContext, {
+          environmentId: input.environmentId,
+          capabilities: new Set(["orchestration"] as const),
+          issuedAt: 0,
+          requestNamespace: "subscription-test",
+          thread: undefined,
+          client: {
+            sessionId: "peer",
+            label: "Peer",
+            access: "full-access",
+            linked: true,
+            senderThread: input.sender,
+            narrowedTo: input.limits,
+          },
+        }),
+        Effect.flatMap((reply) => decodePeerResult(input.success, reply)),
+      );
+    yield* updateThread(reviewerId, {
+      subscribeTo: [local, linked],
+      subscriptionDeliverWithinMinutes: 60,
+    });
+    const source = (yield* inboxOf(childId)).thread;
+    const registration = source.linkedSubscribers?.[0];
+    expect(registration?.threadId).toBe(reviewerId);
+    const reciprocal = yield* updateThread(childId, {
+      subscribeTo: [{ environmentId: registration!.environmentId, threadId: reviewerId }],
+    }).pipe(Effect.flip);
+    expect(String("cause" in reciprocal ? reciprocal.cause : reciprocal)).toContain("loop");
+    const remote = Context.get(
+      yield* Layer.build(
+        RemoteReport.layer.pipe(
+          Layer.provide(service),
+          Layer.provide(
+            Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(away) }),
+          ),
+        ),
+      ),
+      RemoteReport.RemoteReportToDelivery,
+    );
+    const notices = Context.get(
+      yield* Layer.build(
+        Layer.fresh(ReportToNotices.layer).pipe(
+          Layer.provide(layerDatabase),
+          Layer.provide(Layer.succeed(RemoteReport.RemoteReportToDelivery, remote)),
+        ),
+      ),
+      ReportToNotices.ReportToNotices,
+    );
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const enqueue = (id: string) =>
+      Effect.gen(function* () {
+        const route = (yield* inboxOf(childId)).thread.linkedSubscribers![0]!;
+        const ended = yield* finishTurn(childId, id);
+        yield* notices.handle(ended);
+        yield* notices.handle(ended);
+        const job =
+          EffectOutbox.peerReportEffectPrefix(route, "send") +
+          subscriptionNoticeId(reviewerId, childId, ended.runId);
+        expect(Option.isSome(yield* outbox.get(job))).toBe(true);
+        return job;
+      });
+    // Work accumulates while delivery is stopped. The local report still arrives.
+    const missed = [yield* enqueue("missed-1"), yield* enqueue("missed-2")];
+    for (const id of missed)
+      expect(Option.getOrThrow(yield* outbox.get(id)).status).toBe("pending");
+    yield* notices.handle(yield* finishTurn(ownerId, "local-turn"));
+    expect((yield* inboxOf(reviewerId)).messages).toHaveLength(1);
+    yield* remote.start();
+    for (const id of missed) yield* outbox.awaitSettled(id);
+    const { messages, runs } = yield* inboxOf(reviewerId);
+    expect(messages).toHaveLength(3);
+    expect(runs).toHaveLength(3);
+    expect(runs.every((run) => run.inboxOnly && run.inboxFlushAt != null)).toBe(true);
+    const received = messages.filter((message) => message.linkedSender?.environmentId === away);
+    expect(new Set(received.map((message) => message.id)).size).toBe(2);
+    const first = runs[0]!;
+    const lead = messages.find((message) => message.id === first.userMessageId)!;
+    expect(queuedAgentReportBatch({ messages, runs }, first, lead)).toHaveLength(2);
+    revoked = true;
+    yield* updateThread(reviewerId, { subscribeTo: [local] });
+    revoked = false;
+    const remaining = (yield* inboxOf(reviewerId)).runs.filter((run) => run.status === "queued");
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]?.userMessageId).toContain(encodeURIComponent(ownerId));
+    yield* outbox.awaitSettled(yield* enqueue("removed"));
+    expect((yield* inboxOf(reviewerId)).messages).toHaveLength(3);
+    expect((yield* inboxOf(childId)).thread.linkedSubscribers).toEqual([]);
+
+    yield* updateThread(reviewerId, { subscribeTo: [linked] });
+    yield* outbox.awaitSettled(yield* enqueue("before-revocation"));
+    const queued = () =>
+      inboxOf(reviewerId).pipe(Effect.map(({ runs }) => runs.filter((r) => r.status === "queued")));
+    expect(yield* queued()).toHaveLength(1);
+    revoked = true;
+    expect(yield* (yield* FyiFlush.make).flush(reviewerId)).toBe(false);
+    expect(yield* queued()).toHaveLength(0);
+    yield* outbox.awaitSettled(yield* enqueue("after-revocation"));
+    expect((yield* inboxOf(reviewerId)).messages).toHaveLength(4);
+  }).pipe(Effect.scoped, Effect.provide(layerTest.pipe(Layer.provideMerge(links))));
+});

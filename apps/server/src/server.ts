@@ -966,6 +966,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       Layer.mergeAll(
         ProjectStore.layer,
         ThreadSearch.layer,
+        PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer)),
         PendingSettleScripts.layer,
         WrappedService.layer,
       ),

@@ -14,6 +14,7 @@ import {
   DEFAULT_THREAD_REPORT_ON,
   type ThreadReportTo,
 } from "@t3tools/contracts/threadReportTo.fork";
+import { subscriptionWithinModes } from "@t3tools/contracts/threadSubscriptionAccess.fork";
 import { type FyiFlushKind, resolveFyiFlushDelayMs } from "@t3tools/contracts/fyiFlush.fork";
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -574,10 +575,11 @@ const make = Effect.gen(function* () {
    * to review, and a quota pause continues by itself.
    */
   const reportToSubscribers = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
-    const listenerIds = (yield* loadedSubscriptions).listenersOf(run.threadId);
+    const index = yield* loadedSubscriptions;
+    const listenerIds = index.listenersOf(run.threadId);
     const { completedAt } = run;
     if (
-      listenerIds.length === 0 ||
+      (listenerIds.length === 0 && !index.linkedSources.has(run.threadId)) ||
       completedAt === null ||
       !isReportableRun(run) ||
       (run.status === "interrupted" && run.startedAt === null) ||
@@ -615,6 +617,44 @@ const make = Effect.gen(function* () {
             Effect.logWarning("sending a subscription report failed", { listenerId, cause }),
           ),
         );
+    }
+    for (const listener of source.linkedSubscribers ?? []) {
+      if (
+        DateTime.toEpochMillis(completedAt) < Date.parse(listener.boundAt) ||
+        !subscriptionWithinModes(listener, source)
+      )
+        continue;
+      const end = run.status === "failed" ? "failed" : "finished";
+      const ownerNoticeId = reportToNoticeIds(source.id, `${run.id}:${end}`).messageId;
+      const owner = source.reportTo;
+      if (owner?.environmentId === listener.environmentId && owner.threadId === listener.threadId) {
+        const prefix = peerReportEffectPrefix(owner, "send");
+        const sent = yield* sql`
+          SELECT 1 FROM orchestration_v2_effect_outbox
+          WHERE effect_id = ${prefix + ownerNoticeId} LIMIT 1
+        `;
+        if (sent.length > 0) continue;
+      }
+      const report = subscriptionReport({
+        listener: { id: listener.threadId },
+        environmentId: remote.environmentId,
+        source,
+        run: { ...run, completedAt },
+        result,
+      });
+      const { outcome, summary, preview } = report.notification;
+      yield* remote.enqueue(source, listener, {
+        send: {
+          messageId: report.messageId,
+          ownerNoticeId,
+          completedAt: DateTime.formatIso(completedAt),
+          inboxOnly: true,
+          text: report.text,
+          outcome,
+          summary,
+          preview,
+        },
+      });
     }
   });
 
@@ -1224,8 +1264,12 @@ const make = Effect.gen(function* () {
         // In stream order, ahead of the per-thread queues: the next turn's end must see it.
         Stream.tap((event) =>
           Effect.sync(() => {
-            if (event.type === "thread.metadata-updated")
+            if (event.type === "thread.metadata-updated") {
               subscriptions?.set(event.threadId, event.payload.subscribeTo);
+              if (event.payload.linkedSubscribers?.length)
+                subscriptions?.linkedSources.add(event.threadId);
+              else subscriptions?.linkedSources.delete(event.threadId);
+            }
           }),
         ),
       );

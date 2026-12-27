@@ -76,7 +76,11 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import { PeerForwarding } from "../../../peer/PeerForwarding.ts";
-import { PeerReportersTool, PeerReportToTool } from "../../../peer/reportToProtocol.fork.ts";
+import {
+  PeerReportersTool,
+  PeerReportToTool,
+  PeerSubscriptionTool,
+} from "../../../peer/reportToProtocol.fork.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -465,6 +469,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadConfigureTool,
   PeerReportToTool,
   PeerReportersTool,
+  PeerSubscriptionTool,
   ThreadTransferTool,
   ThreadOrganizeTool,
   ThreadGroupTool,

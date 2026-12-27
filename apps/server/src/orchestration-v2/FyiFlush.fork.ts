@@ -134,7 +134,12 @@ export const make = Effect.gen(function* () {
         // Checked before the start, which would pay for a turn that delivers nothing.
         if (
           messages[0] === undefined ||
-          !(yield* subscriptionNoticeAllowed(messages[0], thread, projections.findThread))
+          !(yield* subscriptionNoticeAllowed(
+            messages[0],
+            thread,
+            projections.findThread,
+            projections.subscriptionLinkAllowed,
+          ))
         ) {
           yield* orchestrator
             .dispatch({

@@ -13,6 +13,12 @@ export type ThreadSubscriptionEndpoint = Pick<
   | "interactionMode"
 >;
 
+type Modes = Pick<ThreadSubscriptionEndpoint, "runtimeMode" | "interactionMode">;
+
+export const subscriptionWithinModes = (listener: Modes, source: Modes) =>
+  !isRuntimeModeAbove(source.runtimeMode, listener.runtimeMode) &&
+  (listener.interactionMode !== "plan" || source.interactionMode === "plan");
+
 /** Subscribing never gives a listener access to work above its own permission mode. */
 export function threadSubscriptionBlockReason(
   listener: ThreadSubscriptionEndpoint,
@@ -25,10 +31,7 @@ export function threadSubscriptionBlockReason(
     return "The listener is inactive.";
   if (listener.lineage.relationshipToParent === "subagent" || listener.delegatedFrom != null)
     return "A delegated child cannot subscribe to reports.";
-  if (
-    isRuntimeModeAbove(source.runtimeMode, listener.runtimeMode) ||
-    (listener.interactionMode === "plan" && source.interactionMode !== "plan")
-  )
+  if (!subscriptionWithinModes(listener, source))
     return "The source exceeds the listener's permission mode.";
   if (
     source.linkOrigin?.sessionId !== listener.linkOrigin?.sessionId &&

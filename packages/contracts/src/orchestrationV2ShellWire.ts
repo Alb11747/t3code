@@ -64,6 +64,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   accountChoice: "keep",
   routerCoordinator: "keep",
   reportTo: "keep",
+  linkedSubscribers: "keep",
   subscribeTo: "keep",
   subscriptionDeliverWithinMinutes: "keep",
   foldChildren: "keep",
