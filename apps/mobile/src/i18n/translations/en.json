@@ -8167,5 +8167,6 @@
   "ed476fd16eb8467c": "When ordinary steers are handed to Claude during a running turn.",
   "4bf8da805ed18a48": "Claude's native queue",
   "a07f211561b09cb7": "At tool boundary",
-  "f8935e4b0c643882": "Use subscription quota unless a Codex thread explicitly allows paid credits. Works only behind a quota router: a direct Codex login can use purchased credits."
+  "f8935e4b0c643882": "Use subscription quota unless a Codex thread explicitly allows paid credits. Works only behind a quota router: a direct Codex login can use purchased credits.",
+  "62e921486580d2e0": ["The cache stays warm until ", ["expires"], ". Switching accounts rewrites the context."]
 }

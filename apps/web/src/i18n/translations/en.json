@@ -13250,5 +13250,6 @@
   "06758ae59faab843": "Thread usage",
   "fd9ed697dc99248e": "Account limits",
   "8d7f5121918e7ad6": "Thread read access required.",
-  "cd14c27d5cffc7a9": "Could not read thread usage."
+  "cd14c27d5cffc7a9": "Could not read thread usage.",
+  "62e921486580d2e0": ["The cache stays warm until ", ["expires"], ". Switching accounts rewrites the context."]
 }
