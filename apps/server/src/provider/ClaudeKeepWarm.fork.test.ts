@@ -1890,3 +1890,27 @@ it.effect("skips an account release when the final read shows a different accoun
     assert.isFalse(requests.some((r) => r.method === "POST"));
   }).pipe(Effect.provide(Layer.merge(layer, threadSessions("moved"))), Effect.scoped);
 });
+it.effect("clears the adapter's remembered release after an idle restore", () => {
+  const control = {
+    status: 200,
+    body: { keep_warm_releases: [{ session: "idle", permanent: true }] },
+  };
+  const { layer } = fixture(control);
+  return Effect.gen(function* () {
+    const service = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const { session } = fakeSession("idle", 1);
+    const adapter = {
+      ...session,
+      show: (turn, next) => (next ? session.show(turn, next) : Effect.void),
+    } satisfies ClaudeKeepWarm.ClaudeKeepWarmSession;
+    yield* Effect.scoped(service.register(adapter).pipe(Effect.andThen(service.refresh!)));
+    const turn = yield* session.turn;
+    assert.isTrue(turn.hold?.released);
+    const actions = yield* ClaudeKeepWarmActions.make;
+    yield* actions.run({ threadId: turn.threadId, action: "restore" });
+    control.body.keep_warm_releases = [];
+    yield* service.register(adapter);
+    yield* service.refresh!;
+    assert.isNull((yield* session.turn).hold);
+  }).pipe(Effect.provide(Layer.merge(layer, threadSessions("idle"))), Effect.scoped);
+});

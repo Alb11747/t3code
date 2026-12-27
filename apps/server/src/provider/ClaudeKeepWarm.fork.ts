@@ -746,7 +746,8 @@ export const make = Effect.gen(function* () {
         }).pipe(Effect.result),
       { concurrency: "unbounded" },
     );
-    for (const session of known) overridden.delete(session);
+    // An idle adapter remembers its release. Keep the source until its next poll can confirm
+    // removal and call restore, even when the next turn has no hold.
     cached = null;
     let ended = 0;
     for (const result of results) if (result._tag === "Success") ended += result.success;
