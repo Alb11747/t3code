@@ -15,8 +15,8 @@ import { assert, describe, it } from "@effect/vitest";
 import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import {
   CommandId,
+  EventId,
   MessageId,
-  NodeId,
   ProjectId,
   RunId,
   ThreadId,
@@ -57,6 +57,9 @@ import {
   CODEX_DEFAULT_INSTANCE_ID,
   layerAppServerClientFactory,
 } from "./Adapters/CodexAdapterSupport.ts";
+import { codexHoldKey, DELEGATED_HOLD_PREFIX } from "./CodexHoldNotice.fork.ts";
+import { seedRestartCancelledChild } from "./DelegatedCompletionDelivery.fork.testkit.ts";
+import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -234,6 +237,7 @@ const withRealCli = <E>(
   }) => Effect.Effect<
     void,
     E,
+    | EventSink.EventSinkV2
     | Orchestrator.OrchestratorV2
     | ProviderSessionManager.ProviderSessionManagerV2
     | FileSystem.FileSystem
@@ -333,25 +337,64 @@ describe.each(["claude", "codex"] as const)("the real %s CLI", (cli) => {
   test(name("keeps a short delegated wait out of an intervening prompt"), () =>
     withRealCli(cli, ({ mock, thread }) =>
       Effect.gen(function* () {
+        yield* thread.send("before");
+        const parent = yield* thread.idle;
+        const run = parent.runs[0]!;
+        const now = yield* DateTime.now;
+        const { taskId, childThreadId, childRunId } = yield* seedRestartCancelledChild({
+          parentThreadId: parent.thread.id,
+          projectId: parent.thread.projectId,
+          parentRunId: run.id,
+          rootNodeId: run.rootNodeId!,
+          name: "waiting-child",
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "running",
+          now,
+        });
+        const engine = yield* Orchestrator.OrchestratorV2;
+        const child = yield* engine.getThreadProjection(childThreadId);
+        const hold = {
+          token: EventId.make("event:hold"),
+          reason: "paused" as const,
+          resetAt: null,
+        };
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              type: "run.updated",
+              id: hold.token,
+              threadId: childThreadId,
+              runId: childRunId,
+              occurredAt: now,
+              payload: { ...child.runs[0]!, codexUsageHold: hold },
+            },
+          ],
+        });
+        const messageId = MessageId.make(DELEGATED_HOLD_PREFIX + codexHoldKey(childRunId, hold));
         yield* thread.send("wait", {
-          messageId: MessageId.make("message:delegated-task-held:codex:child:token"),
+          messageId,
           createdBy: "agent",
           creationSource: "server",
           inboxOnly: true,
           inboxFlushAt: DateTime.add(yield* DateTime.now, { minutes: 15 }),
           notification: {
-            source: { kind: "delegated_task", taskIds: [NodeId.make("task:child")] },
+            source: { kind: "delegated_task", taskIds: [taskId], childThreadId },
             outcome: "updated",
             summary: "Waiting on quota",
           },
         });
+        const queued = yield* engine.getThreadProjection(parent.thread.id);
+        const notice = queued.runs.find((r) => r.userMessageId === messageId);
+        assert.equal(notice?.status, "queued");
+        assert.isTrue(notice?.inboxOnly);
         yield* thread.send("work");
-        const { runs } = yield* thread.completed(2);
-        assert.equal(runs[0]?.status, "queued");
-        assert.notInclude(
-          mock.requests.find((r) => r.prompt === "work")?.conversation,
-          mockPrompt("wait"),
-        );
+        const { runs } = yield* thread.completed(3);
+        assert.equal(runs.find((r) => r.userMessageId === messageId)?.status, "queued");
+        assert.equal(runs.find((r) => r.userMessageId === "message:work")?.status, "completed");
+        const request = mock.requests.find((r) => r.prompt === "work");
+        assert.isDefined(request);
+        assert.notInclude(request.conversation, mockPrompt("wait"));
       }),
     ),
   );
