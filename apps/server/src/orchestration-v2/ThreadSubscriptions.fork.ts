@@ -29,6 +29,7 @@ import {
   visitPeer,
 } from "./LinkedSubscriptions.fork.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import { sameReportTo } from "./ReportToDeliveryFailure.fork.ts";
 import {
   FINAL_MESSAGE_MARKER,
   fitLatestReportResult,
@@ -228,7 +229,8 @@ export const validate = Effect.fn("ThreadSubscriptions.validate")(function* (
   );
   if (subscribeTo?.some((entry, i) => subscribeTo.findIndex((r) => sameSubscription(r, entry)) < i))
     return yield* Effect.fail("subscribeTo names a thread twice.");
-  if (added.length === 0 && reportTo == null) return;
+  // Saving an unchanged owner adds no edge and must work while its peer is offline.
+  if (added.length === 0 && (reportTo == null || sameReportTo(thread.reportTo, reportTo))) return;
   for (const entry of added) {
     if (entry.environmentId !== undefined) continue;
     const reason = threadSubscriptionBlockReason(thread, yield* lookup(entry.threadId));
