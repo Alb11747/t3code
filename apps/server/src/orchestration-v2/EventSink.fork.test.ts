@@ -5,6 +5,9 @@ import {
   NodeId,
   ProjectId,
   ProviderSessionId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
@@ -13,6 +16,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import {
+  makeProviderThread,
+  makeRun,
+  makeThread,
+  providerThreadUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -125,4 +136,78 @@ it.effect("rejects a planned approval response after the request closes", () =>
     assert.equal((yield* projections.getRuntimeRequest(threadId, requestId))?.status, "cancelled");
     assert.deepEqual((yield* sink.commitCommand(response)).receipt, rejected.receipt);
   }).pipe(Effect.provide(layer)),
+);
+
+// December 26, 2026: the command wake ran, but the finished command still blocked the parent.
+it.effect.each(["before", "after"] as const)(
+  "does not restore a command cleared %s its wake claims the provider thread",
+  (order) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("command-wake");
+      const providerThreadId = ProviderThreadId.make("codex");
+      const activeAttemptId = RunAttemptId.make("waiting");
+      const old = makeRun(threadId, RunId.make("waiting"), now, {
+        providerThreadId,
+        activeAttemptId,
+      });
+      const command = (taskId: string) =>
+        ({ taskId, runId: old.id, kind: "command", awaited: true }) as const;
+      const remaining = order === "before" ? [command("running")] : [];
+      const waiting = makeProviderThread(threadId, providerThreadId, now, {
+        pendingBackgroundTasks: [command("finished"), ...remaining],
+      });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("thread", makeThread(threadId, now)),
+          runEvent("waiting", "run.created", old),
+          providerThreadUpdatedEvent("marked", waiting),
+        ],
+      });
+      const clear = sink.writeIfProviderThreadOwner({
+        providerThreadId,
+        runId: old.id,
+        activeAttemptId,
+        expectedLastRunOrdinal: old.ordinal,
+        events: [
+          providerThreadUpdatedEvent("clear", {
+            ...waiting,
+            pendingBackgroundTasks: remaining,
+          }),
+        ],
+      });
+      const attempt = RunAttemptId.make("wake");
+      const wake = makeRun(threadId, RunId.make("wake"), now, {
+        providerThreadId,
+        ordinal: 2,
+        activeAttemptId: attempt,
+        status: "starting",
+      });
+      // Dispatch planned from the waiting snapshot before the adapter published the clear.
+      const claim = { ...waiting, lastRunOrdinal: wake.ordinal, status: "active" as const };
+      if (order === "before") assert.isTrue((yield* clear).committed);
+      yield* sink.commitCommand({
+        commandType: "message.dispatch",
+        commandId: CommandId.make("wake"),
+        threadId,
+        acceptedAt: now,
+        effects: [],
+        events: [providerThreadUpdatedEvent("claim", claim), runEvent("wake", "run.created", wake)],
+      });
+      if (order === "after") assert.isTrue((yield* clear).committed);
+      const started = yield* sink.writeIfRunCurrent({
+        threadId,
+        runId: wake.id,
+        activeAttemptId: attempt,
+        expectedStatus: "starting",
+        loadedFromBackgroundTasks: claim.pendingBackgroundTasks,
+        events: [providerThreadUpdatedEvent("loaded", claim)],
+      });
+      assert.isTrue(started.committed);
+      const stored = (yield* projections.getThreadProjection(threadId)).providerThreads[0]!;
+      assert.equal(stored.lastRunOrdinal, wake.ordinal);
+      assert.deepEqual(stored.pendingBackgroundTasks, remaining);
+    }).pipe(Effect.provide(layer)),
 );

@@ -1589,10 +1589,16 @@ const layerBase: Layer.Layer<
           }
 
           const runId = input.updateDelegatedCompletionOnlyRunId;
+          // A command can finish between planning its wake and claiming the thread.
+          // Dispatch copies the roster without changing it, so the stored one wins.
           const events =
             input.commandType === "thread.background-work.settle"
               ? yield* Effect.forEach(input.events, keepStoredGoal)
-              : input.events;
+              : input.commandType === "message.dispatch"
+                ? yield* Effect.forEach(input.events, (event) =>
+                    keepStoredBackgroundTasks(event, undefined),
+                  )
+                : input.events;
           const normalized = yield* normalizeEvents(
             runId === undefined
               ? events
