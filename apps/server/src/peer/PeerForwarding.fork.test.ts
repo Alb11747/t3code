@@ -1,10 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
 import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -23,7 +25,11 @@ const layerForwarding = (peers: Pick<PeerMcpClient.PeerMcpClient["Service"], "ca
     Layer.provide(
       Layer.mock(PeerLinks.PeerLinks)({ disabled: undefined, get: () => Effect.succeedNone }),
     ),
-    Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+    Layer.provide(
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (id) => Effect.succeed(liveThreadShell(id)),
+      }),
+    ),
     Layer.provide(NodeCrypto.layer),
   );
 
@@ -102,9 +108,9 @@ it.effect("names a retry key when a link loses the answer to a send that may hav
         }),
       ),
     );
-    const send = (clientRequestId?: string) =>
+    const send = (clientRequestId?: string, sender = scope) =>
       forwarding
-        .call(scope, OrchestratorToolkit.tools.t3_thread_send, box.environmentId, {
+        .call(sender, OrchestratorToolkit.tools.t3_thread_send, box.environmentId, {
           environmentId: box.environmentId,
           threadId: boxThread,
           message: "Once.",
@@ -121,6 +127,18 @@ it.effect("names a retry key when a link loses the answer to a send that may hav
     // The retry carries the same key there, so the linked environment runs the send once.
     expect(forwardedIds[1]).toBe(forwardedIds[0]);
     expect(typeof forwardedIds[0]).toBe("string");
+    const session = (threadId: ThreadId, providerSessionId: string) => ({
+      ...scope,
+      requestNamespace: providerSessionId,
+      thread: { threadId, providerSessionId, providerInstanceId: ProviderInstanceId.make("codex") },
+    });
+    const source = ThreadId.make("thread:source");
+    yield* send(retryKey, session(source, "before"));
+    yield* send(retryKey, session(source, "after"));
+    yield* send(retryKey, session(ThreadId.make("thread:other"), "other"));
+    expect(forwardedIds).toHaveLength(5);
+    expect(forwardedIds[3]).toBe(forwardedIds[2]);
+    expect(forwardedIds[4]).not.toBe(forwardedIds[2]);
     // A tool the linked environment does not replay by key promises nothing.
     const interrupted = yield* forwarding
       .interruptThread(scope, box.environmentId, {

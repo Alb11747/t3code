@@ -233,7 +233,12 @@ const make = Effect.gen(function* () {
           ? yield* random.uuidV4()
           : undefined;
     if (requestId !== undefined) {
-      args.clientRequestId = yield* scopedRequestId(scope.requestNamespace, requestId);
+      // A resumed thread gets a new session namespace after a server restart.
+      const namespace =
+        replaysByKey && scope.thread !== undefined
+          ? `thread:${scope.thread.threadId}`
+          : scope.requestNamespace;
+      args.clientRequestId = yield* scopedRequestId(namespace, requestId);
     }
     // So a message sent there names the thread that sent it, even to a client that cannot reach here.
     const sender =
