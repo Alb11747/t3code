@@ -724,8 +724,11 @@ async function restore(options) {
         const found = classify(read, record);
         if (found.state === "stubbed") pending.push({ record, stub: found.stub });
         else if (found.state === "changed") unresolved += 1;
-        else if (found.state === "missing") summary.missing += 1;
-        else summary.alreadyOriginal += 1;
+        else if (found.state === "missing") {
+          // Step retention can later put the stub back from its saved copy.
+          summary.missing += 1;
+          unresolved += 1;
+        } else summary.alreadyOriginal += 1;
       }
       for (let index = 0; index < pending.length; index += BATCH_ROWS) {
         const slice = pending.slice(index, index + BATCH_ROWS);
@@ -759,7 +762,7 @@ async function restore(options) {
     // A crash can leave an orphan copy that sorts before the segment that restored its rows.
     for (const { file, records } of leftover) {
       const states = records.map((record) => classify(read, record).state);
-      if (states.every((state) => state === "original" || state === "missing")) {
+      if (states.every((state) => state === "original")) {
         moveToRestored(options.archiveDir, file);
         summary.segmentsDone += 1;
       } else summary.changed += states.filter((state) => state === "changed").length;
@@ -795,7 +798,7 @@ function verify(options) {
         summary.problems.push(`${file}: unreadable (${error.message})`);
         continue;
       }
-      let referenced = 0;
+      let originals = 0;
       for (const record of records) {
         summary.records += 1;
         if (sha256(record.original) !== record.originalSha256) {
@@ -805,10 +808,10 @@ function verify(options) {
         known.add(`${record.archiveId}:${record.turnItemId}`);
         const found = classify(read, record);
         summary[found.state] += 1;
-        if (found.state === "stubbed") referenced += 1;
+        if (found.state === "original") originals += 1;
       }
-      if (referenced === 0) {
-        summary.problems.push(`${file}: no row uses it (orphan; safe to trash)`);
+      if (originals === records.length) {
+        summary.problems.push(`${file}: all rows contain their original payloads (possible orphan)`);
       }
     }
     // Bounded rowid ranges, each its own short read, so the scan never pins the WAL.

@@ -217,6 +217,38 @@ test("a row changed after archiving is neither overwritten nor restored", async 
   assert.equal(archive.verify(opts).segments, 1);
 });
 
+test("restore keeps a segment until a saved step returns with its stub", async () => {
+  const f = fixture();
+  f.thread("t");
+  f.add("i", "t", "command_execution", { output: big("m"), exitCode: 0 });
+  const before = f.payload("i");
+  const opts = {
+    db: f.file,
+    archiveDir: f.archiveDir,
+    olderThanMs: 86_400_000,
+    now: NOW,
+    sleep: noSleep,
+    all: true,
+  };
+  await archive.run(opts);
+  f.db.exec(`
+    CREATE TEMP TABLE saved AS SELECT * FROM orchestration_v2_projection_turn_items;
+    DELETE FROM orchestration_v2_projection_turn_items;
+  `);
+  const checked = archive.verify(opts);
+  const waiting = await archive.restore(opts);
+  assert.equal(waiting.missing, 1);
+  assert.equal(waiting.alreadyOriginal, 0);
+  assert.equal(waiting.segmentsDone, 0);
+  assert.equal(checked.missing, 1);
+  assert.equal(checked.original, 0);
+  assert.doesNotMatch(checked.problems.join(" "), /orphan|safe to trash/);
+
+  f.db.exec("INSERT INTO orchestration_v2_projection_turn_items SELECT * FROM saved");
+  assert.equal((await archive.restore(opts)).restored, 1);
+  assert.equal(f.payload("i"), before);
+});
+
 test("a segment written before a crash, with no row stubbed, is reported as an orphan", async () => {
   const f = fixture();
   f.thread("t");
@@ -242,6 +274,7 @@ test("a segment written before a crash, with no row stubbed, is reported as an o
   const checked = archive.verify(opts);
   assert.equal(checked.problems.length, 1);
   assert.match(checked.problems[0], /orphan/);
+  assert.doesNotMatch(checked.problems[0], /safe to trash/);
   // The lock was released, and a second pass archives normally.
   const result = await archive.run(opts);
   assert.equal(result.rows, 1);
