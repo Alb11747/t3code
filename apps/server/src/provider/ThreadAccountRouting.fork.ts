@@ -630,7 +630,8 @@ export const make = Effect.gen(function* () {
       // A failed refresh also signals completion. An empty list does not prove the hub changed.
       if (
         stall &&
-        (Option.isNone(ready) || (snapshots.length === 0 && provider && providerBehindHub(provider)))
+        (Option.isNone(ready) ||
+          (snapshots.length === 0 && provider && providerBehindHub(provider)))
       ) {
         failedWaitingPins.add(input.appThread.id);
         return yield* new RouterStallPinError({ threadId: input.appThread.id });

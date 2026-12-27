@@ -811,7 +811,9 @@ function verify(options) {
         if (found.state === "original") originals += 1;
       }
       if (originals === records.length) {
-        summary.problems.push(`${file}: all rows contain their original payloads (possible orphan)`);
+        summary.problems.push(
+          `${file}: all rows contain their original payloads (possible orphan)`,
+        );
       }
     }
     // Bounded rowid ranges, each its own short read, so the scan never pins the WAL.
