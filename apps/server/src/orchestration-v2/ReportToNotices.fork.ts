@@ -626,15 +626,6 @@ const make = Effect.gen(function* () {
         continue;
       const end = run.status === "failed" ? "failed" : "finished";
       const ownerNoticeId = reportToNoticeIds(source.id, `${run.id}:${end}`).messageId;
-      const owner = source.reportTo;
-      if (owner?.environmentId === listener.environmentId && owner.threadId === listener.threadId) {
-        const prefix = peerReportEffectPrefix(owner, "send");
-        const sent = yield* sql`
-          SELECT 1 FROM orchestration_v2_effect_outbox
-          WHERE effect_id = ${prefix + ownerNoticeId} LIMIT 1
-        `;
-        if (sent.length > 0) continue;
-      }
       const report = subscriptionReport({
         listener: { id: listener.threadId },
         environmentId: remote.environmentId,

@@ -164,6 +164,20 @@ export const layer = Layer.effect(
               !subscriptionWithinModes(registration, reporter))
           )
             return;
+          // The outbox runs this source's owner report first, including retries. Only suppress
+          // the quiet copy while that same owner binding still covers the turn.
+          const owner = reporter.reportTo;
+          if (
+            subscription &&
+            "send" in notice &&
+            notice.send.ownerNoticeId !== undefined &&
+            owner?.environmentId === request.environmentId &&
+            owner.threadId === request.ownerId &&
+            owner.on !== "never"
+          ) {
+            const id = peerReportEffectPrefix(owner, "send") + notice.send.ownerNoticeId;
+            if (Option.getOrUndefined(yield* outbox.get(id))?.status === "succeeded") return;
+          }
           const tool = subscription ? PeerSubscriptionTool : PeerReportToTool;
           yield* peers
             .call({
