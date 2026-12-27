@@ -1701,6 +1701,8 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   // Modern approval requests omit paths; keep the kinds without retaining patch bodies.
   readonly fileChangeKindsByItem: Map<string, CodexFileChangeKinds>;
   readonly asyncMessageIds: Set<string>;
+  offeredCommandIds?: Set<string>;
+  pendingCommandWakes?: Array<Effect.Effect<void>>;
   readonly finalAnswerItemIds: Set<string>;
   readonly completedFinalAnswerTexts: Set<string>;
   readonly itemPositions: Map<
@@ -3448,7 +3450,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const terminalizedNonCompletedNativeTurns = yield* Ref.make(new Set<string>());
         // Keep the stream open until descendants settle to avoid stranding child projections.
         const deferredRootTerminals = yield* Ref.make(new Map<string, DeferredCodexRootTerminal>());
-        const offeredContinuationItemsByTurn = yield* Ref.make(new Map<string, Set<string>>());
         const imageTurns = new Map<
           string,
           {
@@ -4432,7 +4433,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (completion) queueToolCompletion(completion);
             const items = current.get(nativeTurnId);
             if (items === undefined || !items.has(nativeItemId)) {
-              return [items === undefined || items.size === 0, current] as const;
+              return [{ turnDrained: !items?.size, awaited: false }, current] as const;
             }
             const remaining = new Map(items);
             remaining.delete(nativeItemId);
@@ -4442,7 +4443,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             } else {
               updated.set(nativeTurnId, remaining);
             }
-            return [remaining.size === 0, updated] as const;
+            const awaited = items.get(nativeItemId)?.awaited !== undefined;
+            return [{ turnDrained: remaining.size === 0, awaited }, updated] as const;
           });
 
         interface PendingMcpCapture {
@@ -4545,14 +4547,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // Not pending work, but a late item/completed still needs this context to route.
             if ((yield* Ref.get(unknownOutcomeCommandItemsByTurn)).has(nativeTurnId)) return;
             yield* Ref.update(settledTurns, (current) => {
-              if (!current.has(nativeTurnId)) {
-                return current;
-              }
-              const updated = new Map(current);
-              updated.delete(nativeTurnId);
-              return updated;
-            });
-            yield* Ref.update(offeredContinuationItemsByTurn, (current) => {
               if (!current.has(nativeTurnId)) {
                 return current;
               }
@@ -8166,33 +8160,25 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Untracking can let an update close this dispatch fiber. Hand the wake to
               // the server queue before accepting an interruption.
               yield* Effect.gen(function* () {
-                const turnDrained = yield* clearRunningCommandItem(payload.turnId, item.id, {
-                  ...artifacts,
-                  sessionScoped: settledUnknown,
-                });
+                const { turnDrained, awaited } = yield* clearRunningCommandItem(
+                  payload.turnId,
+                  item.id,
+                  { ...artifacts, sessionScoped: settledUnknown },
+                );
+                // Codex cannot read another tool result while closing its answer.
+                const closing =
+                  context.finalAnswerItemIds.size > 0 || context.completedFinalAnswerTexts.size > 0;
                 if (
-                  settled &&
+                  (settled || (awaited && closing)) &&
                   context.subagent === null &&
                   continuationRequests !== undefined &&
                   !userStopped &&
                   !(yield* Ref.get(interruptingNativeTurns)).has(payload.turnId)
                 ) {
-                  const alreadyOffered = yield* Ref.modify(
-                    offeredContinuationItemsByTurn,
-                    (current) => {
-                      const items = current.get(payload.turnId);
-                      if (items !== undefined && items.has(item.id)) {
-                        return [true, current] as const;
-                      }
-                      const updated = new Map(current);
-                      const updatedItems = new Set(items ?? []);
-                      updatedItems.add(item.id);
-                      updated.set(payload.turnId, updatedItems);
-                      return [false, updated] as const;
-                    },
-                  );
-                  if (!alreadyOffered) {
-                    yield* continuationRequests.offer({
+                  const offered = (context.offeredCommandIds ??= new Set());
+                  if (!offered.has(item.id)) {
+                    offered.add(item.id);
+                    const wake = continuationRequests.offer({
                       threadId: context.projectionThreadId,
                       providerThreadId: context.providerThread.id,
                       driver: CODEX_PROVIDER,
@@ -8216,6 +8202,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         detail: item.command,
                       },
                     });
+                    if (settled) yield* wake;
+                    else (context.pendingCommandWakes ??= []).push(wake);
                   }
                 }
                 yield* syncBackgroundWait(context.providerThread);
@@ -10037,6 +10025,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 input.completedAt,
                 input.status === "interrupted" || input.status === "failed",
               );
+              if (input.context.pendingCommandWakes !== undefined) {
+                const wakes = input.context.pendingCommandWakes;
+                delete input.context.pendingCommandWakes;
+                if (input.status === "completed" && !interrupting) {
+                  yield* Effect.all(wakes, { discard: true });
+                }
+              }
               if (input.context.subagent === null) {
                 yield* emitOrDeferRootTerminal({
                   ...input,

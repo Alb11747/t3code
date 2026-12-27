@@ -4087,6 +4087,46 @@ export function runCodexCancellationForkSuite(
   layerAdapterTest: CodexAdapterTestLayer,
 ) {
   describe("CodexAdapterV2 fork cancellation and retries", () => {
+    it.effect.each(["completed", "interrupted", "failed"] as const)(
+      "an awaited command finishing during the final answer wakes only on success ($0)",
+      (status) =>
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<{ threadId: string; turnId: string }>();
+          const { thread, controller, harness, continuationRequests } = yield* openCodexHarness({
+            client: {
+              onTurnStart: ({ threadId, turnId }) =>
+                Deferred.succeed(started, { threadId, turnId }).pipe(Effect.asVoid),
+            },
+          });
+          const turn = yield* thread.startTurn("Wait for the check.");
+          const ids = yield* Deferred.await(started);
+          const command = { ...ids, id: "check", command: "check", processId: "4242" };
+          yield* controller.emitCommand({ ...command, status: "inProgress" });
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "command_execution",
+          );
+          const marked = yield* harness.session.awaitBackgroundTasks!({
+            providerThread: thread.currentProviderThread(),
+            taskIds: ["4242"],
+            awaited: true,
+          });
+          assert.deepEqual(marked.matched, ["4242"]);
+          const item = { type: "agentMessage", id: "answer", phase: "final_answer", text: "" };
+          yield* controller.emitItem({ ...ids, phase: "started", item });
+          yield* controller.emitCommand({ ...command, status: "completed" });
+          yield* controller.emitItem({
+            ...ids,
+            phase: "completed",
+            item: { ...item, text: "Waiting for the check." },
+          });
+          assert.lengthOf(continuationRequests, 0);
+          yield* controller.completeTurn({ ...ids, status });
+          yield* turn.awaitTerminal();
+          assert.lengthOf(continuationRequests, status === "completed" ? 1 : 0);
+        }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+
     it.effect("reloads MCP once for closed transports and ignores other tool errors", () =>
       Effect.gen(function* () {
         const started = yield* Deferred.make<{ threadId: string; turnId: string }>();
