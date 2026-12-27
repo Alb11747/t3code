@@ -4702,6 +4702,7 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 const OrchestrationV2InternalCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread.issue-watch.sync"),
+    observedRunId: Schema.optional(RunId),
     commandId: CommandId,
     threadId: ThreadId,
     host: Schema.String,

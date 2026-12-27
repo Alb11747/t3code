@@ -4,7 +4,7 @@ import type {
   OrchestrationV2ServerCommand,
   OrchestrationV2IssueWatch,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -16,6 +16,11 @@ import { ServerConfig } from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { v2PullRequestThread } from "../../testkit/PullRequestFixtures.ts";
+import {
+  createWatchingThread,
+  layerTest,
+  send,
+} from "../orchestration-v2/ThreadStop.fork.testkit.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as IssueWatchService from "./IssueWatchService.fork.ts";
@@ -41,6 +46,7 @@ interface FakeGitHub {
   issueWatches: ReadonlyArray<OrchestrationV2IssueWatch>;
   viewer: string;
   dispatchFailures: number;
+  duringRead?: Effect.Effect<void>;
 }
 
 const setup = () => {
@@ -80,7 +86,7 @@ const setup = () => {
   const layer = Layer.mergeAll(
     Layer.mock(VcsProcess.VcsProcess)({
       run: (input) =>
-        Effect.succeed({
+        Effect.as(github.duringRead ?? Effect.void, {
           exitCode: 0 as VcsProcess.VcsProcessOutput["exitCode"],
           stdout: JSON.stringify(respond(input.args.at(-1)!)),
           stderr: "",
@@ -184,6 +190,38 @@ describe("IssueWatchService", () => {
       expect(github.issueWatches).toHaveLength(10);
       expect(apiCalls).toHaveLength(22);
     }).pipe(Effect.scoped, Effect.provide(layer));
+  });
+
+  it.effect("Stop cancels an issue watch still reading GitHub", () => {
+    const { github, layer, service } = setup();
+    return Effect.gen(function* () {
+      const engine = yield* Orchestrator.OrchestratorV2;
+      yield* createWatchingThread(THREAD_ID, 1);
+      yield* send(THREAD_ID, "work", "start_immediately");
+      const watches = yield* service;
+      github.duringRead = engine
+        .dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("stop-watch"),
+          threadId: THREAD_ID,
+        })
+        .pipe(Effect.asVoid, Effect.orDie);
+      const result = yield* Effect.result(watches.watch(THREAD_ID, ISSUE));
+      delete github.duringRead;
+      expect(result._tag).toBe("Failure");
+      github.issue.updated_at = "2026-10-01T00:10:00Z";
+      github.comments.push({
+        id: 2,
+        updated_at: github.issue.updated_at,
+        login: "bob",
+        body: "Hi",
+      });
+      yield* watches.sweep;
+      const projection = yield* engine.getThreadProjection(THREAD_ID);
+      expect(projection.thread.issueWatches ?? []).toHaveLength(0);
+      expect(projection.runs).toHaveLength(1);
+      expect((yield* watches.watch(THREAD_ID, ISSUE)).wasWatching).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layer, layerTest)));
   });
 
   it.effect("wakes on comments from others after the watch starts, once each", () => {

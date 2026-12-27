@@ -1,4 +1,4 @@
-import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2IssueWatch,
   type OrchestrationV2ThreadShell,
@@ -223,6 +223,7 @@ export const make = Effect.gen(function* () {
     next: IssueWatch | null,
     startedAt?: string,
     wake?: IssueWatchWake,
+    observedRunId?: RunId,
   ) {
     const { threadId, ...record } = watch;
     const id = yield* random.uuidV4();
@@ -230,6 +231,7 @@ export const make = Effect.gen(function* () {
       type: "thread.issue-watch.sync",
       commandId: CommandId.make(`server:issue-watch:${threadId}:${id}`),
       threadId,
+      ...(observedRunId === undefined ? {} : { observedRunId }),
       host: watch.host,
       repository: watch.repository,
       number: watch.number,
@@ -280,7 +282,7 @@ export const make = Effect.gen(function* () {
           .map((comment) => comment.id),
         wakes: 0,
       };
-      yield* sync(added, added);
+      yield* sync(added, added, undefined, undefined, thread?.activeRunId ?? undefined);
       if (!(yield* findWatch(threadId, issue)))
         return yield* new IssueWatchError({ detail: "The issue watch's thread became inactive." });
       return { ...issue, watching: true, wasWatching: false };

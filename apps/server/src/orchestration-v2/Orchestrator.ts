@@ -24482,6 +24482,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           thread.archivedAt !== null ||
           thread.settledOverride === "settled" ||
           thread.lineage.relationshipToParent === "subagent";
+        if (
+          command.observedRunId !== undefined &&
+          (yield* stopReachedRun(command, thread.id, command.observedRunId))
+        )
+          break;
         // Explicit settlement and unwatch win over host reads already in flight.
         if (inactive && command.watch !== null) break;
         const now = yield* DateTime.now;
