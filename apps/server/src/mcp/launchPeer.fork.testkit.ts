@@ -8,7 +8,7 @@ import { descriptorOf, layerLinkingEnvironment } from "../peer/PeerLinks.testkit
 import { PeerMcpClient } from "../peer/PeerMcpClient.ts";
 
 const ownerReply = <S extends Schema.Decoder<unknown>>(schema: S) =>
-  Schema.decodeUnknownEffect(schema)({ threadId: "owner" }).pipe(Effect.orDie);
+  Schema.decodeEffect(schema)({ threadId: "owner" }).pipe(Effect.orDie);
 
 /** Forward through the normal caller and mode checks, replacing only the peer transport. */
 export function launchPeer() {
