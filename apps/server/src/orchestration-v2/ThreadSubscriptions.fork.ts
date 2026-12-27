@@ -11,6 +11,10 @@ import {
   type ThreadSubscriptionEndpoint,
   threadSubscriptionBlockReason,
 } from "@t3tools/contracts/threadSubscriptionAccess.fork";
+import {
+  SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  subagentResultForRun,
+} from "@t3tools/provider-core/server/subagentProjection";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -204,10 +208,28 @@ export const validate = Effect.fn("ThreadSubscriptions.validate")(function* (
   }
 });
 
+export const reportResult = Effect.fnUntraced(function* (
+  projections: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  run: OrchestrationV2Run,
+) {
+  const records = yield* projections.getThreadRecords(
+    run.threadId,
+    ["messages", "turnItems", "providerTurns"],
+    {
+      messageRoles: ["assistant"],
+      messageRunIds: [run.id],
+      turnItemRunIds: [run.id],
+      turnItemTypes: [...SUBAGENT_RESULT_TURN_ITEM_TYPES],
+      providerTurnAttemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
+    },
+  );
+  return subagentResultForRun(records, run);
+});
+
 /** The passive report `listener` gets when a turn of `source` ends. */
 export function subscriptionReport(input: {
-  readonly listener: OrchestrationV2AppThread;
-  readonly source: OrchestrationV2AppThread;
+  readonly listener: Pick<OrchestrationV2ThreadShell, "id" | "subscriptionDeliverWithinMinutes">;
+  readonly source: Pick<OrchestrationV2ThreadShell, "id" | "title">;
   readonly run: OrchestrationV2Run & { readonly completedAt: DateTime.Utc };
   readonly result: string | undefined;
 }) {

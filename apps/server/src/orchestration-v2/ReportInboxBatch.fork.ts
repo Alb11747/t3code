@@ -650,6 +650,11 @@ type ReportMessage = Pick<
   readonly createdAt: OrchestrationV2ConversationMessage["createdAt"] | undefined;
 };
 
+// An owner copy delivered under a subscription keeps its original message ID for receipts.
+const quietReview = (message: ReportMessage) =>
+  isSubscriptionNotice(message.id) ||
+  message.text.split("\n\n", 1)[0]?.endsWith(`${QUIET_REVIEW_INSTRUCTION}]`) === true;
+
 function reportTime(message: ReportMessage) {
   return message.createdAt === undefined ? "Time unknown" : DateTime.formatIso(message.createdAt);
 }
@@ -731,7 +736,7 @@ export function coalesceInboxReportsWithin<T extends ReportMessage>(
         : message.linkedSender?.environmentId;
     if (fyi) fyiIds.add(message.id);
     // A direct FYI from a subscribed thread must not read as part of its quiet review.
-    const key = JSON.stringify([environmentId, threadId, isSubscriptionNotice(message.id)]);
+    const key = JSON.stringify([environmentId, threadId, report && quietReview(message)]);
     const group = byReporter.get(key) ?? { messages: [], reports: [] };
     group.messages.push(message);
     if (report) group.reports.push(message);
@@ -817,7 +822,7 @@ export function coalesceInboxReportsWithin<T extends ReportMessage>(
           detail,
         },
         text: [
-          `[T3 Code: This reporting thread finished ${group.reports.length} ${group.reports.length === 1 ? "turn" : "turns"}${fyiCount ? ` and sent ${fyiCount} ${fyiCount === 1 ? "FYI" : "FYIs"}` : ""} from ${reportTime(ordered[0]!)} to ${reportTime(ordered.at(-1)!)}.${isSubscriptionNotice(latest.id) ? ` ${QUIET_REVIEW_INSTRUCTION}` : ""}]`,
+          `[T3 Code: This reporting thread finished ${group.reports.length} ${group.reports.length === 1 ? "turn" : "turns"}${fyiCount ? ` and sent ${fyiCount} ${fyiCount === 1 ? "FYI" : "FYIs"}` : ""} from ${reportTime(ordered[0]!)} to ${reportTime(ordered.at(-1)!)}.${quietReview(latest) ? ` ${QUIET_REVIEW_INSTRUCTION}` : ""}]`,
           ...(earlierText ? [`${earlierLabel}:\n${earlierText}`] : []),
           `${fullLabel}:\n${fullText}`,
           `Read the full turns with t3_thread_read, threadId ${source.childThreadId}${source.environmentId === undefined ? "" : ` and environmentId ${source.environmentId}`}.`,

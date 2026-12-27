@@ -1545,3 +1545,50 @@ it.effect.each(["at its deadline", "early, before the cache expires"] as const)(
       }),
     ).pipe(Effect.provide(layerFor())),
 );
+
+it.effect.each(["subscribed", "resubscribed", "two turns"] as const)(
+  "rechecks a subscriber's unread owner report at delivery (%s)",
+  (mode) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* setupSubscriptions;
+        const engine = yield* Orchestrator.OrchestratorV2;
+        yield* engine.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("subscribe:also-owner"),
+          threadId: ownerId,
+          subscribeTo: [{ threadId: childId }],
+        });
+        const id = yield* finishSourceTurn(childId, "shared");
+        if (mode === "two turns") yield* finishSourceTurn(childId, "second");
+        yield* engine.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("clear:owner"),
+          threadId: childId,
+          reportTo: null,
+        });
+        if (mode === "resubscribed") {
+          for (const subscribeTo of [[], [{ threadId: childId }]]) {
+            yield* engine.dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make(`resubscribe:${subscribeTo.length}`),
+              threadId: ownerId,
+              subscribeTo,
+            });
+          }
+        }
+        const prepared = yield* prepareOwnerPrompt;
+        if (mode === "resubscribed") {
+          expect(prepared).toBeUndefined();
+          return;
+        }
+        expect(prepared?.blocks).toHaveLength(1);
+        expect(prepared?.blocks[0]).toContain("quiet review");
+        expect(prepared?.blocks[0]).toContain(mode === "two turns" ? "finished 2 turns" : id);
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.merge(layerFor(), IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
+      ),
+    ),
+);

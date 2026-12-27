@@ -1,4 +1,4 @@
-import { EventId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { EventId, RunId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
@@ -22,6 +22,7 @@ import { parseClaudeHoldNotice, waitNoticeTooEarly } from "./HoldNotice.fork.ts"
 import { claudeHoldNoticeIsStale } from "./HoldNoticeStale.fork.ts";
 import { coalesceInboxReports, inboxTextPreview } from "./ReportInboxBatch.fork.ts";
 import {
+  REPORT_TO_NOTICE_MESSAGE_PREFIX,
   isReportToHoldNotice,
   reportToHoldNoticePrefix,
   recordReportToDeliveryFailure,
@@ -29,7 +30,12 @@ import {
 import { activeCodexHoldNotice, CODEX_HOLD_KEY } from "./CodexHoldNotice.fork.ts";
 import { receivingTurnAccepted } from "./ProviderTurnAcceptance.fork.ts";
 import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
-import { subscriptionNoticeAllowed } from "./ThreadSubscriptions.fork.ts";
+import {
+  reportResult,
+  subscriptionAllows,
+  subscriptionNoticeAllowed,
+  subscriptionReport,
+} from "./ThreadSubscriptions.fork.ts";
 import {
   fitQueuedBatch,
   isPassiveInboxRun,
@@ -138,7 +144,8 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     ) {
       const recipient = yield* store.getThreadShell(threadId);
       const rejected: OrchestrationV2Run[] = [];
-      const canIncludeReport = Effect.fnUntraced(function* (
+      const checkReport = Effect.fnUntraced(function* (
+        queued: OrchestrationV2Run,
         message: OrchestrationV2ConversationMessage,
       ) {
         // A restart loses the timer that drops an ended wait's notice, to a task's parent too.
@@ -155,7 +162,6 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
           return recipient !== null && isLiveReportToRecipient(recipient);
         const sender = yield* store.getThreadShell(source.childThreadId);
         const operationalHold = isReportToHoldNotice(source.childThreadId, message.id);
-        if (sender?.reportTo?.on === "never" && !operationalHold) return false;
         if (
           sender !== null &&
           recipient !== null &&
@@ -173,6 +179,36 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
             ))
           );
         }
+        // A dual-role listener has only the owner's queued copy. Keep its receipt identity,
+        // but rebuild the quiet excerpt from the exact turn, without the owner's prompt.
+        const prefix = `${REPORT_TO_NOTICE_MESSAGE_PREFIX}${encodeURIComponent(source.childThreadId)}:`;
+        if (
+          sender !== null &&
+          recipient !== null &&
+          isPassiveInboxRun(queued) &&
+          message.notification?.outcome === "completed" &&
+          message.id.startsWith(prefix) &&
+          message.id.endsWith(":finished") &&
+          subscriptionAllows(recipient, sender, message.createdAt)
+        ) {
+          const runId = RunId.make(message.id.slice(prefix.length, -":finished".length));
+          const turn = yield* store.getRun(sender.id, runId);
+          if (
+            turn?.status === "completed" &&
+            turn.completedAt !== null &&
+            !isSubscriptionNotice(turn.userMessageId) &&
+            subscriptionAllows(recipient, sender, turn.completedAt)
+          ) {
+            const report = subscriptionReport({
+              listener: recipient,
+              source: sender,
+              run: { ...turn, completedAt: turn.completedAt },
+              result: (yield* reportResult(store, turn)).text?.trim(),
+            });
+            return { ...message, text: report.text, notification: report.notification };
+          }
+        }
+        if (sender?.reportTo?.on === "never" && !operationalHold) return false;
         yield* recordReportToDeliveryFailure(store, sink, {
           reporterId: source.childThreadId,
           ownerId: threadId,
@@ -181,16 +217,19 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         });
         return false;
       });
-      const allowedBatch = yield* Effect.filter(
-        batch,
-        Effect.fnUntraced(function* ({ run, message }) {
-          const allowed = yield* canIncludeReport(message);
-          if (!allowed && isPassiveInboxRun(run)) rejected.push(run);
-          return allowed && !waitNoticeTooEarly(run, checkedAt);
-        }),
-      );
-      // Without a rejected report, its thread's other items can take more space.
-      if (allowedBatch.length < batch.length)
+      const allowedBatch: Array<(typeof batch)[number]> = [];
+      let changed = false;
+      for (const entry of batch) {
+        const allowed = yield* checkReport(entry.run, entry.message);
+        if (!allowed && isPassiveInboxRun(entry.run)) rejected.push(entry.run);
+        if (!allowed || waitNoticeTooEarly(entry.run, checkedAt)) continue;
+        if (allowed === true) allowedBatch.push(entry);
+        else {
+          changed = true;
+          allowedBatch.push({ ...entry, message: allowed });
+        }
+      }
+      if (changed || allowedBatch.length < batch.length)
         batch = fitQueuedBatch(run, message, leadText, allowedBatch);
       if (rejected.length > 0) {
         const records = yield* store.getThreadRecords(threadId, ["nodes", "attempts"], {

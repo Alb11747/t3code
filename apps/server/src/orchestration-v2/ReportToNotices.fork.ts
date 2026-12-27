@@ -41,10 +41,6 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { reportLabel } from "@t3tools/provider-core/server/notification";
-import {
-  SUBAGENT_RESULT_TURN_ITEM_TYPES,
-  subagentResultForRun,
-} from "@t3tools/provider-core/server/subagentProjection";
 import { RemoteReportToDelivery } from "../peer/RemoteReportToDelivery.fork.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -97,6 +93,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
 import {
   type SubscriptionIndex,
+  reportResult,
   subscriptionAllows,
   subscriptionReport,
 } from "./ThreadSubscriptions.fork.ts";
@@ -385,22 +382,8 @@ const make = Effect.gen(function* () {
       .pipe(Effect.tapError(() => failed("T3 Code could not confirm delivery.")));
   });
 
-  const resultOf = Effect.fnUntraced(function* (threadId: ThreadId, run: OrchestrationV2Run) {
-    const records = yield* projections.getThreadRecords(
-      threadId,
-      ["messages", "turnItems", "providerTurns"],
-      {
-        messageRoles: ["assistant"],
-        messageRunIds: [run.id],
-        turnItemRunIds: [run.id],
-        turnItemTypes: [...SUBAGENT_RESULT_TURN_ITEM_TYPES],
-        providerTurnAttemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
-      },
-    );
-    return subagentResultForRun(records, run);
-  });
-  const resultText = (threadId: ThreadId, run: OrchestrationV2Run) =>
-    resultOf(threadId, run).pipe(Effect.map(({ text }) => text));
+  const resultText = (run: OrchestrationV2Run) =>
+    reportResult(projections, run).pipe(Effect.map(({ text }) => text));
 
   /** Claude can read a background task's notification while it compacts, and answers it there. */
   const isQuietCompaction = (run: OrchestrationV2Run) =>
@@ -408,7 +391,7 @@ const make = Effect.gen(function* () {
       ? Effect.succeed(false)
       : run.status !== "completed"
         ? Effect.succeed(true)
-        : resultOf(run.threadId, run).pipe(Effect.map(({ messageId }) => messageId === null));
+        : reportResult(projections, run).pipe(Effect.map(({ messageId }) => messageId === null));
 
   const initiatingPrompt = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
     const { messages } = yield* projections.getThreadRecords(run.threadId, ["messages"], {
@@ -491,7 +474,7 @@ const make = Effect.gen(function* () {
       );
       const moving = pending.filter((candidate) => candidate.queueHeld !== true);
       if (reportTo.on === "settle" && moving.length > 0) return;
-      const result = yield* resultText(thread.id, run);
+      const result = yield* resultText(run);
       const held = pending.length - moving.length;
       const state =
         run.status === "interrupted"
@@ -548,7 +531,7 @@ const make = Effect.gen(function* () {
       });
       return;
     }
-    const error = yield* resultText(thread.id, run);
+    const error = yield* resultText(run);
     yield* send({
       thread,
       owner: reportTo,
@@ -606,7 +589,7 @@ const make = Effect.gen(function* () {
     if (isSkippedCompaction(run, failure) || routerWorkQuotaReset(failure) !== undefined) return;
     const source = yield* projections.findThread(run.threadId);
     if (source === null) return;
-    const result = (yield* resultText(source.id, run))?.trim();
+    const result = (yield* resultText(run))?.trim();
     for (const listenerId of listenerIds) {
       const listener = yield* projections.findThread(listenerId);
       if (listener === null || !subscriptionAllows(listener, source, completedAt)) continue;
