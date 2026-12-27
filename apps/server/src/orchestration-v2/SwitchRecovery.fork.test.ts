@@ -492,18 +492,29 @@ it.effect.each([
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect.each(["cross", "same", "unchanged picker", "text only"] as const)(
-  "keeps compact-and-send together when an earlier queued prompt changes the model (%s)",
+it.effect.each([
+  "cross",
+  "same",
+  "unchanged picker",
+  "text only",
+  "held",
+  "unchanged held",
+  "send past hold",
+] as const)(
+  "keeps compact-and-send together when the model changes before it starts (%s)",
   (scenario) =>
     Effect.gen(function* () {
       const { engine, store, now, read, setStatus, send, defer } = yield* setup;
       const outbox = yield* EffectOutboxV2;
       const c = { ...(scenario === "same" ? next : first), model: "C" };
-      const distinct = scenario === "cross" || scenario === "same";
+      const held =
+        scenario === "held" || scenario === "unchanged held" || scenario === "send past hold";
+      const cross = scenario === "cross" || (held && scenario !== "unchanged held");
+      const distinct = cross || scenario === "same";
       const edited = { ...next, model: "edited" };
       yield* defer;
       yield* send("ahead");
-      yield* send("C", undefined, c);
+      if (!held) yield* send("C", undefined, c);
       yield* send("after", true);
       yield* send("sibling", true);
       yield* setStatus("completed");
@@ -527,7 +538,11 @@ it.effect.each(["cross", "same", "unchanged picker", "text only"] as const)(
           const snapshot = yield* read;
           const run = snapshot.runs.find((r) => r.userMessageId === id)!;
           const effects = yield* outbox.listByCommandId(
-            CommandId.make("command:system:start-queued:" + run.id),
+            CommandId.make(
+              scenario === "send past hold" && id === "C"
+                ? "send:C"
+                : "command:system:start-queued:" + run.id,
+            ),
           );
           const starts = effects.filter(
             (e) => e.request.type === "provider-turn.start" && e.request.runId === run.id,
@@ -549,9 +564,30 @@ it.effect.each(["cross", "same", "unchanged picker", "text only"] as const)(
           yield* engine.resumeQueuedRuns;
           return run.modelSelection;
         });
-      expect(yield* finish("ahead")).toEqual(next);
-      expect((yield* delivery("C")).thread).toEqual(c);
-      expect(yield* finish("C")).toEqual(c);
+      if (held) {
+        yield* engine.dispatch({ type: "thread.stop", threadId, commandId: CommandId.make("stop") });
+        if (scenario === "send past hold") {
+          yield* send("C", undefined, c);
+        } else {
+          yield* engine.dispatch({
+            type: "provider.switch",
+            threadId,
+            commandId: CommandId.make("pick-c"),
+            modelSelection: c,
+          });
+          yield* engine.dispatch({
+            type: "queue.resume",
+            threadId,
+            commandId: CommandId.make("resume"),
+          });
+        }
+      } else {
+        expect(yield* finish("ahead")).toEqual(next);
+      }
+      if (!held || scenario === "send past hold") {
+        expect((yield* delivery("C")).thread).toEqual(c);
+        expect(yield* finish("C")).toEqual(c);
+      }
       const compact = (yield* delivery("after:compact")).run;
       yield* store.apply(
         turnItemUpdatedEvent(
@@ -566,10 +602,11 @@ it.effect.each(["cross", "same", "unchanged picker", "text only"] as const)(
           }),
         ),
       );
-      expect(yield* finish("after:compact")).toEqual(scenario === "cross" ? next : c);
+      const selection = yield* finish("after:compact");
       const expected = distinct ? edited : c;
       expect(yield* finish("after")).toEqual(expected);
-      expect(yield* finish("sibling")).toEqual(scenario === "cross" ? next : expected);
+      expect(selection).toEqual(cross ? next : c);
+      expect(yield* finish("sibling")).toEqual(cross ? next : expected);
       expect((yield* delivery("after")).starts).toBe(1);
     }).pipe(Effect.provide(layer)),
 );

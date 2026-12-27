@@ -4556,6 +4556,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : { ...thread, lastResultAt: previous.completedAt };
   });
 
+  // A picker change or a direct send can pass a held queue. Include any hold releases
+  // from this command so pinning a compaction group cannot reinstate a released hold.
+  const preserveCompactionGroups = Effect.fn("Orchestrator.preserveCompactionGroups")(function* (
+    command: OrchestrationV2ServerCommand,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    now: DateTime.Utc,
+  ) {
+    const projection = yield* getProjectionWithPendingEvents(commandThreadId(command), events, {
+      omitNodes: true,
+      recentCommandRuns: { keepRunIds: [], omitOlderCompletedRuns: true },
+    });
+    const append = emit(events, command);
+    for (const group of queueSelectionUpdates(
+      projection,
+      followsCurrentConversation,
+      now,
+      "queued-provider-change",
+    )) {
+      for (const event of group.events) yield* append(event);
+    }
+  });
+
   // A turn can end without a queue, or a direct send can beat its run-end reaction.
   // All callers hold the thread lock. Commit the normal switch and queue edits together.
   const applyPendingSelection = (
@@ -4601,7 +4623,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const outcome = disabled
         ? undefined
-        : yield* dispatchThreadMutation(command, events, effects).pipe(Effect.result);
+        : yield* dispatchThreadMutation(command, events, effects, "deferred").pipe(Effect.result);
       const now = yield* DateTime.now;
       if (!outcome || Result.isFailure(outcome)) {
         const error = outcome?.failure;
@@ -7624,7 +7646,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-    origin: "direct" | "side-chat" | "auto-settle" = "direct",
+    origin: "direct" | "side-chat" | "auto-settle" | "deferred" = "direct",
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -8153,6 +8175,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId: command.threadId,
           });
         }
+      }
+      if (origin !== "deferred" && plan.instanceChanged) {
+        yield* preserveCompactionGroups(command, events, yield* DateTime.now);
       }
       providerSwitchPlan = plan;
     }
@@ -13644,6 +13669,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
       projection.thread.providerInstanceId !== modelSelection.instanceId
     ) {
+      if (
+        projection.thread.providerInstanceId !== modelSelection.instanceId &&
+        projection.runs.some((run) => run.status === "queued" && run.afterCompactionMessageId)
+      ) {
+        yield* preserveCompactionGroups(command, events, now);
+      }
       yield* emit(
         events,
         command,
