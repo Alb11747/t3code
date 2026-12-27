@@ -65,12 +65,35 @@ export function makeCompactionLoopTracker() {
     return state;
   };
   return {
-    compactionCompleted(threadId: string, itemId: string, completedAtMs: number) {
+    compactionCompleted(
+      threadId: string,
+      itemId: string,
+      completedAtMs: number,
+      checkpoint?: {
+        readonly startedAtMs: number;
+        readonly beforeTokenCount: number | undefined;
+        readonly afterTokenCount?: number;
+      },
+    ) {
       const state = stateFor(threadId);
       if (state.seenItems.has(itemId)) return;
       state.seenItems.add(itemId);
       if (state.seenItems.size > SEEN_ITEMS_LIMIT) {
         state.seenItems.delete(state.seenItems.values().next().value!);
+      }
+      // Codex 0.180 reports audio eviction as contextCompaction without a discriminator.
+      // The December 26 edits took ~0.2s and retained over half the tokens. A real summary
+      // can also install quickly in the background, so require both signals.
+      if (
+        checkpoint !== undefined &&
+        completedAtMs >= checkpoint.startedAtMs &&
+        completedAtMs - checkpoint.startedAtMs < 1_000 &&
+        checkpoint.beforeTokenCount !== undefined &&
+        checkpoint.beforeTokenCount > 0 &&
+        checkpoint.afterTokenCount !== undefined &&
+        checkpoint.afterTokenCount > checkpoint.beforeTokenCount / 2
+      ) {
+        return;
       }
       // A compaction that never got a real measurement breaks the chain of consecutive ones.
       if (state.pending !== null) state.lastBad = null;

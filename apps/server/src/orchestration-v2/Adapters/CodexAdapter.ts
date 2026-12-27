@@ -1687,7 +1687,11 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   latestContextTokenCount?: number;
   readonly runningCompactions: Map<
     string,
-    { readonly beforeTokenCount: number | undefined; afterTokenCount?: number }
+    {
+      readonly startedAtMs: number;
+      readonly beforeTokenCount: number | undefined;
+      afterTokenCount?: number;
+    }
   >;
   readonly assistantMessagePhases: Map<
     string,
@@ -7760,6 +7764,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             context.runningCompactions.delete(nativeItemId);
           } else if (counts === undefined) {
             context.runningCompactions.set(nativeItemId, {
+              startedAtMs: DateTime.toEpochMillis(updatedAt),
               beforeTokenCount:
                 context.latestContextTokenCount ?? context.providerThread.contextUsage?.usedTokens,
             });
@@ -8054,10 +8059,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           Effect.gen(function* () {
             yield* reconnectMcp(payload.item);
             if (payload.item.type === "contextCompaction") {
+              const turn = (yield* Ref.get(activeTurns)).get(payload.turnId);
               compactionLoops.compactionCompleted(
                 payload.threadId,
                 payload.item.id,
                 payload.completedAtMs,
+                turn?.runningCompactions.get(payload.item.id),
               );
               yield* Ref.update(threadsAwaitingContextRestore, (current) =>
                 new Set(current).add(payload.threadId),

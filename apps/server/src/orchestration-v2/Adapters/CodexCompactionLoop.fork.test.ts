@@ -11,6 +11,42 @@ const MINUTE = 60_000;
 
 // rules.md#compaction-loop, with the numbers from the Windows incident trace.
 describe("compaction loop tracker", () => {
+  // 2026-12-26 ET: Codex dropped old audio twice in an otherwise healthy turn.
+  it("ignores the two short audio checkpoints even above 80% of the window", () => {
+    const tracker = makeCompactionLoopTracker();
+    tracker.tokenUsage("t", 221_766, WINDOW);
+    tracker.compactionCompleted("t", "audio1", 200, {
+      startedAtMs: 0,
+      beforeTokenCount: 221_915,
+      afterTokenCount: 143_673,
+    });
+    const first = tracker.tokenUsage("t", 221_675, WINDOW);
+    tracker.compactionCompleted("t", "audio2", 30_150, {
+      startedAtMs: 30_000,
+      beforeTokenCount: 221_927,
+      afterTokenCount: 143_947,
+    });
+    const second = tracker.tokenUsage("t", 222_053, WINDOW);
+    expect([first.kind, second.kind]).toEqual(["ignored", "ignored"]);
+  });
+
+  it("keeps the previous bad compaction across an audio checkpoint", () => {
+    const tracker = makeCompactionLoopTracker();
+    tracker.compactionCompleted("t", "c1", 0);
+    tracker.tokenUsage("t", 239_326, WINDOW);
+    tracker.compactionCompleted("t", "audio", 30_150, {
+      startedAtMs: 30_000,
+      beforeTokenCount: 221_927,
+      afterTokenCount: 143_947,
+    });
+    tracker.tokenUsage("t", 222_053, WINDOW);
+    tracker.compactionCompleted("t", "c2", 70_000);
+    expect(tracker.tokenUsage("t", 239_574, WINDOW)).toMatchObject({
+      kind: "loop",
+      evidence: { firstInputTokens: 239_326, intervalMs: 70_000 },
+    });
+  });
+
   it("trips once, on the second real request after two bad compactions within ten minutes", () => {
     const tracker = makeCompactionLoopTracker();
     // The estimate arrives with zero input while the compaction is still running.
