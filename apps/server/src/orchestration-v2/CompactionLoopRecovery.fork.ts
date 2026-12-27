@@ -56,6 +56,15 @@ export const isCompactionLoopContinuation = (message: {
 export const compactionLoopContinuationId = (threadId: ThreadId, runId: RunId) =>
   MessageId.make(`${COMPACTION_LOOP_CONTINUATION_PREFIX}${threadId}:${runId}`);
 
+// Dispatch may apply a pending switch before starting the continuation.
+export const recoverySelectionMatches = (
+  thread: OrchestrationV2ThreadProjection["thread"],
+  verified: OrchestrationV2Run["modelSelection"],
+) =>
+  modelSelectionsEqual(thread.modelSelection, verified) &&
+  (thread.pendingModelSelection === undefined ||
+    modelSelectionsEqual(thread.pendingModelSelection, verified));
+
 /** The latest executed run when it is a compaction-loop failure, which holds automation. */
 export function compactionLoopHoldingRun(projection: FailureScan): OrchestrationV2Run | undefined {
   const latest = latestExecutedRun(projection.runs);
@@ -331,7 +340,7 @@ export const planCompactionLoopRecovery = Effect.fn("CompactionLoopRecovery.plan
     );
     if (
       compactionLoopHoldingRun(current)?.id !== input.runId ||
-      !modelSelectionsEqual(current.thread.modelSelection, run.modelSelection) ||
+      !recoverySelectionMatches(current.thread, run.modelSelection) ||
       current.runs.some(isActiveRun) ||
       current.runtimeRequests.length > 0 ||
       threadClosed(current.thread) ||
@@ -448,22 +457,20 @@ export const checkCompactionLoop = Effect.fn("CompactionLoopRecovery.check")(fun
     ),
   );
   // A person may have started a newer run meanwhile; this result no longer describes the thread.
-  const currentSelection = deps.projectionStore
+  const currentThread = deps.projectionStore
     .getThreadRecords(input.threadId, ["runs"], {
       recentCommandRuns: { keepRunIds: [input.runId], omitOlderCompletedRuns: true },
     })
     .pipe(
       Effect.map(({ thread, runs }) =>
-        latestExecutedRun(runs)?.id === input.runId && !runs.some(isActiveRun)
-          ? thread.modelSelection
-          : undefined,
+        latestExecutedRun(runs)?.id === input.runId && !runs.some(isActiveRun) ? thread : undefined,
       ),
       Effect.orElseSucceed(() => undefined),
     );
-  const selection = yield* currentSelection;
-  if (selection === undefined) return "skipped" as const;
+  const thread = yield* currentThread;
+  if (thread === undefined) return "skipped" as const;
   const result =
-    sample.ok && !modelSelectionsEqual(selection, plan.input.modelSelection)
+    sample.ok && !recoverySelectionMatches(thread, plan.input.modelSelection)
       ? { ok: false as const, reason: "The selected model changed during the check." }
       : sample;
   if (!result.ok) {
@@ -491,11 +498,11 @@ export const checkCompactionLoop = Effect.fn("CompactionLoopRecovery.check")(fun
         : `${result.reason} ${HELD_SUFFIX}`,
       now: yield* DateTime.now,
     },
-    currentSelection.pipe(
+    currentThread.pipe(
       Effect.map(
         (current) =>
           current !== undefined &&
-          (!result.ok || modelSelectionsEqual(current, plan.input.modelSelection)),
+          (!result.ok || recoverySelectionMatches(current, plan.input.modelSelection)),
       ),
     ),
   );

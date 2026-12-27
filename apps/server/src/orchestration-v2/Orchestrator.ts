@@ -27650,7 +27650,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             failed?.id !== input.runId ||
             failed.status !== "failed" ||
             (input.failureCode !== undefined &&
-              !modelSelectionsEqual(thread.modelSelection, failed.modelSelection)) ||
+              !CompactionLoopRecovery.recoverySelectionMatches(thread, failed.modelSelection)) ||
             // A delegated task's failure is its delegator's to handle: task_status reports it, and
             // a plain continuation would answer no task. Local or linked, all such threads count.
             isDelegatedAppThread(thread) ||

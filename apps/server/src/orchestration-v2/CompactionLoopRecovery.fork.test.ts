@@ -66,6 +66,7 @@ const fixture = (options: { readonly delegated?: boolean; readonly newerRun?: bo
     records: {
       thread: {
         modelSelection: { ...run.modelSelection },
+        pendingModelSelection: undefined as typeof run.modelSelection | undefined,
         id: threadId,
         archivedAt: null,
         deletedAt: null,
@@ -102,7 +103,7 @@ const harness = (
   options: Parameters<typeof fixture>[0] & {
     readonly planOnly?: boolean;
     readonly reportedRoute?: string;
-    readonly switchDuringSample?: boolean;
+    readonly switchDuringSample?: "current" | "pending";
     /** Runs while the adapter waits for the native close, before it asks to sample. */
     readonly duringWait?: (state: { paused: boolean; config: object }) => void;
   } = {},
@@ -124,7 +125,13 @@ const harness = (
         checks.push(input);
         options.duringWait?.(state);
         const changed = yield* input.beforeSample ?? Effect.undefined;
-        if (options.switchDuringSample) records.thread.modelSelection.model = "other";
+        if (options.switchDuringSample === "current") records.thread.modelSelection.model = "other";
+        if (options.switchDuringSample === "pending") {
+          records.thread.pendingModelSelection = {
+            ...records.thread.modelSelection,
+            instanceId: "other",
+          };
+        }
         return changed === undefined ? check : { ok: false as const, reason: changed };
       }),
   } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
@@ -262,15 +269,17 @@ describe("compaction loop recovery check", () => {
     }),
   );
 
-  it.effect("holds recovery when the selected model changes during a successful sample", () =>
-    Effect.gen(function* () {
-      const { run, turnItems } = harness(
-        { ok: true, inputTokens: 1, window: 258_400, detail: "" },
-        { switchDuringSample: true },
-      );
-      assert.equal(yield* run, "held");
-      assert.include(notices(turnItems), "Automatic recovery stopped");
-    }),
+  it.effect.each(["current", "pending"] as const)(
+    "holds recovery when the %s selection changes during a successful sample",
+    (switchDuringSample) =>
+      Effect.gen(function* () {
+        const { run, turnItems } = harness(
+          { ok: true, inputTokens: 1, window: 258_400, detail: "" },
+          { switchDuringSample },
+        );
+        assert.equal(yield* run, "held");
+        assert.include(notices(turnItems), "Automatic recovery stopped");
+      }),
   );
 
   it.effect("keeps a failed check held and drops the stale native load", () =>
