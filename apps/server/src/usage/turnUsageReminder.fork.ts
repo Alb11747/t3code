@@ -2,10 +2,11 @@ import { providerBehindHub } from "@t3tools/contracts/threadAccount.fork";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type {
   ServerProviderUsageLimits,
+  UsageLimitSourceAccount,
   UsageLimitSourceSnapshot,
 } from "@t3tools/contracts/providerUsageLimits";
 import { accountPlanTier } from "@t3tools/shared/hubAccountLabel";
-import { remainingPercent } from "@t3tools/shared/usageLimits";
+import { accountKeyResolver, remainingPercent } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 
 type UsageProvider = Pick<
@@ -84,6 +85,49 @@ function antigravityPools(account: UsageAccount): UsageAccount[] {
   }));
 }
 
+/** Keep raw readings for controls, but count each subscription once in compact agent output. */
+export function duplicateUsageReadings(
+  native: ReadonlyArray<UsageProvider>,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  now: number,
+) {
+  const hubs = sources.flatMap((source) => source.accounts);
+  const reports = native.map(({ driver, auth, usageLimits }) => ({
+    driver,
+    email: auth.email,
+    workspaceId: auth.workspaceId,
+    usageLimits,
+  }));
+  const keyOf = accountKeyResolver([...hubs, ...reports]);
+  type Reading = UsageProvider | UsageLimitSourceAccount;
+  const hidden = new Set<Reading>();
+  const best = new Map<string, { reading: Reading; at: number }>();
+  const consider = (reading: Reading, key: string | null) => {
+    if (!key || reading.driver === "antigravity") return;
+    const limits = reading.usageLimits;
+    const checked = Date.parse(limits?.checkedAt ?? "");
+    const at =
+      limits &&
+      !limits.unavailable &&
+      !limits.needsUsageAccess &&
+      checked <= now &&
+      !("subscriptionEndsAt" in reading && Date.parse(reading.subscriptionEndsAt ?? "") <= now) &&
+      limits.windows.some((window) => !(Date.parse(window.resetsAt ?? "") <= now))
+        ? checked
+        : -Infinity;
+    const previous = best.get(key);
+    if (previous && previous.at >= at) hidden.add(reading);
+    else {
+      if (previous) hidden.add(previous.reading);
+      best.set(key, { reading, at });
+    }
+  };
+  // Prefer the hub on ties so its plan and routing information remain visible.
+  for (const account of hubs) consider(account, keyOf(account));
+  native.forEach((provider, index) => consider(provider, keyOf(reports[index]!)));
+  return hidden;
+}
+
 export function readTurnUsageSnapshot(
   providers: ReadonlyArray<UsageProvider>,
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
@@ -100,14 +144,16 @@ export function readTurnUsageSnapshot(
     provider.driver !== "antigravity" ||
     !!provider.usageLimits?.windows.length ||
     !copied.has(provider.instanceId);
+  const native = enabled.filter(
+    (provider) =>
+      !providerBehindHub(provider) &&
+      !provider.auth.subscriptionSharing &&
+      showsOwnReading(provider),
+  );
+  const hidden = duplicateUsageReadings(native, sources, now);
   const accounts: UsageAccount[] = [
-    ...enabled
-      .filter(
-        (provider) =>
-          !providerBehindHub(provider) &&
-          !provider.auth.subscriptionSharing &&
-          showsOwnReading(provider),
-      )
+    ...native
+      .filter((provider) => !hidden.has(provider))
       .map((provider) => ({
         key: JSON.stringify(["native", provider.instanceId]),
         driver: provider.driver,
@@ -120,19 +166,21 @@ export function readTurnUsageSnapshot(
         limits: provider.usageLimits,
       })),
     ...sources.flatMap((source) => [
-      ...source.accounts.map((account) => ({
-        key: JSON.stringify(["hub", source.id, account.driver, account.id]),
-        driver: account.driver,
-        label:
-          account.email?.split("@")[0] ??
-          account.routerAlias ??
-          labelOf(undefined, account.plan, account.id),
-        disambiguatedLabel: account.routerAlias ?? account.email ?? account.id,
-        ...(account.subscriptionEndsAt === undefined
-          ? {}
-          : { subscriptionEndsAt: account.subscriptionEndsAt }),
-        limits: account.usageLimits,
-      })),
+      ...source.accounts
+        .filter((account) => !hidden.has(account))
+        .map((account) => ({
+          key: JSON.stringify(["hub", source.id, account.driver, account.id]),
+          driver: account.driver,
+          label:
+            account.email?.split("@")[0] ??
+            account.routerAlias ??
+            labelOf(undefined, account.plan, account.id),
+          disambiguatedLabel: account.routerAlias ?? account.email ?? account.id,
+          ...(account.subscriptionEndsAt === undefined
+            ? {}
+            : { subscriptionEndsAt: account.subscriptionEndsAt }),
+          limits: account.usageLimits,
+        })),
       ...(source.quotaAccounts ?? []).flatMap((account) => {
         const provider = enabled.find(
           (provider) => provider.instanceId === account.providerInstanceId,

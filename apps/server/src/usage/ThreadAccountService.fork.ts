@@ -88,6 +88,7 @@ import { routerHolds, routerProviderOf } from "./cliproxyApi.ts";
 import { makeAntigravityUsageFreshener } from "./antigravityUsageFreshness.fork.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 import * as UsageResetSnoozeService from "./UsageResetSnoozeService.fork.ts";
+import { duplicateUsageReadings } from "./turnUsageReminder.fork.ts";
 import { usageResetAtFor } from "./usageResetSnooze.fork.ts";
 
 const fail = (detail: string) => new ThreadAccountError({ detail });
@@ -1871,8 +1872,14 @@ export const make = Effect.gen(function* () {
       readUsageSettings,
     ]);
     const agentsCanRedeemResetCredits = agentsCanRedeemResetCreditsOf(settings);
-    const native = providerList.flatMap((provider) =>
-      provider.enabled && provider.usageLimits && !behindHub(provider)
+    const now = yield* Clock.currentTimeMillis;
+    const selected = snapshots.filter(
+      (source) => input.sourceId === undefined || source.id === input.sourceId,
+    );
+    const direct = providerList.filter((provider) => provider.enabled && !behindHub(provider));
+    const hidden = input.detail ? undefined : duplicateUsageReadings(direct, selected, now);
+    const native = direct.flatMap((provider) =>
+      provider.usageLimits && !hidden?.has(provider)
         ? [
             {
               instanceId: provider.instanceId,
@@ -1883,7 +1890,6 @@ export const make = Effect.gen(function* () {
           ]
         : [],
     );
-    const now = yield* Clock.currentTimeMillis;
     const antigravityInstances = providerList
       .filter((provider) => provider.enabled && provider.driver === "antigravity")
       .map((provider) => provider.instanceId);
@@ -1900,7 +1906,7 @@ export const make = Effect.gen(function* () {
               ),
             );
     const hubs: ThreadAccountUsage["hubs"] = yield* Effect.forEach(
-      snapshots.filter((source) => input.sourceId === undefined || source.id === input.sourceId),
+      selected,
       (source) =>
         routing({ sourceId: source.id }).pipe(
           // Stock hubs have no quota router to read.
@@ -1916,17 +1922,19 @@ export const make = Effect.gen(function* () {
                 ? { codexCreditPolicy: source.codexCreditPolicy }
                 : {}),
               ...(source.error ? { error: source.error } : {}),
-              accounts: accounts.map((account): AccountUsageSummary => ({
-                driver: account.driver,
-                ...(nameOf(account) === undefined ? {} : { account: nameOf(account) }),
-                ...(account.subscriptionEndsAt
-                  ? { subscriptionEndsAt: account.subscriptionEndsAt }
-                  : {}),
-                ...usageSummary(account.usageLimits),
-                ...(account.driver === "codex"
-                  ? codexHubUsage(source.codexCreditPolicy, account.routerAlias)
-                  : {}),
-              })),
+              accounts: accounts
+                .filter((_, i) => !hidden?.has(source.accounts[i]!))
+                .map((account): AccountUsageSummary => ({
+                  driver: account.driver,
+                  ...(nameOf(account) === undefined ? {} : { account: nameOf(account) }),
+                  ...(account.subscriptionEndsAt
+                    ? { subscriptionEndsAt: account.subscriptionEndsAt }
+                    : {}),
+                  ...usageSummary(account.usageLimits),
+                  ...(account.driver === "codex"
+                    ? codexHubUsage(source.codexCreditPolicy, account.routerAlias)
+                    : {}),
+                })),
               ...(source.quotaAccounts
                 ? {
                     quotaAccounts: source.quotaAccounts.map((account) =>

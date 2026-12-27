@@ -191,3 +191,29 @@ describe("turn usage reminder", () => {
     expect(readTurnUsageSnapshot([provider], sources, NOW)?.text).toBe(text);
   });
 });
+
+it("counts a direct login and its hub copy once using the freshest reading", () => {
+  const direct = {
+    ...NATIVE,
+    driver: CLAUDE,
+    auth: { ...NATIVE.auth, email: "WORK@example.com" },
+    usageLimits: { ...LIMITS, checkedAt: "2026-12-05T09:05:00Z" },
+  };
+  const source = { ...HUB, accounts: [HUB.accounts[0]!] };
+  const snapshot = readTurnUsageSnapshot([direct], [source], NOW);
+  expect(snapshot?.text).toContain("58% left");
+  expect(snapshot?.text).not.toContain("exhausted");
+  const otherWorkspace = {
+    ...source,
+    accounts: [{ ...source.accounts[0]!, workspaceId: "second" }],
+  };
+  const separate = readTurnUsageSnapshot(
+    [{ ...direct, auth: { ...direct.auth, workspaceId: "first" } }],
+    [otherWorkspace],
+    NOW,
+  );
+  expect(separate?.windows.size).toBe(4);
+  const unavailable = { ...direct, usageLimits: { ...direct.usageLimits, windows: [] } };
+  expect(readTurnUsageSnapshot([unavailable], [source], NOW)?.text).toContain("exhausted");
+  expect(snapshot?.windows.size).toBe(2);
+});

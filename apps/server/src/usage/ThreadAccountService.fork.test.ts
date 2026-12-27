@@ -102,6 +102,7 @@ function savedAccount(commands: ReadonlyArray<OrchestrationV2ServerCommand>) {
 }
 
 function testLayer(input: {
+  readonly nativeCopy?: boolean;
   readonly owner?: string | null;
   readonly current?: string | null;
   readonly blockedUntil?: string;
@@ -207,7 +208,20 @@ function testLayer(input: {
         } as never),
     }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
-      getProviders: Effect.succeed(runsCodex ? [claude, codex] : [claude]),
+      getProviders: Effect.succeed(
+        input.nativeCopy
+          ? [
+              {
+                ...provider,
+                enabled: true,
+                auth: { status: "authenticated" as const, email: "work@example.com" },
+                usageLimits: snapshots[0]!.accounts[0]!.usageLimits,
+              },
+            ]
+          : runsCodex
+            ? [claude, codex]
+            : [claude],
+      ),
     }),
     Layer.mock(UsageLimitSources.UsageLimitSources)({
       current: Effect.succeed(sources),
@@ -2219,3 +2233,11 @@ describe("accountNamesIn", () => {
     ]);
   });
 });
+
+it.effect("summarizes a direct login only once but keeps both sources in detail", () =>
+  Effect.gen(function* () {
+    const service = yield* ThreadAccountService.make;
+    expect((yield* service.usage({})).native).toHaveLength(0);
+    expect((yield* service.usage({ detail: true })).native).toHaveLength(1);
+  }).pipe(Effect.provide(testLayer({ nativeCopy: true }))),
+);
