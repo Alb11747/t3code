@@ -2345,6 +2345,7 @@ export const layer = Layer.effect(
     // and a clock that was ahead leaves them further away than the schedule allows.
     const correctSlots = Effect.fn("ScheduledTaskService.correctSlots")(function* (
       now: DateTime.Zoned,
+      firstPoll: boolean,
     ) {
       const rows = yield* sql<{
         readonly task_id: string;
@@ -2358,6 +2359,10 @@ export const layer = Layer.effect(
           MAX(updated_at, COALESCE(last_run_at, updated_at)) AS saved_at
         FROM scheduled_tasks
         WHERE enabled = 1 AND next_run_at IS NOT NULL AND last_run_status <> 'running'
+          -- A script may choose a slot outside its cadence. Startup alone is no evidence of drift.
+          AND (${firstPoll ? 1 : 0} = 0 OR NOT EXISTS (
+            SELECT 1 FROM fork_scheduled_task_scripts s WHERE s.task_id = scheduled_tasks.task_id
+          ))
       `.pipe(NodeSqliteClient.readOnly);
       for (const row of rows) {
         const schedule = yield* Effect.option(decodeScheduleJson(row.schedule_json));
@@ -2401,7 +2406,7 @@ export const layer = Layer.effect(
           clock.returned ||
           (clock.behind && !(yield* dueTasks.isIdle(nowMs)))
         ) {
-          yield* correctSlots(now).pipe(
+          yield* correctSlots(now, previousZone === null).pipe(
             Effect.mapError((cause) =>
               taskError("Could not correct the next run of schedule tasks.", { cause }),
             ),

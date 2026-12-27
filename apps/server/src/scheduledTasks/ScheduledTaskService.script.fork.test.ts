@@ -256,7 +256,7 @@ const run = <A, E>(
   );
 
 it.effect("a skipping script records its check and state and moves the next run", () =>
-  run((service, { launches, next, seen }) =>
+  run((service, { launches, next, seen, runDueWork }) =>
     Effect.gen(function* () {
       const created = yield* service.upsert(yield* decodeInput(input));
       expect(created.task.script).toEqual({ source: "return true;", state: null, lastCheck: null });
@@ -269,6 +269,8 @@ it.effect("a skipping script records its check and state and moves the next run"
       expect(result.threadId).toBeNull();
       expect(yield* Ref.get(launches)).toEqual([]);
       expect((yield* Ref.get(seen))[0]).toMatchObject({ trigger: "manual", stateJson: null });
+      // First scheduler poll, as on restart, must respect the script's longer deferral.
+      yield* Effect.flatten(Ref.get(runDueWork));
       const [task] = (yield* service.list()).tasks;
       expect(task).toMatchObject({
         lastRunStatus: "never",
