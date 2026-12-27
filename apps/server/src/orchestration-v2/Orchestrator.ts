@@ -19376,6 +19376,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
+    if (
+      queuedRun.afterCompactionMessageId !== undefined &&
+      command.modelSelection !== undefined &&
+      modelSelection.instanceId !== queuedRun.providerInstanceId
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "This message follows a compaction. Cancel and resend it to use another provider instance.",
+      });
+    }
     yield* ensureGoalCommandSupported(
       command,
       { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },

@@ -42,7 +42,10 @@ const adapter = {
 } as ProviderAdapter.ProviderAdapter["Service"];
 const layerTest = ProviderReplayHarness.layerWithRegistry(
   { name: "compaction-queue" },
-  ProviderAdapterRegistry.layerFromAdapters([adapter]),
+  ProviderAdapterRegistry.layerFromAdapters([
+    adapter,
+    { ...adapter, instanceId: ProviderInstanceId.make("codex-other") },
+  ]),
   { runEffectWorker: false },
 );
 const layerBatchTest = ProviderReplayHarness.layerWithRegistry(
@@ -420,6 +423,31 @@ it.effect.each([
         return;
       }
       yield* orchestrator.dispatch(send);
+      if (compacted && !beforeSend) {
+        const queued = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs.find(
+          (run) => run.userMessageId === messageId,
+        )!;
+        const edit = {
+          type: "queued-run.edit",
+          threadId,
+          runId: queued.id,
+          text: "Continue",
+          modelSelection: { ...modelSelection, model: "other-model" },
+        } as const;
+        yield* orchestrator.dispatch({ ...edit, commandId: CommandId.make("same-instance") });
+        const changed = yield* Effect.result(
+          orchestrator.dispatch({
+            ...edit,
+            commandId: CommandId.make("other-instance"),
+            text: "Wrong conversation",
+            modelSelection: {
+              ...modelSelection,
+              instanceId: ProviderInstanceId.make("codex-other"),
+            },
+          }),
+        );
+        expect(changed._tag).toBe("Failure");
+      }
       if (!beforeSend) yield* sink.write({ events: terminalEvents });
       yield* orchestrator.resumeQueuedRuns;
       // A replay after a partial send must retain the persisted prerequisite.
@@ -427,6 +455,10 @@ it.effect.each([
       const current = yield* orchestrator.getThreadRecords(threadId, ["runs", "messages"]);
       const next = current.runs.find((run) => run.userMessageId === messageId)!;
       expect(next.status).toBe("starting");
+      if (compacted && !beforeSend) {
+        expect(next.modelSelection).toEqual({ ...modelSelection, model: "other-model" });
+        expect(current.messages.find((message) => message.id === messageId)?.text).toBe("Continue");
+      }
       expect(current.messages.filter((message) => message.id === messageId)).toHaveLength(1);
       // One sent after its compaction succeeded starts directly and never waits on it.
       expect(next.afterCompactionMessageId).toBe(
