@@ -25642,6 +25642,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.dispatchMode.type === "defer_start" ||
         (command.nowDelivery === true && command.dispatchMode.type === "steer_active"))
     ) {
+      // Either preflight can commit a self-switch before dispatchMessage sees the picker.
+      const before =
+        command.modelSelection &&
+        command.scheduledTaskId === undefined &&
+        !isBufferedProviderNotification(command)
+          ? yield* findThread(command.threadId)
+          : null;
       yield* mapDispatchError(command)(
         requeueUnreadSteers(command.threadId).pipe(
           Effect.andThen(
@@ -25652,6 +25659,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         ),
       );
+      if (
+        before?.pendingModelSelection &&
+        command.modelSelection &&
+        modelSelectionsEqual(command.modelSelection, before.modelSelection)
+      ) {
+        const after = yield* findThread(command.threadId);
+        if (after && modelSelectionsEqual(after.modelSelection, before.pendingModelSelection)) {
+          command = { ...command, modelSelection: after.modelSelection };
+        }
+      }
     }
 
     if (

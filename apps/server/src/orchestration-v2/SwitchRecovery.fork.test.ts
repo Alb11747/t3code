@@ -639,3 +639,21 @@ it.effect.each([false, true])(
       });
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect.each([false, true])(
+  "resolves the picker when a send beats the run-end switch (distinct=%s)",
+  (distinct) =>
+    Effect.gen(function* () {
+      const { read, setStatus, send, defer } = yield* setup;
+      yield* defer;
+      yield* setStatus("completed");
+      const pick = distinct ? { ...first, model: "another" } : first;
+      yield* send("later", undefined, pick);
+      const snapshot = yield* read;
+      expect(snapshot.thread.pendingModelSelection).toBeUndefined();
+      expect(snapshot.runs.find((run) => run.userMessageId === "later")).toMatchObject({
+        status: "starting",
+        modelSelection: distinct ? pick : next,
+      });
+    }).pipe(Effect.provide(layer)),
+);
