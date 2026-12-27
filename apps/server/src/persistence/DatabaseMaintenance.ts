@@ -391,23 +391,24 @@ const make = Effect.gen(function* () {
           yield* onStep("vacuum");
           // VACUUM is required to enable incremental auto_vacuum on existing databases.
           yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
-          // Fork: the system temp directory may sit outside an antivirus exclusion for the data
-          // directory, which slowed a 22 GiB copy to a few MB/s. Process-wide; reset after. A
-          // directory SQLite refuses (Windows' read-only attribute) keeps the default location.
-          const resolvedPath = yield* fs
-            .realPath(databasePath)
-            .pipe(Effect.orElseSucceed(() => databasePath));
+          // Only the database volume passed the space check. SQLite may silently ignore
+          // unsupported pragmas, so verify the process-wide override and reset it afterwards.
+          const directory = path.dirname(resolved);
           yield* Effect.acquireUseRelease(
-            sql
-              .unsafe(
-                `PRAGMA temp_store_directory = '${path.dirname(resolvedPath).replaceAll("'", "''")}'`,
-              )
-              .pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("VACUUM keeps the system temporary directory", { cause }),
-                ),
-              ),
-            () => sql`VACUUM`,
+            sql.unsafe(`PRAGMA temp_store_directory = '${directory.replaceAll("'", "''")}'`),
+            () =>
+              Effect.gen(function* () {
+                const [row] = yield* sql<{
+                  temp_store_directory: string;
+                }>`PRAGMA temp_store_directory`;
+                if (row?.temp_store_directory !== directory) {
+                  return yield* new DatabaseCompactError({
+                    path: databasePath,
+                    cause: new Error("SQLite did not select the checked temporary directory."),
+                  });
+                }
+                yield* sql`VACUUM`;
+              }),
             () => sql`PRAGMA temp_store_directory = ''`.pipe(Effect.ignore),
           );
           // VACUUM renumbers implicit rowids, so the receipt scan mark no longer names a row.
