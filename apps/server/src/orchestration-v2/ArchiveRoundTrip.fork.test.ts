@@ -35,12 +35,12 @@ const legacy = NodeModule.createRequire(import.meta.url)(
     options: object,
   ) => Promise<{ restored: number; missing: number; segmentsDone: number }>;
   verify: (options: object) => { problems: string[] };
-  view: (options: object) => { output: string }[];
+  view: (options: object) => { output: unknown }[];
 };
 
-it.effect.each([false, true])(
-  "round trips one CLI stub through step retention (expire first=%s)",
-  (expire) =>
+it.effect.each(["no expiry", "text", "image", "resource", "quoted neighbor"] as const)(
+  "round trips one CLI stub through step retention (%s)",
+  (kind) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -59,7 +59,19 @@ it.effect.each([false, true])(
         const now = yield* DateTime.now;
         const threadId = ThreadId.make("thread:two-archives");
         const itemId = TurnItemId.make("tool");
-        const output = "original output ".repeat(1000);
+        const binary = "a".repeat(12000);
+        const output =
+          kind === "image" || kind === "resource"
+            ? [
+                { type: "text", text: "x".repeat(5000) },
+                kind === "image"
+                  ? { type: kind, data: binary, mimeType: "image/png" }
+                  : {
+                      type: kind,
+                      resource: { blob: binary, mimeType: "application/octet-stream" },
+                    },
+              ]
+            : "original output ".repeat(1000);
         const sink = yield* EventSink.EventSinkV2;
         const maintenance = yield* Maintenance.ProjectionMaintenanceV2;
         const steps = (yield* Steps.StepArchive)!;
@@ -101,7 +113,20 @@ it.effect.each([false, true])(
         expect((yield* Effect.promise(() => legacy.run(options))).rows).toBe(1);
         const stub = yield* read;
         expect(stub[0]?.payload_json).toContain("[t3-archive:");
-        if (expire) {
+        if (kind === "image" || kind === "resource")
+          expect(stub[0]?.payload_json).toContain('--item tool"');
+        if (kind === "quoted neighbor") {
+          yield* sql`UPDATE orchestration_v2_projection_turn_items
+            SET payload_json = replace(payload_json, '--item tool', '--item tool-extra')
+            WHERE turn_item_id = ${itemId}`;
+          expect((yield* maintenance.pruneSteps({ keepCopy: true })).expiredOutputCount).toBe(1);
+          expect(yield* Effect.promise(() => legacy.restore(options))).toMatchObject({
+            restored: 0,
+            changed: 1,
+          });
+          return;
+        }
+        if (kind !== "no expiry") {
           expect((yield* maintenance.pruneSteps({ keepCopy: true })).expiredOutputCount).toBe(0);
           expect(yield* read).toEqual(stub);
         }
