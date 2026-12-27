@@ -9,6 +9,7 @@ import {
 import type * as DateTime from "effect/DateTime";
 import type {
   OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
   OrchestrationV2TurnItem,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ConversationMessage,
@@ -58,9 +59,11 @@ export function refusalNotice(
 
 // Clients can send the unchanged picker with every prompt. Keep later explicit picks and
 // buffered output on their own providers, including while a message is held.
-export function* inheritedQueue(
+export function* queueSelectionUpdates(
   projection: OrchestrationV2ThreadProjection,
   follows: (message: OrchestrationV2ConversationMessage) => boolean,
+  now: DateTime.Utc,
+  scope: "deferred" | "queued-provider-change",
 ) {
   const byId = new Map(projection.messages.map((message) => [message.id, message]));
   const pinnedCompactions = new Set<MessageId>();
@@ -84,13 +87,36 @@ export function* inheritedQueue(
     // Keep the whole group together until compaction runs. Completed prerequisites must
     // still detach when the switch applies. A previous switch can leave reservations stale.
     const group = run.afterCompactionMessageId ?? run.userMessageId;
-    if (pinnedCompactions.has(group) && queued.has(group)) {
-      if (message.followsThreadSelection)
-        yield { run, inherited: message, pin: projection.thread.modelSelection };
+    // Ordinary prompts change only groups already following the thread. Other explicit
+    // reservations retain their models, even when they match the outgoing picker.
+    if (
+      scope === "queued-provider-change" &&
+      (!queued.has(group) || !byId.get(group)?.followsThreadSelection)
+    )
       continue;
+    const pinned = pinnedCompactions.has(group) && queued.has(group);
+    if (pinned && !message.followsThreadSelection) continue;
+    const inherit = !follows(message);
+    if (inherit && !modelSelectionsEqual(run.modelSelection, projection.thread.modelSelection))
+      continue;
+    if (scope === "queued-provider-change" && !pinned && !inherit) continue;
+    const pin = pinned ? projection.thread.modelSelection : undefined;
+    const events: Array<Omit<OrchestrationV2DomainEvent, "id">> = [];
+    const common = { threadId: run.threadId, runId: run.id, occurredAt: now };
+    if (pin || inherit) {
+      events.push({
+        ...common,
+        type: "message.updated",
+        payload: { ...message, followsThreadSelection: pin ? undefined : true, updatedAt: now },
+      });
     }
-    if (follows(message)) yield { run, inherited: undefined };
-    else if (modelSelectionsEqual(run.modelSelection, projection.thread.modelSelection))
-      yield { run, inherited: message };
+    if (pin) {
+      events.push({
+        ...common,
+        type: "run.updated",
+        payload: { ...run, modelSelection: pin, providerInstanceId: pin.instanceId },
+      });
+    }
+    yield { run, events, pinned };
   }
 }

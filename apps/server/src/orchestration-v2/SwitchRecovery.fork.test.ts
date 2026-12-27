@@ -18,6 +18,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { CODEX_COMPACTION_LOOP_CODE } from "./Adapters/CodexCompactionLoop.fork.ts";
 import { compactionLoopContinuationId } from "./CompactionLoopRecovery.fork.ts";
+import { EffectOutboxV2 } from "./EffectOutbox.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { selfSelection } from "./PendingSelection.fork.ts";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
@@ -60,7 +61,7 @@ const setup = Effect.gen(function* () {
     createdBy: "user",
     creationSource: "web",
   });
-  const send = (text: string, compactFirst?: true) =>
+  const send = (text: string, compactFirst?: true, modelSelection?: typeof first) =>
     engine.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make("send:" + text),
@@ -69,7 +70,7 @@ const setup = Effect.gen(function* () {
       text,
       attachments: [],
       dispatchMode: { type: "queue_after_active" },
-      ...(compactFirst ? { compactFirst, modelSelection: first } : {}),
+      ...(compactFirst ? { compactFirst, modelSelection: first } : { modelSelection }),
       createdBy: "user",
       creationSource: "web",
     });
@@ -489,4 +490,86 @@ it.effect.each([
       target.instanceId,
     ]);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect.each(["cross", "same", "unchanged picker", "text only"] as const)(
+  "keeps compact-and-send together when an earlier queued prompt changes the model (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const { engine, store, now, read, setStatus, send, defer } = yield* setup;
+      const outbox = yield* EffectOutboxV2;
+      const c = { ...(scenario === "same" ? next : first), model: "C" };
+      const distinct = scenario === "cross" || scenario === "same";
+      const edited = { ...next, model: "edited" };
+      yield* defer;
+      yield* send("ahead");
+      yield* send("C", undefined, c);
+      yield* send("after", true);
+      yield* send("sibling", true);
+      yield* setStatus("completed");
+      yield* engine.resumeQueuedRuns;
+      const switched = yield* read;
+      expect(switched.thread.modelSelection).toEqual(next);
+      expect(switched.messages.find((m) => m.id === "after:compact")?.followsThreadSelection).toBe(
+        true,
+      );
+      const after = switched.runs.find((r) => r.userMessageId === "after")!;
+      yield* engine.dispatch({
+        type: "queued-run.edit",
+        threadId,
+        runId: after.id,
+        commandId: CommandId.make("edit"),
+        ...(scenario === "text only" ? {} : { modelSelection: distinct ? edited : next }),
+        text: "edited",
+      });
+      const delivery = (id: string) =>
+        Effect.gen(function* () {
+          const snapshot = yield* read;
+          const run = snapshot.runs.find((r) => r.userMessageId === id)!;
+          const effects = yield* outbox.listByCommandId(
+            CommandId.make("command:system:start-queued:" + run.id),
+          );
+          const starts = effects.filter(
+            (e) => e.request.type === "provider-turn.start" && e.request.runId === run.id,
+          ).length;
+          return { run, starts, thread: snapshot.thread.modelSelection };
+        });
+      const finish = (id: string) =>
+        Effect.gen(function* () {
+          const { run, starts } = yield* delivery(id);
+          expect([run.status, starts]).toEqual(["starting", 1]);
+          yield* store.apply({
+            id: EventId.make("finish-" + id),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          });
+          yield* engine.resumeQueuedRuns;
+          return run.modelSelection;
+        });
+      expect(yield* finish("ahead")).toEqual(next);
+      expect((yield* delivery("C")).thread).toEqual(c);
+      expect(yield* finish("C")).toEqual(c);
+      const compact = (yield* delivery("after:compact")).run;
+      yield* store.apply(
+        turnItemUpdatedEvent(
+          "completed-compaction",
+          makeTurnItem(threadId, TurnItemId.make("compact"), now, {
+            type: "compaction",
+            driver: ProviderDriverKind.make("codex"),
+            ordinal: 10,
+            nodeId: compact.rootNodeId,
+            runId: compact.id,
+            providerThreadId: compact.providerThreadId,
+          }),
+        ),
+      );
+      expect(yield* finish("after:compact")).toEqual(scenario === "cross" ? next : c);
+      const expected = distinct ? edited : c;
+      expect(yield* finish("after")).toEqual(expected);
+      expect(yield* finish("sibling")).toEqual(scenario === "cross" ? next : expected);
+      expect((yield* delivery("after")).starts).toBe(1);
+    }).pipe(Effect.provide(layer)),
 );

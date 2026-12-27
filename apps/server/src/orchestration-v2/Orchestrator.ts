@@ -133,7 +133,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
-import { inheritedQueue, refusalNotice, selfSelection } from "./PendingSelection.fork.ts";
+import { queueSelectionUpdates, refusalNotice, selfSelection } from "./PendingSelection.fork.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -4627,32 +4627,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
       const append = emit(events, command);
-      for (const { run, inherited, pin } of inheritedQueue(
+      for (const { run, events: updates, pinned } of queueSelectionUpdates(
         projection,
         followsCurrentConversation,
+        now,
+        "deferred",
       )) {
-        if (inherited) {
-          yield* append({
-            type: "message.updated",
-            threadId,
-            runId: run.id,
-            occurredAt: now,
-            payload: {
-              ...inherited,
-              followsThreadSelection: pin ? undefined : true,
-              updatedAt: now,
-            },
-          });
-        }
-        if (pin) {
-          yield* append({
-            type: "run.updated",
-            threadId,
-            runId: run.id,
-            occurredAt: now,
-            payload: { ...run, modelSelection: pin, providerInstanceId: pin.instanceId },
-          });
-        } else if (
+        for (const update of updates) yield* append(update);
+        if (
+          !pinned &&
           run.afterCompactionMessageId &&
           (yield* prerequisiteCompaction(run)).state === "succeeded"
         ) {
@@ -5793,6 +5776,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   payload: thread,
                 },
               ]),
+          ...(queuedRun.providerInstanceId !== projection.thread.modelSelection.instanceId
+            ? Array.from(
+                queueSelectionUpdates(
+                  projection,
+                  followsCurrentConversation,
+                  now,
+                  "queued-provider-change",
+                ),
+              ).flatMap((group) => group.events)
+            : []),
           ...(selectionChanged
             ? [
                 {
