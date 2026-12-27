@@ -139,8 +139,25 @@ export function runProjectServiceDeletionForkSuite({
             status: "queued" as const,
           },
         };
+        const unread = {
+          ...retryEvent,
+          id: EventId.make("unread-fyi"),
+          payload: {
+            ...retryEvent.payload,
+            id: RunId.make("run:unread"),
+            ordinal: 3,
+            inboxOnly: true as const,
+          },
+        };
+        yield* sink.write({ events: [unread] });
         const lateEvents = [
           retryEvent,
+          {
+            ...unread,
+            id: EventId.make("promote-unread"),
+            type: "run.updated" as const,
+            payload: { ...unread.payload, inboxOnly: undefined },
+          },
           {
             ...retryEvent,
             id: EventId.make("retry-before-delete"),
@@ -184,7 +201,11 @@ export function runProjectServiceDeletionForkSuite({
         assert.isTrue(Option.isSome(yield* service.getById(b)));
         const survivor = yield* orchestrator.getThreadProjection(nested.threadId);
         assert.isNull(survivor.thread.deletedAt);
-        assert.lengthOf(survivor.runs, 1);
+        assert.deepEqual(
+          survivor.runs.map(({ id }) => id),
+          [run.id, unread.payload.id],
+        );
+        assert.isTrue(survivor.runs[1]?.inboxOnly);
       }).pipe(
         Effect.provide(
           Layer.merge(

@@ -18,7 +18,12 @@ class DelegatedProjectRemovedError extends Schema.TaggedError<DelegatedProjectRe
 export function make(sql: SqlClient.SqlClient) {
   // One EventSink owns this environment's writer. Overlapping delete calls hold independent claims.
   const deleting = new Map<ProjectId, number>();
-  const activeStatuses = sql.in(active);
+  // Only an unread FYI without a deadline can stay queued forever without starting work.
+  const activeWork = sql`status IN ${sql.in(active)} AND NOT (
+    status = 'queued' AND json_extract(payload_json, '$.inboxOnly') IS 1
+    AND json_extract(payload_json, '$.inboxFlushAt') IS NULL
+    AND json_extract(payload_json, '$.deliveryUncertain') IS NOT 1
+  )`;
   const blockedChild = (input: { owner: ProjectId } | { threads: ReadonlySet<ThreadId> }) =>
     sql<{ thread_id: ThreadId; title: string }>`
       WITH RECURSIVE owners(child_id, owner_id) AS (
@@ -26,7 +31,7 @@ export function make(sql: SqlClient.SqlClient) {
         WHERE e.origin = 'app_owned' AND e.child_thread_id IN (
           ${
             "owner" in input
-              ? sql`SELECT r.thread_id FROM orchestration_v2_projection_runs r WHERE r.status IN ${activeStatuses}`
+              ? sql`SELECT r.thread_id FROM orchestration_v2_projection_runs r WHERE ${activeWork}`
               : sql`SELECT value FROM json_each(${JSON.stringify([...input.threads])})`
           }
         )
@@ -68,7 +73,7 @@ export function make(sql: SqlClient.SqlClient) {
   ) => {
     if (!active.some((status) => status === event.payload.status)) return Effect.succeed(false);
     if (event.type === "run.created") return Effect.succeed(true);
-    return sql`SELECT 1 FROM orchestration_v2_projection_runs WHERE run_id = ${event.payload.id} AND status IN ${activeStatuses}`.pipe(
+    return sql`SELECT 1 FROM orchestration_v2_projection_runs WHERE run_id = ${event.payload.id} AND ${activeWork}`.pipe(
       Effect.map((rows) => rows.length === 0),
     );
   };
