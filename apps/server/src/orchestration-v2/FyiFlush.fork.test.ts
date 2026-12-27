@@ -1563,120 +1563,199 @@ it.effect.each([
   "timed completion",
   "timed snoozed",
   "unsubscribe",
-] as const)(
-  "rechecks a subscriber's unread owner report at delivery (%s)",
-  (mode) =>
+] as const)("rechecks a subscriber's unread owner report at delivery (%s)", (mode) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setupSubscriptions;
+      const engine = yield* Orchestrator.OrchestratorV2;
+      yield* engine.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("subscribe:also-owner"),
+        threadId: ownerId,
+        subscribeTo: [{ threadId: childId }],
+        ...(mode.startsWith("timed") || mode === "unsubscribe"
+          ? { subscriptionDeliverWithinMinutes: 5 }
+          : {}),
+      });
+      if (mode.startsWith("busy")) yield* sendTo(ownerId, "owner-work");
+      const id = yield* finishSourceTurn(
+        childId,
+        "shared",
+        mode === "busy stop" ? "interrupted" : mode.endsWith("failure") ? "failed" : "completed",
+      );
+      if (mode === "two turns") yield* finishSourceTurn(childId, "second");
+      if (mode === "unsubscribe") {
+        yield* engine.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("unsubscribe:owner"),
+          threadId: ownerId,
+          subscribeTo: [],
+        });
+        yield* TestClock.adjust(6 * MINUTE_MS);
+        expect(yield* statuses(ownerId)).toEqual(["queued"]);
+        expect((yield* prepareOwnerPrompt)?.blocks[0]).toContain("which reports to you");
+        return;
+      }
+      yield* engine.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("clear:owner"),
+        threadId: childId,
+        reportTo: null,
+      });
+      if (
+        mode === "timed changed failure" ||
+        mode === "timed completion" ||
+        mode === "timed snoozed"
+      ) {
+        yield* engine.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("later-deadline"),
+          threadId: ownerId,
+          subscriptionDeliverWithinMinutes: 60,
+        });
+      }
+      if (mode === "timed completion" || mode === "timed snoozed") {
+        if (mode === "timed snoozed")
+          yield* engine.dispatch({
+            type: "thread.snooze",
+            commandId: CommandId.make("snooze:owner"),
+            threadId: ownerId,
+            snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 10 })),
+          });
+        yield* TestClock.adjust((mode === "timed snoozed" ? 9 : 4) * MINUTE_MS);
+        expect(yield* statuses(ownerId)).toEqual(["queued"]);
+        yield* TestClock.adjust(MINUTE_MS);
+        const sent = (yield* ownerNotices).filter(({ run }) => run.status === "starting");
+        expect(sent).toHaveLength(1);
+        expect(sent[0]!.message.text).toContain("quiet review");
+        return;
+      }
+      if (mode.startsWith("busy")) {
+        const work = runFor((yield* runsOf(ownerId)).runs, "owner-work")!;
+        expect((yield* ownerNotices)[0]?.run).toMatchObject({ status: "queued" });
+        const now = yield* DateTime.now;
+        yield* record({
+          type: "run.updated",
+          id: EventId.make("event:owner-finished"),
+          threadId: ownerId,
+          runId: work.id,
+          occurredAt: now,
+          payload: { ...work, status: "completed", startedAt: now, completedAt: now },
+        });
+      }
+      if (mode === "resubscribed") {
+        for (const subscribeTo of [[], [{ threadId: childId }]]) {
+          yield* engine.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`resubscribe:${subscribeTo.length}`),
+            threadId: ownerId,
+            subscribeTo,
+          });
+        }
+      }
+      if (mode === "expired failure" || mode.startsWith("timed")) {
+        yield* TestClock.adjust(2 * MINUTE_MS);
+        const pending = (yield* runsOf(ownerId)).runs.filter((run) => run.status !== "cancelled");
+        expect(pending.map((run) => run.status)).toEqual(["queued"]);
+        if (mode.startsWith("timed")) {
+          yield* TestClock.adjust(3 * MINUTE_MS);
+          const started = (yield* runsOf(ownerId)).runs.filter((run) => run.status === "starting");
+          expect(started.map((run) => run.userMessageId)).toEqual([pending[0]!.userMessageId]);
+          expect(isSubscriptionNotice(pending[0]!.userMessageId)).toBe(true);
+          return;
+        }
+      }
+      const prepared = yield* prepareOwnerPrompt;
+      if (mode === "resubscribed") {
+        expect(prepared).toBeUndefined();
+        return;
+      }
+      expect(prepared?.blocks).toHaveLength(1);
+      expect(prepared?.blocks[0]).toContain("quiet review");
+      expect(prepared?.blocks[0]).toContain(mode === "two turns" ? "finished 2 turns" : id);
+    }),
+  ).pipe(
+    Effect.provide(
+      Layer.merge(layerFor(), IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
+    ),
+  ),
+);
+
+it.effect.each([false, true])(
+  "keeps one subscription run when a settle notice outlives ownership (read=%s)",
+  (read) =>
     Effect.scoped(
       Effect.gen(function* () {
         yield* setupSubscriptions;
         const engine = yield* Orchestrator.OrchestratorV2;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
         yield* engine.dispatch({
           type: "thread.metadata.update",
           commandId: CommandId.make("subscribe:also-owner"),
           threadId: ownerId,
           subscribeTo: [{ threadId: childId }],
-          ...(mode.startsWith("timed") || mode === "unsubscribe"
-            ? { subscriptionDeliverWithinMinutes: 5 }
-            : {}),
         });
-        if (mode.startsWith("busy")) yield* sendTo(ownerId, "owner-work");
-        const id = yield* finishSourceTurn(
-          childId,
-          "shared",
-          mode === "busy stop" ? "interrupted" : mode.endsWith("failure") ? "failed" : "completed",
-        );
-        if (mode === "two turns") yield* finishSourceTurn(childId, "second");
-        if (mode === "unsubscribe") {
-          yield* engine.dispatch({
-            type: "thread.metadata.update",
-            commandId: CommandId.make("unsubscribe:owner"),
-            threadId: ownerId,
-            subscribeTo: [],
-          });
-          yield* TestClock.adjust(6 * MINUTE_MS);
-          expect(yield* statuses(ownerId)).toEqual(["queued"]);
-          expect((yield* prepareOwnerPrompt)?.blocks[0]).toContain("which reports to you");
-          return;
+        yield* engine.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("settle:owner"),
+          threadId: childId,
+          reportTo: { threadId: ownerId, on: "settle" },
+        });
+        if (!read) yield* sendTo(ownerId, "owner-work");
+        yield* sendTo(childId, "done");
+        yield* sendTo(childId, "cancelled");
+        const [first, second] = (yield* runsOf(childId)).runs;
+        const now = yield* DateTime.now;
+        // Drive both reactions before the queue worker can start the second turn.
+        for (const turn of [
+          { ...first!, status: "completed" as const, startedAt: now },
+          { ...second!, status: "cancelled" as const, queuePosition: null },
+        ]) {
+          const event = {
+            type: "run.updated",
+            id: EventId.make("event:" + turn.status),
+            threadId: childId,
+            runId: turn.id,
+            occurredAt: now,
+            payload: { ...turn, completedAt: now },
+          } satisfies OrchestrationV2DomainEvent;
+          yield* store.apply(event);
+          yield* (yield* ReportToNotices.ReportToNotices).handle(event);
+          if (read && turn.status === "completed") {
+            expect((yield* prepareOwnerPrompt)?.blocks[0]).toContain("quiet review");
+          }
         }
+        const notices = yield* ownerNotices;
+        expect(notices).toHaveLength(2);
+        const original = notices.find(({ message }) => isSubscriptionNotice(message.id))!;
+        expect(original.run.status).toBe(read ? "cancelled" : "queued");
         yield* engine.dispatch({
           type: "thread.metadata.update",
           commandId: CommandId.make("clear:owner"),
           threadId: childId,
           reportTo: null,
         });
-        if (
-          mode === "timed changed failure" ||
-          mode === "timed completion" ||
-          mode === "timed snoozed"
-        ) {
-          yield* engine.dispatch({
-            type: "thread.metadata.update",
-            commandId: CommandId.make("later-deadline"),
-            threadId: ownerId,
-            subscriptionDeliverWithinMinutes: 60,
-          });
-        }
-        if (mode === "timed completion" || mode === "timed snoozed") {
-          if (mode === "timed snoozed")
-            yield* engine.dispatch({
-              type: "thread.snooze",
-              commandId: CommandId.make("snooze:owner"),
-              threadId: ownerId,
-              snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 10 })),
-            });
-          yield* TestClock.adjust((mode === "timed snoozed" ? 9 : 4) * MINUTE_MS);
-          expect(yield* statuses(ownerId)).toEqual(["queued"]);
-          yield* TestClock.adjust(MINUTE_MS);
-          const sent = (yield* ownerNotices).filter(({ run }) => run.status === "starting");
-          expect(sent).toHaveLength(1);
-          expect(sent[0]!.message.text).toContain("quiet review");
-          return;
-        }
-        if (mode.startsWith("busy")) {
-          const work = runFor((yield* runsOf(ownerId)).runs, "owner-work")!;
-          expect((yield* ownerNotices)[0]?.run).toMatchObject({ status: "queued" });
-          const now = yield* DateTime.now;
-          yield* record({
-            type: "run.updated",
-            id: EventId.make("event:owner-finished"),
-            threadId: ownerId,
-            runId: work.id,
-            occurredAt: now,
-            payload: { ...work, status: "completed", startedAt: now, completedAt: now },
-          });
-        }
-        if (mode === "resubscribed") {
-          for (const subscribeTo of [[], [{ threadId: childId }]]) {
-            yield* engine.dispatch({
-              type: "thread.metadata.update",
-              commandId: CommandId.make(`resubscribe:${subscribeTo.length}`),
-              threadId: ownerId,
-              subscribeTo,
-            });
-          }
-        }
-        if (mode === "expired failure" || mode.startsWith("timed")) {
-          yield* TestClock.adjust(2 * MINUTE_MS);
-          const pending = (yield* runsOf(ownerId)).runs.filter((run) => run.status !== "cancelled");
-          expect(pending.map((run) => run.status)).toEqual(["queued"]);
-          if (mode.startsWith("timed")) {
-            yield* TestClock.adjust(3 * MINUTE_MS);
-            const started = (yield* runsOf(ownerId)).runs.filter(
-              (run) => run.status === "starting",
-            );
-            expect(started.map((run) => run.userMessageId)).toEqual([pending[0]!.userMessageId]);
-            expect(isSubscriptionNotice(pending[0]!.userMessageId)).toBe(true);
-            return;
-          }
-        }
+        const work = runFor((yield* runsOf(ownerId)).runs, read ? "user-prompt" : "owner-work")!;
+        yield* store.apply({
+          type: "run.updated",
+          id: EventId.make("event:owner-finished"),
+          threadId: ownerId,
+          runId: work.id,
+          occurredAt: now,
+          payload: { ...work, status: "completed", startedAt: now, completedAt: now },
+        });
+        yield* engine.resumeQueuedRuns;
+        const owner = yield* runsOf(ownerId);
+        const copies = owner.runs.filter((run) => run.userMessageId === original.message.id);
+        expect(copies.map((run) => run.id)).toEqual([original.run.id]);
+        expect(owner.messages.find((m) => m.id === original.message.id)?.runId).toBe(
+          original.message.runId,
+        );
+        expect(owner.runs.filter((run) => run.status === "queued")).toHaveLength(read ? 0 : 1);
+        if (read) return;
         const prepared = yield* prepareOwnerPrompt;
-        if (mode === "resubscribed") {
-          expect(prepared).toBeUndefined();
-          return;
-        }
         expect(prepared?.blocks).toHaveLength(1);
         expect(prepared?.blocks[0]).toContain("quiet review");
-        expect(prepared?.blocks[0]).toContain(mode === "two turns" ? "finished 2 turns" : id);
       }),
     ).pipe(
       Effect.provide(

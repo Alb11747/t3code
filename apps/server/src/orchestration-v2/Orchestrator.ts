@@ -4703,7 +4703,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const effects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
       const now = yield* DateTime.now;
       yield* emitQueuedRunCancellation({ command, events, projection, run, now });
-      yield* dispatchMessage(command, events, effects);
+      // A settle notice can follow an earlier subscription delivery when the next turn
+      // was cancelled. The bounded start projection may no longer have that message.
+      const { messages } = yield* projectionStore.getThreadRecords(run.threadId, ["messages"], {
+        messageIds: [report.messageId],
+      });
+      if (messages.length === 0) yield* dispatchMessage(command, events, effects);
       yield* eventSink.writeWithEffects({
         events: yield* Ref.get(events),
         effects: yield* Ref.get(effects),
