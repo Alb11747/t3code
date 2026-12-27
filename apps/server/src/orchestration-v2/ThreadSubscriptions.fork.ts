@@ -370,8 +370,14 @@ export const unreadOwnerReport = Effect.fnUntraced(function* (
     !subscriptionAllows(listener, source, run.completedAt)
   )
     return;
+  const ref = message.notification?.source;
+  const minutes =
+    ref?.kind === "reporting_thread" ? ref.subscriptionDeliverWithinMinutes : undefined;
   return subscriptionReport({
-    listener,
+    listener:
+      minutes === undefined
+        ? listener
+        : { id: listener.id, subscriptionDeliverWithinMinutes: minutes },
     source,
     run: { ...run, completedAt: run.completedAt },
     result: (yield* reportResult(store, run)).text?.trim(),

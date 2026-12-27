@@ -4698,13 +4698,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         message,
       );
       if (!report) return false;
-      const command = {
-        ...report,
-        commandId,
-        ...(ThreadSubscriptions.usesSubscriptionDeadline(run)
-          ? { inboxFlushAt: run.inboxFlushAt }
-          : {}),
-      };
+      const command = { ...report, commandId };
       const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
       const effects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
       const now = yield* DateTime.now;

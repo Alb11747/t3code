@@ -1978,6 +1978,8 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       childThreadId: ThreadId,
       environmentId: Schema.optional(EnvironmentId),
       subscriptionCompletedAt: Schema.optional(IsoDateTime),
+      /** Fork: delivery setting at enqueue when this owner notice also serves a subscriber. */
+      subscriptionDeliverWithinMinutes: ThreadSubscriptionFields.subscriptionDeliverWithinMinutes,
       subscriptionModes: Schema.optional(
         Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
       ),

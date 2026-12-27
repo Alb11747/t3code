@@ -350,13 +350,14 @@ const make = Effect.gen(function* () {
     }
     // One local FYI also stands in for a subscription. Keep its deadline even if
     // ownership ends while that only copy is waiting in the inbox.
-    const deadline =
-      input.subscriptionTurnEndedAt &&
-      owner.subscriptionDeliverWithinMinutes != null &&
+    const minutes =
+      (input.key.endsWith(":finished") || input.key.endsWith(":failed")) &&
       subscriptionAllows(owner, thread, input.subscriptionTurnEndedAt)
-        ? DateTime.add(input.subscriptionTurnEndedAt, {
-            minutes: owner.subscriptionDeliverWithinMinutes,
-          })
+        ? (owner.subscriptionDeliverWithinMinutes ?? null)
+        : undefined;
+    const deadline =
+      input.subscriptionTurnEndedAt && minutes != null
+        ? DateTime.add(input.subscriptionTurnEndedAt, { minutes })
         : undefined;
     yield* engine
       .dispatch({
@@ -374,7 +375,11 @@ const make = Effect.gen(function* () {
         notification: {
           source:
             input.delegated === undefined
-              ? { kind: "reporting_thread", childThreadId: input.thread.id }
+              ? {
+                  kind: "reporting_thread",
+                  childThreadId: input.thread.id,
+                  ...(minutes === undefined ? {} : { subscriptionDeliverWithinMinutes: minutes }),
+                }
               : {
                   kind: "delegated_task",
                   taskIds: [input.delegated.taskId],

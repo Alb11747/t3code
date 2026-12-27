@@ -1559,6 +1559,7 @@ it.effect.each([
   "busy stop",
   "expired failure",
   "timed failure",
+  "timed changed failure",
   "timed completion",
   "timed snoozed",
   "unsubscribe",
@@ -1603,13 +1604,19 @@ it.effect.each([
           threadId: childId,
           reportTo: null,
         });
-        if (mode === "timed completion" || mode === "timed snoozed") {
+        if (
+          mode === "timed changed failure" ||
+          mode === "timed completion" ||
+          mode === "timed snoozed"
+        ) {
           yield* engine.dispatch({
             type: "thread.metadata.update",
             commandId: CommandId.make("later-deadline"),
             threadId: ownerId,
             subscriptionDeliverWithinMinutes: 60,
           });
+        }
+        if (mode === "timed completion" || mode === "timed snoozed") {
           if (mode === "timed snoozed")
             yield* engine.dispatch({
               type: "thread.snooze",
@@ -1648,11 +1655,11 @@ it.effect.each([
             });
           }
         }
-        if (mode === "expired failure" || mode === "timed failure") {
+        if (mode === "expired failure" || mode.startsWith("timed")) {
           yield* TestClock.adjust(2 * MINUTE_MS);
           const pending = (yield* runsOf(ownerId)).runs.filter((run) => run.status !== "cancelled");
           expect(pending.map((run) => run.status)).toEqual(["queued"]);
-          if (mode === "timed failure") {
+          if (mode.startsWith("timed")) {
             yield* TestClock.adjust(3 * MINUTE_MS);
             const started = (yield* runsOf(ownerId)).runs.filter(
               (run) => run.status === "starting",
