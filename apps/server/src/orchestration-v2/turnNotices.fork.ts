@@ -86,9 +86,12 @@ export function selectTurnNotices(
   now: number,
   previous: ShownNotices,
   needsAttention?: ThreadNeedsAttention | null,
+  personalReply = false,
 ) {
   const attention =
-    needsAttention && needsAttention.at !== previous.needsAttentionAt ? needsAttention : undefined;
+    needsAttention && (personalReply || needsAttention.at !== previous.needsAttentionAt)
+      ? needsAttention
+      : undefined;
   const compaction = contextNotice(context, previous.context);
   const usage = snapshot === undefined ? undefined : usageNotice(snapshot, previous.usage, now);
   if (compaction === undefined && usage === undefined && attention === undefined) return;
@@ -98,7 +101,11 @@ export function selectTurnNotices(
     ...(usage === undefined || snapshot === undefined ? {} : { usage: { at: now, snapshot } }),
     ...(attention === undefined ? {} : { needsAttentionAt: attention.at }),
   };
-  const notices = [compaction, usage, attention && needsAttentionNotice(attention.reason)];
+  const notices = [
+    compaction,
+    usage,
+    attention && needsAttentionNotice(attention.reason, personalReply),
+  ];
   return { text: notices.filter((notice) => notice !== undefined).join("\n"), shown };
 }
 
@@ -113,6 +120,7 @@ export class TurnNotices extends Context.Reference<{
     conversation: Conversation,
     context: ProviderTurnNoticeInput,
     needsAttention?: ThreadNeedsAttention | null,
+    personalReply?: boolean,
   ) => Effect.Effect<PreparedProviderTurnNotices | undefined>;
   readonly compacted: (
     threadId: ThreadId,
@@ -136,7 +144,7 @@ export const layer = Layer.effect(
     >();
 
     return {
-      prepare: Effect.fn("TurnNotices.prepare")(function* (conversation, context, needsAttention) {
+      prepare: Effect.fn("TurnNotices.prepare")(function* (conversation, context, mark, byUser) {
         const now = yield* Clock.currentTimeMillis;
         const snapshot = readTurnUsageSnapshot(
           yield* providers.getProviders,
@@ -150,7 +158,7 @@ export const layer = Layer.effect(
             ? active
             : { conversation, shown: {} };
         const previous = state.shown;
-        const prepared = selectTurnNotices(context, snapshot, now, previous, needsAttention);
+        const prepared = selectTurnNotices(context, snapshot, now, previous, mark, byUser);
         if (prepared === undefined) return;
         states.delete(conversation.threadId);
         states.set(conversation.threadId, state);

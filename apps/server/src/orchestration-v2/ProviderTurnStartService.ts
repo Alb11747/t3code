@@ -5090,6 +5090,10 @@ export const layer: Layer.Layer<
                   },
                   context,
                   projection.thread.needsAttention,
+                  message.createdBy === "user" &&
+                    message.scheduledTaskId === undefined &&
+                    message.notification === undefined &&
+                    message.delegatedCompletion === undefined,
                 ),
             }),
         ...(warmOnlyCompaction ? { idleCompaction: true } : {}),

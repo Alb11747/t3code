@@ -34,5 +34,9 @@ export function needsAttentionUpdate(
 }
 
 /** Said at the start of a later turn, so the agent clears a mark once it is handled. */
-export const needsAttentionNotice = (reason: string) =>
-  `This thread is still marked as needing the user: "${reason}". If that is handled, clear it with t3_thread_configure (needsAttention: null); otherwise leave it.`;
+export const needsAttentionNotice = (reason: string, personalReply = false) => {
+  const marked = `"${reason}"${reason.endsWith(".") ? "" : "."}`;
+  return personalReply
+    ? `The user wrote this while the thread is marked as needing them: ${marked} If their message acknowledges or settles that (a plain "ack" or "ok" does), clear the mark in this turn with t3_thread_configure (needsAttention: null), unless they still have to do something.`
+    : `This thread is still marked as needing the user: ${marked} If that is handled, clear it with t3_thread_configure (needsAttention: null); otherwise leave it.`;
+};

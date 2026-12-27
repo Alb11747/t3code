@@ -80,7 +80,7 @@ Failure, Stop, pending requests, background work, snoozes and pins prevent autom
 
 ### needs-you-placement
 
-A thread that waits on the user is listed in Needs you from every section except Snoozed. A lead, or a thread under one, also keeps its row in Leads. Any other thread shows only in Needs you. An approval or question leaves when answered. A mark steps aside only while the user's own later message has no finished turn, and returns when that turn ends if it is still set. The sidebar never changes the mark. A mark set after the message shows at once. A message cancelled before its turn started counts as unsent.
+A thread that waits on the user is listed in Needs you from every section except Snoozed. A lead, or a thread under one, also keeps its row in Leads. Any other thread shows only in Needs you. An approval or question leaves when answered. A mark steps aside only while the user's own later message has no finished turn, and returns when that turn ends if it is still set. The sidebar never changes the mark. Each personal reply on Claude or Codex reminds the agent to clear a settled mark that turn, including after “ack” or “ok”, unless the user still has something to do. A mark set after the message shows at once. A message cancelled before its turn started counts as unsent.
 
 ### lead-order
 

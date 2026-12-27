@@ -91,6 +91,20 @@ describe("turn notices", () => {
     expect(selectTurnNotices(CONTEXT, undefined, NOW, first!.shown, again)?.text).toBe(first?.text);
   });
 
+  it("reminds on every personal reply while a mark remains, even after an earlier notice", () => {
+    const mark = { reason: "Reset announced.", at: "2026-12-05T08:00:00.000Z" };
+    const prior = selectTurnNotices(CONTEXT, undefined, NOW, {}, mark)!;
+    const first = selectTurnNotices(CONTEXT, undefined, NOW, prior.shown, mark, true)!;
+    expect(first.text).toBe(
+      'The user wrote this while the thread is marked as needing them: "Reset announced." If their message acknowledges or settles that (a plain "ack" or "ok" does), clear the mark in this turn with t3_thread_configure (needsAttention: null), unless they still have to do something.',
+    );
+    expect(selectTurnNotices(CONTEXT, undefined, NOW, first.shown, mark, true)?.text).toBe(
+      first.text,
+    );
+    expect(selectTurnNotices(CONTEXT, undefined, NOW, first.shown, mark)).toBeUndefined();
+    expect(selectTurnNotices(CONTEXT, undefined, NOW, first.shown, null, true)).toBeUndefined();
+  });
+
   it.effect("records only submitted notices and reintroduces them after completed compaction", () =>
     Effect.gen(function* () {
       const notices = yield* TurnNotices;
