@@ -29,7 +29,7 @@ export class AgentUpdate extends Context.Service<
 
 export const UpdateTool = Tool.make("t3_update", {
   description:
-    "Check or install T3 Code here. Install (live full-access/default) ends this turn. It resumes after restart.",
+    "Check or install T3 Code here. Successful install (live full-access/default) ends this turn. It resumes after restart if recovery is enabled and safe.",
   parameters: Schema.Struct({
     action: Schema.Literals(["check", "install"]),
     // A distinct schema keeps this local even when the caller supplies a target.

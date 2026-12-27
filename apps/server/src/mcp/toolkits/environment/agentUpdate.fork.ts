@@ -131,7 +131,7 @@ export const make = Effect.fn("AgentUpdate.make")(function* (options: {
     return {
       installedVersion,
       availableVersion: result.targetVersion,
-      status: "Restarting. This turn resumes after restart.",
+      status: "Restarting. This turn resumes if recovery is enabled and safe.",
     };
   });
   return AgentUpdate.of({
