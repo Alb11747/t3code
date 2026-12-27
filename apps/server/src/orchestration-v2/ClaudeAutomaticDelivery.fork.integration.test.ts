@@ -36,6 +36,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { selfSelection } from "./PendingSelection.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -468,6 +469,8 @@ it.effect.each(deliveries)(
 // wait for a tool boundary in this fork, so the steer here is a person's Send now, read at once.
 it.effect.each([
   "Claude cancels it twice",
+  "a self-switch follows the turn",
+  "background work prevents a self-switch",
   "the Claude process exits",
   "the server restarts",
   "the retry input carrying it is still queued when another result ends the turn",
@@ -475,6 +478,9 @@ it.effect.each([
   "Claude cancels it while the thread is archived",
 ] as const)("handles an unread steer when %s", (outcome) =>
   Effect.gen(function* () {
+    const blocked = outcome === "background work prevents a self-switch";
+    const switching = blocked || outcome === "a self-switch follows the turn";
+    const target = { ...modelSelection, instanceId: ProviderInstanceId.make("claude-other") };
     const cwd = yield* checkpointWorkspace("claude-unread-steer");
     const sdkMessages = yield* Queue.unbounded<SDKMessage, Cause.Done>();
     const offers: SDKUserMessage[] = [];
@@ -742,6 +748,48 @@ it.effect.each([
         [undefined, "now"],
       );
 
+      if (switching) {
+        const commandId = CommandId.make("self-switch");
+        yield* orchestrator
+          .dispatch({
+            type: "provider.switch",
+            commandId,
+            threadId,
+            modelSelection: target,
+          })
+          .pipe(Effect.provideService(selfSelection, { threadId, commandId }));
+        const ended = yield* settled(parent.id);
+        const nextStarting = yield* watch(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.userMessageId === MessageId.make("before") &&
+            event.payload.status === "starting",
+        );
+        yield* answer(offers[0]!);
+        yield* cancel(offers[1]!);
+        yield* Fiber.join(ended);
+        yield* worker.drain();
+        yield* Fiber.join(nextStarting);
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const expected = blocked ? modelSelection : target;
+        assert.deepEqual(after.thread.modelSelection, expected);
+        assert.isUndefined(after.thread.pendingModelSelection);
+        assert.lengthOf(
+          after.turnItems.filter(
+            (item) => item.type === "system_notice" && item.title === "Provider switch cancelled",
+          ),
+          blocked ? 1 : 0,
+        );
+        const behind = yield* queued;
+        assert.deepEqual(
+          behind.map((run) => run.userMessageId),
+          [steerId, MessageId.make("after")],
+        );
+        assert.deepEqual(behind[0]?.modelSelection, expected);
+        assert.equal(behind[1]?.modelSelection.model, "claude-opus-4-1");
+        return;
+      }
+
       if (outcome === "Claude cancels it twice") {
         const ended = yield* settled(parent.id);
         const nextRunning = yield* watch(
@@ -938,7 +986,24 @@ it.effect.each([
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry(
           { name: "claude-unread-steer" },
-          ProviderAdapterRegistry.layerSingle(adapter),
+          switching
+            ? ProviderAdapterRegistry.layerFromAdapters([
+                blocked
+                  ? {
+                      ...adapter,
+                      openSession: (input) =>
+                        adapter.openSession(input).pipe(
+                          Effect.map((session) => ({
+                            ...session,
+                            hasPendingBackgroundWork: Effect.succeed(true),
+                            hasPendingBackgroundWorkForThread: () => Effect.succeed(true),
+                          })),
+                        ),
+                    }
+                  : adapter,
+                { ...adapter, instanceId: target.instanceId },
+              ])
+            : ProviderAdapterRegistry.layerSingle(adapter),
           { runEffectWorker: false },
         ),
       ),

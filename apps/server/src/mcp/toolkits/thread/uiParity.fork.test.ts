@@ -194,7 +194,18 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         const linked = { ...scope, client: { ...scope.client!, linked: true } };
         expect((yield* configure({ modelSelection: pending }, linked)).isError).toBe(true);
         const funding = { codexFunding: "plan-only", codexQuotaWait: "until-reset" };
-        const result = yield* configure({ modelSelection: pending, ...funding }, self);
+        const result = yield* configure(
+          {
+            modelSelection: pending,
+            ...funding,
+            compactionLimits: { reminder: 150_000 },
+            ...(scenario === "queued" ? { account: "test@example.com" } : {}),
+          },
+          self,
+        );
+        if (scenario === "queued") {
+          expect(accountCalls.pop()).toEqual({ method: "set", account: "test@example.com" });
+        }
         expect(result).toMatchObject({
           isError: false,
           value: { modelSelection: active, pendingModelSelection: pending },
@@ -202,6 +213,7 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         expect((yield* configure({})).value).toMatchObject({
           modelSelection: active,
           pendingModelSelection: pending,
+          compactionLimits: { reminder: { saved: 150_000 } },
           ...funding,
         });
         if (scenario === "cancelled") {
