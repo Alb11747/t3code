@@ -133,6 +133,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
+import { inheritedQueue, refusalNotice, selfSelection } from "./PendingSelection.fork.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -4538,6 +4539,107 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : { ...thread, lastResultAt: previous.completedAt };
   });
 
+  // A turn can end without a queue, or a direct send can beat its run-end reaction.
+  // All callers hold the thread lock. Commit the normal switch and queue edits together.
+  const applyPendingSelection = (
+    threadId: ThreadId,
+    continuationSettled = false,
+  ): Effect.Effect<void, OrchestratorDispatchError> => {
+    const commandId = CommandId.make(`command:apply-selection:${threadId}`);
+    return Effect.gen(function* () {
+      const thread = yield* projectionStore.getThread(threadId);
+      const target = thread.pendingModelSelection;
+      if (
+        !target ||
+        thread.archivedAt !== null ||
+        thread.deletedAt !== null ||
+        (thread.handoff && thread.handoff.state !== "failed") ||
+        (yield* pendingRollback(thread))
+      )
+        return;
+      const projection = yield* readCommandProjection(threadId, {
+        recentCommandRuns: { keepRunIds: [], omitOlderCompletedRuns: true },
+      });
+      if (projection.runs.some(isActiveRun)) return;
+      const latest = latestExecutedRun(projection.runs);
+      if (!continuationSettled && latest && (yield* cutRunAwaitingRestart(latest))) return;
+      const queue = queuedRunsInDeliveryOrder(projection);
+      const next = queue[0];
+      if (next && queue.some((run) => run.afterCompactionMessageId === next.userMessageId)) return;
+      const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
+      const effects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
+      const command = {
+        type:
+          thread.providerInstanceId === target.instanceId
+            ? ("thread.model-selection.set" as const)
+            : ("provider.switch" as const),
+        threadId,
+        commandId,
+        modelSelection: target,
+      };
+      const disabled = instanceDisabledForProject(
+        yield* serverSettings.getSettings.pipe(Effect.orDie),
+        thread.projectId,
+        target.instanceId,
+      );
+      const outcome = disabled
+        ? undefined
+        : yield* dispatchThreadMutation(command, events, effects).pipe(Effect.result);
+      const now = yield* DateTime.now;
+      if (!outcome || Result.isFailure(outcome)) {
+        const error = outcome?.failure;
+        const reason =
+          isOrchestratorDispatchError(error) && typeof error.cause === "string"
+            ? error.cause
+            : `Provider ${target.instanceId} is unavailable for this thread.`;
+        yield* writeSystemEvents([
+          {
+            type: "thread.metadata-updated",
+            threadId,
+            providerInstanceId: thread.providerInstanceId,
+            occurredAt: now,
+            payload: { ...thread, pendingModelSelection: undefined, updatedAt: now },
+          },
+          {
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: refusalNotice(thread, yield* nextTurnItemOrdinal({ thread }), now, reason),
+          },
+        ]);
+        return;
+      }
+      const append = emit(events, command);
+      for (const { run, inherited } of inheritedQueue(projection, followsCurrentConversation)) {
+        if (inherited) {
+          yield* append({
+            type: "message.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...inherited, followsThreadSelection: true, updatedAt: now },
+          });
+        }
+        if (
+          run.afterCompactionMessageId &&
+          (yield* prerequisiteCompaction(run)).state === "succeeded"
+        ) {
+          yield* append({
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, afterCompactionMessageId: undefined },
+          });
+        }
+      }
+      yield* eventSink.writeWithEffects({
+        events: yield* Ref.get(events),
+        effects: yield* Ref.get(effects),
+      });
+    }).pipe(mapDispatchError({ type: "provider.switch", commandId }));
+  };
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -4557,6 +4659,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly inboxFlush?: boolean;
       },
     ) {
+      yield* applyPendingSelection(threadId, options?.continuationSettled);
       if (
         !(yield* projectionStore.canStartQueuedRun(
           threadId,
@@ -5667,6 +5770,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   occurredAt: now,
                   payload: {
                     ...thread,
+                    pendingModelSelection: undefined,
                     providerInstanceId: queuedRun.providerInstanceId,
                     modelSelection: queuedRun.modelSelection,
                     updatedAt: now,
@@ -6219,6 +6323,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     const unread = turnItems.filter(isUnreadSteer);
     if (unread.length === 0) return;
+    yield* applyPendingSelection(threadId);
     // Notification items keep the message's derived item id but omit the message id.
     const projection = yield* projectionStore.getThreadRecords(
       threadId,
@@ -6337,9 +6442,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageId: message.id,
         steerFollowUpOfRunId: run.id,
         steerFollowUpAfterRunOrdinal: afterRunOrdinal,
-        ...(message.followsThreadSelection === true || isLaunchCompletion(message)
+        ...(message.followsThreadSelection === true ||
+        isLaunchCompletion(message) ||
+        !steer?.modelSelection ||
+        modelSelectionsEqual(steer.modelSelection, run.modelSelection)
           ? {}
-          : { modelSelection: steer?.modelSelection ?? run.modelSelection }),
+          : { modelSelection: steer.modelSelection }),
         text: message.text,
         ...(message.context ? { context: message.context } : {}),
         attachments: message.attachments,
@@ -6381,6 +6489,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const resumeQueuedRuns = Effect.gen(function* () {
+    for (const id of yield* projectionStore.getRecoveryThreadIds("pending-selection")) {
+      yield* threadDispatch.withLock(id, applyPendingSelection(id));
+    }
     const threadIds = yield* projectionStore.getRecoveryThreadIds("queued-runs");
     let resumed = 0;
     for (const threadId of threadIds) {
@@ -7994,6 +8105,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runStatuses: ["preparing", "starting", "running", "waiting"],
         });
         if (projection.runs.some(isActiveRun)) {
+          const caller = yield* selfSelection;
+          if (caller?.threadId === thread.id && caller.commandId === command.commandId) {
+            const now = yield* DateTime.now;
+            yield* emit(
+              events,
+              command,
+            )({
+              type: "thread.metadata-updated",
+              threadId: thread.id,
+              providerInstanceId: thread.providerInstanceId,
+              occurredAt: now,
+              payload: { ...thread, pendingModelSelection: command.modelSelection, updatedAt: now },
+            });
+            return;
+          }
           return yield* new OrchestratorProviderSelectionBusyError({
             commandId: command.commandId,
             threadId: command.threadId,
@@ -8265,6 +8391,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.archive":
           return {
             ...thread,
+            pendingModelSelection: undefined,
             archivedAt: now,
             titleRegeneration: null,
             guestShare: null,
@@ -8936,6 +9063,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "provider.switch":
           return {
             ...thread,
+            pendingModelSelection: undefined,
             providerInstanceId: command.modelSelection.instanceId,
             modelSelection: command.modelSelection,
             updatedAt: now,
@@ -9772,7 +9900,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.targetThreadId,
       providerInstanceId: targetThread.providerInstanceId,
       occurredAt: now,
-      payload: targetThread,
+      payload: { ...targetThread, pendingModelSelection: undefined },
     });
     if (madeGroup !== undefined) {
       yield* emitEvent({
@@ -10443,6 +10571,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...input.projection.thread,
+            pendingModelSelection: undefined,
             providerInstanceId: input.modelSelection.instanceId,
             modelSelection: input.modelSelection,
             updatedAt: now,
@@ -10830,6 +10959,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: {
           ...input.projection.thread,
+          pendingModelSelection: undefined,
           providerInstanceId: input.modelSelection.instanceId,
           modelSelection: input.modelSelection,
           updatedAt: now,
@@ -11208,11 +11338,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             omitOlderCompletedRuns: "dispatch" as const,
           }
         : undefined;
-    // The send snapshot needs no node history. A restart looks up the previous root by id.
-    const commandProjection = yield* getProjectionWithPendingEvents(command.threadId, events, {
-      omitNodes: true,
-      recentCommandRuns,
-    });
+    // Read again only when the switch could have changed the thread or its queue.
+    const read = () =>
+      getProjectionWithPendingEvents(command.threadId, events, {
+        omitNodes: true,
+        recentCommandRuns,
+      });
+    let commandProjection = yield* read();
+    const beforeSelection = commandProjection.thread;
+    if (
+      beforeSelection.pendingModelSelection &&
+      command.restartContinuationOfRunId === undefined &&
+      !commandProjection.runs.some(isActiveRun) &&
+      (yield* Ref.get(events)).length === 0
+    ) {
+      yield* applyPendingSelection(command.threadId);
+      commandProjection = yield* read();
+      if (
+        command.modelSelection &&
+        modelSelectionsEqual(command.modelSelection, beforeSelection.modelSelection) &&
+        !isBufferedProviderNotification(command)
+      ) {
+        command = { ...command, modelSelection: commandProjection.thread.modelSelection };
+      }
+    }
     let projection: OrchestrationV2ThreadProjection = commandProjection;
     // An answer declined as a steer comes back as a follow-up of its stored message.
     const askedOn =
@@ -13476,6 +13625,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: {
           ...projection.thread,
+          pendingModelSelection: undefined,
           providerInstanceId: modelSelection.instanceId,
           modelSelection,
           updatedAt: now,
@@ -16150,6 +16300,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: {
           ...rest,
+          pendingModelSelection: undefined,
           ...(command.handoff === null ? {} : { handoff: command.handoff }),
           updatedAt: now,
         },

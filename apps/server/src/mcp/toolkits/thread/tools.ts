@@ -250,6 +250,7 @@ const CompactBeforeCacheExpiresValue = OrchestratorMcpBooleanOrOnce;
 const threadConfiguration = Schema.Struct({
   threadId: ThreadId,
   modelSelection: ModelSelection,
+  pendingModelSelection: Schema.optional(ModelSelection),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   compactBeforeCacheExpires: CompactBeforeCacheExpiresValue,
@@ -300,7 +301,7 @@ const CompactBeforeCacheExpires = CompactBeforeCacheExpiresValue.annotate({
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `compactionLimits`, `priority`, `autoSettle`, or `needsAttention`. Set `reportTo` to route notices to another thread (null stops). `environmentId` selects the thread being configured. For a linked reportTo owner, pass its thread link or its thread id and `reportToEnvironmentId`. Set `reportOn: \"never\"` for lineage and sidebar nesting with no notices. Set `subscribeTo` to every source thread whose finished turns this thread reviews (replaces the list, [] clears); they arrive as quiet reports, batched until the next turn or `subscriptionDeliverWithinMinutes` (null: only the next turn). Omit `threadId` for this thread. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread to one (null: automatic). `waitWhenOut: true` keeps it there, waiting while it is out; otherwise a Claude thread can move on after one request; a request already waiting follows a change at once, so don't interrupt it. A switch applies at once and rewrites the context cache once; to compact on the warm account first instead, use t3_thread_stall_action `compact` with `account`.",
+    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `compactionLimits`, `priority`, `autoSettle`, or `needsAttention`. Set `reportTo` to route notices to another thread (null stops). `environmentId` selects the thread being configured. For a linked reportTo owner, pass its thread link or its thread id and `reportToEnvironmentId`. Set `reportOn: \"never\"` for lineage and sidebar nesting with no notices. Set `subscribeTo` to every source thread whose finished turns this thread reviews (replaces the list, [] clears); they arrive as quiet reports, batched until the next turn or `subscriptionDeliverWithinMinutes` (null: only the next turn). Omit `threadId` for this thread. Your own provider switch waits for the turn to end. `modelSelection` stays active until `pendingModelSelection` applies. Pick the active selection to cancel. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread to one (null: automatic). `waitWhenOut: true` keeps it there, waiting while it is out; otherwise a Claude thread can move on after one request; a request already waiting follows a change at once, so don't interrupt it. A switch applies at once and rewrites the context cache once; to compact on the warm account first instead, use t3_thread_stall_action `compact` with `account`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -351,6 +352,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
     Schema.Struct({
       sequence: NonNegativeInt,
       modelSelection: Schema.optional(ModelSelection),
+      pendingModelSelection: Schema.optional(ModelSelection),
       accountWarning: Schema.optional(Schema.String),
     }),
   ]),

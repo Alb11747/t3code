@@ -9,6 +9,7 @@ than the fork's fix. Keep each entry on a single line; the sync script deletes
 the line of a change whose upstream PR merged. Closing an issue alone does not
 revert a patch. See `fork/README.md` for how to add or drop an entry.
 
+- `fix(server): defer a thread's own provider switch until its turn ends`: [#329](https://github.com/Alb11747/t3code/issues/329) lets a verified MCP caller change its own provider without interrupting its turn or losing queued work. No configuration.
 - `fix(server): keep linked send retry keys stable across restarts`: scope linked sends by sending thread so retrying a lost reply after the sender restarts cannot queue the same message twice. No configuration.
 - `fix(web): show the provider ceiling in thread details`: The Context meter uses the provider limit when it cuts the model window short. Account windows that end with the plan no longer promise a reset. Config: none. Related issue: https://github.com/Alb11747/t3code/issues/202. PR: none.
 - `feat(usage): share recent Antigravity readings through the router`: avoid duplicate CLI reads across machines for the same sign-in. Older routers keep local probing. Config: none added. Upstream issue and PR: none.

@@ -27,6 +27,7 @@ import { CodexProviderCapabilities } from "../../../orchestration-v2/Adapters/Co
 import { batchItemText } from "../../../orchestration-v2/AgentMessageBatch.fork.ts";
 import * as CommandReceiptStore from "../../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
+import { OrchestratorV2 } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -45,6 +46,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 // driven through the real thread tools against a real orchestrator.
 
 const instanceId = ProviderInstanceId.make("codex");
+const otherInstanceId = ProviderInstanceId.make("codex-other");
 const threadId = ThreadId.make("thread:ui-parity");
 const resetsAt = "2026-12-02T15:00:00.000Z";
 const layerDatabase = SqlitePersistence.layerMemory;
@@ -56,15 +58,19 @@ const layerOrchestration = ThreadManagement.layer.pipe(
       ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
       ProviderReplayHarness.layerWithRegistry(
         { name: "ui-parity" },
-        ProviderAdapterRegistry.layerFromAdapters([
-          {
-            instanceId,
-            driver: ProviderDriverKind.make("codex"),
-            getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
-            planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-            openSession: () => Effect.die("No provider process needed for these commands"),
-          } as ProviderAdapter.ProviderAdapter["Service"],
-        ]),
+        ProviderAdapterRegistry.layerFromAdapters(
+          [instanceId, otherInstanceId].map(
+            (id) =>
+              ({
+                instanceId: id,
+                driver: ProviderDriverKind.make("codex"),
+                getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+                planSelectionTransition: () =>
+                  Effect.succeed({ type: "apply_on_next_turn" as const }),
+                openSession: () => Effect.die("No provider process needed for these commands"),
+              }) as ProviderAdapter.ProviderAdapter["Service"],
+          ),
+        ),
         { databaseLayer: layerDatabase, runEffectWorker: false },
       ),
       ServerSettings.layerTest(),
@@ -142,6 +148,137 @@ const resultOf = (result: McpSchema.CallToolResult) => {
 };
 
 it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
+  it.effect.each(["queued", "held", "empty", "cancelled"] as const)(
+    "defers a busy thread's own provider switch (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const id = ThreadId.make(`thread:self-switch:${scenario}`);
+        const active = { instanceId, model: "test" };
+        const pending = { instanceId: otherInstanceId, model: "test" };
+        yield* threads.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:self-switch:${scenario}`),
+          projectId: ProjectId.make("project:ui-parity"),
+          threadId: id,
+          title: "Self switch",
+          modelSelection: active,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* threads.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`dispatch:self-switch:${scenario}`),
+          messageId: MessageId.make(`message:self-switch:${scenario}`),
+          threadId: id,
+          text: "Switch after this turn",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const self = {
+          ...scope,
+          client: undefined,
+          thread: { threadId: id, providerInstanceId: instanceId, providerSessionId: "self" },
+        };
+        const configure = (args: Record<string, unknown>, invocation = scope) =>
+          call("t3_thread_configure", { threadId: id, ...args }, invocation).pipe(
+            Effect.map(resultOf),
+          );
+        expect((yield* configure({ modelSelection: pending })).isError).toBe(true);
+        const linked = { ...scope, client: { ...scope.client!, linked: true } };
+        expect((yield* configure({ modelSelection: pending }, linked)).isError).toBe(true);
+        const funding = { codexFunding: "plan-only", codexQuotaWait: "until-reset" };
+        const result = yield* configure({ modelSelection: pending, ...funding }, self);
+        expect(result).toMatchObject({
+          isError: false,
+          value: { modelSelection: active, pendingModelSelection: pending },
+        });
+        expect((yield* configure({})).value).toMatchObject({
+          modelSelection: active,
+          pendingModelSelection: pending,
+          ...funding,
+        });
+        if (scenario === "cancelled") {
+          expect((yield* configure({ modelSelection: active })).isError).toBe(false);
+          expect((yield* configure({})).value).not.toHaveProperty("pendingModelSelection");
+        }
+        for (const key of scenario === "queued" || scenario === "held" ? ["first", "second"] : []) {
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`dispatch:self-switch:${scenario}:${key}`),
+            messageId: MessageId.make(`message:self-switch:${scenario}:${key}`),
+            threadId: id,
+            text: key,
+            ...(key === "first" ? { modelSelection: active } : {}),
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+        const orchestrator = yield* OrchestratorV2;
+        yield* orchestrator.resumeQueuedRuns;
+        const before = yield* threads.getThreadProjection(id);
+        expect(before.thread.modelSelection).toEqual(active);
+        const running = before.runs[0]!;
+        const now = yield* DateTime.now;
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make(`event:self-switch:end:${scenario}`),
+              type: "run.updated",
+              threadId: id,
+              runId: running.id,
+              occurredAt: now,
+              payload: { ...running, status: "completed", startedAt: now, completedAt: now },
+            },
+            ...before.runs
+              .slice(1)
+              .filter(() => scenario === "held")
+              .map((run) => ({
+                id: EventId.make(`event:hold:${run.id}`),
+                type: "run.updated" as const,
+                threadId: id,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, queueHeld: true },
+              })),
+          ],
+        });
+        yield* orchestrator.resumeQueuedRuns;
+        yield* orchestrator.resumeQueuedRuns;
+        const after = yield* threads.getThreadProjection(id);
+        expect(after.thread).toMatchObject({
+          modelSelection: scenario === "cancelled" ? active : pending,
+          ...funding,
+        });
+        expect(after.thread.pendingModelSelection).toBeUndefined();
+        if (scenario === "empty" || scenario === "cancelled") {
+          expect(after.runs).toHaveLength(1);
+          return;
+        }
+        expect(after.runs).toHaveLength(3);
+        if (scenario === "held") {
+          expect(after.runs.slice(1).every((run) => run.queueHeld && run.status === "queued")).toBe(
+            true,
+          );
+          return;
+        }
+        expect(after.runs[1]).toMatchObject({
+          userMessageId: `message:self-switch:${scenario}:first`,
+          modelSelection: pending,
+        });
+        expect(after.runs[1]?.status).not.toBe("queued");
+        expect(after.runs[2]?.status).toBe("queued");
+      }),
+  );
+
   it.effect("sets auto-settle, sends a queued message now and snoozes until a window resets", () =>
     Effect.gen(function* () {
       const threads = yield* ThreadManagement.ThreadManagementService;

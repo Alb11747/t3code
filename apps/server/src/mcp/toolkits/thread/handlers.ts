@@ -25,6 +25,7 @@ import {
   threadAccountChoiceStalls,
   threadAccountMoveSent,
 } from "@t3tools/contracts/threadAccount.fork";
+import { selectionResult, selfSelection } from "../../../orchestration-v2/PendingSelection.fork.ts";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -456,7 +457,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                 );
         return {
           threadId: thread.id,
-          modelSelection: thread.modelSelection,
+          ...selectionResult(thread),
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,
           compactBeforeCacheExpires: shell.compactOnce
@@ -732,14 +733,23 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }
         if (modelSelection !== undefined) {
           const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
+          const commandId = yield* newCommandId();
           const result = yield* threads
             .dispatch({
               type,
               threadId: thread.id,
-              commandId: yield* newCommandId(),
+              commandId,
               modelSelection,
             })
-            .pipe(Effect.mapError(dispatchFailure));
+            .pipe(
+              Effect.provideService(
+                selfSelection,
+                scope.client === undefined && scope.thread?.threadId === thread.id
+                  ? { threadId: thread.id, commandId }
+                  : undefined,
+              ),
+              Effect.mapError(dispatchFailure),
+            );
           sequence = result.sequence;
         }
         return {
@@ -747,7 +757,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             sequence,
             "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `compactionLimits`, `priority`, `autoSettle`, `needsAttention`, `reportTo`, `subscribeTo` or `account",
           ),
-          ...(modelSelection === undefined ? {} : { modelSelection }),
+          ...(modelSelection === undefined
+            ? {}
+            : selectionResult((yield* readThread(thread.id, [])).projection.thread)),
           ...(accountWarning === undefined ? {} : { accountWarning }),
         };
       }),

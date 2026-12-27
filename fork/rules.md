@@ -134,7 +134,7 @@ A loop failure holds the queue and new automation, including agent sends and Sen
 
 ### context-handoff
 
-Committed provider handoffs never appear pending. Switches preserve queued input, permissions and separate provider credentials. Failures are visible without lost or duplicate continuations.
+Committed provider handoffs never appear pending. Switches preserve queued input, permissions and separate provider credentials. Failures are visible without lost or duplicate continuations. Only the verified thread itself can defer a busy provider switch. The latest choice survives restart and applies after the turn and any prerequisite compaction, before the next prompt. A refusal clears the choice and explains why once, preserving the current provider and queue holds.
 
 ### scheduled-side-conversation
 

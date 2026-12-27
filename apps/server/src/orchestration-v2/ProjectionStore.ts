@@ -265,6 +265,7 @@ export const ProjectionStoreV2Error = Schema.Union([
 export type ProjectionStoreV2Error = typeof ProjectionStoreV2Error.Type;
 
 export type ProjectionRecoveryKind =
+  | "pending-selection"
   | "queued-runs"
   | "boundary-offers"
   | "runtime"
@@ -8594,6 +8595,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 SELECT thread_id FROM orchestration_v2_projection_runs
                 WHERE status = 'queued'
                   AND json_type(payload_json, '$.boundaryOffer') = 'object'
+              `;
+            case "pending-selection":
+              return sql`
+                SELECT thread_id FROM orchestration_v2_projection_threads
+                WHERE archived_at IS NULL AND deleted_at IS NULL
+                  AND json_type(payload_json, '$.pendingModelSelection') = 'object'
               `;
             case "queued-runs":
               return sql`

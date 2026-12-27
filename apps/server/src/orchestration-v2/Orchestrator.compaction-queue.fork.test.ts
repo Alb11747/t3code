@@ -26,6 +26,7 @@ import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
+import { selfSelection } from "./PendingSelection.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
@@ -40,12 +41,10 @@ const adapter = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("Queue tests must not open a provider process"),
 } as ProviderAdapter.ProviderAdapter["Service"];
+const otherInstance = ProviderInstanceId.make("codex-other");
 const layerTest = ProviderReplayHarness.layerWithRegistry(
   { name: "compaction-queue" },
-  ProviderAdapterRegistry.layerFromAdapters([
-    adapter,
-    { ...adapter, instanceId: ProviderInstanceId.make("codex-other") },
-  ]),
+  ProviderAdapterRegistry.layerFromAdapters([adapter, { ...adapter, instanceId: otherInstance }]),
   { runEffectWorker: false },
 );
 const layerBatchTest = ProviderReplayHarness.layerWithRegistry(
@@ -558,6 +557,35 @@ const endCompaction = Effect.fn("endCompaction")(function* (
     ],
   });
 });
+
+it.effect("uses a successful compaction on the old provider before a self-switch", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:compaction-switch");
+    const { messageId, compactRun } = yield* compactionPair(threadId);
+    const commandId = CommandId.make("command:pending-switch");
+    const target = { instanceId: otherInstance, model: "test" };
+    yield* orchestrator
+      .dispatch({
+        type: "provider.switch",
+        commandId,
+        threadId,
+        modelSelection: target,
+      })
+      .pipe(Effect.provideService(selfSelection, { threadId, commandId }));
+    expect((yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection).toEqual(
+      modelSelection,
+    );
+    yield* endCompaction(threadId, compactRun, true);
+    yield* orchestrator.resumeQueue(threadId);
+    const after = yield* orchestrator.getThreadProjection(threadId);
+    expect(after.thread.modelSelection).toEqual(target);
+    const continuation = after.runs.find((run) => run.userMessageId === messageId)!;
+    expect(continuation.afterCompactionMessageId).toBeUndefined();
+    expect(continuation.modelSelection).toEqual(target);
+    expect(continuation.status).toBe("starting");
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("preserves Auto while compaction's checkpoint is being captured", () =>
   Effect.gen(function* () {

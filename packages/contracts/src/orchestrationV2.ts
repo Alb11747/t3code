@@ -721,6 +721,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** Fork: the schedule that created the thread, not one that only posts to it. */
   scheduledTaskId: Schema.optional(ScheduledTaskId),
   modelSelection: ModelSelection,
+  pendingModelSelection: Schema.optional(ModelSelection),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(GitRefName),
