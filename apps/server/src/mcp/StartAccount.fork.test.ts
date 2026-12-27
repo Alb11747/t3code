@@ -48,15 +48,36 @@ const start = (input: {
   readonly now: ServingAccount;
   readonly later?: string;
   readonly endsAs?: string;
+  readonly superseded?: boolean;
+  readonly recovered?: boolean;
 }) =>
   Effect.gen(function* () {
     const sent: Array<Extract<OrchestrationV2ServerCommand, { type: "message.dispatch" }>> = [];
     const threads = {
-      getThreadShell: () => Effect.succeed({ deletedAt: null, archivedAt: null }),
-      getThreadRecords: () =>
+      getThreadShell: () =>
+        Effect.succeed({
+          deletedAt: null,
+          archivedAt: null,
+          latestRunId: input.superseded || input.recovered ? RunId.make("other") : runId,
+        }),
+      getThreadRecords: (_id: ThreadId, _fields: unknown, filter: { runIds: RunId[] }) =>
         Effect.succeed({
           thread: { deletedAt: null, archivedAt: null },
-          runs: [{ id: runId, status: input.endsAs ?? "running" }],
+          runs: [
+            {
+              id: filter.runIds[0],
+              ...(input.recovered ? { usageLimitContinuationOfRunId: runId } : {}),
+              modelSelection: { instanceId: "claude" },
+              status: input.endsAs ?? "running",
+            },
+          ],
+          attempts: [
+            {
+              runId: filter.runIds[0],
+              nativeThreadId: "session",
+              providerInstanceId: "claude",
+            },
+          ],
         }),
       dispatch: (command: (typeof sent)[number]) => Effect.sync(() => void sent.push(command)),
     } as unknown as Parameters<typeof followStartAccount>[1];
@@ -210,8 +231,8 @@ it.effect.each([
           }),
         readThread: () =>
           Effect.succeed({
-            thread: { archived: false },
-            recentRuns: [{ runId, status: "running" }],
+            thread: { archived: false, latestRunId: runId, providerInstanceId: "claude" },
+            recentRuns: [{ runId, status: "running", providerInstanceId: "claude" }],
           }),
       } as unknown as Parameters<typeof followLinkedStartAccount>[0],
       {} as never,
@@ -278,5 +299,30 @@ it.effect.each([
       reason: `${started.reason} Its account is not known yet.`,
       account: { serving: null, requested: max },
     });
+  }),
+);
+
+it.effect("follows an identified quota continuation on a new run", () =>
+  Effect.gen(function* () {
+    const { sent } = yield* start({
+      requested: max,
+      now: { serving: null, requested: max },
+      recovered: true,
+      later: pro,
+    });
+    assert.include(sent[0]?.text, `not on the ${max}`);
+  }),
+);
+
+it.effect("does not wake the caller about unrelated work after a failed start", () =>
+  Effect.gen(function* () {
+    const { sent } = yield* start({
+      requested: max,
+      now: { serving: null, requested: max },
+      endsAs: "failed",
+      superseded: true,
+      later: pro,
+    });
+    assert.deepEqual(sent, []);
   }),
 );

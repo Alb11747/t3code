@@ -393,6 +393,10 @@ export class ThreadAccounts extends Context.Reference<{
   readonly serving: (input: {
     readonly threadId: ThreadId;
     readonly evidence: ServingEvidence;
+    readonly attempt?: {
+      readonly modelSelection: ModelSelection;
+      readonly session: string | undefined;
+    };
     readonly requested?: string | undefined;
     readonly heldOn?: string | undefined;
   }) => Effect.Effect<ServingAccount | null, ThreadAccountError>;
@@ -695,7 +699,7 @@ export const make = Effect.gen(function* () {
     input: Parameters<(typeof ThreadAccounts)["Service"]["serving"]>[0],
     listed = false,
   ): Effect.fn.Return<ServingAccount | null, ThreadAccountError> {
-    const { modelSelection } = yield* settledThread(input.threadId);
+    const { modelSelection } = input.attempt ?? (yield* settledThread(input.threadId));
     const provider = (yield* providers.getProviders).find(
       (candidate) => candidate.instanceId === modelSelection.instanceId,
     );
@@ -781,9 +785,13 @@ export const make = Effect.gen(function* () {
           : {}),
       };
     }
+    if (input.attempt && !input.attempt.session) return null;
     const pick = yield* sharedPick(
       target,
-      { session: yield* sessionOf(input.threadId, modelSelection), model: modelSelection.model },
+      {
+        session: input.attempt?.session ?? (yield* sessionOf(input.threadId, modelSelection)),
+        model: modelSelection.model,
+      },
       "next",
       !listed,
     );

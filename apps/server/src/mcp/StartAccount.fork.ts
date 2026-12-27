@@ -165,7 +165,10 @@ const follow = Effect.fn("StartAccount.follow")(function* <E1, E2>(
         return "stopped" as const;
       if (status === "completed") yield* Effect.sleep(AFTER_RUN);
       const found = yield* source.account.pipe(Effect.orElseSucceed(() => null));
-      if (found !== null && found.serving !== null) return found;
+      if (found !== null && found.serving !== null) {
+        // The lookup (or the final response grace period) can span a new start.
+        return (yield* source.status) === undefined ? ("stopped" as const) : found;
+      }
       if (status === "completed") return null;
       delayMs = status === "failed" ? AFTER_FAILURE_MS : Math.min(delayMs * 2, MAX_CHECK_MS);
     }
@@ -241,15 +244,40 @@ export const followStartAccount = Effect.fn("StartAccount.followStartAccount")(f
   const { callerId, threadId, runId } = started;
   if (callerId === undefined) return outcome;
   const requested = outcome?.state === "failed" ? undefined : outcome?.account?.requested;
+  let watched = runId;
+  let target: Parameters<Accounts["serving"]>[0]["attempt"];
   return yield* follow(threads, { ...started, callerId }, outcome, {
-    account: accounts.serving({ threadId, evidence: "response", requested }),
-    status: threads
-      .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
-      .pipe(
-        Effect.map(({ thread, runs }) =>
-          thread.deletedAt === null && thread.archivedAt === null ? runs[0]?.status : undefined,
-        ),
-      ),
+    account: Effect.suspend(() =>
+      target
+        ? accounts.serving({ threadId, evidence: "response", requested, attempt: target })
+        : Effect.succeed(null),
+    ),
+    status: Effect.gen(function* () {
+      const shell = yield* threads.getThreadShell(threadId);
+      if (!shell || shell.deletedAt !== null || shell.archivedAt !== null) return;
+      const id = shell.activeRunId ?? shell.latestRunId ?? watched;
+      const { runs, attempts } = yield* threads.getThreadRecords(threadId, ["runs", "attempts"], {
+        runIds: [id],
+      });
+      const run = runs.find((row) => row.id === id);
+      if (
+        !run ||
+        (id !== watched &&
+          run.usageLimitContinuationOfRunId !== watched &&
+          run.restartContinuationOfRunId !== watched &&
+          run.manualContinuationOfRunId !== watched)
+      )
+        return;
+      watched = id;
+      const attempt = attempts
+        .filter((row) => row.runId === id)
+        .toSorted((a, b) => b.attemptOrdinal - a.attemptOrdinal)[0];
+      target = attempt && {
+        modelSelection: { ...run.modelSelection, instanceId: attempt.providerInstanceId },
+        session: attempt.nativeThreadId,
+      };
+      return run.status;
+    }),
   });
 });
 
@@ -292,9 +320,12 @@ export const followLinkedStartAccount = (
     status: forwarding
       .readThread(scope, environmentId, { threadId, limit: 1, maxCharsPerItem: 1, runLimit: 50 })
       .pipe(
-        Effect.map(({ thread, recentRuns }) =>
-          thread.archived ? undefined : recentRuns.find((run) => run.runId === runId)?.status,
-        ),
+        Effect.map(({ thread, recentRuns }) => {
+          // Peers expose the current account but no continuation or session identity.
+          if (thread.archived || (thread.activeRunId ?? thread.latestRunId) !== runId) return;
+          const run = recentRuns.find((row) => row.runId === runId);
+          return run?.providerInstanceId === thread.providerInstanceId ? run.status : undefined;
+        }),
         Effect.retry({
           while: (error) => error.code === "orchestration_error",
           schedule: Schedule.spaced("30 seconds").pipe(Schedule.upTo({ duration: FOLLOW_LIMIT })),
