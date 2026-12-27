@@ -1,6 +1,6 @@
 import type { HandlersFixtures } from "./handlers.test.ts";
 import { expect, it } from "@effect/vitest";
-import { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits";
@@ -12,11 +12,72 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
+import { launchPeer } from "../../launchPeer.fork.testkit.ts";
+import { forwardedLaunchOwner } from "../../reportTo.fork.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 export function runHandlersForkSuite({ clientLaunchHarness }: HandlersFixtures) {
+  it.effect("checks a linked owner before launching and keeps it on replay", () =>
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        linked: true,
+        defaultRuntimeMode: "auto",
+        launched,
+      });
+      const home = EnvironmentId.make("home");
+      const id = ThreadId.make("owner");
+      const { peer, layer } = launchPeer();
+      const built = yield* Layer.build(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provideMerge(layer),
+          Layer.provideMerge(dependencies),
+        ),
+      );
+      const toolkit = yield* ProjectToolkit.pipe(Effect.provideContext(built));
+      const launch = (reportTo: string, clientRequestId: string) =>
+        toolkit
+          .handle("t3_thread_launch", {
+            title: "Work",
+            projectId,
+            message: "Start.",
+            clientRequestId,
+            reportTo,
+          })
+          .pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.map((result) => result.at(-1)?.result),
+            Effect.provideContext(built),
+          );
+      const link = "<t3-thread://v2/home/owner>";
+      expect(yield* launch(link, "refused")).toMatchObject({ code: "invalid_request" });
+      expect(launched).toHaveLength(0);
+      peer.archived = false;
+      for (const address of ["caller", id, link]) {
+        const scoped = yield* forwardedLaunchOwner(address, home, id);
+        const result = yield* launch(scoped, address);
+        expect(launched.at(-1)).toMatchObject({
+          reportTo: { environmentId: home, threadId: id },
+          initialMessage: { text: "Start." },
+        });
+        peer.archived = true;
+        expect(yield* launch(scoped, address)).toEqual(result);
+        peer.archived = false;
+      }
+      expect(peer.calls).toHaveLength(4);
+      for (const call of peer.calls)
+        expect(call).toMatchObject({
+          tool: "t3_peer_report_to",
+          environmentId: home,
+          arguments: { threadId: id, reporterModes: { runtimeMode: "auto" } },
+        });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     { before: "preparing", after: "running" },
     { before: "starting", after: "completed" },

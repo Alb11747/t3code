@@ -2,6 +2,7 @@ import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestratio
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { CompactionLimits } from "@t3tools/contracts/compactionLimits.fork";
+import { launchPeer } from "./launchPeer.fork.testkit.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1217,7 +1218,10 @@ export function runProviderResolutionCases({
         stall: false,
         instanceId: codexInstanceId,
       };
+      const { peer, layer } = launchPeer();
+      const owner = "<t3-thread://v2/remote/owner>";
       const layerTest = layerOrchestratorService.pipe(
+        Layer.provide(layer),
         Layer.provideMerge(layerThreads),
         Layer.provide(
           Layer.mergeAll(
@@ -1281,7 +1285,7 @@ export function runProviderResolutionCases({
               },
               prompt: "Start work.",
             },
-            { target: { account: null }, prompt: "Start other work." },
+            { target: { account: null }, prompt: "Start other work.", reportTo: owner },
           ],
           clientRequestId: "create-account",
         } as const;
@@ -1296,7 +1300,16 @@ export function runProviderResolutionCases({
           .pipe(Effect.flip);
         assert.equal(credits.code, "capability_denied");
         assert.equal((yield* orchestrator.getShellSnapshot()).threads.length, 1);
+        const refusedOwner = yield* service
+          .createThreads(scope, {
+            threads: [{ title: "First" }, { title: "Second", reportTo: owner }],
+          })
+          .pipe(Effect.flip);
+        assert.equal(refusedOwner.message, "Archived owner.");
+        assert.equal((yield* orchestrator.getShellSnapshot()).threads.length, 1);
+        peer.archived = false;
         const first = yield* createWithStoppedWorker(service.createThreads(scope, request), 2);
+        peer.archived = true;
         const createdThreadId = first.threads[0]!.threadId;
         const [creationBatch, firstRun] = yield* orchestrator
           .streamStoredEventsFrom({ threadId: createdThreadId })
@@ -1325,6 +1338,8 @@ export function runProviderResolutionCases({
         );
         assert.equal(chosen?.messages.length, 1);
         assert.isUndefined(automatic?.thread.accountChoice);
+        assert.equal(automatic?.thread.reportTo?.environmentId, "remote");
+        assert.equal(automatic?.thread.reportTo?.threadId, "owner");
         assert.equal(hub.resolved, 1);
         assert.deepEqual(
           first.threads.map(({ startOutcome }) =>

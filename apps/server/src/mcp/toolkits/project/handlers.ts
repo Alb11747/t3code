@@ -683,6 +683,21 @@ const launchesThread = McpToolAccess.startsThreads(
           code: "invalid_request",
           message: "reportOn needs reportTo. No thread was created.",
         });
+      let startedRuntimeMode =
+        projectDefaults !== undefined && input.runtimeMode === undefined
+          ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
+              Effect.orElseSucceed(() => runtimeMode),
+            )
+          : runtimeMode;
+      if (!replaying) {
+        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+        startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, input.runtimeMode, {
+          modelSelection,
+          supportedRuntimeModes: providers.find(
+            (provider) => provider.instanceId === modelSelection.instanceId,
+          )?.supportedRuntimeModes,
+        });
+      }
       const reportTo =
         replaying || input.reportTo === undefined
           ? undefined
@@ -690,7 +705,7 @@ const launchesThread = McpToolAccess.startsThreads(
               inspectPeerOwner: launchOwnerInspector(
                 Option.getOrUndefined(yield* Effect.serviceOption(PeerForwarding.PeerForwarding)),
                 scope,
-                { runtimeMode, interactionMode },
+                { runtimeMode: startedRuntimeMode, interactionMode },
                 input.reportOn,
               ),
               reportTo: input.reportTo,
@@ -720,21 +735,6 @@ const launchesThread = McpToolAccess.startsThreads(
                   }),
               ),
             );
-      let startedRuntimeMode =
-        projectDefaults !== undefined && input.runtimeMode === undefined
-          ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
-              Effect.orElseSucceed(() => runtimeMode),
-            )
-          : runtimeMode;
-      if (!replaying) {
-        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
-        startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, input.runtimeMode, {
-          modelSelection,
-          supportedRuntimeModes: providers.find(
-            (provider) => provider.instanceId === modelSelection.instanceId,
-          )?.supportedRuntimeModes,
-        });
-      }
       const launchedFrom = McpInvocationContext.callerThread(scope);
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
