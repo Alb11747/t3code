@@ -84,6 +84,8 @@ export function* queueSelectionUpdates(
     if (run.status !== "queued") continue;
     const message = byId.get(run.userMessageId);
     if (!message || isBufferedProviderNotification(message)) continue;
+    // Schedules already follow the thread unless the check explicitly chose a model.
+    if (message.scheduledTaskId !== undefined && !follows(message)) continue;
     // Keep the whole group together until compaction runs. Completed prerequisites must
     // still detach when the switch applies. A previous switch can leave reservations stale.
     const group = run.afterCompactionMessageId ?? run.userMessageId;

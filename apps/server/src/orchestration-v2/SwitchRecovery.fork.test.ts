@@ -4,6 +4,7 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -608,5 +609,33 @@ it.effect.each([
       expect(selection).toEqual(cross ? next : c);
       expect(yield* finish("sibling")).toEqual(cross ? next : expected);
       expect((yield* delivery("after")).starts).toBe(1);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([false, true])(
+  "keeps the schedule’s explicit model across a switch (override=%s)",
+  (override) =>
+    Effect.gen(function* () {
+      const { engine, read, setStatus, defer } = yield* setup;
+      yield* defer;
+      yield* engine.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("send:later"),
+        messageId: MessageId.make("later"),
+        threadId,
+        text: "later",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        scheduledTaskId: ScheduledTaskId.make("task"),
+        ...(override ? { modelSelection: first } : {}),
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* setStatus("completed");
+      yield* engine.resumeQueuedRuns;
+      expect((yield* read).runs.find((run) => run.userMessageId === "later")).toMatchObject({
+        status: "starting",
+        modelSelection: override ? first : next,
+      });
     }).pipe(Effect.provide(layer)),
 );

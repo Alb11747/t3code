@@ -11409,6 +11409,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       commandProjection = yield* read();
       if (
         command.modelSelection &&
+        command.scheduledTaskId === undefined &&
         modelSelectionsEqual(command.modelSelection, beforeSelection.modelSelection) &&
         !isBufferedProviderNotification(command)
       ) {
