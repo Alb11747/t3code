@@ -288,11 +288,11 @@ export function useComposerMenuItems({
         ...(threadUsageAvailable
           ? ([
               {
-                id: "slash:usage",
+                id: "slash:thread-usage",
                 type: "slash-command",
-                command: "usage",
-                label: "/usage",
-                description: gt`Show thread and subagent tokens, API cost and quota estimates`,
+                command: "thread-usage",
+                label: "/thread-usage",
+                description: gt`Show token counts, API cost and quota estimates for this thread and its subagents`,
               },
             ] as const)
           : []),
@@ -395,7 +395,7 @@ export function useComposerMenuItems({
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
-          item.command.name !== "usage" &&
+          item.command.name !== "thread-usage" &&
           item.command.name !== "fork" &&
           (item.command.name !== "clear" || !freshSessionAvailable),
       );

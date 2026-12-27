@@ -522,7 +522,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
     const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
-    const usage = !queuedRunEdit.isEditing && promptAtSend.trim() === "/usage";
+    const usage = !queuedRunEdit.isEditing && promptAtSend.trim() === "/thread-usage";
     const fork =
       !queuedRunEdit.isEditing &&
       !activePendingUserInput &&

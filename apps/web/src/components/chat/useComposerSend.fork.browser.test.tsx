@@ -477,8 +477,8 @@ describe("resume compaction dispatch", () => {
   );
 });
 
-it.each(["ready", "running"] as const)("opens /usage locally while %s", async (phase) => {
-  const { input, sender } = setup(ProviderDriverKind.make("codex"), " /usage ");
+it.each(["ready", "running"] as const)("opens /thread-usage locally while %s", async (phase) => {
+  const { input, sender } = setup(ProviderDriverKind.make("codex"), " /thread-usage ");
   await using _screen = await render(<Harness input={{ ...input, phase }} sender={sender} />);
   await sender.current!.onSend();
   expect(input.openThreadUsage).toHaveBeenCalledOnce();
@@ -487,43 +487,48 @@ it.each(["ready", "running"] as const)("opens /usage locally while %s", async (p
   expect(input.promptRef.current).toBe("");
 });
 
-it.each(["/usage", "/usage-limits"])("clears %s from the custom answer only", async (command) => {
-  const { input, sender } = setup(ProviderDriverKind.make("codex"), command);
-  const handle = input.composerRef.current!;
-  const context = handle.getSendContext();
-  const clearCommandAnswer = vi.fn(() => true);
-  const openUsageLimits = vi.fn(() => true);
-  useComposerDraftStore.getState().setPrompt(input.composerDraftTarget, "Saved draft");
-  await using _screen = await render(
-    <Harness
-      input={{
-        ...input,
-        composerRef: {
-          current: {
-            ...handle,
-            clearCommandAnswer,
-            getSendContext: () => ({ ...context, answeringPendingUserInput: true }),
+it.each(["/thread-usage", "/usage-limits"])(
+  "clears %s from the custom answer only",
+  async (command) => {
+    const { input, sender } = setup(ProviderDriverKind.make("codex"), command);
+    const handle = input.composerRef.current!;
+    const context = handle.getSendContext();
+    const clearCommandAnswer = vi.fn(() => true);
+    const openUsageLimits = vi.fn(() => true);
+    useComposerDraftStore.getState().setPrompt(input.composerDraftTarget, "Saved draft");
+    await using _screen = await render(
+      <Harness
+        input={{
+          ...input,
+          composerRef: {
+            current: {
+              ...handle,
+              clearCommandAnswer,
+              getSendContext: () => ({ ...context, answeringPendingUserInput: true }),
+            },
           },
-        },
-        activePendingUserInput: {
-          requestId: RuntimeRequestId.make("request"),
-          createdAt: "2026-12-27T10:00:00Z",
-          questions: [],
-          responseCapability: "live",
-          dismissible: false,
-        },
-        usageLimitsOffered: true,
-        usageLimitsKey: "test",
-        openUsageLimits,
-      }}
-      sender={sender}
-    />,
-  );
-  await sender.current!.onSend();
-  expect(command === "/usage" ? input.openThreadUsage : openUsageLimits).toHaveBeenCalledOnce();
-  expect(clearCommandAnswer).toHaveBeenCalledWith(command);
-  expect(readComposerDraftPrompt(input.composerDraftTarget)).toBe("Saved draft");
-  expect(input.onAdvanceActivePendingUserInput).not.toHaveBeenCalled();
-  expect(mocks.startTurn).not.toHaveBeenCalled();
-  useComposerDraftStore.getState().setPrompt(input.composerDraftTarget, "");
-});
+          activePendingUserInput: {
+            requestId: RuntimeRequestId.make("request"),
+            createdAt: "2026-12-27T10:00:00Z",
+            questions: [],
+            responseCapability: "live",
+            dismissible: false,
+          },
+          usageLimitsOffered: true,
+          usageLimitsKey: "test",
+          openUsageLimits,
+        }}
+        sender={sender}
+      />,
+    );
+    await sender.current!.onSend();
+    expect(
+      command === "/thread-usage" ? input.openThreadUsage : openUsageLimits,
+    ).toHaveBeenCalledOnce();
+    expect(clearCommandAnswer).toHaveBeenCalledWith(command);
+    expect(readComposerDraftPrompt(input.composerDraftTarget)).toBe("Saved draft");
+    expect(input.onAdvanceActivePendingUserInput).not.toHaveBeenCalled();
+    expect(mocks.startTurn).not.toHaveBeenCalled();
+    useComposerDraftStore.getState().setPrompt(input.composerDraftTarget, "");
+  },
+);

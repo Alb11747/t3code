@@ -2,6 +2,7 @@ import { NodeId, RuntimeRequestId, TurnItemId } from "@t3tools/contracts/baseSch
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import * as DateTime from "effect/DateTime";
 import { readComposerDraftPrompt, useComposerDraftStore } from "../composerDraftStore";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import appCss from "../index.css?inline";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { UsageReadError } from "@t3tools/contracts/usage";
@@ -9,7 +10,7 @@ import * as Effect from "effect/Effect";
 import { expect, it } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import {
-  CODEX_PROVIDER,
+  CLAUDE_PROVIDER,
   ENVIRONMENT_ID,
   answerRpc,
   dispatchedCommands,
@@ -18,17 +19,23 @@ import {
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 
-it("opens T3's /usage from the menu even when the provider offers it and a read fails", async () => {
+const claudeModel = {
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  model: "claude-opus-4-6",
+};
+const providers = [{ ...CLAUDE_PROVIDER, slashCommands: [{ name: "usage" }] }];
+
+it("opens /thread-usage alongside provider /usage and keeps a failed read local", async () => {
   using stack = new DisposableStack();
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
   stack.defer(() => style.remove());
   await page.viewport(1400, 900);
-  const thread = threadWithHistory("usage-menu", 1);
+  const thread = threadWithHistory("usage-menu", 1, claudeModel);
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
-    providers: [{ ...CODEX_PROVIDER, slashCommands: [{ name: "usage" }] }],
+    providers,
   });
   let reads = 0;
   let failed = true;
@@ -83,7 +90,8 @@ it("opens T3's /usage from the menu even when the provider offers it and a read 
     page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true }),
   );
   await cdp().send("Input.insertText", { text: "/usa" });
-  await userEvent.click(page.getByText("/usage", { exact: true }));
+  await expect.element(page.getByText("/usage", { exact: true })).toBeVisible();
+  await userEvent.click(page.getByText("/thread-usage", { exact: true }));
   await expect.element(page.getByText("Could not read thread usage.")).toBeVisible();
   expect(reads).toBe(1);
   failed = false;
@@ -101,7 +109,7 @@ it("opens T3's /usage from the menu even when the provider offers it and a read 
 });
 
 it.each(["menu", "typed"])(
-  "keeps a saved draft when opening /usage from a custom answer via %s",
+  "keeps a saved draft when opening /thread-usage from a custom answer via %s",
   async (mode) => {
     using stack = new DisposableStack();
     const style = document.createElement("style");
@@ -109,7 +117,7 @@ it.each(["menu", "typed"])(
     document.head.append(style);
     stack.defer(() => style.remove());
     await page.viewport(1400, 900);
-    const thread = threadWithHistory("usage-answer-" + mode, 1);
+    const thread = threadWithHistory("usage-answer-" + mode, 1, claudeModel);
     const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
     const requestId = RuntimeRequestId.make("answer");
     const nodeId = NodeId.make("node");
@@ -163,7 +171,7 @@ it.each(["menu", "typed"])(
           ],
         },
       ],
-      { acceptCommands: true },
+      { acceptCommands: true, providers },
     );
     useComposerDraftStore.getState().setPrompt(ref, "Saved draft");
     using _read = answerRpc(WS_METHODS.serverGetThreadUsage, () =>
@@ -173,8 +181,8 @@ it.each(["menu", "typed"])(
     await expect.element(page.getByText("Which module?").first()).toBeVisible();
     const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
     await userEvent.click(editor);
-    await cdp().send("Input.insertText", { text: "/usage" });
-    const item = page.getByText("/usage", { exact: true }).last();
+    await cdp().send("Input.insertText", { text: "/thread-usage" });
+    const item = page.getByText("/thread-usage", { exact: true }).last();
     if (mode === "menu") await userEvent.click(item);
     else {
       await expect.element(item).toBeVisible();
@@ -185,5 +193,41 @@ it.each(["menu", "typed"])(
     await expect.poll(() => editor.element().textContent?.trim()).toBe("");
     expect(readComposerDraftPrompt(ref)).toBe("Saved draft");
     expect(dispatchedCommands().map((c) => c.type)).not.toContain("message.dispatch");
+  },
+);
+
+it.each(["menu", "typed"])(
+  "routes provider /usage via %s without opening /thread-usage",
+  async (mode) => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    await page.viewport(1400, 900);
+    const thread = threadWithHistory("provider-usage-" + mode, 1, claudeModel);
+    using _env = installFakeEnvironment([thread], { acceptCommands: true, providers });
+    let reads = 0;
+    using _read = answerRpc(WS_METHODS.serverGetThreadUsage, () => {
+      reads++;
+      return Effect.never;
+    });
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+    const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+    await userEvent.click(editor);
+    await cdp().send("Input.insertText", { text: mode === "typed" ? "/usage" : "/usa" });
+    const item = page.getByText("/usage", { exact: true }).last();
+    await expect.element(item).toBeVisible();
+    if (mode === "menu") await userEvent.click(item);
+    else await userEvent.keyboard("{Escape}");
+    await expect.poll(() => editor.element().textContent?.trim()).toBe("/usage");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() =>
+        dispatchedCommands().flatMap((c) => (c.type === "message.dispatch" ? [c.text.trim()] : [])),
+      )
+      .toEqual(["/usage"]);
+    expect(reads).toBe(0);
   },
 );

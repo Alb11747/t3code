@@ -13215,7 +13215,6 @@
   "874c4dd303654428": "Save tool calls to compressed files beside the database before Delete old tool calls removes them. They come back when you open the thread. Deleting a thread deletes its files. Database backups do not include them.",
   "27d1911ecf972233": ["Full model window: ", ["tokens"], " tokens"],
   "cf13d3cec58613fb": "No project",
-  "74bc4a570451dd4f": "Show thread and subagent tokens, API cost and quota estimates",
   "120eb06b162f0b8e": "This thread",
   "e050f4aa371e7fb9": "Total",
   "2b9449338eb43419": "Partial",
@@ -13251,5 +13250,6 @@
   "fd9ed697dc99248e": "Account limits",
   "8d7f5121918e7ad6": "Thread read access required.",
   "cd14c27d5cffc7a9": "Could not read thread usage.",
-  "62e921486580d2e0": ["The cache stays warm until ", ["expires"], ". Switching accounts rewrites the context."]
+  "62e921486580d2e0": ["The cache stays warm until ", ["expires"], ". Switching accounts rewrites the context."],
+  "543673f4d5ee07f5": "Show token counts, API cost and quota estimates for this thread and its subagents"
 }

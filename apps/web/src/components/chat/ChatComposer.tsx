@@ -2769,9 +2769,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
-      if (item.command === "wrapped" || item.command === "usage") {
+      if (item.command === "wrapped" || item.command === "thread-usage") {
         if (
-          item.command === "usage" &&
+          item.command === "thread-usage" &&
           (isEditingQueuedMessage ||
             composerDraftHasNonPromptContent(getComposerDraft(composerDraftTarget)))
         )
@@ -2782,7 +2782,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         if (applied) {
           setComposerHighlightedItemId(null);
-          if (item.command === "usage") props.onThreadUsageCommand?.();
+          if (item.command === "thread-usage") props.onThreadUsageCommand?.();
           else void navigate({ to: "/wrapped" });
         }
         return;

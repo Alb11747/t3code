@@ -140,7 +140,7 @@ A completed compaction marker becomes forkable after its run settles. Automatic 
 
 ## Accounts and usage
 
-On web and desktop, choose or send `/usage` alone to inspect this thread's lifetime usage on the connected machine, including nested subagents and retained usage from deleted ones. Refresh while work is running to pick up new provider reports. The command starts no turn. The report shows known tokens, estimated API-equivalent USD and the equivalent fraction of a Codex Pro week in percentage points where calibrated. These estimates do not show actual charges or account consumption. Open **Account limits** when available to see account readings.
+On web and desktop, choose or send `/thread-usage` alone to inspect this thread's lifetime usage on the connected machine, including nested subagents and retained usage from deleted ones. Refresh while work is running to pick up new provider reports. The command starts no turn. The separate `/usage` command goes to the selected provider, which determines whether it is supported. The report shows known tokens, estimated API-equivalent USD and the equivalent fraction of a Codex Pro week in percentage points where calibrated. These estimates do not show actual charges or account consumption. Open **Account limits** when available to see account readings.
 
 ### Funding and waits
 

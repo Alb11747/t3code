@@ -78,7 +78,7 @@ export function composerRunsDraftLocally(input: {
   if (!input.holdsOnlyText) return false;
   const commandText = input.commandText ?? input.text;
   return (
-    (input.threadUsage === true && input.text.trim() === "/usage") ||
+    (input.threadUsage === true && input.text.trim() === "/thread-usage") ||
     (input.usageLimits && isUsageLimitsCommand(input.text)) ||
     (input.codexFeedback && parseCodexFeedbackCommand(commandText) !== null) ||
     (input.fork && isForkComposerCommand(commandText)) ||
