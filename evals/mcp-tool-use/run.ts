@@ -142,6 +142,7 @@ import {
 } from "../../apps/server/src/mcp/toolkits/pullRequests/patchFile.ts";
 import { UsageToolkit } from "../../apps/server/src/mcp/toolkits/usage/tools.fork.ts";
 import { StallToolkit } from "../../apps/server/src/mcp/toolkits/stall/tools.fork.ts";
+import { QuestionToolkit } from "../../apps/server/src/mcp/toolkits/question/tools.fork.ts";
 import { SettingsToolkit } from "../../apps/server/src/mcp/toolkits/settings/tools.fork.ts";
 import { readThreadAddressLink } from "../../apps/server/src/mcp/mcpAddresses.fork.ts";
 import { PULL_REQUEST_FIXTURES } from "./pull-request-diffs.ts";
@@ -623,6 +624,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   HtmlToolkit,
   UsageToolkit,
   StallToolkit,
+  QuestionToolkit,
   SettingsToolkit,
   MessageToolkit,
   MessageSearchToolkit,
