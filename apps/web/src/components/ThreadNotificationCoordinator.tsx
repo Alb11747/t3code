@@ -445,6 +445,7 @@ export function startThreadNotifications(
         status,
         attention,
         requestId,
+        markAt: rawThread.needsAttention?.at ?? null,
         ...observeThreadCompletion(rawThread, thread.latestRun, ready),
         backgroundWake: rawThread.latestRunBackgroundWake === true,
       };

@@ -13,6 +13,7 @@ export interface ThreadNotificationObservation {
   readonly attention: string | null;
   /** The pending request's id, when it has one; null whenever attention is. */
   readonly requestId: string | null;
+  readonly markAt?: string | null;
   /** The thread is idle and its latest run completed. */
   readonly settled: boolean;
   /** When the latest run completed, if it did. */
@@ -88,16 +89,23 @@ export function createThreadNotificationGate<Key>(
   };
   // Attention keys with a request id seen since the thread last stopped needing attention.
   const attended = new Map<Key, Set<string>>();
+  const announcedMarks = new Map<Key, string>();
   const attend = (
     key: Key,
     prior: ThreadNotificationObservation | undefined,
     next: ThreadNotificationObservation,
   ): boolean => {
+    if (announcedMarks.get(key) !== next.markAt) announcedMarks.delete(key);
     if (next.attention === null) {
       attended.delete(key);
       return false;
     }
     if (next.requestId === null) return next.attention !== prior?.attention;
+    if (next.requestId === next.markAt) {
+      if (announcedMarks.has(key)) return false;
+      announcedMarks.set(key, next.markAt);
+      return true;
+    }
     const seen = attended.get(key);
     if (seen?.has(next.attention)) return false;
     if (seen) seen.add(next.attention);
@@ -148,11 +156,13 @@ export function createThreadNotificationGate<Key>(
       for (const key of handled.keys()) if (!keys.has(key)) handled.delete(key);
       for (const key of releases.keys()) if (!keys.has(key)) cancel(key);
       for (const key of attended.keys()) if (!keys.has(key)) attended.delete(key);
+      for (const key of announcedMarks.keys()) if (!keys.has(key)) announcedMarks.delete(key);
     },
     clear(): void {
       for (const key of releases.keys()) cancel(key);
       handled.clear();
       attended.clear();
+      announcedMarks.clear();
     },
   };
 }
