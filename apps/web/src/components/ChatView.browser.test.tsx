@@ -306,6 +306,8 @@ it("reports a first send that stopped because the user left, and keeps the draft
 });
 
 it("a waiting send follows Auto balance to another machine, but not a project switch", async () => {
+  // Isolated Chromium reports offline, which prevents connecting to the second fake machine.
+  using _online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   const other = EnvironmentId.make("environment-render-other");
   using _environment = installFakeEnvironment([], {
     extraProjects: [{ id: ProjectId.make("project-docs"), title: "docs" }],

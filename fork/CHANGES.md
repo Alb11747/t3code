@@ -9,6 +9,7 @@ than the fork's fix. Keep each entry on a single line; the sync script deletes
 the line of a change whose upstream PR merged. Closing an issue alone does not
 revert a patch. See `fork/README.md` for how to add or drop an entry.
 
+- `test(web): give the Auto balance fixture an online network signal`: The two-machine test supplies its own browser connectivity state so both fake machines can connect in the isolated runner. Fork-only. Issue and PR: none. Config: none.
 - `fix(server): carry Claude compaction summaries into provider handoffs`: [#330](https://github.com/Alb11747/t3code/issues/330) keeps earlier decisions in bounded history after a provider change. No configuration.
 - `fix(server): defer a thread's own provider switch until its turn ends`: [#329](https://github.com/Alb11747/t3code/issues/329) lets a verified MCP caller change its own provider without interrupting its turn or losing queued work. No configuration.
 - `fix(server): keep linked send retry keys stable across restarts`: scope linked sends by sending thread so retrying a lost reply after the sender restarts cannot queue the same message twice. No configuration.
