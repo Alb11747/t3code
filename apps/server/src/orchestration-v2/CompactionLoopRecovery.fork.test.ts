@@ -223,7 +223,27 @@ describe("compaction loop recovery check", () => {
     }),
   );
 
+  // 2026-12-26 ET: fresh Codex config/read processes reorder object keys.
+  it.effect("accepts the same admission in a different key order after unload", () =>
+    Effect.gen(function* () {
+      const ok = { ok: true, inputTokens: 1, window: 258_400, detail: "" } as const;
+      const { run } = harness(ok, {
+        duringWait: (state) => {
+          state.config = {
+            model_providers: hubConfig.model_providers,
+            model_provider: hubConfig.model_provider,
+          };
+        },
+      });
+      assert.equal(yield* run, "verified");
+    }),
+  );
+
   it.effect.each([
+    {
+      name: "the account profile changes on the same route",
+      change: (state: { config: object }) => (state.config = { ...hubConfig, profile: "other" }),
+    },
     { name: "Codex is paused", change: (state: { paused: boolean }) => (state.paused = true) },
     {
       name: "the route changes",

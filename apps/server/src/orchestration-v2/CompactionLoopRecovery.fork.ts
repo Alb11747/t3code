@@ -3,6 +3,7 @@
  * (rules.md#compaction-loop). The loop failure keeps automation off the thread until a person acts
  * or one verified check passes; only the server's own marked continuation passes the hold.
  */
+import * as NodeUtil from "node:util";
 import { EventId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isDelegatedAppThread,
@@ -184,18 +185,17 @@ const admitCompactionLoopSample = Effect.fn("CompactionLoopRecovery.admitSample"
   };
   return {
     policy,
-    fingerprint: fundingFingerprint([
+    // Fresh Codex config/read processes can serialize identical maps in different orders.
+    fundingAndRoute: [
       planUsageOnly,
       allowCodexCredits,
       thread.accountChoice ?? null,
       admittedRoute ?? null,
       reading.nativeRoute === true,
       reading.config ?? null,
-    ]),
+    ],
   };
 });
-
-const fundingFingerprint = (parts: ReadonlyArray<unknown>) => JSON.stringify(parts);
 
 export type CompactionLoopRecoveryPlan =
   | { readonly kind: "skip" }
@@ -315,7 +315,7 @@ export const planCompactionLoopRecovery = Effect.fn("CompactionLoopRecovery.plan
     // Quota is read first: that read is slow, and the thread can change while it runs.
     const again = yield* admit();
     if (typeof again === "string") return again;
-    if (again.fingerprint !== admitted.fingerprint) {
+    if (!NodeUtil.isDeepStrictEqual(again.fundingAndRoute, admitted.fundingAndRoute)) {
       return "The thread's funding or route changed during the check.";
     }
     const current = yield* deps.projectionStore.getThreadRecords(
