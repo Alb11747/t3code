@@ -349,6 +349,14 @@ export const makeStepRetention = (sql: SqlClient.SqlClient, archive: StepArchive
           ORDER BY ordinal LIMIT ${OUTPUT_PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
         let shortened = rows.flatMap((row) => {
+          // CLI restore checks the entire stub byte for byte. A quoted marker names another item.
+          if (
+            row.payload_json.includes("[t3-archive:") &&
+            row.payload_json.includes(
+              `turn-item-archive.cjs view --thread ${threadId} --item ${row.turn_item_id}\\n`,
+            )
+          )
+            return [];
           const item = decodeItem(row.payload_json);
           if (item._tag === "None") return [];
           if (item.value.type !== "command_execution" && item.value.type !== "dynamic_tool")

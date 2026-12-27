@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-import { createRequire } from "node:module";
+import * as NodeModule from "node:module";
 
 import {
   makeDynamicToolItem,
@@ -27,7 +27,9 @@ import * as Maintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Steps from "./StepArchive.fork.ts";
 
-const legacy = createRequire(import.meta.url)("../../../../fork/scripts/turn-item-archive.cjs") as {
+const legacy = NodeModule.createRequire(import.meta.url)(
+  "../../../../fork/scripts/turn-item-archive.cjs",
+) as {
   run: (options: object) => Promise<{ rows: number }>;
   restore: (
     options: object,
@@ -91,15 +93,17 @@ it.effect.each([false, true])(
         const options = {
           db,
           archiveDir,
-          now: new Date(DateTime.toEpochMillis(yield* DateTime.now)),
+          now: DateTime.toDateUtc(yield* DateTime.now),
           olderThanMs: 14 * 86_400_000,
           all: true,
           sleep: async () => {},
         };
         expect((yield* Effect.promise(() => legacy.run(options))).rows).toBe(1);
-        expect((yield* read)[0]?.payload_json).toContain("[t3-archive:");
+        const stub = yield* read;
+        expect(stub[0]?.payload_json).toContain("[t3-archive:");
         if (expire) {
-          expect((yield* maintenance.pruneSteps({ keepCopy: true })).expiredOutputCount).toBe(1);
+          expect((yield* maintenance.pruneSteps({ keepCopy: true })).expiredOutputCount).toBe(0);
+          expect(yield* read).toEqual(stub);
         }
         yield* TestClock.adjust("31 days");
         expect((yield* maintenance.pruneSteps({ keepCopy: true })).deletedStepCount).toBe(1);
