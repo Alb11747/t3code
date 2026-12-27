@@ -27,7 +27,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.fork.ts";
-import { ACCOUNT_SPENT } from "../usage/cliproxyApi.ts";
+import { ACCOUNT_SPENT, HOLD_MOVED } from "../usage/cliproxyApi.ts";
 import * as ThreadAccountService from "../usage/ThreadAccountService.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
@@ -95,8 +95,10 @@ export const make = Effect.gen(function* () {
   const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
   const threadAccounts = yield* ThreadAccountService.ThreadAccounts;
 
+  type ExpectedHold = { readonly session: string; readonly hub: ClaudeKeepWarm.ClaudeKeepWarmHub };
   const runAction = Effect.fn("ClaudeKeepWarmActions.run")(function* (
     requested: ClaudeKeepWarmActionInput,
+    expected?: ExpectedHold,
   ) {
     // `allow_fallback` is the agent-facing name; clients still send `stop_waiting`.
     const input: ClaudeKeepWarmActionInput & {
@@ -131,6 +133,16 @@ export const make = Effect.gen(function* () {
       Effect.mapError(failWith),
     );
     const stalled = yield* keepWarm.find(threadId);
+    if (
+      expected &&
+      (stalled?.turn.session !== expected.session ||
+        stalled.hub?.sourceId !== expected.hub.sourceId ||
+        stalled.hub.url !== expected.hub.url ||
+        stalled.hub.alias !== expected.hub.alias ||
+        stalled.turn.hold.released ||
+        stalled.turn.hold.activeRelease)
+    )
+      return yield* failWith({ message: HOLD_MOVED });
     const releasedHold = !!(stalled?.turn.hold.released || stalled?.turn.hold.activeRelease);
     // Between turns no hold is shown, but a release still covers the next turn. A running turn can
     // also miss one that only the thread's earlier session has.
@@ -208,10 +220,12 @@ export const make = Effect.gen(function* () {
       }
       // The reply can end the turn before management returns. Roll the mark back on refusal.
       yield* session.show(turn, mark);
-      const confirmed = yield* keepWarm.overrideUsageHold(turn, overrideUntil, release).pipe(
-        Effect.tapError(() => session.restore(turn, true)),
-        Effect.mapError(failWith),
-      );
+      const confirmed = yield* keepWarm
+        .overrideUsageHold(turn, overrideUntil, release, [], expected?.hub)
+        .pipe(
+          Effect.tapError(() => session.restore(turn, true)),
+          Effect.mapError(failWith),
+        );
       if (confirmed && Date.parse(confirmed) !== Date.parse(overrideUntil))
         yield* session.show(turn, { ...mark, overrideUntil: confirmed });
       return;
@@ -294,8 +308,8 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  const run = (input: ClaudeKeepWarmActionInput) => {
-    const action = runAction(input);
+  const run = (input: ClaudeKeepWarmActionInput, expected?: ExpectedHold) => {
+    const action = runAction(input, expected);
     return keepWarm.withReleaseLock && (input.action === "restore" || input.action === "release")
       ? keepWarm.withReleaseLock(input.threadId, action)
       : action;
@@ -511,11 +525,15 @@ export const make = Effect.gen(function* () {
     const released: Array<ThreadId> = [];
     const skipped: Array<{ threadId: ThreadId; reason: string }> = [];
     const failed: Array<{ threadId: ThreadId; detail: string }> = [];
-    for (const { threadId } of turns) {
+    for (const { threadId, session, hub } of turns) {
       // Each release before this one waited for the router, so the hold can have moved or ended.
       const current = yield* keepWarm.find(threadId);
-      if (current === null || !onAccount({ hub: current.hub, hold: current.turn.hold })) {
-        skipped.push({ threadId, reason: "This thread no longer waits for this account." });
+      if (
+        !hub?.alias ||
+        current === null ||
+        !onAccount({ hub: current.hub, hold: current.turn.hold })
+      ) {
+        skipped.push({ threadId, reason: HOLD_MOVED });
         continue;
       }
       const { hold } = current.turn;
@@ -542,8 +560,13 @@ export const make = Effect.gen(function* () {
         continue;
       }
       const { sourceId: _source, account: _account, ...options } = input;
-      const outcome = yield* run({ threadId, action: "release", ...options }).pipe(Effect.result);
+      const outcome = yield* run(
+        { threadId, action: "release", ...options },
+        { session, hub },
+      ).pipe(Effect.result);
       if (outcome._tag === "Success") released.push(threadId);
+      else if (outcome.failure.detail === HOLD_MOVED)
+        skipped.push({ threadId, reason: HOLD_MOVED });
       else failed.push({ threadId, detail: outcome.failure.detail });
     }
     return {

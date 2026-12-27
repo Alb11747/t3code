@@ -29,7 +29,7 @@ import type * as Scope from "effect/Scope";
 import * as Settings from "../serverSettings.ts";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
-import { bare, makeCliproxyApi, type RouterListing } from "../usage/cliproxyApi.ts";
+import { bare, HOLD_MOVED, makeCliproxyApi, type RouterListing } from "../usage/cliproxyApi.ts";
 
 // A CLIProxyAPI quota router holds requests marked with this header when their Claude account is
 // nearly out of its 5-hour window, forwarding each just before the prompt cache would expire.
@@ -270,6 +270,7 @@ export class ClaudeKeepWarm extends Context.Reference<{
     readonly read: ReadonlyArray<string>;
     readonly turns: ReadonlyArray<{
       readonly threadId: ThreadId;
+      readonly session: string;
       readonly hold: ClaudeKeepWarmHold;
       readonly hub: ClaudeKeepWarmHub | undefined;
     }>;
@@ -284,6 +285,7 @@ export class ClaudeKeepWarm extends Context.Reference<{
     expiresAt: string | null,
     release?: import("@t3tools/contracts/claudeKeepWarm.fork").ClaudeKeepWarmActionInput,
     threadSessions?: ReadonlyArray<string>,
+    expected?: ClaudeKeepWarmHub,
   ) => Effect.Effect<void | string, UsageLimitSourceError>;
   /**
    * Releases a session with no waiting request, such as one whose turn the router refused.
@@ -758,6 +760,7 @@ export const make = Effect.gen(function* () {
     expiresAt: string | null,
     release?: import("@t3tools/contracts/claudeKeepWarm.fork").ClaudeKeepWarmActionInput,
     threadSessions: ReadonlyArray<string> = [],
+    expected?: ClaudeKeepWarmHub,
   ) {
     const { session, hold } = turn;
     const override = overridden.get(session);
@@ -771,6 +774,8 @@ export const make = Effect.gen(function* () {
     // A released turn may have no reported hold, so only its release still names the router.
     const replaced = hold?.released || hold?.activeRelease ? override : undefined;
     const target = expiresAt === null ? override : hold && (replaced ?? reportedHubs.get(session));
+    if (expected && (target?.sourceId !== expected.sourceId || target.url !== expected.url))
+      return yield* new UsageLimitSourceError({ detail: HOLD_MOVED });
     const config = target
       ? (yield* sources).find(
           (source) => source.sourceId === target.sourceId && source.url === target.url,
@@ -796,6 +801,7 @@ export const make = Effect.gen(function* () {
       turn.threadId,
       release,
       !!hold?.usageHoldOverride,
+      expected?.alias,
     );
     if (expiresAt === null) overridden.delete(session);
     else
@@ -980,7 +986,14 @@ export const make = Effect.gen(function* () {
         read,
         turns: turns.flatMap((turn) =>
           turn?.hold
-            ? [{ threadId: turn.threadId, hold: turn.hold, hub: reportedHubs.get(turn.session) }]
+            ? [
+                {
+                  threadId: turn.threadId,
+                  session: turn.session,
+                  hold: turn.hold,
+                  hub: reportedHubs.get(turn.session),
+                },
+              ]
             : [],
         ),
       };

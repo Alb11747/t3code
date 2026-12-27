@@ -382,6 +382,8 @@ export const modelAliasMap = (
 type ControlState = typeof Control.Type;
 type HeldRow = NonNullable<NonNullable<ControlState["held"]>>[number];
 
+export const HOLD_MOVED = "This thread no longer waits for this account.";
+
 /** Why Run now is refused for a thread whose account has nothing left. */
 export const ACCOUNT_SPENT =
   "This account is at its limit. Run now can't use it, and could move the thread to another account. Switch its account or wait for the reset.";
@@ -1250,6 +1252,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     threadId?: string,
     release?: import("@t3tools/contracts/claudeKeepWarm.fork").ClaudeKeepWarmActionInput,
     override = true,
+    expectedAlias?: string,
   ) {
     const body = { sessions: [session] };
     const reset =
@@ -1271,11 +1274,21 @@ export const makeCliproxyApi = Effect.gen(function* () {
             "The router does not support reset-scoped releases. Update the router and try again.",
         });
       // This read is the last before the release, so every way to send one is checked here.
-      if (
-        routerHolds(capabilities).holds.some(
-          (hold) => hold.accountSpent && bare(hold.session) === bare(session),
+      const rows = routerHolds(capabilities).holds.filter(
+        (hold) => bare(hold.session) === bare(session),
+      );
+      if (expectedAlias !== undefined) {
+        const legacy = capabilities.accounts?.find(
+          (entry) => entry.account === expectedAlias,
+        )?.legacy_account;
+        // The write covers the entire session, including its subagents.
+        if (
+          !rows.length ||
+          rows.some(({ account }) => !account || (account !== expectedAlias && account !== legacy))
         )
-      )
+          return yield* new UsageLimitSourceError({ detail: HOLD_MOVED });
+      }
+      if (rows.some((hold) => hold.accountSpent))
         return yield* new UsageLimitSourceError({ detail: ACCOUNT_SPENT });
     }
     const thread = threadId === undefined ? {} : { threadId };

@@ -256,8 +256,8 @@ it.effect("runs one hub account's held turns through MCP for the owner only", ()
       layer(runnable, released, {
         read: ["main"],
         turns: [
-          { threadId, hold: runnable, hub },
-          { threadId: other, hold: runnable, hub: { ...hub, sourceId: "spare" } },
+          { threadId, session: "native-session", hold: runnable, hub },
+          { threadId: other, session: "other", hold: runnable, hub: { ...hub, sourceId: "spare" } },
         ],
       }),
     ),

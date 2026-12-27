@@ -1629,7 +1629,12 @@ it.effect("skips a thread whose hold moved to another account during an account'
         return { session: entry.session, turn: { ...turn, hold: turn.hold! }, hub: entry.hub };
       }),
       refresh: Effect.forEach(held, ({ threadId, session, hub }) =>
-        Effect.map(session.turn, (turn) => ({ threadId, hold: turn.hold!, hub })),
+        Effect.map(session.turn, (turn) => ({
+          threadId,
+          session: turn.session,
+          hold: turn.hold!,
+          hub,
+        })),
       ).pipe(Effect.map((turns) => ({ read: ["hub"], turns }))),
       overrideUsageHold: Effect.fnUntraced(function* (turn) {
         sent.push(turn.session);
@@ -1855,4 +1860,33 @@ it.effect("finishes moving a permanent release before turning it off", () => {
       ["POST", "DELETE", "DELETE"],
     );
   }).pipe(Effect.provide(Layer.merge(layer, threadSessions("old", "next"))), Effect.scoped);
+});
+
+it.effect("skips an account release when the final read shows a different account", () => {
+  let reads = 0;
+  const alias = "account-aaaaaaaaaaaaaaaa";
+  const { layer, requests } = fixture({
+    status: 200,
+    body: {
+      get held() {
+        return [
+          {
+            session: "moved",
+            account: ++reads === 1 ? alias : "account-bbbbbbbbbbbbbbbb",
+            kind: "keep_warm",
+            release_at: hold.releaseAt,
+            reset_at: hold.resetAt,
+          },
+        ];
+      },
+    },
+  });
+  return Effect.gen(function* () {
+    const service = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    yield* service.register(fakeSession("moved", 1).session);
+    const actions = yield* ClaudeKeepWarmActions.make;
+    const result = yield* actions.releaseAccount({ sourceId: "hub", account: alias });
+    assert.lengthOf(result.skipped, 1);
+    assert.isFalse(requests.some((r) => r.method === "POST"));
+  }).pipe(Effect.provide(Layer.merge(layer, threadSessions("moved"))), Effect.scoped);
 });
