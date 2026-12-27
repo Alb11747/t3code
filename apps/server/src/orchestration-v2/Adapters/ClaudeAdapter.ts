@@ -206,6 +206,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
+import { compactionPair, preparedSummary, withSummary } from "../CompactionSummary.fork.ts";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
@@ -7035,6 +7036,7 @@ interface ActiveClaudeTurnContext {
     }
   >;
   // A successful status can precede the boundary that supplies its token counts.
+  summaryPair: ReturnType<typeof compactionPair>;
   compaction: Extract<OrchestrationV2TurnItem, { type: "compaction" }> | null;
   readonly ignoredTaskIds: Set<string>;
   readonly announcedUsageLimits: Set<string>;
@@ -15962,6 +15964,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 budget.snapshots += 1;
                 budget.compacting = { ...budget.committed, snapshot: budget.snapshots };
               }
+              context.summaryPair.begin();
               context.compaction = compaction;
               yield* emitProviderEvent({
                 type: "turn_item.updated",
@@ -16004,17 +16007,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* emitProviderEvent({
               type: "turn_item.updated",
               driver: CLAUDE_PROVIDER,
-              turnItem: {
-                ...compaction,
-                status: "completed",
-                title: "Context compacted",
-                completedAt: compaction.completedAt ?? now,
-                updatedAt: now,
-                ...(message.compact_metadata.pre_tokens === undefined
-                  ? {}
-                  : { beforeTokenCount: message.compact_metadata.pre_tokens }),
-                ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
-              },
+              turnItem: context.summaryPair.boundary(
+                {
+                  ...compaction,
+                  status: "completed",
+                  title: "Context compacted",
+                  completedAt: compaction.completedAt ?? now,
+                  updatedAt: now,
+                  ...(message.compact_metadata.pre_tokens === undefined
+                    ? {}
+                    : { beforeTokenCount: message.compact_metadata.pre_tokens }),
+                  ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
+                },
+                message.compact_metadata.preserved_segment !== undefined ||
+                  message.compact_metadata.preserved_messages !== undefined,
+                message.compact_metadata.trigger,
+              ),
             });
             context.compaction = null;
             return;
@@ -19506,6 +19514,30 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ).pipe(Effect.andThen(claimBoundaryFyiContext(hookInput, signal, fyi))),
               ),
             );
+          const postCompact: HookCallback = (hook, _id, { signal }) =>
+            runPromise(
+              Effect.gen(function* () {
+                const context = yield* Ref.get(activeTurn);
+                if (
+                  hook.hook_event_name !== "PostCompact" ||
+                  signal.aborted ||
+                  !context ||
+                  !ownedQuery ||
+                  ownedQuery.stopping ||
+                  ownedQuery.lastTurn !== context ||
+                  (yield* Ref.get(queryContext)) !== ownedQuery
+                )
+                  return {};
+                const late = context.summaryPair.hook(hook, context.nativeThreadId);
+                if (late)
+                  yield* emitProviderEvent({
+                    type: "turn_item.updated",
+                    driver: CLAUDE_PROVIDER,
+                    turnItem: late,
+                  });
+                return {};
+              }),
+            );
           const postToolBatch: HookCallback = (hookInput, _toolUseId, { signal }) => {
             const fyi: BoundaryFyiHandoff = { claim: undefined, closed: false };
             return settleBoundaryFyiHandoff(
@@ -19697,6 +19729,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           queryOptions.hooks = {
             ...queryOptions.hooks,
+            PostCompact: [{ hooks: [postCompact] }],
             UserPromptSubmit: [{ hooks: [onUserPromptSubmit] }],
             PostToolBatch: [{ timeout: CLAUDE_HOOK_TIMEOUT_SECONDS, hooks: [postToolBatch] }],
           };
@@ -20716,6 +20749,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               compactionTokens: undefined,
               toolCalls: new Map(),
               streamToolBlocks: new Map(),
+              summaryPair: compactionPair(),
               compaction: null,
               ignoredTaskIds: new Set(),
               announcedUsageLimits: new Set(),
@@ -22327,20 +22361,25 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               title: _title,
               ...nativeMetadata
             } = providerThread.nativeMetadata ?? {};
-            return {
-              ...providerThread,
-              nativeThreadRef: { ...sourceRef, nativeId: prepared.nativeThreadId },
-              nativeMetadata:
-                tail.retained !== undefined
-                  ? {
-                      ...nativeMetadata,
-                      claudeAttachmentBudget: claudeRetainedBudget(tail.retained),
-                    }
-                  : providerThread.nativeMetadata === null
-                    ? null
-                    : nativeMetadata,
-              updatedAt: yield* DateTime.now,
-            } satisfies OrchestrationV2ProviderThread;
+            const summary = preparedSummary(copyEntries);
+            return withSummary(
+              {
+                ...providerThread,
+                nativeThreadRef: { ...sourceRef, nativeId: prepared.nativeThreadId },
+                nativeMetadata:
+                  tail.retained !== undefined
+                    ? {
+                        ...nativeMetadata,
+                        claudeAttachmentBudget: claudeRetainedBudget(tail.retained),
+                      }
+                    : providerThread.nativeMetadata === null
+                      ? null
+                      : nativeMetadata,
+                updatedAt: yield* DateTime.now,
+              } satisfies OrchestrationV2ProviderThread,
+              summary?.text,
+              summary?.partial ? 0 : undefined,
+            );
           },
           (effect, applyInput) =>
             effect.pipe(

@@ -93,6 +93,7 @@ import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
 import { makeThreadFind } from "./ThreadFind.ts";
+import { summaryOf, withSummary } from "./CompactionSummary.fork.ts";
 import { subscriptionPeers } from "./LinkedSubscriptions.fork.ts";
 import * as ThreadSubscriptions from "./ThreadSubscriptions.fork.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
@@ -1392,6 +1393,7 @@ export interface ProjectionStoreV2Shape {
   readonly getProviderSwitchHistory: (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId | null>,
+    options?: { readonly excludeSideSessions: readonly ProviderThreadId[] },
   ) => Effect.Effect<ReadonlyArray<ProviderSwitchHistoryItem>, ProjectionStoreV2Error>;
   /** One page of a thread's items in `runIds`, newest first; `null` selects imported rows. */
   readonly getTurnItemTail: (
@@ -4647,7 +4649,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "turn-item.updated": {
               const payloadJson = encoded ?? (yield* encodeTurnItemPayload(event.payload));
               const updatedAt = yield* encodePayloadTimestamp(event.payload.updatedAt);
-              const payload = encoded === undefined ? payloadJson : insertedPayload;
+              const summary =
+                event.payload.type === "compaction" && event.payload.status === "completed"
+                  ? summaryOf(event.payload)
+                  : undefined;
+              // A prepared copy can cut within its source run, then append a tail. Keep that
+              // entire run in history when the native cut has no exact app item.
+              const through = summary?.sourceRunId
+                ? sql`(SELECT COALESCE(MIN(ordinal) - 1, 0)
+                    FROM orchestration_v2_projection_turn_items
+                    WHERE run_id = ${summary.sourceRunId} AND inline_work_output >= 0)`
+                : (summary?.through ?? ordinal ?? event.payload.ordinal);
+              // Private extension of the projection only. Normal turn-item codecs discard it.
+              const payload = summary
+                ? sql`json_set(${payloadJson}, '$.handoffSummary', ${summary.text}, '$.summaryThrough', ${through})`
+                : encoded === undefined
+                  ? payloadJson
+                  : insertedPayload;
               const insert = sql`
               INSERT INTO orchestration_v2_projection_turn_items (
                 turn_item_id,
@@ -9591,7 +9609,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getProviderSwitchHistory: ProjectionStoreV2Shape["getProviderSwitchHistory"] = Effect.fn(
       "ProjectionStore.getProviderSwitchHistory",
-    )(function* (threadId, runIds) {
+    )(function* (threadId, runIds, options) {
       const items: ProviderSwitchHistoryItem[] = [];
       yield* visitHistory(
         threadId,
@@ -9599,6 +9617,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         { mode: "switch", leaveOut: (item) => items.push(item) },
         (item) => items.push(compactHandoffItem(item)),
       );
+      if (options && runIds?.length) {
+        // Only runs already selected by the handoff are eligible, including for a delta or rewind.
+        const [row] = yield* sql<PayloadRow & { text: string; through: number }>`
+          SELECT payload_json, json_extract(payload_json, '$.handoffSummary') AS text,
+            json_extract(payload_json, '$.summaryThrough') AS through
+          FROM orchestration_v2_projection_turn_items AS item
+            INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+          WHERE thread_id = ${threadId} AND type = 'compaction' AND status = 'completed'
+            AND parent_item_id IS NULL AND ${runIdsMatchOnIndex(runIds)}
+            AND provider_thread_id NOT IN (SELECT value FROM json_each(${encodeIdList(options.excludeSideSessions)}))
+            AND json_type(payload_json, '$.handoffSummary') = 'text'
+            AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs AS source
+              WHERE source.run_id = item.run_id AND source.status <> 'rolled_back'
+                AND json_extract(source.payload_json, '$.rootNodeId') = item.node_id)
+          ORDER BY ordinal DESC, turn_item_id DESC LIMIT 1
+        `.pipe(Effect.mapError(controlReadError(threadId)));
+        if (row) {
+          const item = yield* decodeTurnItemPayload(row.payload_json).pipe(
+            Effect.mapError(controlReadError(threadId)),
+          );
+          const index = items.findIndex((candidate) => candidate.id === item.id);
+          if (index >= 0) items[index] = withSummary(item, row.text, row.through);
+        }
+      }
       return items;
     });
 

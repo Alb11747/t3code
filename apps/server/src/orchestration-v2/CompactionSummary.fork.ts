@@ -1,0 +1,164 @@
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
+import type {
+  OrchestrationV2HistoricalMessage,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { PostCompactHookInput } from "@anthropic-ai/claude-agent-sdk";
+
+type Compaction = Extract<OrchestrationV2TurnItem, { type: "compaction" }>;
+type Summary = { readonly text: string; readonly through?: number; readonly sourceRunId?: RunId };
+
+// The adapter and projection writer share an in-process value. Neither the provider event
+// logger nor the client/event codecs serialize symbol keys.
+const summary = Symbol("compactionSummary");
+export function summaryOf(value: object): Summary | undefined {
+  return (value as { [summary]?: Summary })[summary];
+}
+
+export function withSummary<T extends object>(
+  item: T,
+  text: string | undefined,
+  through?: number,
+  sourceRunId?: RunId,
+) {
+  return text?.trim() ? { ...item, [summary]: { text, through, sourceRunId } } : item;
+}
+
+export function takePreparedSummary<T extends object>(value: T) {
+  const { [summary]: saved, ...provider } = value as T & { [summary]?: Summary };
+  return { provider, text: saved?.text, partial: saved?.through === 0 };
+}
+
+// The CLI normally runs PostCompact before emitting compact_boundary. Keep the pair local
+// to a single turn and compacting interval. A failed status never supplies history.
+export function compactionPair() {
+  let early: PostCompactHookInput | undefined;
+  let waiting: Compaction | undefined;
+  let trigger: PostCompactHookInput["trigger"] | undefined;
+  let through: number | undefined;
+  let closed = false;
+  // The SDK gives no compaction id. If an unmatched boundary outlives its interval,
+  // later hooks of that kind are ambiguous for the remainder of this turn.
+  const ambiguous = new Set<PostCompactHookInput["trigger"]>();
+  return {
+    begin() {
+      if (waiting && trigger) ambiguous.add(trigger);
+      early = undefined;
+      waiting = undefined;
+      trigger = undefined;
+      closed = false;
+    },
+    hook(input: PostCompactHookInput, session: string) {
+      if (
+        closed ||
+        ambiguous.has(input.trigger) ||
+        early ||
+        input.agent_id !== undefined ||
+        input.session_id !== session ||
+        !input.compact_summary.trim()
+      )
+        return;
+      if (!waiting) {
+        early = input;
+        return;
+      }
+      if (input.trigger !== trigger) return;
+      const result = withSummary(waiting, input.compact_summary, through);
+      waiting = undefined;
+      closed = true;
+      return result;
+    },
+    boundary(item: Compaction, partial: boolean, kind: PostCompactHookInput["trigger"]) {
+      if (closed || waiting || ambiguous.has(kind)) return item;
+      through = partial ? 0 : undefined;
+      if (!early) {
+        waiting = item;
+        trigger = kind;
+        return item;
+      }
+      closed = true;
+      const text = early.trigger === kind ? early.compact_summary : undefined;
+      early = undefined;
+      return withSummary(item, text, through);
+    },
+  };
+}
+
+export function preparedSummary(entries: readonly object[]) {
+  const boundary = entries.findLastIndex(
+    (row) => "subtype" in row && row.subtype === "compact_boundary",
+  );
+  if (boundary < 0) return;
+  const marker = entries[boundary]!;
+  const metadata = "compactMetadata" in marker ? marker.compactMetadata : undefined;
+  const partial =
+    !!metadata &&
+    typeof metadata === "object" &&
+    ("preservedSegment" in metadata || "preservedMessages" in metadata);
+  for (const row of entries.slice(boundary + 1)) {
+    if (
+      !("isCompactSummary" in row && row.isCompactSummary === true) ||
+      ("isSidechain" in row && row.isSidechain === true) ||
+      !("message" in row)
+    )
+      continue;
+    const message = row.message;
+    if (!message || typeof message !== "object" || !("content" in message)) continue;
+    if (typeof message.content === "string") return { text: message.content, partial };
+    if (Array.isArray(message.content))
+      return {
+        partial,
+        text: message.content
+          .flatMap((block: unknown) =>
+            block && typeof block === "object" && "text" in block && typeof block.text === "string"
+              ? [block.text]
+              : [],
+          )
+          .join("\n"),
+      };
+  }
+}
+
+export function summarizedHistory(items: readonly ProviderSwitchHistoryItem[], strategy: string) {
+  for (const item of items) {
+    if (
+      !("type" in item) ||
+      item.type !== "compaction" ||
+      item.status !== "completed" ||
+      item.driver !== "claudeAgent" ||
+      item.parentItemId !== null
+    )
+      continue;
+    const saved = summaryOf(item);
+    if (!saved) continue;
+    const through = saved.through ?? item.ordinal;
+    // A provider returning to a prepared copy may already know everything before the cut.
+    if (
+      strategy === "delta_since_target_last_seen" &&
+      !items.some(
+        (candidate) =>
+          "ordinal" in candidate && candidate.ordinal <= through && candidate.id !== item.id,
+      )
+    )
+      continue;
+    const first: OrchestrationV2HistoricalMessage = {
+      role: "assistant",
+      text: "Claude summary of earlier conversation:\n" + saved.text,
+      itemId: item.id,
+      threadId: item.threadId,
+      providerThreadId: item.providerThreadId,
+      runId: item.runId,
+      status: item.status,
+      kind: "compaction",
+    };
+    return { first, through, threadId: item.threadId };
+  }
+  return undefined;
+}
+
+// Domain validation drops private fields. Restore only the adapter's in-process symbol.
+export function restoreSummary(decoded: object, original: object) {
+  const saved = summaryOf(original);
+  if (saved) Object.assign(decoded, { [summary]: saved });
+}

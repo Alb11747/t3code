@@ -60,6 +60,7 @@ import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCi
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import { takePreparedSummary, withSummary } from "./CompactionSummary.fork.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -1324,17 +1325,23 @@ export const layer: Layer.Layer<
         if (applied?.nativeThreadRef?.nativeId == null) return "unused" as const;
         const now = yield* DateTime.now;
         // Usage measured before the switch counts what the compaction removed.
+        const { provider, text, partial } = takePreparedSummary(applied);
         const switched: OrchestrationV2ProviderThread = {
-          ...applied,
+          ...provider,
           contextUsage: null,
           updatedAt: now,
         };
-        const item = {
-          type: "compaction" as const,
-          title: "Context compacted",
-          driver: input.driver,
-          ...backgroundCompactionTokenCounts(compaction, usageByRun.at(-1)),
-        };
+        const item = withSummary(
+          {
+            type: "compaction" as const,
+            title: "Context compacted",
+            driver: input.driver,
+            ...backgroundCompactionTokenCounts(compaction, usageByRun.at(-1)),
+          },
+          text,
+          0,
+          partial ? undefined : compaction.sourceRunId,
+        );
         const signal = "background-compaction";
         // The copy holds everything the source session did, so history delivered to the source
         // stays delivered; otherwise a missed run's retry would be sent into the copy again.
@@ -3209,6 +3216,11 @@ export const layer: Layer.Layer<
             { turnItemTypes: ["user_message"] },
           );
           const boundary = contextBoundaryOrdinal({ runs, turnItems: prompts });
+          const sideRuns = new Set(
+            runs
+              .filter((source) => isScheduledFreshRun(source, prompts))
+              .map((source) => source.id),
+          );
           const from = Math.max(1, boundary);
           // One kept-run predicate feeds both the stored range and the item filter below, so
           // coverage cannot claim a run the filter excludes. Seeding at `from` preserves
@@ -3232,10 +3244,17 @@ export const layer: Layer.Layer<
                 )
               : []),
             ...historyWithPromptReference(
-              (yield* projectionStore.getProviderSwitchHistory(input.threadId, [
-                ...includedRunIds,
-                ...(boundary === 0 ? [null] : []),
-              ])).flatMap((item) => ("skipped" in item ? [] : [item])),
+              (yield* projectionStore.getProviderSwitchHistory(
+                input.threadId,
+                [...includedRunIds, ...(boundary === 0 ? [null] : [])],
+                {
+                  excludeSideSessions: prompts.flatMap((item) =>
+                    item.runId && sideRuns.has(item.runId) && item.providerThreadId
+                      ? [item.providerThreadId]
+                      : [],
+                  ),
+                },
+              )).flatMap((item) => ("skipped" in item ? [] : [item])),
             ),
           ];
           // Rolling back every earlier run (editing the only message) leaves nothing to carry

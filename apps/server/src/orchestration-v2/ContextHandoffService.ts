@@ -39,6 +39,7 @@ import {
   formatComposerContextProviderPayload,
 } from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+import { summarizedHistory } from "./CompactionSummary.fork.ts";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type {
   HandoffHistoryItem,
@@ -801,34 +802,44 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       );
       const coverage = handoffCoverage(input);
       const commented = new Map<string, OrchestrationV2TurnItem>();
-      const selected = selectHistory({
-        messages: input.items.flatMap((item) => {
-          if ("skipped" in item || "unread" in item) return [];
-          const message = historicalMessage(
-            limitCommandOutput(withContextSources(item, attachmentsDir)),
-          );
-          if (message === null) return [];
-          if (hasAttachedContext(item)) commented.set(item.id, item);
-          const run = item.runId === null ? undefined : runsById.get(item.runId);
-          if (!run) return [message];
-          const usageLimitResume =
-            run.usageLimitContinuationOfRunId !== undefined &&
-            item.type === "user_message" &&
-            item.messageId === run.userMessageId;
-          return [
-            {
-              ...message,
-              runStatus: run.status,
-              ...(usageLimitResume ? { usageLimitResume: true } : {}),
-            },
-          ];
-        }),
-        ...attachedFrom(commented, excerptChars),
-        coverage,
-        omittedItems: unread.length,
-        budget: historyBudget,
-      });
-      observe?.("handoff", input.items, selected.messages);
+      const summary = summarizedHistory(input.items, input.strategy);
+      const select = (prefix: typeof summary) =>
+        selectHistory({
+          messages: [
+            ...(prefix ? [prefix.first] : []),
+            ...input.items.flatMap((item) => {
+              if ("skipped" in item || "unread" in item) return [];
+              if (prefix && item.threadId === prefix.threadId && item.ordinal <= prefix.through)
+                return [];
+              const message = historicalMessage(
+                limitCommandOutput(withContextSources(item, attachmentsDir)),
+              );
+              if (message === null) return [];
+              if (hasAttachedContext(item)) commented.set(item.id, item);
+              const run = item.runId === null ? undefined : runsById.get(item.runId);
+              if (!run) return [message];
+              const usageLimitResume =
+                run.usageLimitContinuationOfRunId !== undefined &&
+                item.type === "user_message" &&
+                item.messageId === run.userMessageId;
+              return [
+                {
+                  ...message,
+                  runStatus: run.status,
+                  ...(usageLimitResume ? { usageLimitResume: true } : {}),
+                },
+              ];
+            }),
+          ],
+          ...attachedFrom(commented, excerptChars),
+          coverage,
+          omittedItems: unread.length,
+          budget: historyBudget,
+        });
+      let selected = select(summary);
+      if (summary && selected.messages[0]?.kind !== "compaction") selected = select(undefined);
+      const visible = selected.messages.filter((message) => message.kind !== "compaction");
+      observe?.("handoff", input.items, visible);
       return {
         id: handoffId,
         transferId: input.transferId,
@@ -840,7 +851,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         strategy: input.strategy,
         status: "ready",
         summaryMessageId: null,
-        summaryText: renderHistory(selected.messages, selected.context),
+        summaryText: renderHistory(visible, selected.context),
         history: {
           messages: selected.messages,
           coverage,

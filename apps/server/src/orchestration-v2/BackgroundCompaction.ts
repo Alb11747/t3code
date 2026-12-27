@@ -27,6 +27,7 @@ export interface BackgroundCompactionSource {
   readonly requiresUnpinnedHead: boolean;
   /** The session's context size when the copy was cut. */
   readonly usedTokensAtCut: number;
+  readonly sourceRunId?: OrchestrationV2Run["id"];
 }
 
 /** A prepare registered before it has read what it copies; any change to its thread drops it. */

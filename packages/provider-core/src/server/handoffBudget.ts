@@ -1,3 +1,4 @@
+import { fitSummary } from "./fitSummary.fork.ts";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -402,6 +403,15 @@ export function selectHistory(input: {
     message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
   tryAdd(messages.findLastIndex(isInstruction));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
+  const summaryIndex = messages.findLastIndex((message) => message.kind === "compaction");
+  if (summaryIndex >= 0) {
+    const summary = fitSummary(messages[summaryIndex]!, remaining, costOf);
+    if (summary) {
+      selected.add(summaryIndex);
+      expanded.set(summaryIndex, summary);
+      remaining -= costOf(summary);
+    }
+  }
   tryAdd(messages.findIndex(isInstruction));
   tryAdd(
     messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),

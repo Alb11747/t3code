@@ -26,6 +26,8 @@ import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
+import { withSummary, summarizedHistory } from "./CompactionSummary.fork.ts";
+import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import { selfSelection } from "./PendingSelection.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -557,6 +559,68 @@ const endCompaction = Effect.fn("endCompaction")(function* (
     ],
   });
 });
+
+it.effect(
+  "keeps a private summary only for eligible main conversation runs after /clear and rollback",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:summary");
+      const { compactRun } = yield* compactionPair(threadId);
+      const store = yield* ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const providerThreadId = compactRun.providerThreadId!;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("summary:adopt"),
+            type: "turn-item.updated",
+            threadId,
+            runId: compactRun.id,
+            occurredAt: now,
+            payload: withSummary(
+              {
+                id: TurnItemId.make("item:adopted"),
+                type: "compaction" as const,
+                threadId,
+                runId: compactRun.id,
+                nodeId: compactRun.rootNodeId,
+                providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 4,
+                driver: ProviderDriverKind.make("claudeAgent"),
+                status: "completed" as const,
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+              "private summary",
+              0,
+              compactRun.id,
+            ),
+          },
+        ],
+      });
+      const read = (runIds = [compactRun.id], excludeSideSessions: ProviderThreadId[] = []) =>
+        store
+          .getProviderSwitchHistory(threadId, runIds, { excludeSideSessions })
+          .pipe(Effect.map((items) => summarizedHistory(items, "full_thread_summary")));
+      expect((yield* read())?.first.text).toContain("private summary");
+      expect(yield* read([compactRun.id], [providerThreadId])).toBeUndefined();
+      // /clear narrows the run list before reading history.
+      expect(yield* read([])).toBeUndefined();
+      yield* store.apply({
+        id: EventId.make("summary:rollback"),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...compactRun, status: "rolled_back", completedAt: now },
+      });
+      expect(yield* read()).toBeUndefined();
+    }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("uses a successful compaction on the old provider before a self-switch", () =>
   Effect.gen(function* () {

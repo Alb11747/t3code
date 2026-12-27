@@ -27,6 +27,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { TurnNotices } from "./turnNotices.fork.ts";
+import { restoreSummary } from "./CompactionSummary.fork.ts";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
@@ -356,6 +357,9 @@ export const layer: Layer.Layer<
             payload: payloadInput.payload,
           }),
         );
+        if (event.type === "turn-item.updated" && event.payload.type === "compaction") {
+          restoreSummary(event.payload, payloadInput.payload);
+        }
         decodedEvents.add(event);
         return event;
       });

@@ -3166,9 +3166,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
           );
 
-  const readProviderSwitchItems = (threadId: ThreadId, runIds: ReadonlyArray<RunId>) =>
+  const readProviderSwitchItems = (
+    threadId: ThreadId,
+    runIds: ReadonlyArray<RunId>,
+    projection: OrchestrationV2ThreadProjection,
+  ) =>
     projectionStore
-      .getProviderSwitchHistory(threadId, runIds)
+      .getProviderSwitchHistory(threadId, runIds, {
+        excludeSideSessions: projection.providerThreads
+          .filter(scheduledSideSessions(projection))
+          .map((thread) => thread.id),
+      })
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
   const readHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>
@@ -5465,6 +5473,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     : yield* readProviderSwitchItems(
                         threadId,
                         coveredRuns.map((run) => run.id),
+                        projection,
                       )),
                 ],
                 createdAt: now,
@@ -14462,6 +14471,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : yield* readProviderSwitchItems(
                 command.threadId,
                 providerSwitchCoveredRuns.map((run) => run.id),
+                projection,
               )),
         ];
     const providerSwitchTransferId =

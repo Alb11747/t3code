@@ -60,6 +60,8 @@ import {
 import { codexHoldKey, DELEGATED_HOLD_PREFIX } from "./CodexHoldNotice.fork.ts";
 import { seedRestartCancelledChild } from "./DelegatedCompletionDelivery.fork.testkit.ts";
 import * as EventSink from "./EventSink.ts";
+import { summarizedHistory } from "./CompactionSummary.fork.ts";
+import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -238,6 +240,7 @@ const withRealCli = <E>(
     void,
     E,
     | EventSink.EventSinkV2
+    | ProjectionStoreV2
     | Orchestrator.OrchestratorV2
     | ProviderSessionManager.ProviderSessionManagerV2
     | FileSystem.FileSystem
@@ -453,7 +456,18 @@ describe.each(["claude", "codex"] as const)("the real %s CLI", (cli) => {
         yield* thread.send("before");
         yield* thread.idle;
         yield* thread.send("after", { compactFirst: true });
-        yield* thread.idle;
+        const projection = yield* thread.idle;
+        if (cli === "claude") {
+          const history = yield* (yield* ProjectionStoreV2).getProviderSwitchHistory(
+            projection.thread.id,
+            projection.runs.map((run) => run.id),
+            { excludeSideSessions: [] },
+          );
+          assert.isTrue(
+            summarizedHistory(history, "full_thread_summary")?.first.text.includes(MOCK_SUMMARY),
+          );
+          assert.isFalse(JSON.stringify(projection.turnItems).includes(MOCK_SUMMARY));
+        }
         assert.deepEqual(
           mock.requests.map((request) => request.prompt),
           ["before", "compaction", "after"],

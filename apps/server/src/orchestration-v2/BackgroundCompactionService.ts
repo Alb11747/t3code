@@ -272,6 +272,7 @@ export const make = Effect.gen(function* () {
         modelSelection: run.modelSelection,
         requiresUnpinnedHead: session.value.compactionRequiresUnpinnedHead === true,
         usedTokensAtCut: input.usedTokens,
+        sourceRunId: run.id,
       };
       if (source.requiresUnpinnedHead && providerThread.nativeConversationHeadRef !== null) {
         if ((yield* compactions.dropWhere((candidate) => candidate === input.start)).length > 0) {
