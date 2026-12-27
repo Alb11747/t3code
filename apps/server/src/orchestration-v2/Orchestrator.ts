@@ -25718,7 +25718,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         modelSelectionsEqual(command.modelSelection, before.modelSelection)
       ) {
         const after = yield* findThread(command.threadId);
-        if (after && modelSelectionsEqual(after.modelSelection, before.pendingModelSelection)) {
+        // A queued turn can pick another model immediately after consuming the pending
+        // switch. The unchanged picker follows the selection at the end of preflight.
+        if (after && after.pendingModelSelection === undefined) {
           command = { ...command, modelSelection: after.modelSelection };
         }
       }

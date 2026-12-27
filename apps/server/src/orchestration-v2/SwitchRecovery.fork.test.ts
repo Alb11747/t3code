@@ -753,3 +753,29 @@ it.effect.each([false, true])(
       });
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect("keeps an unchanged picker following a queued switch during preflight", () =>
+  Effect.gen(function* () {
+    const { read, setStatus, send, defer, store, now, engine } = yield* setup;
+    const c = { ...first, model: "C" };
+    yield* defer;
+    yield* send("C", undefined, c);
+    yield* setStatus("completed");
+    yield* send("later", undefined, first);
+    const running = (yield* read).runs.find((run) => run.userMessageId === "C")!;
+    expect(running).toMatchObject({ status: "starting", modelSelection: c });
+    yield* store.apply({
+      type: "run.updated",
+      id: EventId.make("finish-C"),
+      threadId,
+      runId: running.id,
+      occurredAt: now,
+      payload: { ...running, status: "completed", startedAt: now, completedAt: now },
+    });
+    yield* engine.resumeQueuedRuns;
+    expect((yield* read).runs.find((run) => run.userMessageId === "later")).toMatchObject({
+      status: "starting",
+      modelSelection: c,
+    });
+  }).pipe(Effect.provide(layer)),
+);
