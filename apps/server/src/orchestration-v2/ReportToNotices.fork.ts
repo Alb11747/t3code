@@ -264,6 +264,7 @@ const make = Effect.gen(function* () {
     readonly ids?: ReturnType<typeof reportToNoticeIds>;
     readonly delegated?: { readonly taskId: OrchestrationV2Subagent["id"] };
     readonly inboxOnly?: true;
+    readonly subscriptionTurnEndedAt?: DateTime.Utc | undefined;
     /** Fork: a timed FYI of this kind, or an immediate notice when its delay is zero. */
     readonly flush?: FyiFlushKind;
     readonly active?: { readonly requestId: OrchestrationV2RuntimeRequest["id"] };
@@ -347,11 +348,22 @@ const make = Effect.gen(function* () {
       );
       return;
     }
+    // One local FYI also stands in for a subscription. Keep its deadline even if
+    // ownership ends while that only copy is waiting in the inbox.
+    const deadline =
+      input.subscriptionTurnEndedAt &&
+      owner.subscriptionDeliverWithinMinutes != null &&
+      subscriptionAllows(owner, thread, input.subscriptionTurnEndedAt)
+        ? DateTime.add(input.subscriptionTurnEndedAt, {
+            minutes: owner.subscriptionDeliverWithinMinutes,
+          })
+        : undefined;
     yield* engine
       .dispatch({
         type: "message.dispatch",
         ...ids,
         ...(inboxOnly === true || flushAfterMs > 0 ? { inboxOnly: true as const } : {}),
+        ...(deadline === undefined ? {} : { inboxFlushAt: deadline }),
         ...(flushAfterMs > 0 && inboxOnly !== true
           ? {
               inboxFlushAt: DateTime.add(yield* DateTime.now, { milliseconds: flushAfterMs }),
@@ -506,7 +518,12 @@ const make = Effect.gen(function* () {
         owner: reportTo,
         key: `${run.id}:finished`,
         ...(run.status === "completed" && reportOn === DEFAULT_THREAD_REPORT_ON
-          ? { inboxOnly: true as const }
+          ? {
+              inboxOnly: true as const,
+              subscriptionTurnEndedAt: isSubscriptionNotice(run.userMessageId)
+                ? undefined
+                : (run.completedAt ?? undefined),
+            }
           : {}),
         text: `[T3 Code: ${threadName(thread)}, which reports to you, ${state}.${heldNote}]${reportPromptLine(prompt)}\n\n${body}${pointer}`,
         preview: inboxTextPreview(finalMessage),

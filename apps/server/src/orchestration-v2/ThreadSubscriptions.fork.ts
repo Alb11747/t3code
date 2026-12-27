@@ -281,6 +281,14 @@ export const validate = Effect.fn("ThreadSubscriptions.validate")(function* (
   for (const entry of linked) yield* visitPeer(peers, here, thread, entry, true);
 });
 
+/** A passive owner completion only has a timer when it doubles as a subscription. */
+export const usesSubscriptionDeadline = (run: OrchestrationV2Run) =>
+  isSubscriptionNotice(run.userMessageId) ||
+  (run.inboxOnly === true &&
+    run.inboxFlushAt !== undefined &&
+    run.userMessageId.startsWith(REPORT_TO_NOTICE_MESSAGE_PREFIX) &&
+    run.userMessageId.endsWith(":finished"));
+
 /** Remove unread notices in the same commit as the list change, even with no wake scheduled. */
 export const removedReports = Effect.fn("ThreadSubscriptions.removedReports")(function* (
   store: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
@@ -292,7 +300,7 @@ export const removedReports = Effect.fn("ThreadSubscriptions.removedReports")(fu
   );
   if (!removed?.length) return;
   const { runs } = yield* store.getThreadRecords(before.id, ["runs"], { runStatuses: ["queued"] });
-  const queued = runs.filter((run) => isSubscriptionNotice(run.userMessageId));
+  const queued = runs.filter(usesSubscriptionDeadline);
   if (!queued.length) return;
   const projection = yield* store.getThreadRecords(before.id, ["messages", "nodes", "attempts"], {
     messageIds: queued.map((run) => run.userMessageId),

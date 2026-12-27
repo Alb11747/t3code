@@ -1559,6 +1559,9 @@ it.effect.each([
   "busy stop",
   "expired failure",
   "timed failure",
+  "timed completion",
+  "timed snoozed",
+  "unsubscribe",
 ] as const)(
   "rechecks a subscriber's unread owner report at delivery (%s)",
   (mode) =>
@@ -1571,7 +1574,9 @@ it.effect.each([
           commandId: CommandId.make("subscribe:also-owner"),
           threadId: ownerId,
           subscribeTo: [{ threadId: childId }],
-          ...(mode === "timed failure" ? { subscriptionDeliverWithinMinutes: 5 } : {}),
+          ...(mode.startsWith("timed") || mode === "unsubscribe"
+            ? { subscriptionDeliverWithinMinutes: 5 }
+            : {}),
         });
         if (mode.startsWith("busy")) yield* sendTo(ownerId, "owner-work");
         const id = yield* finishSourceTurn(
@@ -1580,12 +1585,46 @@ it.effect.each([
           mode === "busy stop" ? "interrupted" : mode.endsWith("failure") ? "failed" : "completed",
         );
         if (mode === "two turns") yield* finishSourceTurn(childId, "second");
+        if (mode === "unsubscribe") {
+          yield* engine.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("unsubscribe:owner"),
+            threadId: ownerId,
+            subscribeTo: [],
+          });
+          yield* TestClock.adjust(6 * MINUTE_MS);
+          expect(yield* statuses(ownerId)).toEqual(["queued"]);
+          expect((yield* prepareOwnerPrompt)?.blocks[0]).toContain("which reports to you");
+          return;
+        }
         yield* engine.dispatch({
           type: "thread.metadata.update",
           commandId: CommandId.make("clear:owner"),
           threadId: childId,
           reportTo: null,
         });
+        if (mode === "timed completion" || mode === "timed snoozed") {
+          yield* engine.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("later-deadline"),
+            threadId: ownerId,
+            subscriptionDeliverWithinMinutes: 60,
+          });
+          if (mode === "timed snoozed")
+            yield* engine.dispatch({
+              type: "thread.snooze",
+              commandId: CommandId.make("snooze:owner"),
+              threadId: ownerId,
+              snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 10 })),
+            });
+          yield* TestClock.adjust((mode === "timed snoozed" ? 9 : 4) * MINUTE_MS);
+          expect(yield* statuses(ownerId)).toEqual(["queued"]);
+          yield* TestClock.adjust(MINUTE_MS);
+          const sent = (yield* ownerNotices).filter(({ run }) => run.status === "starting");
+          expect(sent).toHaveLength(1);
+          expect(sent[0]!.message.text).toContain("quiet review");
+          return;
+        }
         if (mode.startsWith("busy")) {
           const work = runFor((yield* runsOf(ownerId)).runs, "owner-work")!;
           expect((yield* ownerNotices)[0]?.run).toMatchObject({ status: "queued" });

@@ -1,8 +1,5 @@
 import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -20,7 +17,10 @@ import { waitNoticeTooEarly } from "./HoldNotice.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
-import { subscriptionNoticeAllowed } from "./ThreadSubscriptions.fork.ts";
+import {
+  subscriptionNoticeAllowed,
+  usesSubscriptionDeadline as isQuiet,
+} from "./ThreadSubscriptions.fork.ts";
 
 /**
  * Fork: delivers timed FYIs. A thread holding FYIs with deadlines gets one in-memory timer for the
@@ -75,7 +75,6 @@ export const make = Effect.gen(function* () {
     const { settledAt, snoozedUntil } = thread;
     const now = yield* DateTime.now;
     const snoozed = snoozedUntil != null && DateTime.isGreaterThan(snoozedUntil, now);
-    const isQuiet = (run: OrchestrationV2Run) => isSubscriptionNotice(run.userMessageId);
     const wakes = runs
       .filter((run) => settledAt === null || !isQuiet(run))
       .map((run) =>

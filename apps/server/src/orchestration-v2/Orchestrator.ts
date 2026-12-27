@@ -4698,7 +4698,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         message,
       );
       if (!report) return false;
-      const command = { ...report, commandId };
+      const command = {
+        ...report,
+        commandId,
+        ...(ThreadSubscriptions.usesSubscriptionDeadline(run)
+          ? { inboxFlushAt: run.inboxFlushAt }
+          : {}),
+      };
       const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
       const effects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
       const now = yield* DateTime.now;
@@ -9281,8 +9287,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ).pipe(mapDispatchError(command));
       if (removed) {
         const { projection, runs } = removed;
-        for (const run of runs)
-          yield* emitQueuedRunCancellation({ command, events, projection, run, now });
+        for (const run of runs) {
+          if (isSubscriptionNotice(run.userMessageId)) {
+            yield* emitQueuedRunCancellation({ command, events, projection, run, now });
+          } else {
+            // Unsubscribing removes the timer but leaves the owner's passive copy.
+            yield* emit(
+              events,
+              command,
+            )({
+              type: "run.updated",
+              threadId: run.threadId,
+              runId: run.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: { ...run, inboxFlushAt: undefined },
+            });
+          }
+        }
       }
     }
     if (command.type === "thread.pull-request.watch" && command.watching) {
