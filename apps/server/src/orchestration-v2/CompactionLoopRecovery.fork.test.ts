@@ -65,6 +65,7 @@ const fixture = (options: { readonly delegated?: boolean; readonly newerRun?: bo
     turnItems,
     records: {
       thread: {
+        modelSelection: { ...run.modelSelection },
         id: threadId,
         archivedAt: null,
         deletedAt: null,
@@ -101,6 +102,7 @@ const harness = (
   options: Parameters<typeof fixture>[0] & {
     readonly planOnly?: boolean;
     readonly reportedRoute?: string;
+    readonly switchDuringSample?: boolean;
     /** Runs while the adapter waits for the native close, before it asks to sample. */
     readonly duringWait?: (state: { paused: boolean; config: object }) => void;
   } = {},
@@ -122,6 +124,7 @@ const harness = (
         checks.push(input);
         options.duringWait?.(state);
         const changed = yield* input.beforeSample ?? Effect.undefined;
+        if (options.switchDuringSample) records.thread.modelSelection.model = "other";
         return changed === undefined ? check : { ok: false as const, reason: changed };
       }),
   } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
@@ -254,6 +257,17 @@ describe("compaction loop recovery check", () => {
     Effect.gen(function* () {
       const ok = { ok: true, inputTokens: 1, window: 258_400, detail: "" } as const;
       const { run, turnItems } = harness(ok, { duringWait: change as never });
+      assert.equal(yield* run, "held");
+      assert.include(notices(turnItems), "Automatic recovery stopped");
+    }),
+  );
+
+  it.effect("holds recovery when the selected model changes during a successful sample", () =>
+    Effect.gen(function* () {
+      const { run, turnItems } = harness(
+        { ok: true, inputTokens: 1, window: 258_400, detail: "" },
+        { switchDuringSample: true },
+      );
       assert.equal(yield* run, "held");
       assert.include(notices(turnItems), "Automatic recovery stopped");
     }),

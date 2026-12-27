@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -330,6 +331,7 @@ export const planCompactionLoopRecovery = Effect.fn("CompactionLoopRecovery.plan
     );
     if (
       compactionLoopHoldingRun(current)?.id !== input.runId ||
+      !modelSelectionsEqual(current.thread.modelSelection, run.modelSelection) ||
       current.runs.some(isActiveRun) ||
       current.runtimeRequests.length > 0 ||
       threadClosed(current.thread) ||
@@ -425,7 +427,7 @@ export const checkCompactionLoop = Effect.fn("CompactionLoopRecovery.check")(fun
   );
   if (claimed.length === 0) return "skipped" as const;
   // Waits for the stop to settle (2 min), the native close (2 min) and the sample (45 s).
-  const result = yield* plan.runtime.checkCompactionLoopRecovery!(plan.input).pipe(
+  const sample = yield* plan.runtime.checkCompactionLoopRecovery!(plan.input).pipe(
     Effect.timeoutOption("6 minutes"),
     Effect.map(
       Option.getOrElse((): ProviderAdapter.CompactionLoopRecoveryCheck => ({
@@ -446,17 +448,24 @@ export const checkCompactionLoop = Effect.fn("CompactionLoopRecovery.check")(fun
     ),
   );
   // A person may have started a newer run meanwhile; this result no longer describes the thread.
-  const stillCurrent = deps.projectionStore
+  const currentSelection = deps.projectionStore
     .getThreadRecords(input.threadId, ["runs"], {
       recentCommandRuns: { keepRunIds: [input.runId], omitOlderCompletedRuns: true },
     })
     .pipe(
-      Effect.map(
-        ({ runs }) => latestExecutedRun(runs)?.id === input.runId && !runs.some(isActiveRun),
+      Effect.map(({ thread, runs }) =>
+        latestExecutedRun(runs)?.id === input.runId && !runs.some(isActiveRun)
+          ? thread.modelSelection
+          : undefined,
       ),
-      Effect.orElseSucceed(() => false),
+      Effect.orElseSucceed(() => undefined),
     );
-  if (!(yield* stillCurrent)) return "skipped" as const;
+  const selection = yield* currentSelection;
+  if (selection === undefined) return "skipped" as const;
+  const result =
+    sample.ok && !modelSelectionsEqual(selection, plan.input.modelSelection)
+      ? { ok: false as const, reason: "The selected model changed during the check." }
+      : sample;
   if (!result.ok) {
     // The check may have unloaded the native thread; the next turn must load it again.
     const providerSessionId = plan.input.providerThread.providerSessionId;
@@ -482,7 +491,13 @@ export const checkCompactionLoop = Effect.fn("CompactionLoopRecovery.check")(fun
         : `${result.reason} ${HELD_SUFFIX}`,
       now: yield* DateTime.now,
     },
-    stillCurrent,
+    currentSelection.pipe(
+      Effect.map(
+        (current) =>
+          current !== undefined &&
+          (!result.ok || modelSelectionsEqual(current, plan.input.modelSelection)),
+      ),
+    ),
   );
   if (written.length === 0) return "skipped" as const;
   return result.ok ? ("verified" as const) : ("held" as const);
