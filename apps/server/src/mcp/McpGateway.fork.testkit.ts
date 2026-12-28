@@ -43,6 +43,7 @@ interface Harness<E> {
         readonly base: string;
         readonly hits: ReadonlyArray<{ readonly headers: Record<string, unknown> }>;
         readonly refused: Set<string>;
+        readonly writeHeld: (chunk: string) => void;
         readonly releaseHeld: () => void;
       };
       readonly services: Services;
@@ -219,6 +220,21 @@ export function runCallerIdentitySuite<E>(harness: Harness<E>) {
         const body = yield* Effect.promise(() => response.text());
         if (status === 200 && !method) assert.include(body, '"text":"done"');
       });
+      const readProgress = Effect.fnUntraced(function* (
+        reader: ReadableStreamDefaultReader<Uint8Array>,
+        progress: number,
+      ) {
+        // A single SSE event may span multiple HTTP chunks.
+        const decoder = new TextDecoder();
+        let event = "";
+        while (!event.endsWith("\n\n")) {
+          const chunk = yield* Effect.promise(() => reader.read());
+          assert.isFalse(chunk.done);
+          event += decoder.decode(chunk.value, { stream: true });
+        }
+        assert.include(event, '"method":"notifications/progress"');
+        assert.include(event, `"params":{"progress":${progress}}`);
+      });
       const stream = Effect.fnUntraced(function* () {
         const response = yield* call(handler, "/mcp/up/tasks", {
           bearer: "session-a",
@@ -226,7 +242,8 @@ export function runCallerIdentitySuite<E>(harness: Harness<E>) {
           headers: { "mcp-session-id": "upstream-session" },
         });
         const reader = response.body!.getReader();
-        assert.isFalse((yield* Effect.promise(() => reader.read())).done);
+        yield* Effect.addFinalizer(() => Effect.promise(() => reader.cancel()));
+        yield* readProgress(reader, 1);
         return reader;
       });
       yield* route([tasks]);
@@ -238,6 +255,11 @@ export function runCallerIdentitySuite<E>(harness: Harness<E>) {
       yield* check("tasks", 200);
       yield* check("other", 404);
       yield* check("other", 200, "initialize");
+      // EOF alone cannot distinguish a clean release from cancellation during rerouting.
+      upstream.writeHeld(
+        'event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":2}}\n\n',
+      );
+      yield* readProgress(kept, 2);
       upstream.releaseHeld();
       assert.isTrue((yield* Effect.promise(() => kept.read())).done);
       const changed = { ...other, transport: { ...other.transport, headers: [] } };

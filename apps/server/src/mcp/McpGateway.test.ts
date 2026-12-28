@@ -70,6 +70,7 @@ const mockUpstream = Effect.acquireRelease(
         readonly heldClosed: Promise<void>;
         /** Resolves when a stalled call reached the upstream. */
         readonly stallArrived: Promise<void>;
+        readonly writeHeld: (chunk: string) => void;
         readonly releaseHeld: () => void;
         readonly close: () => void;
       }>((resolve) => {
@@ -202,6 +203,10 @@ const mockUpstream = Effect.acquireRelease(
             refused,
             heldClosed,
             stallArrived,
+            writeHeld: (chunk) => {
+              if (!held || held.destroyed || held.writableEnded) throw new Error("No open stream");
+              held.write(chunk);
+            },
             releaseHeld: () => held?.end(),
             close: () => {
               held?.destroy();
