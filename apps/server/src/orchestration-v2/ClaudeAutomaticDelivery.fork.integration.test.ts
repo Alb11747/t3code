@@ -8,6 +8,7 @@ import { assert, it } from "@effect/vitest";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
 import {
   CommandId,
+  ContextHandoffId,
   EnvironmentId,
   EventId,
   MessageId,
@@ -27,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -40,6 +42,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { selfSelection } from "./PendingSelection.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -129,6 +133,13 @@ const result = (uuid: string, aborted = false) =>
 
 const deliveries = [
   "MCP addition",
+  "agent removal",
+  "stop before removal",
+  "stop during removal",
+  "cancel after removal",
+  "wake after removal",
+  "ordinary removal",
+  "scheduled removal",
   "child completion",
   "scheduled message",
   "user steering",
@@ -158,7 +169,9 @@ it.effect.each(deliveries)(
           random: yield* SecureRandom.SecureRandom,
           idAllocator: yield* IdAllocator.IdAllocatorV2,
           queryRunner: {
-            allocateSessionId: Effect.succeed(sessionId),
+            allocateSessionId: Effect.sync(() =>
+              opens === 0 ? sessionId : sessionId + "-restarted",
+            ),
             open: () => {
               opens++;
               return Effect.succeed({
@@ -233,6 +246,32 @@ it.effect.each(deliveries)(
             browserToolsAvailable: true,
             tools: agentTools([], []),
           };
+          const removal = delivery.endsWith(" removal");
+          const stop = (runId: RunId) =>
+            orchestrator.dispatch({
+              type: "run.interrupt",
+              commandId: CommandId.make("stop-refusal"),
+              threadId,
+              runId,
+              holdQueue: true,
+            });
+          const original = {
+            ...session,
+            tools: agentTools(
+              [
+                {
+                  name: "original",
+                  transport: {
+                    type: "http",
+                    url: "https://example.invalid/original",
+                    headers: [],
+                  },
+                },
+              ],
+              [],
+            ),
+          };
+          if (removal) yield* sessions.set(original);
           if (delivery === "MCP addition") yield* sessions.set(session);
           const running = yield* watch(
             (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
@@ -250,44 +289,79 @@ it.effect.each(deliveries)(
           });
           yield* worker.drain();
           yield* Fiber.join(running);
-          if (delivery === "MCP addition") {
+          if (delivery === "MCP addition" || removal) {
             const finish = Effect.fnUntraced(function* (id: string) {
               const done = yield* watch(
                 (event) => event.type === "run.updated" && event.payload.status === "completed",
               );
-              yield* Queue.offer(sdkMessages, result(id));
+              yield* Queue.offer(
+                sdkMessages,
+                opens === 1
+                  ? result(id)
+                  : frame({ ...result(id), session_id: sessionId + "-restarted" }),
+              );
               yield* Fiber.join(done);
               yield* worker.drain();
             });
-            yield* Queue.offer(
-              sdkMessages,
-              frame({
-                type: "system",
-                subtype: "task_started",
-                task_id: "shell",
-                tool_use_id: "bash",
-                is_backgrounded: true,
-                task_type: "local_bash",
-                description: "Build",
-                uuid: "task-start",
-                session_id: sessionId,
-              }),
-            );
+            const addTask = (name: string) =>
+              Queue.offer(
+                sdkMessages,
+                frame({
+                  type: "system",
+                  subtype: "task_started",
+                  task_id: name,
+                  tool_use_id: "bash-" + name,
+                  is_backgrounded: true,
+                  task_type: "local_bash",
+                  description: name,
+                  uuid: "task-start-" + name,
+                  session_id: sessionId,
+                }),
+              );
+            const watchTask = (name: string) =>
+              watch(
+                (event) =>
+                  event.type === "provider-thread.updated" &&
+                  event.payload.pendingBackgroundTasks?.some((task) => task.taskId === name) ===
+                    true,
+              );
+            yield* addTask("shell");
             yield* finish("first-result");
-            yield* sessions.set({
-              ...session,
-              tools: agentTools(
-                [
-                  {
-                    name: "extra",
-                    transport: { type: "http", url: "https://example.invalid/mcp", headers: [] },
-                  },
-                ],
-                [],
-              ),
-            });
+            if (removal) {
+              const during = yield* watchTask("during");
+              yield* sessions.set({
+                ...session,
+                refreshGatewayTools: () =>
+                  Effect.gen(function* () {
+                    yield* addTask("during");
+                    yield* Fiber.join(during).pipe(Effect.orDie);
+                    if (delivery === "stop during removal") {
+                      const active = yield* orchestrator
+                        .getThreadProjection(threadId)
+                        .pipe(Effect.orDie);
+                      yield* stop(active.runs.at(-1)!.id).pipe(Effect.orDie);
+                    }
+                    return session;
+                  }),
+              });
+            } else {
+              yield* sessions.set({
+                ...session,
+                tools: agentTools(
+                  [
+                    {
+                      name: "extra",
+                      transport: { type: "http", url: "https://example.invalid/mcp", headers: [] },
+                    },
+                  ],
+                  [],
+                ),
+              });
+            }
             const threads = yield* ThreadManagementService.ThreadManagementService;
-            for (const id of ["ordinary", "agent", "scheduled"]) {
+            const senders = ["ordinary", "agent", "scheduled"];
+            const sender = senders.find((name) => delivery === name + " removal") ?? "ordinary";
+            for (const id of removal ? [sender] : senders) {
               yield* threads.sendToThread({
                 projectId,
                 commandId: CommandId.make(id),
@@ -302,6 +376,208 @@ it.effect.each(deliveries)(
                 createdBy: id === "agent" ? "agent" : "user",
                 creationSource: id === "agent" ? "mcp" : "web",
               });
+              if (removal) {
+                const pending = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+                  (r) => r.userMessageId === MessageId.make(id),
+                )!;
+                const reporterId = ThreadId.make("thread:reporter");
+                if (id === "agent") {
+                  yield* orchestrator.dispatch({
+                    type: "thread.create",
+                    commandId: CommandId.make("create-reporter"),
+                    threadId: reporterId,
+                    projectId,
+                    title: "Reporter",
+                    modelSelection,
+                    runtimeMode: "auto",
+                    interactionMode: "default",
+                    branch: null,
+                    worktreePath: null,
+                    reportTo: { threadId },
+                    createdBy: "user",
+                    creationSource: "web",
+                  });
+                  const now = yield* DateTime.now;
+                  yield* (yield* EventSink.EventSinkV2).write({
+                    events: [
+                      {
+                        id: EventId.make("test-handoff"),
+                        type: "context-handoff.updated",
+                        threadId,
+                        runId: pending.id,
+                        occurredAt: now,
+                        payload: {
+                          id: ContextHandoffId.make("test-handoff"),
+                          threadId,
+                          targetRunId: pending.id,
+                          fromProviderThreadIds: [],
+                          toProviderThreadId: pending.providerThreadId!,
+                          coveredRunOrdinals: { from: 1, to: 1 },
+                          strategy: "full_thread_summary",
+                          status: "ready",
+                          summaryMessageId: null,
+                          summaryText: "HANDOFF_UNIQUE",
+                          createdByProviderInstanceId: null,
+                          createdAt: now,
+                          updatedAt: now,
+                        },
+                      },
+                    ],
+                  });
+                  yield* orchestrator.dispatch({
+                    type: "message.dispatch",
+                    commandId: CommandId.make("report"),
+                    threadId,
+                    messageId: MessageId.make("report"),
+                    text: "REPORT_UNIQUE",
+                    attachments: [],
+                    dispatchMode: { type: "queue_after_active" },
+                    createdBy: "agent",
+                    creationSource: "server",
+                    notification: {
+                      source: { kind: "reporting_thread", childThreadId: reporterId },
+                      outcome: "completed",
+                      summary: "Report ready",
+                    },
+                  });
+                }
+                if (delivery === "stop before removal") yield* stop(pending.id);
+                yield* worker.drain();
+                const projection = yield* orchestrator.getThreadProjection(threadId);
+                assert.equal(opens, 1);
+                assert.lengthOf(offers, 1);
+                const run = projection.runs.find((r) => r.id === pending.id)!;
+                assert.equal(run.userMessageId, pending.userMessageId);
+                if (delivery.startsWith("stop ") || delivery === "cancel after removal") {
+                  if (delivery === "cancel after removal") {
+                    assert.equal(run.waitsForBackgroundWork?.reason, "claude_replacement");
+                    yield* orchestrator.dispatch({
+                      type: "queued-run.cancel",
+                      commandId: CommandId.make("cancel-refusal"),
+                      threadId,
+                      runId: run.id,
+                    });
+                  }
+                  yield* sessions.set(original);
+                  yield* orchestrator.resumeQueuedRuns;
+                  yield* worker.drain();
+                  const final = yield* orchestrator.getThreadProjection(threadId);
+                  assert.equal(
+                    final.runs.find((r) => r.id === pending.id)?.status,
+                    delivery === "cancel after removal" ? "cancelled" : "interrupted",
+                  );
+                  assert.lengthOf(offers, 1);
+                  return;
+                }
+                assert.equal(run.status, "queued");
+                assert.equal(run.activeAttemptId, pending.activeAttemptId);
+                assert.equal(
+                  projection.attempts.find((a) => a.id === run.activeAttemptId)?.status,
+                  "pending",
+                );
+                assert.equal(projection.nodes.find((n) => n.runId === run.id)?.status, "pending");
+                assert.equal(
+                  projection.turnItems.find(
+                    (i) =>
+                      i.runId === run.id &&
+                      (i.type === "user_message" || i.type === "notification"),
+                  )?.status,
+                  "pending",
+                );
+                assert.equal(run.queuePosition, 1);
+                assert.equal(run.waitsForBackgroundWork?.reason, "claude_replacement");
+                assert.isFalse(projection.turnItems.some((item) => item.type === "error"));
+                const provider = projection.providerThreads.find(
+                  (t) => t.id === run.providerThreadId,
+                )!;
+                assert.equal(provider.status, "idle");
+                assert.include(
+                  provider.pendingBackgroundTasks?.map((t) => t.taskId) ?? [],
+                  "during",
+                );
+                if (delivery === "wake after removal") {
+                  // The old turn still receives completions after the rejected start unsubscribes.
+                  yield* Queue.offer(
+                    sdkMessages,
+                    frame({
+                      type: "system",
+                      subtype: "task_notification",
+                      task_id: "shell",
+                      tool_use_id: "bash-shell",
+                      status: "completed",
+                      output_file: "/tmp/shell.output",
+                      summary: "done",
+                      uuid: "task-finished",
+                      session_id: sessionId,
+                    }),
+                  );
+                }
+                // The next frame proves the completion was consumed. Owed wakes stay on the roster.
+                const after = yield* watchTask("after");
+                yield* addTask("after");
+                yield* Fiber.join(after);
+                if (delivery === "wake after removal") {
+                  const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+                  const live = Option.getOrThrow(yield* manager.get(provider.providerSessionId!));
+                  assert.isTrue(yield* live.owesAnyBackgroundWake!);
+                  return;
+                }
+                if (id === "agent") {
+                  const reporter = yield* orchestrator.getThreadProjection(reporterId);
+                  assert.isFalse(
+                    reporter.turnItems.some(
+                      (item) =>
+                        item.type === "system_notice" && item.title === "Report delivery issue",
+                    ),
+                  );
+                  assert.lengthOf(projection.contextHandoffs, 1);
+                  assert.isUndefined(projection.contextHandoffs[0]?.delivery);
+                  const report = projection.runs.find((r) => r.userMessageId === "report");
+                  assert.equal(report?.status, "queued");
+                  assert.equal(report?.queuePosition, 2);
+                }
+                if (id === "scheduled") {
+                  yield* (yield* ProviderSessionManager.ProviderSessionManagerV2).close(
+                    provider.providerSessionId!,
+                  );
+                  yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).recover;
+                  yield* orchestrator.resumeQueuedRuns;
+                } else {
+                  yield* sessions.set(original);
+                  yield* orchestrator.dispatch({
+                    type: "queued-run.start",
+                    commandId: CommandId.make("retry"),
+                    threadId,
+                    runId: run.id,
+                  });
+                }
+                yield* worker.drain();
+                assert.lengthOf(offers, 2);
+                assert.equal(opens, id === "scheduled" ? 2 : 1);
+                assert.include(JSON.stringify(offers[1]?.message.content), "Message " + id);
+                yield* finish("retry-result");
+                const completed = yield* orchestrator.getThreadProjection(threadId);
+                assert.equal(completed.runs.find((r) => r.id === run.id)?.status, "completed");
+                assert.lengthOf(
+                  completed.messages.filter((m) => m.id === pending.userMessageId),
+                  1,
+                );
+                if (id === "scheduled") {
+                  yield* orchestrator.resumeQueuedRuns;
+                  yield* worker.drain();
+                  assert.lengthOf(offers, 2);
+                }
+                if (id === "agent") {
+                  yield* orchestrator.resumeQueuedRuns;
+                  yield* worker.drain();
+                  assert.lengthOf(offers, 3);
+                  yield* finish("report-result");
+                  const texts = JSON.stringify(offers.map((o) => o.message.content));
+                  assert.lengthOf(texts.match(/HANDOFF_UNIQUE/g) ?? [], 1, texts);
+                  assert.lengthOf(texts.match(/REPORT_UNIQUE/g) ?? [], 1, texts);
+                }
+                return;
+              }
               yield* worker.drain();
               assert.include(JSON.stringify(offers.at(-1)?.message.content), "Message " + id);
               yield* finish(id + "-result");

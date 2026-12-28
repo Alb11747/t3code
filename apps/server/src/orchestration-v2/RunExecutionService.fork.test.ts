@@ -10,6 +10,7 @@ import {
   MessageId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -88,6 +89,41 @@ it.effect.each(["bound", "cleared", "fork"] as const)("passes reporting context 
               },
             ],
       );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect.each([
+  "ClaudeSettingsLaunchArgError",
+  "ClaudeMcpRegistrationTimeoutError",
+  "rejected prompt",
+])("keeps %s visible instead of parking the Claude run", (failure) =>
+  Effect.gen(function* () {
+    const providerDriver = ProviderDriverKind.make("claudeAgent");
+    const { layer, createThread } = yield* nextTurnSelectionHarness("claude-refusal", {
+      providerDriver,
+      beforePrompt: ({ threadId, providerThread, runId }) =>
+        failure === "rejected prompt"
+          ? Effect.void
+          : Effect.fail(
+              new ProviderAdapter.ProviderAdapterTurnStartError({
+                driver: providerDriver,
+                threadId,
+                providerThreadId: providerThread.id,
+                runId,
+                cause: { _tag: failure },
+                refusedBeforePrompt: true,
+              }),
+            ),
+      rejectPrompt: () => failure === "rejected prompt",
+      rejectionConfirmed: false,
+    });
+    yield* Effect.gen(function* () {
+      const threadId = yield* createThread;
+      yield* start(threadId);
+      const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+      assert.equal(projection.runs[0]?.status, "failed");
+      assert.isTrue(projection.turnItems.some((item) => item.type === "error"));
     }).pipe(Effect.provide(layer));
   }),
 );

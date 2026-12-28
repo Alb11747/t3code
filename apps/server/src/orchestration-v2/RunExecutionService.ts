@@ -792,6 +792,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly readLatestProviderTurnOrdinal?: ProviderAdapter.ProviderAdapterTurnInput["readLatestProviderTurnOrdinal"];
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly recheckCodexUsage?: ProviderAdapter.ProviderAdapterTurnInput["recheckCodexUsage"];
+  readonly parkClaudeRefusal?: () => Effect.Effect<boolean>;
   readonly isCodexSubmissionHeld?: () => boolean;
   readonly beforeCodexSubmission?: ProviderAdapter.ProviderAdapterTurnInput["beforeCodexSubmission"];
   readonly parkCodexSubmission?: ProviderAdapter.ProviderAdapterTurnInput["parkCodexSubmission"];
@@ -3130,9 +3131,7 @@ export const layer: Layer.Layer<
                   runId: input.run.id,
                   cause,
                 });
-            return log.pipe(
-              Effect.andThen(launches.finish(input.attempt.id, false)),
-              Effect.andThen(Fiber.interrupt(providerEventFiber)),
+            const failStart = log.pipe(
               Effect.andThen(Ref.get(latestProviderThread)),
               Effect.flatMap((providerThread) =>
                 Ref.get(latestTurnItemOrdinal).pipe(
@@ -3210,6 +3209,25 @@ export const layer: Layer.Layer<
                     runId: input.run.id,
                     cause: { start: cause, write: writeCause },
                   }),
+              ),
+            );
+            return launches.finish(input.attempt.id, false).pipe(
+              Effect.andThen(Fiber.interrupt(providerEventFiber)),
+              Effect.andThen(() =>
+                !compact &&
+                cause.reasons.length === 1 &&
+                cause.reasons.every(Cause.isFailReason) &&
+                input.parkClaudeRefusal &&
+                isProviderTurnStartError(error) &&
+                error.driver === "claudeAgent" &&
+                error.runId === input.run.id &&
+                error.threadId === input.run.threadId &&
+                error.providerThreadId === input.providerThread.id &&
+                Predicate.isTagged(error.cause, "ClaudeBackgroundWorkBlocksQueryReplacementError")
+                  ? input
+                      .parkClaudeRefusal()
+                      .pipe(Effect.flatMap((handled) => (handled ? Effect.void : failStart)))
+                  : failStart,
               ),
             );
           }),

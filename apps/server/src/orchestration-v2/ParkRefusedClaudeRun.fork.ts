@@ -1,0 +1,112 @@
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
+} from "@t3tools/contracts/orchestrationV2";
+import type { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import type { EventSinkV2Shape } from "./EventSink.ts";
+import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+
+// Called under the command lock after the refused start's subscription has closed.
+// A stale write means Stop or another attempt won. Only a storage error needs fallback.
+export const parkRefusedClaudeRun = Effect.fn("parkRefusedClaudeRun")(function* (
+  store: ProjectionStoreV2Shape,
+  sink: EventSinkV2Shape,
+  ids: IdAllocatorV2["Service"],
+  run: OrchestrationV2Run,
+  attempt: OrchestrationV2RunAttempt,
+  node: OrchestrationV2ExecutionNode,
+  provider: OrchestrationV2ProviderThread,
+) {
+  const { threadId, id: runId, providerInstanceId } = run;
+  const current = yield* store.getRun(threadId, runId);
+  if (current?.status !== "running" || current.activeAttemptId !== attempt.id) return true;
+  const item = yield* store.getTurnItem({
+    threadId,
+    itemId: ids.derive.userTurnItem({ messageId: run.userMessageId }),
+  });
+  if (
+    !item ||
+    item.runId !== runId ||
+    (item.type !== "user_message" && item.type !== "notification") ||
+    (item.type === "user_message" &&
+      item.inputIntent !== "turn_start" &&
+      item.inputIntent !== "queued_turn")
+  )
+    return false;
+  const { runs } = yield* store.getThreadRecords(threadId, ["runs"], { runStatuses: ["queued"] });
+  const { messages } = yield* store.getThreadRecords(threadId, ["messages"], {
+    messageIds: runs.map((r) => r.userMessageId),
+  });
+  const now = yield* DateTime.now;
+  const base = { threadId, runId, providerInstanceId, occurredAt: now };
+  const allocate = () => ids.allocate.event({ threadId });
+  const events: OrchestrationV2DomainEvent[] = [
+    {
+      ...base,
+      id: yield* allocate(),
+      type: "run.updated",
+      payload: {
+        ...current,
+        status: "queued",
+        startedAt: null,
+        queuePosition: 1,
+        waitsForBackgroundWork: {
+          reason: "claude_replacement",
+          afterRunId: runId,
+          work: ["Claude background or scheduled work"],
+        },
+      },
+    },
+    { ...base, id: yield* allocate(), type: "run-attempt.updated", payload: attempt },
+    { ...base, id: yield* allocate(), type: "node.updated", nodeId: node.id, payload: node },
+    {
+      ...base,
+      id: yield* allocate(),
+      type: "turn-item.updated",
+      payload: {
+        ...item,
+        ...(item.type === "user_message" ? { inputIntent: "queued_turn" as const } : {}),
+        status: "pending",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: now,
+      },
+    },
+    {
+      ...base,
+      id: yield* allocate(),
+      type: "provider-thread.updated",
+      payload: { ...provider, status: "idle", updatedAt: now },
+    },
+  ];
+  for (const [index, other] of queuedRunsInDeliveryOrder({ runs, messages }).entries()) {
+    if (other.queuePosition !== index + 2)
+      events.push({
+        ...base,
+        id: yield* allocate(),
+        type: "run.updated",
+        runId: other.id,
+        providerInstanceId: other.providerInstanceId,
+        payload: { ...other, queuePosition: index + 2 },
+      });
+  }
+  yield* sink.writeIfRunCurrent({
+    threadId,
+    runId,
+    activeAttemptId: attempt.id,
+    expectedStatus: "running",
+    keepStoredBackgroundTasks: true,
+    unlessInterruptRequested: {
+      requestId: ids.derive.runSignalTurnItem({ runId, signal: "interrupt-request" }),
+      resultId: ids.derive.runSignalTurnItem({ runId, signal: "interrupt-result" }),
+    },
+    events,
+  });
+  return true;
+});

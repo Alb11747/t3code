@@ -139,6 +139,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { parkRefusedClaudeRun } from "./ParkRefusedClaudeRun.fork.ts";
 import { refusedBeforePrompt } from "./ProviderPromptRefusal.fork.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -5067,6 +5068,52 @@ export const layer: Layer.Layer<
               Effect.orElseSucceed(() => alone),
             )
           : alone;
+      const parkClaudeRefusal = () => {
+        // Only an ordinary prompt can be replayed. A recovery or fork may have consumed
+        // one-time state, including a resume fallback decided inside startTurn.
+        if (
+          !prepareProviderInput ||
+          manualResume ||
+          warmOnlyCompaction ||
+          resumeFellBack ||
+          recoveryTurnItem ||
+          nativeForkTransfer ||
+          rewoundHandoff ||
+          cutTurn ||
+          abandonedTurn ||
+          attempt.reason !== "initial" ||
+          attempt.providerTurnId ||
+          run.restartContinuationOfRunId ||
+          run.usageLimitContinuationOfRunId ||
+          run.boundaryOffer ||
+          run.steerWhenReadyRunId ||
+          run.deliveryIntent === "steer" ||
+          message.creationSource === "provider"
+        )
+          return Effect.succeed(false);
+        return threadCommands
+          .withLock(
+            threadId,
+            parkRefusedClaudeRun(
+              projectionStore,
+              eventSink,
+              idAllocator,
+              run,
+              attempt,
+              rootNode,
+              runningProviderThread,
+            ),
+          )
+          .pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logError("Could not queue refused Claude message", { runId, cause }).pipe(
+                    Effect.as(false),
+                  ),
+            ),
+          );
+      };
       const launch = runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -5136,6 +5183,7 @@ export const layer: Layer.Layer<
         ...(dropMismatchedThinking ? { dropMismatchedThinking } : {}),
         readLatestProviderTurnOrdinal: runControls.readLatestProviderTurnOrdinal,
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
+        ...(deliverySession.driver === "claudeAgent" ? { parkClaudeRefusal } : {}),
         ...(deliverySession.driver === "codex"
           ? {
               beforeCodexSubmission,

@@ -1127,12 +1127,16 @@ export const OrchestrationV2Run = Schema.Struct({
     Schema.NullOr(Schema.Struct({ attemptId: RunAttemptId, ...DelegateStartHold.fields })),
   ),
   /**
-   * Fork: the background work this queued run waits for. Its thread moved to another account, which
-   * needs a new Claude process, and starting one would end that work. `afterRunId` is the thread's
-   * latest run when nothing else held this one, so a failure of that run no longer holds it.
+   * Fork: starting a new Claude process would end protected work. For an account move,
+   * afterRunId identifies the latest run whose failure no longer holds the queue. A refused
+   * start references itself so it cannot waive a different run's failure.
    */
   waitsForBackgroundWork: Schema.optional(
-    Schema.Struct({ work: Schema.Array(Schema.String), afterRunId: RunId }),
+    Schema.Struct({
+      work: Schema.Array(Schema.String),
+      afterRunId: RunId,
+      reason: Schema.optional(Schema.Literal("claude_replacement")),
+    }),
   ),
   codexSubmissionAttemptId: Schema.optional(RunAttemptId),
   allowCodexCredits: Schema.optional(Schema.Literal(true)),
