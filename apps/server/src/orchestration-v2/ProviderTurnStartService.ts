@@ -5102,7 +5102,7 @@ export const layer: Layer.Layer<
               run,
               attempt,
               rootNode,
-              runningProviderThread,
+              { ...runningProviderThread, pendingBackgroundTasks },
               projection.runs,
               () =>
                 threadCommands.claudeWaits.parked.set(threadId, {

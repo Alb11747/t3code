@@ -14,7 +14,8 @@ export const PendingDeliveryPage = Schema.Struct({
       lane: Schema.Literals(["queue", "inbox"]),
       state: Schema.Literals(["uncertain", "held", "passive", "queued"]),
       afterCompaction: Schema.optional(MessageId),
-      /** The account change needs a new process, which would end this work. */
+      /** Starting a new process would end this work. */
+      waitReason: Schema.optional(Schema.String),
       waitsForBackgroundWork: Schema.optional(Schema.Array(Schema.String)),
       flushAt: Schema.optional(IsoDateTime),
     }),

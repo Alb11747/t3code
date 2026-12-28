@@ -13251,5 +13251,11 @@
   "8d7f5121918e7ad6": "Thread read access required.",
   "cd14c27d5cffc7a9": "Could not read thread usage.",
   "62e921486580d2e0": ["The cache stays warm until ", ["expires"], ". Switching accounts rewrites the context."],
-  "543673f4d5ee07f5": "Show token counts, API cost and quota estimates for this thread and its subagents"
+  "543673f4d5ee07f5": "Show token counts, API cost and quota estimates for this thread and its subagents",
+  "4e0979d9a5031d73": [
+    "Restarting Claude would interrupt this work: ",
+    ["work"],
+    ". The waiting message retries automatically when the work ends or relevant settings change. Send now can’t skip it because messages stay in order. You can end the work or recurring job, or restore the previous server setting if appropriate."
+  ],
+  "866274d0391820d2": "You can also remove the waiting message."
 }

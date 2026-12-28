@@ -22,6 +22,18 @@ it("keeps the next unread ID when a 77-record queue drains between pages", () =>
     ...(i === 14 ? { queueHeld: true } : {}),
     ...(i === 15 ? { afterCompactionMessageId: "compact" } : {}),
   })).reverse() as unknown as ReadonlyArray<OrchestrationV2Run>;
+  const parked = {
+    ...runs[5]!,
+    waitsForBackgroundWork: {
+      reason: "claude_replacement" as const,
+      work: ["Build"],
+      afterRunId: runs[6]!.id,
+    },
+  };
+  const later = pendingDeliveryPage(target, [parked, ...runs.slice(0, 5)], now, 50);
+  expect(isPendingDeliveryPage(later)).toBe(true);
+  expect(later.pending[0]?.runId).toBe(parked.id);
+  expect(later.pending[0]?.waitReason).toContain("Build");
   const first = pendingDeliveryPage(target, runs, now);
   expect(isPendingDeliveryPage(first)).toBe(true);
   expect(first.pending.filter((row) => row.lane === "inbox")).toHaveLength(14);

@@ -11,7 +11,13 @@ import * as Effect from "effect/Effect";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import type { ThreadManagementServiceShape } from "../../../orchestration-v2/ThreadManagementService.ts";
 import { DELEGATED_COMPLETION_HOLD_PREFIX } from "../../../orchestration-v2/ReportToDeliveryFailure.fork.ts";
+import { claudeReplacementNotice } from "../../../orchestration-v2/BackgroundWorkWait.fork.ts";
 import * as DateTime from "effect/DateTime";
+
+export const claudeWaitFields = (run: OrchestrationV2Run) =>
+  !run.queueHeld && run.waitsForBackgroundWork?.reason === "claude_replacement"
+    ? { waitReason: claudeReplacementNotice(run.waitsForBackgroundWork.work) }
+    : {};
 
 // Use immutable run order across both lanes. Queue positions only order one lane
 // and can change when a steer arrives. Never read inbox bodies to build this view.
@@ -32,6 +38,7 @@ export function pendingDeliveryPage(
       const afterCompaction = run.afterCompactionMessageId ?? run.steerAfterCompactionMessageId;
       return {
         runId: run.id,
+        ...claudeWaitFields(run),
         messageId: run.userMessageId,
         requestedAt: DateTime.formatIso(run.requestedAt),
         ageMs: Math.max(0, DateTime.toEpochMillis(now) - DateTime.toEpochMillis(run.requestedAt)),

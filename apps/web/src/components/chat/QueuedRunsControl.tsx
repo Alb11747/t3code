@@ -4,6 +4,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  type QueuedThreadRun,
   deriveThreadQueueWorkflowState,
   orderThreadQueueForDisplay,
   queuedRunMoves,
@@ -93,9 +94,11 @@ function queuedImageResources(projection: ThreadQueueProjection | undefined) {
 
 export function QueuedRunsControl({
   ref,
+  parked,
   ...props
 }: {
   readonly ref?: Ref<QueuedRunsControlHandle>;
+  readonly parked?: Pick<QueuedThreadRun["run"], "id" | "waitsForBackgroundWork"> | undefined;
   readonly canOperateThread: boolean;
   readonly steerShortcut?: KeybindingShortcut | null;
   readonly editShortcutLabel?: string | null;
@@ -143,7 +146,13 @@ export function QueuedRunsControl({
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
   // Messages that start their own turn may skip compaction, but cannot steer into a turn.
-  const canSendRun = (startsOwnTurn: boolean, delivering: boolean, stopBlocksPromotion = false) =>
+  const canSendRun = (
+    id: RunId | null,
+    startsOwnTurn: boolean,
+    delivering: boolean,
+    stopBlocksPromotion = false,
+  ) =>
+    (!parked || (id === parked.id && workflow?.canSendNow === true)) &&
     !delivering &&
     !props.workspaceMissing &&
     (workflow?.canSendNow === true ||
@@ -169,7 +178,9 @@ export function QueuedRunsControl({
       delivery: entry.delivery,
       deliveryLabel: entry.deliveryLabel,
       deliveryUncertain: entry.run.deliveryUncertain === true,
-      waitsForWork: entry.run.waitsForBackgroundWork?.work,
+      waitsForWork: entry.run.waitsForBackgroundWork?.reason
+        ? undefined
+        : entry.run.waitsForBackgroundWork?.work,
       editBlockedReason: entry.editBlockedReason,
       stopBlocksPromotion: entry.stopBlocksPromotion,
       serverIndex,
@@ -215,6 +226,7 @@ export function QueuedRunsControl({
     if (
       !entry ||
       !canSendRun(
+        entry.run.id,
         entry.startsOwnTurn,
         entry.delivery === "delivering",
         entry.stopBlocksPromotion,
@@ -256,7 +268,7 @@ export function QueuedRunsControl({
   };
 
   const shortcutRun = queued.find((entry) =>
-    canSendRun(entry.startsOwnTurn, entry.delivery === "delivering"),
+    canSendRun(entry.run.id, entry.startsOwnTurn, entry.delivery === "delivering"),
   );
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
@@ -265,7 +277,7 @@ export function QueuedRunsControl({
       // Keep the chord while Stop settles or the message is being edited.
       if (
         next.run.id === props.editingRunId ||
-        !canSendRun(next.startsOwnTurn, false, next.stopBlocksPromotion)
+        !canSendRun(next.run.id, next.startsOwnTurn, false, next.stopBlocksPromotion)
       ) {
         return true;
       }
@@ -299,7 +311,18 @@ export function QueuedRunsControl({
     },
   }));
 
-  if (items.length === 0) return null;
+  const notice = parked?.waitsForBackgroundWork ? (
+    <p className="mx-auto w-full max-w-(--chat-content-max-width) text-sm text-muted-foreground wrap-anywhere">
+      {gt`Restarting Claude would interrupt this work: ${{ work: parked.waitsForBackgroundWork.work.join(", ") }}. The waiting message retries automatically when the work ends or relevant settings change. Send now can’t skip it because messages stay in order. You can end the work or recurring job, or restore the previous server setting if appropriate.`}
+      {queued.some(({ run }) => run.id === parked.id) ? (
+        <>
+          {" "}
+          <T>You can also remove the waiting message.</T>
+        </>
+      ) : null}
+    </p>
+  ) : null;
+  if (items.length === 0) return notice;
 
   const remove = async (runId: RunId) => {
     setBusyRunId(runId);
@@ -364,6 +387,7 @@ export function QueuedRunsControl({
           {heading}
         </SharedTooltipTrigger>
       </h3>
+      {notice}
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
@@ -443,6 +467,7 @@ export function QueuedRunsControl({
                   </span>
                 ) : null}
                 {canSendRun(
+                  item.runId,
                   item.startsOwnTurn,
                   item.delivery === "delivering",
                   item.stopBlocksPromotion,

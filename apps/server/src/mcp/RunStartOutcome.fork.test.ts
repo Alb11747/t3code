@@ -329,6 +329,38 @@ it.effect("tells the sender which background work a message behind an account mo
     const held = yield* outcome({ waitsForBackgroundWork: { work: ["Run the tests"] } });
     assert.equal(held?.state, "held");
     assert.include(held?.reason, "Run the tests");
+    assert.include(held?.reason, "account change");
+    const replacement = yield* outcome({
+      waitsForBackgroundWork: { reason: "claude_replacement", work: ["Run the tests"] },
+    });
+    assert.equal(replacement?.state, "held");
+    assert.include(replacement?.reason, "Run the tests");
+    assert.include(replacement?.reason, "automatically");
+    assert.include(replacement?.reason, "cannot skip");
+    assert.notInclude(replacement?.reason, "account");
     assert.isUndefined(yield* outcome({}));
+  }),
+);
+
+it.effect.each([true, false])("explains a Claude hold on Send now (waiting message %s)", (own) =>
+  Effect.gen(function* () {
+    const run = { threadId, id: runId, status: "queued", activeAttemptId: null };
+    const parked = {
+      ...run,
+      id: own ? runId : "other",
+      waitsForBackgroundWork: { reason: "claude_replacement", work: ["Watch build"] },
+    };
+    const observed = yield* waitForRunStart(
+      {
+        getThreadEventSequence: () => Effect.succeed(0),
+        getThreadShell: () => Effect.succeed({ deletedAt: null }),
+        getThreadRecords: (_id: ThreadId, _fields: unknown, filter: { runIds?: unknown }) =>
+          Effect.succeed({ runs: own ? [parked] : filter.runIds ? [run] : [parked, run] }),
+      } as unknown as Parameters<typeof waitForRunStart>[0],
+      { threadId, runId },
+    );
+    assert.equal(observed.startOutcome?.state, "held");
+    assert.include(observed.startOutcome?.reason, "Watch build");
+    assert.notInclude(observed.startOutcome?.reason, "account");
   }),
 );

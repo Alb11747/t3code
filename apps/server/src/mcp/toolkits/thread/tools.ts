@@ -161,6 +161,7 @@ const queueEntry = Schema.Struct({
   truncated: Schema.Boolean,
   deliveryUncertain: Schema.optional(Schema.Literal(true)),
   ...queueOriginFields,
+  waitReason: Schema.optional(Schema.String),
 });
 const QUEUE_READ_ACTIONS = ["list", "read", "pending", "receipt"] as const;
 const QueueTool = Tool.make("t3_queue", {

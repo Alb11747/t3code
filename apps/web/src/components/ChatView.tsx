@@ -4077,11 +4077,19 @@ export default function ChatView(props: ChatViewProps) {
       : undefined) ??
     steerShortcuts[0] ??
     null;
+  // Notifications can hold the queue even though they have no editable message row.
+  const parkedClaudeRun = serverProjection?.runs.find(
+    (run) =>
+      run.status === "queued" &&
+      !run.queueHeld &&
+      run.waitsForBackgroundWork?.reason === "claude_replacement",
+  );
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
         <QueuedRunsControl
           ref={queuedRunsControlRef}
+          parked={parkedClaudeRun}
           canOperateThread={canOperateThread}
           steerShortcut={steerShortcut}
           editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
@@ -4157,6 +4165,7 @@ export default function ChatView(props: ChatViewProps) {
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
   const hasQueuedTurns =
+    parkedClaudeRun !== undefined ||
     queuedRunCount > 0 ||
     optimisticUserMessages.some(
       (message) =>

@@ -150,6 +150,8 @@ Warm context survives account moves, teardown, resume, compaction, waits and res
 
 While Claude has background work, an unread result, a pending wakeup or a recurring job, messages can use the running process and new MCP servers wait until it can safely reopen, but removals, credential changes and tighter restrictions never qualify for this reuse exception.
 
+If Claude refuses a message before delivery because restarting would stop protected work, keep the same message queued behind any matching Claude wake. Retry automatically when the work ends, relevant settings change or the server restarts. Show what is waiting and how to clear it. Send now on a later message cannot bypass this wait.
+
 ## Accounts and costs
 
 ### routing-and-funding

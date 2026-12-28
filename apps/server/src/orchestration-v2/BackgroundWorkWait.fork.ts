@@ -15,6 +15,17 @@ export const queuedBackgroundWork = (
       !run.waitsForBackgroundWork.reason,
   )?.waitsForBackgroundWork?.work;
 
+export const queuedClaudeReplacement = (runs: ReadonlyArray<OrchestrationV2Run>) =>
+  runs.find(
+    (run) =>
+      run.status === "queued" &&
+      !run.queueHeld &&
+      run.waitsForBackgroundWork?.reason === "claude_replacement",
+  );
+
+export const claudeReplacementNotice = (names: ReadonlyArray<string>) =>
+  `Starting a new Claude process would stop work listed at queue time ${JSON.stringify(names)}. The waiting message retries automatically when the work ends or relevant settings change. Send now cannot skip it because messages stay in order. Wait, end the work (including any recurring job), restore the previous server setting if appropriate, or remove the waiting message.`;
+
 /** One sentence for whoever sent a message that waits, or changed the account. */
 export const backgroundWorkWaitNotice = (names: ReadonlyArray<string>): string =>
   `The account change waits until this thread's background work ends, because the new account needs a new Claude process and starting it would stop that work: ${names.join("; ")}.`;

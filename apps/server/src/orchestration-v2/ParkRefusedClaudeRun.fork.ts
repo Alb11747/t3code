@@ -51,6 +51,11 @@ export const parkRefusedClaudeRun = Effect.fn("parkRefusedClaudeRun")(function* 
   const { messages } = yield* store.getThreadRecords(threadId, ["messages"], {
     messageIds: runs.map((r) => r.userMessageId),
   });
+  // Only snapshot published labels. Never copy a job prompt, tool input or output.
+  const names = (provider.pendingBackgroundTasks ?? []).flatMap(({ description }) => {
+    const label = description?.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim();
+    return label ? [Array.from(label).slice(0, 100).join("")] : [];
+  });
   const now = yield* DateTime.now;
   const base = { threadId, runId, providerInstanceId, occurredAt: now };
   const allocate = () => ids.allocate.event({ threadId });
@@ -69,7 +74,9 @@ export const parkRefusedClaudeRun = Effect.fn("parkRefusedClaudeRun")(function* 
           // Only the failure already passed by this start is exempt. A later wake can fail too.
           afterRunId:
             latestExecutedRun(startRuns.filter((other) => other.id !== runId))?.id ?? runId,
-          work: ["Claude background or scheduled work"],
+          work: names.length
+            ? [...new Set(names)].slice(0, 5)
+            : ["Claude background or scheduled work"],
         },
       },
     },
@@ -127,6 +134,7 @@ export const parkRefusedClaudeRun = Effect.fn("parkRefusedClaudeRun")(function* 
 export const claudeStartSettings = (thread: OrchestrationV2ThreadProjection["thread"]) =>
   JSON.stringify([
     thread.toolOverrides,
+    thread.planUsageOnly,
     thread.interactionMode,
     thread.runtimeMode,
     thread.modelSelection,

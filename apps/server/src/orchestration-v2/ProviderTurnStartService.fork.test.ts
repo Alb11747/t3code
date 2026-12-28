@@ -2264,6 +2264,7 @@ const switchCases = [
   "older failure",
   "during",
   "after",
+  "restore plan",
 ];
 effectIt.effect.each(switchCases)(
   "parks a Claude provider switch and preserves delivery across changes (%s)",
@@ -2403,6 +2404,14 @@ effectIt.effect.each(switchCases)(
           creationSource: "web",
         });
       yield* finish();
+      const setPlanOnly = (planUsageOnly: boolean) =>
+        orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("plan-" + planUsageOnly),
+          threadId,
+          planUsageOnly,
+        });
+      if (scenario === "restore plan") yield* setPlanOnly(false);
       if (!older) {
         yield* send("CODEX_HISTORY_MARK", codex);
         yield* finish();
@@ -2426,7 +2435,7 @@ effectIt.effect.each(switchCases)(
         return;
       }
       refuse = false;
-      if (older || scenario === "after") {
+      if (older || scenario === "after" || scenario === "restore plan") {
         if (older) {
           blockedThread = undefined;
           yield* orchestrator.resumeQueuedRuns;
@@ -2439,7 +2448,10 @@ effectIt.effect.each(switchCases)(
             title: "Updated title",
           });
           expect((yield* projection).runs.at(-1)?.status).toBe("queued");
-          yield* restore();
+          if (scenario === "restore plan") {
+            expect(parked.thread.planUsageOnly).toBe(false);
+            yield* setPlanOnly(true);
+          } else yield* restore();
         }
         yield* drain;
         expect(started.map((t) => t.runId).filter((id) => id === run.id)).toHaveLength(1);

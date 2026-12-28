@@ -17,6 +17,8 @@ import {
 } from "../orchestration-v2/ProviderTurnAcceptance.fork.ts";
 import {
   backgroundWorkWaitNotice,
+  queuedClaudeReplacement,
+  claudeReplacementNotice,
   queuedBackgroundWork,
 } from "../orchestration-v2/BackgroundWorkWait.fork.ts";
 import { activeStartHold, startHoldNotice } from "../orchestration-v2/StartHold.fork.ts";
@@ -109,7 +111,8 @@ export const waitForRunStart = Effect.fn("RunStartOutcome.waitForRunStart")(func
       )
         return observed(started);
     }
-    const queueHold = run.status === "queued" ? queuedStartOutcome(run) : undefined;
+    const queueHold =
+      run.status === "queued" ? yield* queuedReceiptOutcome(threads, run) : undefined;
     if (queueHold !== undefined) return observed(queueHold);
     if (run.status === "completed") {
       return observed({ state: "started", reason: "The turn has already completed." });
@@ -223,6 +226,8 @@ export const queuedReceiptOutcome = Effect.fn("RunStartOutcome.queuedReceiptOutc
   const { runs } = yield* threads
     .getThreadRecords(run.threadId, ["runs"], { runStatuses: ["queued"] })
     .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+  const parked = queuedClaudeReplacement(runs);
+  if (parked) return queuedStartOutcome(parked);
   const work = queuedBackgroundWork(runs);
   return work === undefined ? undefined : backgroundWorkOutcome(work);
 });
@@ -241,6 +246,12 @@ function queuedStartOutcome(
     };
   if (run.queueHeld === true)
     return { state: "held", reason: "The thread's queue is paused.", until: null };
+  if (run.waitsForBackgroundWork?.reason === "claude_replacement")
+    return {
+      state: "held",
+      reason: claudeReplacementNotice(run.waitsForBackgroundWork.work),
+      until: null,
+    };
   return run.waitsForBackgroundWork === undefined
     ? undefined
     : backgroundWorkOutcome(run.waitsForBackgroundWork.work);

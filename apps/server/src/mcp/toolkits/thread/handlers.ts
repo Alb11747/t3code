@@ -79,7 +79,11 @@ import {
   startupOutcomeInEnvironment,
 } from "../../RunStartOutcome.fork.ts";
 import { ThreadToolkit } from "./tools.ts";
-import { messageDeliveryReceipt, pendingDeliveryPage } from "./PendingDelivery.fork.ts";
+import {
+  claudeWaitFields,
+  messageDeliveryReceipt,
+  pendingDeliveryPage,
+} from "./PendingDelivery.fork.ts";
 import { peerReporters, peerReportTo, peerSubscription } from "./peerReportTo.fork.ts";
 import { checkCodexFunding } from "../../codexFundingAccess.fork.ts";
 import { queueOrigin } from "./queueOrigin.fork.ts";
@@ -104,6 +108,7 @@ export function queueEntry(
     ...cutQueuedText(message.text, limit),
     ...(run.deliveryUncertain === true ? { deliveryUncertain: true as const } : {}),
     ...queueOrigin(run, message),
+    ...claudeWaitFields(run),
   };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (

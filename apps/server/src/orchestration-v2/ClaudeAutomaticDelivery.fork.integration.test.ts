@@ -633,6 +633,12 @@ it.effect.each(deliveries)(
                   (t) => t.id === run.providerThreadId,
                 )!;
                 if (!earlyWake) assert.equal(provider.status, "idle");
+                if (delivery === "cron removal")
+                  assert.deepEqual(run.waitsForBackgroundWork?.work, [
+                    "Scheduled job (13 0 * * *)",
+                  ]);
+                if (delivery === "settings removal")
+                  assert.include(run.waitsForBackgroundWork?.work ?? [], "shell");
                 if (delivery === "settings removal" || delivery === "cron removal") {
                   if (delivery === "settings removal") {
                     yield* sessions.set(session);
