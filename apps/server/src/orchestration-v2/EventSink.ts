@@ -213,7 +213,7 @@ export interface EventSinkV2Shape {
      */
     readonly loadedFromBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
     /** Fork: a refused start can return to the queue after a concurrent roster update. */
-    readonly keepStoredBackgroundTasks?: true;
+    readonly updateProviderStatusOnly?: true;
     /** Like writeWithEffects' keepStoredContextUsage. */
     readonly keepStoredContextUsage?: boolean;
   }) => Effect.Effect<
@@ -1251,8 +1251,31 @@ const layerBase: Layer.Layer<
               }
             }
 
-            const events =
-              input.expectedStatus === "starting" || input.keepStoredBackgroundTasks
+            const events = input.updateProviderStatusOnly
+              ? yield* Effect.forEach(
+                  input.events,
+                  Effect.fnUntraced(function* (event): Effect.fn.Return<
+                    OrchestrationV2DomainEvent,
+                    unknown
+                  > {
+                    if (event.type !== "provider-thread.updated") return event;
+                    const stored = yield* readStoredProviderThread(event.payload.id);
+                    if (!stored)
+                      return yield* new EventSinkWriteError({
+                        eventCount: input.events.length,
+                        cause: "Missing provider thread for refused start",
+                      });
+                    return {
+                      ...event,
+                      payload: {
+                        ...stored,
+                        status: event.payload.status,
+                        updatedAt: event.payload.updatedAt,
+                      },
+                    };
+                  }),
+                )
+              : input.expectedStatus === "starting"
                 ? yield* Effect.forEach(input.events, (event) =>
                     keepStoredBackgroundTasks(event, input.loadedFromBackgroundTasks),
                   )

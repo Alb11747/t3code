@@ -806,6 +806,7 @@ export interface ProjectionRecordFilter {
   /** For cache expiry lookups, skip turns proven to have made no model request. */
   readonly excludeUnchangedCacheUsage?: true;
   readonly runtimeRequestStatuses?: ReadonlyArray<OrchestrationV2RuntimeRequest["status"]>;
+  readonly replacedProviderHandoffId?: NonNullable<OrchestrationV2Run["contextHandoffId"]>;
   readonly contextTransferStatuses?: ReadonlyArray<OrchestrationV2ContextTransfer["status"]>;
   readonly subagentIds?: ReadonlyArray<NodeId>;
   readonly subagentRunIds?: ReadonlyArray<RunId>;
@@ -7532,8 +7533,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           `,
           fields !== undefined && !fields.includes("contextHandoffs")
             ? Effect.succeed([])
-            : filter?.fullHandoffOmittingItemId !== undefined
+            : filter?.replacedProviderHandoffId !== undefined
               ? sql<PayloadRow>`
+              SELECT json_replace(json_remove(h.payload_json, '$.history'), '$.summaryText', '') AS payload_json
+              FROM orchestration_v2_projection_context_handoffs h
+              JOIN orchestration_v2_projection_context_transfers t
+                ON t.context_transfer_id = json_extract(h.payload_json, '$.transferId')
+              WHERE h.thread_id = ${threadId} AND h.context_handoff_id = ${filter.replacedProviderHandoffId}
+                AND t.type = 'provider_handoff'
+            `
+              : filter?.fullHandoffOmittingItemId !== undefined
+                ? sql<PayloadRow>`
                 SELECT payload_json FROM orchestration_v2_projection_context_handoffs
                 WHERE thread_id = ${threadId} AND strategy = 'full_thread_summary'
                   AND ${filter.fullHandoffOmittingItemId} IN (
@@ -7543,12 +7553,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 ORDER BY rowid DESC LIMIT 1
               `
-              : window === undefined
-                ? sql<PayloadRow>`
+                : window === undefined
+                  ? sql<PayloadRow>`
                 SELECT payload_json FROM orchestration_v2_projection_context_handoffs
                 WHERE thread_id = ${threadId} ORDER BY rowid ASC
               `
-                : sql<PayloadRow>`
+                  : sql<PayloadRow>`
                 -- The bodies are megabytes on a long thread, and projectContextHandoffForWire drops
                 -- them. The index stores this exact expression, so the rows are never read.
                 SELECT CASE WHEN json_valid(payload_json) THEN json_replace(

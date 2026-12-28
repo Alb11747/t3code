@@ -5873,6 +5873,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               },
             ]
           : [];
+      // A parked start can build new provider history for the same run. A fork or an
+      // unrecreated handoff still carries context the new start needs.
+      const prior =
+        handoff &&
+        storedQueuedRun.contextHandoffId &&
+        storedQueuedRun.contextHandoffId !== handoff.id
+          ? (yield* projectionStore
+              .getThreadRecords(threadId, ["contextHandoffs"], {
+                replacedProviderHandoffId: storedQueuedRun.contextHandoffId,
+              })
+              .pipe(
+                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+              )).contextHandoffs[0]
+          : undefined;
       const detachReason = freshContext
         ? FRESH_CONTEXT_DETACH_REASON
         : "Provider or model selection changed.";
@@ -5915,6 +5929,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     pendingModelSelection: undefined,
                     providerInstanceId: queuedRun.providerInstanceId,
                     modelSelection: queuedRun.modelSelection,
+                    updatedAt: now,
+                  },
+                },
+              ]
+            : []),
+          ...(prior?.status === "ready" &&
+          prior.delivery === undefined &&
+          prior.targetRunId === queuedRun.id
+            ? [
+                {
+                  type: "context-handoff.updated" as const,
+                  threadId,
+                  runId: queuedRun.id,
+                  occurredAt: now,
+                  payload: {
+                    ...prior,
+                    status: "superseded" as const,
+                    bodyOmitted: true as const,
                     updatedAt: now,
                   },
                 },

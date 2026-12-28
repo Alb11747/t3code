@@ -90,10 +90,11 @@ const prepareStart = Effect.fn("prepareStart")(function* ({
 } = {}) {
   const routing = yield* ThreadAccountRouting.ThreadAccountRouting;
   const usage = yield* ThreadUsage.ThreadUsageCheck;
-  const { layer, createThread, started, databaseLayer, events } = yield* nextTurnSelectionHarness(
-    "provider-start",
-    { beforePrompt: (turn) => turn.beforeCodexSubmission?.() ?? Effect.void, ...options },
-  );
+  const { layer, createThread, started, databaseLayer, events, eventsByInstance } =
+    yield* nextTurnSelectionHarness("provider-start", {
+      beforePrompt: (turn) => turn.beforeCodexSubmission?.() ?? Effect.void,
+      ...options,
+    });
   const runtime = yield* Layer.build(
     ProviderRuntimeRecovery.layer.pipe(
       Layer.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
@@ -198,6 +199,7 @@ const prepareStart = Effect.fn("prepareStart")(function* ({
       threadId,
       runtime,
       events,
+      eventsByInstance,
       sessions: yield* ProviderSessionManager.ProviderSessionManagerV2,
     };
   }).pipe(Effect.provide(runtime));
@@ -2246,4 +2248,142 @@ effectIt.effect.each([
     } else expect(notices).toHaveLength(0);
     expect(saved.turnItems.some((item) => item.type === "error")).toBe(!cancelled);
   }),
+);
+
+effectIt.effect.each(["retry", "edit", "concurrent goal"])(
+  "parks a Claude provider switch (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const codex = { ...runSelection, instanceId: ProviderInstanceId.make("other-codex") };
+      const third = { ...runSelection, instanceId: ProviderInstanceId.make("third") };
+      let refuse = false;
+      const { orchestrator, threadId, projection, started, eventsByInstance, runtime, sink } =
+        yield* prepareStart({
+          providerDriver: ProviderDriverKind.make("claudeAgent"),
+          switchTargets: [
+            { instanceId: codex.instanceId, driver: ProviderDriverKind.make("codex") },
+            { instanceId: third.instanceId, driver: ProviderDriverKind.make("opencode") },
+          ],
+          beforePrompt: (turn) =>
+            Effect.gen(function* (): Effect.fn.Return<void, ProviderAdapter.ProviderAdapterError> {
+              if (refuse) {
+                if (scenario === "concurrent goal") {
+                  yield* sink
+                    .write({
+                      events: [
+                        {
+                          type: "provider-thread.updated",
+                          id: EventId.make("goal"),
+                          threadId: turn.threadId,
+                          occurredAt: yield* DateTime.now,
+                          payload: {
+                            ...turn.providerThread,
+                            goal: { objective: "new goal", status: "active" },
+                          },
+                        },
+                      ],
+                    })
+                    .pipe(Effect.orDie);
+                }
+                return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+                  driver: turn.providerThread.driver,
+                  threadId: turn.threadId,
+                  runId: turn.runId,
+                  providerThreadId: turn.providerThread.id,
+                  cause: { _tag: "ClaudeBackgroundWorkBlocksQueryReplacementError" },
+                });
+              }
+              yield* turn.beforeCodexSubmission?.() ?? Effect.void;
+              yield* turn.onPromptOffer ?? Effect.void;
+            }),
+        });
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(Effect.provide(runtime));
+      const drain = Effect.awaitAllChildren(worker.drain());
+      const finish = Effect.fnUntraced(function* () {
+        yield* drain;
+        const t = started.at(-1)!;
+        const done = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (e) =>
+              e.type === "run.updated" &&
+              e.payload.status === "completed" &&
+              e.payload.id === t.runId,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* Queue.offer(eventsByInstance.get(t.modelSelection.instanceId)!, {
+          type: "turn.terminal",
+          driver: t.providerThread.driver,
+          providerThreadId: t.providerThread.id,
+          providerTurnId: ProviderTurnId.make("provider-turn:" + t.attemptId),
+          runOrdinal: t.runOrdinal,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* Fiber.join(done);
+        yield* drain;
+      });
+      const send = (text: string, modelSelection: typeof codex) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          threadId,
+          commandId: CommandId.make(text),
+          messageId: MessageId.make("switch-" + modelSelection.instanceId),
+          text,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      yield* finish();
+      yield* send("CODEX_HISTORY_MARK", codex);
+      yield* finish();
+      refuse = true;
+      yield* send("back", runSelection);
+      yield* drain;
+      const parked = yield* projection;
+      const run = parked.runs.at(-1)!;
+      expect(run.status).toBe("queued");
+      if (scenario === "concurrent goal") {
+        expect(
+          parked.providerThreads.find((t) => t.id === run.providerThreadId)?.goal?.objective,
+        ).toBe("new goal");
+        return;
+      }
+      refuse = false;
+      if (scenario === "edit")
+        yield* orchestrator.dispatch({
+          type: "queued-run.edit",
+          threadId,
+          commandId: CommandId.make("edit"),
+          runId: run.id,
+          text: "edited",
+          modelSelection: third,
+        });
+      yield* orchestrator.dispatch({
+        type: "queued-run.start",
+        threadId,
+        commandId: CommandId.make("retry"),
+        runId: run.id,
+      });
+      yield* drain;
+      expect(started).toHaveLength(3);
+      expect(started[2]?.modelSelection.instanceId).toBe(
+        scenario === "edit" ? third.instanceId : runSelection.instanceId,
+      );
+      const after = yield* projection;
+      expect(
+        after.contextHandoffs.filter(
+          (h) => h.targetRunId === run.id && h.delivery?.status === "inline",
+        ),
+      ).toHaveLength(1);
+      expect(after.contextHandoffs.find((h) => h.id === run.contextHandoffId)?.status).toBe(
+        "superseded",
+      );
+      expect(started[2]?.message.text.match(/CODEX_HISTORY_MARK/g)).toHaveLength(1);
+    }),
 );

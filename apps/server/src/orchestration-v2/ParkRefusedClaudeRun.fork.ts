@@ -101,7 +101,7 @@ export const parkRefusedClaudeRun = Effect.fn("parkRefusedClaudeRun")(function* 
     runId,
     activeAttemptId: attempt.id,
     expectedStatus: "running",
-    keepStoredBackgroundTasks: true,
+    updateProviderStatusOnly: true,
     unlessInterruptRequested: {
       requestId: ids.derive.runSignalTurnItem({ runId, signal: "interrupt-request" }),
       resultId: ids.derive.runSignalTurnItem({ runId, signal: "interrupt-result" }),
