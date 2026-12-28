@@ -353,6 +353,7 @@ import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import {
   backgroundWorkMarks,
   queuedBackgroundWork,
+  queuedClaudeReplacement,
   waitsPastLatestRun,
 } from "./BackgroundWorkWait.fork.ts";
 import { answersQuestionCard, isBlockingRuntimeRequest } from "./BlockingRequest.fork.ts";
@@ -18725,6 +18726,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: "This message is waiting for Claude work to finish and needs its own turn.",
+      });
+    }
+    // A matching wake may run ahead of the parked message. Send now cannot use
+    // that wake to jump the queue. Boundary offers already carry steer intent.
+    if (boundary === undefined && queuedClaudeReplacement(projection.runs)) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "An earlier message is waiting for Claude work to finish. Send now cannot skip it.",
       });
     }
     if (storedQueuedRun.deliveryUncertain === true) {

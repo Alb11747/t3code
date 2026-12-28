@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { protectedWorkLabels } from "./ParkRefusedClaudeRun.fork.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -133,6 +134,23 @@ const result = (uuid: string, aborted = false) =>
     modelUsage: {},
   });
 
+it("bounds published Claude labels and signals missing work without copying other fields", () => {
+  const labels = ["Build\nreports", "Check", "Watch", "Test", "Lint", "Extra"];
+  const tasks = labels.map((description) => ({ description }));
+  const unnamed = { description: undefined, prompt: "private" };
+  assert.deepEqual(protectedWorkLabels([unnamed]), ["Claude background or scheduled work"]);
+  assert.deepEqual(protectedWorkLabels([tasks[0]!, unnamed]), ["Build reports", "and other work"]);
+  assert.deepEqual(protectedWorkLabels(tasks), [
+    "Build reports",
+    "Check",
+    "Watch",
+    "Test",
+    "Lint",
+    "and other work",
+  ]);
+  assert.deepEqual(protectedWorkLabels([{ description: "x".repeat(110) }]), ["x".repeat(100)]);
+});
+
 const deliveries = [
   "MCP addition",
   "agent removal",
@@ -142,6 +160,7 @@ const deliveries = [
   "wake after removal",
   "wake first removal",
   "early wake removal",
+  "direct wake removal",
   "failed wake removal",
   "settings removal",
   "race removal",
@@ -379,6 +398,7 @@ it.effect.each(deliveries)(
               delivery === "cron removal" ||
               delivery === "wake first removal" ||
               delivery === "failed wake removal" ||
+              delivery === "direct wake removal" ||
               delivery === "early wake removal" ||
               delivery === "fresh removal"
             )
@@ -672,6 +692,7 @@ it.effect.each(deliveries)(
                 }
                 if (
                   delivery === "wake first removal" ||
+                  delivery === "direct wake removal" ||
                   delivery === "early wake removal" ||
                   delivery === "failed wake removal"
                 ) {
@@ -725,6 +746,46 @@ it.effect.each(deliveries)(
                     "claude_replacement",
                   );
                   assert.lengthOf(offers, 1);
+                  const targetRunId = waking.runs.find(
+                    (r) => r.userMessageId === wake.messageId,
+                  )!.id;
+                  if (delivery === "direct wake removal") {
+                    const messageId = MessageId.make("direct-steer");
+                    yield* orchestrator.dispatch({
+                      type: "message.dispatch",
+                      commandId: CommandId.make("direct-steer"),
+                      threadId,
+                      messageId,
+                      text: "Change direction now.",
+                      attachments: [],
+                      dispatchMode: { type: "steer_active", targetRunId },
+                      createdBy: "user",
+                      creationSource: "web",
+                    });
+                    const direct = (yield* orchestrator.getThreadProjection(
+                      threadId,
+                    )).messages.find((m) => m.id === messageId);
+                    assert.isTrue(direct?.runId === targetRunId || direct?.atToolBoundary === true);
+                    return;
+                  }
+                  if (delivery === "early wake removal") {
+                    for (const caller of ["user", "agent"] as const) {
+                      const rejection = yield* orchestrator
+                        .dispatch({
+                          type: "queued-message.promote-to-steer",
+                          commandId: CommandId.make("skip-" + caller),
+                          threadId,
+                          queuedRunId: later.id,
+                          targetRunId,
+                          ...(caller === "agent" ? { requestedBy: caller } : { interrupt: true }),
+                        })
+                        .pipe(Effect.flip);
+                      assert.equal(rejection._tag, "OrchestratorCommandRejectedError");
+                      assert.include(String(rejection.cause), "waiting for Claude");
+                    }
+                    yield* worker.drain();
+                    assert.lengthOf(offers, 1);
+                  }
                   yield* sessions.set(original);
                   if (delivery === "failed wake removal") {
                     const failed = yield* watch(

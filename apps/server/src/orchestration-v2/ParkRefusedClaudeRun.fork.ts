@@ -18,6 +18,20 @@ import type { EventSinkV2Shape } from "./EventSink.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 
+// Snapshot only published labels, never job prompts, tool inputs or output.
+export function protectedWorkLabels(
+  tasks: ReadonlyArray<{ readonly description?: string | undefined }>,
+) {
+  const names = new Set<string>();
+  for (const { description } of tasks) {
+    const label = description?.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim();
+    if (label) names.add(Array.from(label).slice(0, 100).join(""));
+    if (names.size === 5) break;
+  }
+  if (!names.size) return ["Claude background or scheduled work"];
+  return tasks.length > names.size ? [...names, "and other work"] : [...names];
+}
+
 // Called under the command lock after the refused start's subscription has closed.
 // A stale write means Stop or another attempt won. Only a storage error needs fallback.
 export const parkRefusedClaudeRun = Effect.fn("parkRefusedClaudeRun")(function* (
@@ -51,11 +65,6 @@ export const parkRefusedClaudeRun = Effect.fn("parkRefusedClaudeRun")(function* 
   const { messages } = yield* store.getThreadRecords(threadId, ["messages"], {
     messageIds: runs.map((r) => r.userMessageId),
   });
-  // Only snapshot published labels. Never copy a job prompt, tool input or output.
-  const names = (provider.pendingBackgroundTasks ?? []).flatMap(({ description }) => {
-    const label = description?.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim();
-    return label ? [Array.from(label).slice(0, 100).join("")] : [];
-  });
   const now = yield* DateTime.now;
   const base = { threadId, runId, providerInstanceId, occurredAt: now };
   const allocate = () => ids.allocate.event({ threadId });
@@ -74,9 +83,7 @@ export const parkRefusedClaudeRun = Effect.fn("parkRefusedClaudeRun")(function* 
           // Only the failure already passed by this start is exempt. A later wake can fail too.
           afterRunId:
             latestExecutedRun(startRuns.filter((other) => other.id !== runId))?.id ?? runId,
-          work: names.length
-            ? [...new Set(names)].slice(0, 5)
-            : ["Claude background or scheduled work"],
+          work: protectedWorkLabels(provider.pendingBackgroundTasks ?? []),
         },
       },
     },
