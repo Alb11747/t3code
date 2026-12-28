@@ -2256,16 +2256,59 @@ effectIt.effect.each([
   }),
 );
 
-effectIt.effect.each(["retry", "edit", "concurrent goal"])(
-  "parks a Claude provider switch (%s)",
+const switchCases = [
+  "retry",
+  "edit",
+  "concurrent goal",
+  "return",
+  "older failure",
+  "during",
+  "after",
+];
+effectIt.effect.each(switchCases)(
+  "parks a Claude provider switch and preserves delivery across changes (%s)",
   (scenario) =>
     Effect.gen(function* () {
       const codex = { ...runSelection, instanceId: ProviderInstanceId.make("other-codex") };
       const third = { ...runSelection, instanceId: ProviderInstanceId.make("third") };
       let refuse = false;
+      const older = scenario === "older failure";
+      let blockedThread: ProviderAdapter.ProviderAdapterTurnInput["providerThread"] | undefined;
+      const restore = Effect.fnUntraced(function* () {
+        const rejected = yield* orchestrator
+          .dispatch({
+            type: "thread.tool-overrides.set",
+            threadId,
+            commandId: CommandId.make("restore-tools"),
+            toolOverrides: { mcpServers: { original: true } },
+          })
+          .pipe(Effect.result);
+        expect(rejected).toMatchObject({
+          _tag: "Failure",
+          failure: { cause: "Tools can change once the thread's current work finishes." },
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.interaction-mode.set",
+          commandId: CommandId.make("mode"),
+          threadId,
+          interactionMode: "plan",
+        });
+      });
       const { orchestrator, threadId, projection, started, eventsByInstance, runtime, sink } =
         yield* prepareStart({
           providerDriver: ProviderDriverKind.make("claudeAgent"),
+          sessionOverrides: () => ({
+            workBlockingReplacement: () =>
+              Effect.sync(() =>
+                blockedThread
+                  ? {
+                      providerThreadId: blockedThread.id,
+                      nativeThreadId: "native",
+                      work: ["shell"],
+                    }
+                  : undefined,
+              ),
+          }),
           switchTargets: [
             { instanceId: codex.instanceId, driver: ProviderDriverKind.make("codex") },
             { instanceId: third.instanceId, driver: ProviderDriverKind.make("opencode") },
@@ -2273,6 +2316,11 @@ effectIt.effect.each(["retry", "edit", "concurrent goal"])(
           beforePrompt: (turn) =>
             Effect.gen(function* (): Effect.fn.Return<void, ProviderAdapter.ProviderAdapterError> {
               if (refuse) {
+                blockedThread = turn.providerThread;
+                if (scenario === "during") {
+                  refuse = false;
+                  yield* restore().pipe(Effect.orDie);
+                }
                 if (scenario === "concurrent goal") {
                   yield* sink
                     .write({
@@ -2312,7 +2360,7 @@ effectIt.effect.each(["retry", "edit", "concurrent goal"])(
           Stream.filter(
             (e) =>
               e.type === "run.updated" &&
-              e.payload.status === "completed" &&
+              e.payload.status === (older ? "failed" : "completed") &&
               e.payload.id === t.runId,
           ),
           Stream.take(1),
@@ -2325,8 +2373,17 @@ effectIt.effect.each(["retry", "edit", "concurrent goal"])(
           providerThreadId: t.providerThread.id,
           providerTurnId: ProviderTurnId.make("provider-turn:" + t.attemptId),
           runOrdinal: t.runOrdinal,
-          status: "completed",
-          failure: null,
+          ...(older
+            ? {
+                status: "failed" as const,
+                failure: makeProviderFailure({
+                  class: "provider_error",
+                  code: "providerError",
+                  message: "provider failed",
+                }),
+                failureItemOrdinal: 1,
+              }
+            : { status: "completed" as const, failure: null }),
           threadDisposition: "reusable",
         });
         yield* Fiber.join(done);
@@ -2346,11 +2403,19 @@ effectIt.effect.each(["retry", "edit", "concurrent goal"])(
           creationSource: "web",
         });
       yield* finish();
-      yield* send("CODEX_HISTORY_MARK", codex);
-      yield* finish();
+      if (!older) {
+        yield* send("CODEX_HISTORY_MARK", codex);
+        yield* finish();
+      }
       refuse = true;
       yield* send("back", runSelection);
       yield* drain;
+      if (scenario === "during") {
+        yield* orchestrator.resumeQueuedRuns;
+        yield* drain;
+        expect(started).toHaveLength(3);
+        return;
+      }
       const parked = yield* projection;
       const run = parked.runs.at(-1)!;
       expect(run.status).toBe("queued");
@@ -2361,14 +2426,33 @@ effectIt.effect.each(["retry", "edit", "concurrent goal"])(
         return;
       }
       refuse = false;
-      if (scenario === "edit")
+      if (older || scenario === "after") {
+        if (older) {
+          blockedThread = undefined;
+          yield* orchestrator.resumeQueuedRuns;
+          yield* orchestrator.resumeQueuedRuns;
+        } else {
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("rename"),
+            threadId,
+            title: "Updated title",
+          });
+          expect((yield* projection).runs.at(-1)?.status).toBe("queued");
+          yield* restore();
+        }
+        yield* drain;
+        expect(started.map((t) => t.runId).filter((id) => id === run.id)).toHaveLength(1);
+        return;
+      }
+      if (scenario === "edit" || scenario === "return")
         yield* orchestrator.dispatch({
           type: "queued-run.edit",
           threadId,
           commandId: CommandId.make("edit"),
           runId: run.id,
           text: "edited",
-          modelSelection: third,
+          modelSelection: scenario === "return" ? codex : third,
         });
       else
         yield* orchestrator.dispatch({
@@ -2379,6 +2463,14 @@ effectIt.effect.each(["retry", "edit", "concurrent goal"])(
         });
       yield* drain;
       expect(started).toHaveLength(3);
+      if (scenario === "return") {
+        expect(started[2]?.modelSelection.instanceId).toBe(codex.instanceId);
+        expect(started[2]?.message.text).not.toContain("CODEX_HISTORY_MARK");
+        expect(
+          (yield* projection).contextHandoffs.find((h) => h.id === run.contextHandoffId)?.status,
+        ).toBe("superseded");
+        return;
+      }
       expect(started[2]?.modelSelection.instanceId).toBe(
         scenario === "edit" ? third.instanceId : runSelection.instanceId,
       );

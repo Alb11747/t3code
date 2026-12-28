@@ -13,7 +13,7 @@ export class ThreadCommandExecutor extends Context.Service<
       revision: number;
       readonly parked: Map<
         ThreadId,
-        { runId: RunId; sessionId: ProviderSessionId; revision: number }
+        { runId: RunId; sessionId: ProviderSessionId; revision: number; settings: string }
       >;
     };
     /**

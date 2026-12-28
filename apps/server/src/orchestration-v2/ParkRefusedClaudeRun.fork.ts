@@ -7,6 +7,7 @@ import type {
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import type { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -27,6 +28,7 @@ export const parkRefusedClaudeRun = Effect.fn("parkRefusedClaudeRun")(function* 
   attempt: OrchestrationV2RunAttempt,
   node: OrchestrationV2ExecutionNode,
   provider: OrchestrationV2ProviderThread,
+  startRuns: OrchestrationV2ThreadProjection["runs"],
   onPark: () => void,
 ) {
   const { threadId, id: runId, providerInstanceId } = run;
@@ -64,7 +66,9 @@ export const parkRefusedClaudeRun = Effect.fn("parkRefusedClaudeRun")(function* 
         queuePosition: 1,
         waitsForBackgroundWork: {
           reason: "claude_replacement",
-          afterRunId: runId,
+          // Only the failure already passed by this start is exempt. A later wake can fail too.
+          afterRunId:
+            latestExecutedRun(startRuns.filter((other) => other.id !== runId))?.id ?? runId,
           work: ["Claude background or scheduled work"],
         },
       },
@@ -118,6 +122,18 @@ export const parkRefusedClaudeRun = Effect.fn("parkRefusedClaudeRun")(function* 
   return true;
 });
 
+// Compare the settings the start actually read. A command can commit before
+// the refusal registers, and ordinary progress also changes the thread timestamp.
+export const claudeStartSettings = (thread: OrchestrationV2ThreadProjection["thread"]) =>
+  JSON.stringify([
+    thread.toolOverrides,
+    thread.interactionMode,
+    thread.runtimeMode,
+    thread.modelSelection,
+    thread.pendingModelSelection,
+    thread.providerInstanceId,
+  ]);
+
 // Called under the thread lock. The durable mark survives restart, but the process
 // and its protected work do not. A failed lookup is not evidence that it exited.
 export const selectParkedClaudeRun = Effect.fnUntraced(function* (
@@ -166,6 +182,11 @@ export const selectParkedClaudeRun = Effect.fnUntraced(function* (
       return { run: wake, wakeThread };
     }
   }
-  if (retry || hold.revision !== waits.revision || (live.workBlockingReplacement && !work))
+  if (
+    retry ||
+    hold.revision !== waits.revision ||
+    hold.settings !== claudeStartSettings(projection.thread) ||
+    (live.workBlockingReplacement && !work)
+  )
     return resume;
 });

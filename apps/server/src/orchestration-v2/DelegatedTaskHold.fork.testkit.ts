@@ -58,6 +58,7 @@ const holdClientFollowUp = <E, R>(
   seed: SeedFinishedChild<E, R>,
   name: string,
   options: { readonly parentBusy: boolean },
+  parked = false,
 ) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -84,6 +85,26 @@ const holdClientFollowUp = <E, R>(
     const queued = before.runs.find((run) => run.ordinal === 3)!;
     assert.equal(queued.status, "queued");
     const taskId = queued.delegatedTaskId!;
+    if (parked)
+      yield* eventSink.write({
+        events: [
+          {
+            type: "run.updated",
+            id: EventId.make("park-follow-up"),
+            threadId: childThreadId,
+            runId: queued.id,
+            occurredAt: yield* DateTime.now,
+            payload: {
+              ...queued,
+              waitsForBackgroundWork: {
+                reason: "claude_replacement",
+                afterRunId: active.id,
+                work: ["shell"],
+              },
+            },
+          },
+        ],
+      });
     const stopSequence = yield* eventSink.latestSequence();
     yield* orchestrator.dispatch({
       type: "thread.stop",
@@ -115,15 +136,16 @@ const holdNotices = (
         message.notification.source.childThreadId === childThreadId),
   );
 
-export const verifyHeldFollowUpWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =>
+export const verifyHeldFollowUpWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>, parked = false) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const eventSink = yield* EventSink.EventSinkV2;
     const reactor = yield* DelegatedTaskHoldReactor.DelegatedTaskHoldReactor;
     const { parentThreadId, childThreadId, taskId, held } = yield* holdClientFollowUp(
       seed,
-      "held-client-followup",
+      parked ? "held-claude-followup" : "held-client-followup",
       { parentBusy: true },
+      parked,
     );
     yield* reactor.handle(held.event);
     // A changed task timestamp during the same hold sends nothing more.
@@ -142,6 +164,7 @@ export const verifyHeldFollowUpWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>
     assert.include(wakes[0]!.text, "task_cancel");
     const wakeRun = parent.runs.find((run) => run.userMessageId === wakes[0]!.id)!;
     assert.equal(wakeRun.status, "queued");
+    if (parked) return;
 
     // A person's message releases the queue and runs ahead of the follow-up.
     yield* orchestrator.dispatch({

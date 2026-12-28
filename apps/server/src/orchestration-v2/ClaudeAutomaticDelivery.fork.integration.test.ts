@@ -142,6 +142,7 @@ const deliveries = [
   "wake after removal",
   "wake first removal",
   "early wake removal",
+  "failed wake removal",
   "settings removal",
   "race removal",
   "cron removal",
@@ -377,6 +378,7 @@ it.effect.each(deliveries)(
             if (
               delivery === "cron removal" ||
               delivery === "wake first removal" ||
+              delivery === "failed wake removal" ||
               delivery === "early wake removal" ||
               delivery === "fresh removal"
             )
@@ -662,8 +664,12 @@ it.effect.each(deliveries)(
                   yield* finish("released");
                   return;
                 }
-                if (delivery === "wake first removal" || delivery === "early wake removal") {
-                  if (!earlyWake) {
+                if (
+                  delivery === "wake first removal" ||
+                  delivery === "early wake removal" ||
+                  delivery === "failed wake removal"
+                ) {
+                  if (delivery === "wake first removal") {
                     yield* orchestrator.dispatch({
                       type: "thread.account-choice.set",
                       commandId: CommandId.make("move-while-parked"),
@@ -714,6 +720,35 @@ it.effect.each(deliveries)(
                   );
                   assert.lengthOf(offers, 1);
                   yield* sessions.set(original);
+                  if (delivery === "failed wake removal") {
+                    const failed = yield* watch(
+                      (e) =>
+                        e.type === "run.updated" &&
+                        e.payload.userMessageId === wake.messageId &&
+                        (e.payload.status === "failed" || e.payload.status === "completed"),
+                    );
+                    yield* Queue.offer(
+                      sdkMessages,
+                      frame({
+                        ...result("wake-failure"),
+                        is_error: true,
+                        terminal_reason: "api_error",
+                        api_error_status: 403,
+                        result: "API Error: 403 Permission denied",
+                      }),
+                    );
+                    yield* Fiber.join(failed);
+                    yield* orchestrator.resumeQueuedRuns;
+                    yield* worker.drain();
+                    const final = yield* orchestrator.getThreadProjection(threadId);
+                    assert.equal(
+                      final.runs.find((r) => r.userMessageId === wake.messageId)?.status,
+                      "failed",
+                    );
+                    assert.equal(final.runs.find((r) => r.id === run.id)?.queueHeld, true);
+                    assert.lengthOf(offers, 1);
+                    return;
+                  }
                   const resumed = yield* watchRetry();
                   yield* finish("wake-done");
                   yield* Fiber.join(resumed);

@@ -1348,6 +1348,11 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
     it.effect("a held follow-up wakes its owner once", () =>
       verifyHeldFollowUpWakesOwner(seedFinishedChild).pipe(Effect.provide(NodeCrypto.layerDigest)),
     );
+    it.effect("a held follow-up wakes its owner after Claude parking", () =>
+      verifyHeldFollowUpWakesOwner(seedFinishedChild, true).pipe(
+        Effect.provide(NodeCrypto.layerDigest),
+      ),
+    );
     it.effect("a hold made before activation still wakes its owner", () =>
       verifyHoldBeforeActivation(seedFinishedChild).pipe(Effect.provide(NodeCrypto.layerDigest)),
     );

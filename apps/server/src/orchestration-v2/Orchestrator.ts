@@ -5894,12 +5894,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               },
             ]
           : [];
-      // A parked start can build new provider history for the same run. A fork or an
-      // unrecreated handoff still carries context the new start needs.
+      // Returning to the source provider needs no replacement handoff. Only the
+      // obsolete provider transfer may retire, never fork history or delivered context.
       const prior =
-        handoff &&
+        (handoff ||
+          (storedQueuedRun.waitsForBackgroundWork?.reason === "claude_replacement" &&
+            handoffSource?.providerInstanceId === queuedRun.providerInstanceId)) &&
         storedQueuedRun.contextHandoffId &&
-        storedQueuedRun.contextHandoffId !== handoff.id
+        storedQueuedRun.contextHandoffId !== handoff?.id
           ? (yield* projectionStore
               .getThreadRecords(threadId, ["contextHandoffs"], {
                 replacedProviderHandoffId: storedQueuedRun.contextHandoffId,
@@ -5956,6 +5958,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ]
             : []),
           ...(prior?.status === "ready" &&
+          (handoff || prior.toProviderThreadId !== queuedProviderThread.id) &&
           prior.delivery === undefined &&
           prior.targetRunId === queuedRun.id
             ? [
@@ -26189,8 +26192,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandThreadId(command),
         command.type === "queued-run.edit" ||
           command.type === "thread.account-choice.set" ||
-          command.type === "thread.runtime-mode.set" ||
-          command.type === "thread.metadata.update" ||
           (command.type === "message.dispatch" &&
             command.createdBy === "user" &&
             !command.scheduledTaskId),
@@ -26814,10 +26815,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (stored.event.type !== "run.updated") return;
       const threadId = stored.event.threadId;
       const run = stored.event.payload;
-      if (run.status === "queued" && run.waitsForBackgroundWork?.reason === "claude_replacement") {
+      if (
+        run.status === "queued" &&
+        !run.queueHeld &&
+        run.waitsForBackgroundWork?.reason === "claude_replacement"
+      ) {
         yield* activated;
         yield* threadDispatch.withLock(threadId, retryAfterBackgroundWork(threadId));
-        return;
+        if (!run.delegatedTaskId) return;
       }
       if (
         run.status !== "queued" &&
@@ -27048,7 +27053,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Stream.runForEach(() =>
       Effect.gen(function* () {
         claudeWaits.revision++;
-        for (const threadId of claudeWaits.parked.keys())
+        // A retry can remove and reinsert its thread while this pass yields.
+        const parkedThreads = Array.from(claudeWaits.parked.keys());
+        for (const threadId of parkedThreads)
           yield* threadReactions.run(
             threadId,
             threadDispatch.withLock(threadId, retryAfterBackgroundWork(threadId)),

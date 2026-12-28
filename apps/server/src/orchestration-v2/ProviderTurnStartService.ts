@@ -139,7 +139,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import { parkRefusedClaudeRun } from "./ParkRefusedClaudeRun.fork.ts";
+import { claudeStartSettings, parkRefusedClaudeRun } from "./ParkRefusedClaudeRun.fork.ts";
 import { refusedBeforePrompt } from "./ProviderPromptRefusal.fork.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -5103,10 +5103,12 @@ export const layer: Layer.Layer<
               attempt,
               rootNode,
               runningProviderThread,
+              projection.runs,
               () =>
                 threadCommands.claudeWaits.parked.set(threadId, {
                   runId,
                   sessionId: providerSessionId,
+                  settings: claudeStartSettings(projection.thread),
                   revision,
                 }),
             ),
