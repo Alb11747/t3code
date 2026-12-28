@@ -1248,6 +1248,7 @@ export function acpMcpContext(
   deferMcpTools: boolean | "proxy" | undefined,
   callLauncher: string | undefined,
   resolveCommand: (server: string, command: string) => string = (_server, command) => command,
+  driver?: ProviderDriverKind,
 ): AcpMcpContext {
   if (session === undefined) {
     return { servers: [], acpServers: [], httpServers: [] };
@@ -1262,6 +1263,12 @@ export function acpMcpContext(
   const sourceServers = session.tools?.servers ?? [];
   const isRouted = (server: ResolvedMcpServer) =>
     isGatewayRoutedHttpMcpServer(server, session.endpoint);
+  const aliasApps = driver === "antigravity" && session.tools?.connectedAppsCallerIdentity === true;
+  const bridgeApps = (server: ResolvedMcpServer) =>
+    aliasApps &&
+    server.name === "connected_apps" &&
+    server.transport.type === "http" &&
+    server.transport.url === session.endpoint + "/up/connected_apps";
   const bridgedUserServers: ReadonlyArray<EffectAcpSchema.McpServer> = [
     ...acpUserMcpServers(
       sourceServers.filter((server) => !isRouted(server)),
@@ -1270,7 +1277,10 @@ export function acpMcpContext(
     ...sourceServers.filter(isRouted).map((server) => ({
       name: server.name,
       command: self.command,
-      args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
+      args: [
+        ...selfInvocationArgs(self, ["acp-mcp-bridge"]),
+        ...(bridgeApps(server) ? ["--antigravity-connected-apps"] : []),
+      ],
       env: [
         { name: "ELECTRON_RUN_AS_NODE", value: "1" },
         {
@@ -1281,6 +1291,11 @@ export function acpMcpContext(
       ],
     })),
   ];
+  // HTTP-capable agents would otherwise bypass the alias bridge.
+  const appsBridge =
+    aliasApps && sourceServers.some(bridgeApps)
+      ? bridgedUserServers.find((server) => server.name === "connected_apps")
+      : undefined;
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   return {
     servers: [
@@ -1314,7 +1329,9 @@ export function acpMcpContext(
                   : [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: exposure }]),
               ],
             },
-            ...userServers,
+            ...(appsBridge
+              ? userServers.map((s) => (s.name === "connected_apps" ? appsBridge : s))
+              : userServers),
           ]
         : [],
     endpoint: session.endpoint,
@@ -2869,6 +2886,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             flavor.deferMcpTools,
             callLauncher,
             (server, command) => commands.get(server) ?? command,
+            flavor.driver,
           );
         });
   const driver = flavor.driver;

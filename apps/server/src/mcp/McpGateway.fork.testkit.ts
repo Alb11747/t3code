@@ -13,7 +13,13 @@ import {
 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.fork.testkit.ts";
 // Called once by McpGateway.test.ts with its harness: servers told which thread is calling.
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { acpMcpContext } from "@t3tools/provider-acp/server/adapter";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- In-memory bridge stdin.
+import * as NodeStream from "node:stream";
+import * as Fiber from "effect/Fiber";
+import { runAcpMcpStdioBridge } from "./AcpMcpStdioBridge.ts";
+import { antigravityAliases, antigravityToolName } from "./antigravityAliases.fork.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type * as Context from "effect/Context";
@@ -41,7 +47,10 @@ interface Harness<E> {
     {
       readonly upstream: {
         readonly base: string;
-        readonly hits: ReadonlyArray<{ readonly headers: Record<string, unknown> }>;
+        readonly hits: ReadonlyArray<{
+          readonly body: string;
+          readonly headers: Record<string, unknown>;
+        }>;
         readonly refused: Set<string>;
         readonly writeHeld: (chunk: string) => void;
         readonly releaseHeld: () => void;
@@ -100,6 +109,153 @@ export function runCallerIdentitySuite<E>(harness: Harness<E>) {
       authorizationHeader: `Bearer session-${session}`,
       tools: agentTools([server], ["kept"]),
     });
+
+  it("reserves alias endings independently of page order and never reassigns collisions", () => {
+    const original = "gmail.get_profile";
+    const alias = antigravityToolName(original);
+    const valid = "a".repeat(45);
+    const names = [original, alias, valid, valid + "b", "📬.查", "...", "gmail_get_profile"];
+    const tools = names.map((name) => ({ name }));
+    const expected = names.map((name) => ({
+      name: name === valid || name === "gmail_get_profile" ? name : antigravityToolName(name),
+    }));
+    const table = antigravityAliases();
+    assert.deepStrictEqual(table.list({ tools }), { tools: expected });
+    assert.deepStrictEqual(antigravityAliases().list({ tools: tools.toReversed() }), {
+      tools: expected.toReversed(),
+    });
+    expected.forEach(({ name }, index) => {
+      assert.match("mcp_connected_apps_" + name, /^[a-zA-Z0-9_-]{1,64}$/);
+      assert.strictEqual(table.resolve(name), names[index]);
+    });
+    const collision = antigravityAliases(() => alias);
+    collision.list({ tools: [{ name: original }] });
+    assert.deepStrictEqual(
+      collision.list({ tools: [{ name: "gmail.other" }], nextCursor: "more" }),
+      { tools: [], nextCursor: "more" },
+    );
+    assert.strictEqual(collision.resolve(alias), original);
+  });
+
+  it.live("routes only Antigravity caller-identity connected_apps through the alias bridge", () =>
+    Effect.gen(function* () {
+      const { upstream, gateway, services } = yield* setup;
+      const server = { ...tasksAt(upstream.base + "/mcp"), name: "connected_apps" };
+      const endpoint = "http://127.0.0.1:3773/mcp";
+      const base = {
+        threadId: threadA,
+        providerInstanceId: ProviderInstanceId.make("custom-instance"),
+        endpoint,
+        authorizationHeader: "Bearer session-a",
+      };
+      const tools = yield* gateway.route({
+        ...base,
+        enabled: true,
+        credentialId: "credential-a",
+        tools: agentTools([server], []),
+      });
+      const context = (driver: string, selected: typeof tools = tools) =>
+        acpMcpContext(
+          {
+            ...base,
+            tools: selected,
+            environmentId: EnvironmentId.make("fixture"),
+            providerSessionId: "credential-a",
+            browserToolsAvailable: false,
+          },
+          { command: "t3", entrypoint: undefined },
+          true,
+          undefined,
+          undefined,
+          undefined,
+          ProviderDriverKind.make(driver),
+        );
+      const ctx = context("antigravity");
+      const url = endpoint + "/up/connected_apps";
+      const entry = {
+        name: server.name,
+        command: "t3",
+        args: ["acp-mcp-bridge", "--antigravity-connected-apps"],
+        env: [
+          { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+          { name: "T3_ACP_MCP_ENDPOINT", value: url },
+          { name: "T3_ACP_MCP_AUTHORIZATION", value: base.authorizationHeader },
+        ],
+      };
+      for (const list of [ctx.servers, ctx.acpServers, ctx.httpServers]) {
+        assert.deepStrictEqual(
+          list.filter((x) => x.name === server.name),
+          [entry],
+        );
+      }
+      const unmarked = agentTools(tools.servers, []);
+      for (const other of [context("acpRegistry"), context("antigravity", unmarked)]) {
+        assert.include(other.httpServers[1], { url });
+        assert.deepInclude(other.servers[1], { args: ["acp-mcp-bridge"] });
+      }
+      const { handler } = yield* handlerFor(services, { enabled: true, servers: [server] });
+      const input = new NodeStream.PassThrough();
+      const replies = yield* Queue.unbounded<{
+        id: number;
+        result?: { tools?: Array<{ name: string }>; nextCursor?: string };
+        error?: { code: number };
+        method?: string;
+      }>();
+      const bridge = yield* Effect.forkChild(
+        runAcpMcpStdioBridge({
+          input,
+          output: { write: (chunk) => Queue.offerUnsafe(replies, JSON.parse(chunk)) },
+          endpoint: url,
+          authorization: base.authorizationHeader,
+          aliasConnectedApps: true,
+          fetchImplementation: async (actual, init) => handler(new Request(actual, init)),
+        }),
+      );
+      const send = (line: string) =>
+        Effect.gen(function* () {
+          input.write(line + "\n");
+          return yield* Queue.take(replies);
+        });
+      const first = yield* send(rpc("tools/list", 1));
+      const alias = first.result?.tools?.[0]?.name;
+      assert.strictEqual(alias, antigravityToolName("gmail.get_profile"));
+      assert.match("mcp_connected_apps_" + alias, /^[a-zA-Z0-9_-]{1,64}$/);
+      assert.strictEqual(first.result?.nextCursor, "empty");
+      const empty = yield* send(rpc("tools/list", 2, { cursor: "empty" }));
+      assert.deepStrictEqual(empty.result, { tools: [], nextCursor: "last" });
+      const late = antigravityToolName("drive.find");
+      for (const name of [late, "gmail.get_profile", "x".repeat(46)]) {
+        assert.strictEqual((yield* send(rpc("tools/call", 3, { name }))).error?.code, -32602);
+      }
+      assert.strictEqual(
+        (yield* send("[" + rpc("tools/call", 4, { name: alias }) + "]")).error?.code,
+        -32600,
+      );
+      assert.strictEqual(upstream.hits.length, 2);
+      const last = yield* send(rpc("tools/list", 5, { cursor: "last" }));
+      assert.strictEqual(last.result?.tools?.[0]?.name, late);
+      for (const [name, original] of [
+        [alias, "gmail.get_profile"],
+        [late, "drive.find"],
+      ]) {
+        const args = { name: "unchanged", text: "fixture" };
+        assert.strictEqual(
+          (yield* send(rpc("tools/call", 6, { name, arguments: args }))).method,
+          "notifications/progress",
+        );
+        assert.strictEqual((yield* Queue.take(replies)).id, 6);
+        const hit = upstream.hits.at(-1)!;
+        assert.strictEqual(hit.headers["mcp-name"], original);
+        assert.strictEqual(hit.body, rpc("tools/call", 6, { name: original, arguments: args }));
+        assert.strictEqual(hit.headers["t3-caller-thread"], "environment%3Agateway-test/thread-a");
+      }
+      yield* send(rpc("initialize", 7));
+      assert.strictEqual((yield* send(rpc("tools/call", 8, { name: late }))).error?.code, -32602);
+      assert.strictEqual(upstream.hits.length, 6);
+      input.end();
+      yield* Fiber.join(bridge);
+    }).pipe(Effect.scoped),
+  );
 
   it.live("calls the original gateway tool in the retained Claude process after an addition", () =>
     Effect.gen(function* () {
@@ -378,4 +534,15 @@ export function runCallerIdentitySuite<E>(harness: Harness<E>) {
       );
     }).pipe(Effect.scoped),
   );
+}
+
+export function connectedAppsPage(params: unknown) {
+  const cursor =
+    params && typeof params === "object" && "cursor" in params ? params.cursor : undefined;
+  if (cursor === "empty") return { tools: [], nextCursor: "last" };
+  const last = cursor === "last";
+  return {
+    tools: [{ name: last ? "drive.find" : "gmail.get_profile", inputSchema: { type: "object" } }],
+    ...(last ? {} : { nextCursor: "empty" }),
+  };
 }

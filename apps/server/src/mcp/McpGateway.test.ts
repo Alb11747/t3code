@@ -43,7 +43,7 @@ import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { connectStdio, makeStdioRoute } from "./StdioMcp.ts";
 import { spawnNative } from "../process/launchedChild.ts";
-import { runCallerIdentitySuite } from "./McpGateway.fork.testkit.ts";
+import { connectedAppsPage, runCallerIdentitySuite } from "./McpGateway.fork.testkit.ts";
 import { agentTools } from "./resolveAgentTools.ts";
 
 // Live clock throughout: the sign-in's expiry and the handler's refresh check must agree.
@@ -165,6 +165,22 @@ const mockUpstream = Effect.acquireRelease(
                 }),
               );
               return;
+            }
+            if (
+              message.method === "tools/list" &&
+              token === "shared-secret" &&
+              request.headers["mcp-method"]
+            ) {
+              const page = {
+                jsonrpc: "2.0",
+                id: message.id,
+                result: connectedAppsPage(message.params),
+              };
+              if (page.result.nextCursor !== undefined) return json(200, page);
+              response.writeHead(200, { "content-type": "text/event-stream" });
+              const batch = event([page]);
+              response.write(batch.slice(0, 20));
+              return response.end(batch.slice(20));
             }
             if (message.method === "tools/list") {
               return json(200, {

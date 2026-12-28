@@ -192,6 +192,10 @@ Supported sources offer manual usage refresh. Pooled limits weight accounts by p
 
 Run now for an account releases every live held turn the hub reports on that account the same way, each until its own reset by default, after rereading the hub. It skips a pin waiting for its spent account, a thread whose account has nothing left, holds the router cannot override and a thread whose hold moved to another account meanwhile, reports released, skipped and failed turns, leaves pins, idle threads and other accounts alone, and records nothing account-wide. The hub's Routing section groups waiting threads by account with the router's kind, reason and reset, and lists every release in force and every safety-margin override. On web and desktop, a T3 thread's override can be cleared after a confirmation, which only brings the normal margin back. A release can be ended while its thread is idle.
 
+### Antigravity connected apps
+
+For the T3-managed `connected_apps` server with caller identity enabled, Antigravity sees stable aliases for tools whose prefixed names exceed 64 characters, use unsupported characters or end in the reserved alias suffix (two underscores and 12 hexadecimal digits). The server receives its original tool names. A same-name server in the Antigravity profile still takes precedence.
+
 ### Provider recovery
 
 Confirmed Codex capacity waits continue until progress or Stop. Other temporary Codex retries expire after 24 hours without progress. A catalog gap retains recently listed Codex choices for 24 hours. Status timeouts preserve cached choices and warn without blocking known targets. Claude outage recovery excludes delegates, settled threads and pending requests. A Codex compaction loop stops the turn between tools, holds the thread and checks the reloaded context once without running tools before continuing; delegates and failed checks wait for a person, and paused goals stay paused ([compaction-loop](rules.md#compaction-loop)). Explicit thinking-prefix recovery applies only to the failed attempt in the same conversation without resending the prompt.

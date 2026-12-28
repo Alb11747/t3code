@@ -247,7 +247,15 @@ const make = Effect.gen(function* () {
         ? endRoutes(displaced.previous, displaced.routes)
         : revoke(displaced.previous);
     }
-    return agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers);
+    const tools = agentTools(
+      servers,
+      input.tools.disabledSkills,
+      input.tools.disabledAgentMcpServers,
+    );
+    const apps = candidates.get("connected_apps");
+    return apps && wantsCallerIdentity(apps)
+      ? { ...tools, connectedAppsCallerIdentity: true as const }
+      : tools;
   });
 
   const signInTarget = Effect.fn("McpGateway.signInTarget")(function* (

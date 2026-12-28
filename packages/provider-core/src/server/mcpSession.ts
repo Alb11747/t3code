@@ -33,6 +33,8 @@ export function parseMcpToolExposureMode(
  * the skills where their provider can.
  */
 export interface McpProviderSessionTools {
+  /** The routed URL alone cannot distinguish caller identity from OAuth. */
+  readonly connectedAppsCallerIdentity?: true;
   /** Enabled servers with secrets materialized, sorted by name. */
   readonly servers: ReadonlyArray<ResolvedMcpServer>;
   /** Skill names hidden from the agent, sorted. */

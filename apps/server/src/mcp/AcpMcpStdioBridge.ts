@@ -1,5 +1,7 @@
 // Relay JSON-RPC verbatim; schema decoding would reject foreign payloads.
 // oxlint-disable effecttsgo/global-json-in-effect
+import * as Predicate from "effect/Predicate";
+import { antigravityAliases } from "./antigravityAliases.fork.ts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -55,6 +57,7 @@ interface JsonRpcEnvelope {
 const MCP_PROTOCOL_VERSION = "2025-06-18";
 
 export interface AcpMcpStdioBridgeOptions {
+  readonly aliasConnectedApps?: boolean;
   readonly endpoint: string;
   readonly authorization: string;
   readonly toolExposure?: McpToolExposureMode | undefined;
@@ -258,6 +261,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
     let sessionId: string | null = null;
     let protocolVersion: string | null = null;
     let sessionGeneration = 0;
+    let aliases = options.aliasConnectedApps ? antigravityAliases() : undefined;
     const running = new Set<Fiber.Fiber<void>>();
     // 2026-07-28 cancels a request by closing its HTTP stream; the server ignores `notifications/cancelled`.
     const sessionless = new Map<unknown, Fiber.Fiber<void>>();
@@ -270,12 +274,24 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
     const handleServerPayload = Effect.fn("AcpMcpStdioBridge.handleServerPayload")(function* (
       payload: unknown,
       requestGeneration: number,
+      request: JsonRpcEnvelope,
     ): Effect.fn.Return<void> {
       for (const entry of Array.isArray(payload) ? payload : [payload]) {
         if (requestGeneration === sessionGeneration) {
           protocolVersion = protocolVersionOf(entry) ?? protocolVersion;
         }
-        yield* writeMessage(entry);
+        if (
+          aliases &&
+          request.method === "tools/list" &&
+          request.id !== undefined &&
+          Predicate.isObject(entry) &&
+          entry.id === request.id &&
+          "result" in entry &&
+          !("method" in entry)
+        ) {
+          if (requestGeneration !== sessionGeneration) continue;
+          yield* writeMessage({ ...entry, result: aliases.list(entry.result) });
+        } else yield* writeMessage(entry);
       }
     });
 
@@ -297,8 +313,20 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
         // Re-initializing starts a new session; MCP rejects initialize carrying a prior session id.
         if (envelope.method === "initialize") {
           sessionGeneration += 1;
+          if (aliases) aliases = antigravityAliases();
           sessionId = null;
           protocolVersion = null;
+        }
+        if (aliases && envelope.method === "tools/call") {
+          const params = envelope.params;
+          const name = Predicate.isObject(params) ? aliases.resolve(params.name) : undefined;
+          if (!Predicate.isObject(params) || name === undefined) {
+            return yield* respondWithError(envelope.id, "Unknown Antigravity tool name", -32602);
+          }
+          if (name !== params.name) {
+            envelope = { ...envelope, params: { ...params, name } };
+            line = JSON.stringify(envelope);
+          }
         }
         const requestGeneration = sessionGeneration;
         const requestProtocolVersion = protocolVersionClaimOf(envelope) ?? protocolVersion;
@@ -337,7 +365,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
           return yield* discardResponseBody(response);
         }
         yield* Stream.runForEach(responsePayloads(response, bridgeError), (payload) =>
-          handleServerPayload(payload, requestGeneration),
+          handleServerPayload(payload, requestGeneration, envelope),
         );
       },
       (effect, _line, envelope) =>
@@ -383,6 +411,9 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
       const parsed = decodeJsonLine(line);
       if (Option.isNone(parsed)) {
         return yield* respondWithError(null, "Parse error", -32700);
+      }
+      if (aliases && Array.isArray(parsed.value)) {
+        return yield* respondWithError(null, "Batch requests are unsupported", -32600);
       }
       const envelope = asEnvelope(parsed.value);
       if (envelope === null) return;
@@ -465,6 +496,7 @@ export async function runAcpMcpCliFastPath(
     const toolExposure = parseMcpToolExposureMode(process.env.T3_ACP_MCP_TOOL_EXPOSURE);
     await Effect.runPromise(
       runAcpMcpStdioBridge({
+        aliasConnectedApps: args[0] === "--antigravity-connected-apps",
         endpoint,
         authorization,
         ...(toolExposure === undefined ? {} : { toolExposure }),
