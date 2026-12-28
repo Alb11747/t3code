@@ -275,7 +275,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
       payload: unknown,
       requestGeneration: number,
       request: JsonRpcEnvelope,
-    ): Effect.fn.Return<void> {
+    ): Effect.fn.Return<void, AcpMcpBridgeError> {
       for (const entry of Array.isArray(payload) ? payload : [payload]) {
         if (requestGeneration === sessionGeneration) {
           protocolVersion = protocolVersionOf(entry) ?? protocolVersion;
@@ -289,7 +289,12 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
           "result" in entry &&
           !("method" in entry)
         ) {
-          if (requestGeneration !== sessionGeneration) continue;
+          if (requestGeneration !== sessionGeneration) {
+            // Stop this response stream. forward sends the error with the original request ID.
+            return yield* new AcpMcpBridgeError({
+              message: "The MCP session restarted during tool discovery.",
+            });
+          }
           yield* writeMessage({ ...entry, result: aliases.list(entry.result) });
         } else yield* writeMessage(entry);
       }
