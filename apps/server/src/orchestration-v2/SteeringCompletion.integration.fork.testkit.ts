@@ -118,7 +118,10 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
       Partial<
         Pick<
           ProviderAdapter.ProviderAdapterSessionRuntime,
-          "resumeThread" | "workHoldingAccountMove" | "owesAnyBackgroundWake"
+          | "resumeThread"
+          | "workBlockingReplacement"
+          | "workHoldingAccountMove"
+          | "owesAnyBackgroundWake"
         >
       >;
     needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];

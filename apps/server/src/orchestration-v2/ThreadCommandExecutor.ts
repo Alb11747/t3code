@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadId, RunId, ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -8,6 +8,14 @@ import * as Semaphore from "effect/Semaphore";
 export class ThreadCommandExecutor extends Context.Service<
   ThreadCommandExecutor,
   KeyedLock.KeyedLock<ThreadId> & {
+    /** Per-runtime wait ownership. Restarting drops the process and all its work. */
+    readonly claudeWaits: {
+      revision: number;
+      readonly parked: Map<
+        ThreadId,
+        { runId: RunId; sessionId: ProviderSessionId; revision: number }
+      >;
+    };
     /**
      * One thread deletion plans and commits at a time: each decides what its deleted fork
      * sources keep for the forks still alive. A fork takes it too, as it can add to what is kept.
@@ -21,6 +29,7 @@ export const make = Effect.gen(function* () {
   const deletion = yield* Semaphore.make(1);
   return ThreadCommandExecutor.of({
     ...(yield* KeyedLock.make<ThreadId>()),
+    claudeWaits: { revision: 0, parked: new Map() },
     withDeletionLock: Effect.fn("ThreadCommandExecutor.withDeletionLock")(function* <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) {

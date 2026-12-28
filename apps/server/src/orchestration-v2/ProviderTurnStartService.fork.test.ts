@@ -11,6 +11,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
@@ -72,6 +73,7 @@ const prepareStart = Effect.fn("prepareStart")(function* ({
   quotaWait = "until-reset",
   text = "Resume when quota returns.",
   prepareThread,
+  freshSchedule,
   ...options
 }: ReplayOptions & {
   /** Replaces the default plan-only setup and returns the thread to start. */
@@ -82,6 +84,7 @@ const prepareStart = Effect.fn("prepareStart")(function* ({
     Orchestrator.OrchestratorV2Error | EventSink.EventSinkV2Error,
     Orchestrator.OrchestratorV2 | EventSink.EventSinkV2
   >;
+  freshSchedule?: boolean;
   messageId?: MessageId;
   prepareTurn?: (typeof ThreadAccountRouting.ThreadAccountRouting.Service)["prepareTurn"];
   check?: (typeof ThreadUsage.ThreadUsageCheck.Service)["check"];
@@ -133,6 +136,9 @@ const prepareStart = Effect.fn("prepareStart")(function* ({
       threadId,
       commandId: CommandId.make("dispatch"),
       messageId,
+      ...(freshSchedule
+        ? { freshContext: true, scheduledTaskId: ScheduledTaskId.make("scheduled-task:retry") }
+        : {}),
       text,
       attachments: [],
       dispatchMode: { type: "start_immediately" },
@@ -2364,12 +2370,13 @@ effectIt.effect.each(["retry", "edit", "concurrent goal"])(
           text: "edited",
           modelSelection: third,
         });
-      yield* orchestrator.dispatch({
-        type: "queued-run.start",
-        threadId,
-        commandId: CommandId.make("retry"),
-        runId: run.id,
-      });
+      else
+        yield* orchestrator.dispatch({
+          type: "queued-run.start",
+          threadId,
+          commandId: CommandId.make("retry"),
+          runId: run.id,
+        });
       yield* drain;
       expect(started).toHaveLength(3);
       expect(started[2]?.modelSelection.instanceId).toBe(
@@ -2385,5 +2392,100 @@ effectIt.effect.each(["retry", "edit", "concurrent goal"])(
         "superseded",
       );
       expect(started[2]?.message.text.match(/CODEX_HISTORY_MARK/g)).toHaveLength(1);
+    }),
+);
+
+// A roster event during parking can precede registration of the waiter. The first read
+// after the write must suffice even when nothing else ever happens on this thread.
+effectIt.effect.each(["before park", "during read", "after read"])(
+  "releases a Claude refusal once when work ends %s",
+  (when) =>
+    Effect.gen(function* () {
+      const checked = yield* Deferred.make<void>();
+      const ended = yield* Deferred.make<void>();
+      const freshSchedule = when === "before park";
+      let blocked = !freshSchedule;
+      let refused: ProviderAdapter.ProviderAdapterTurnInput | undefined;
+      const { orchestrator, threadId, started, runtime, sink, projection } = yield* prepareStart({
+        freshSchedule,
+        providerDriver: ProviderDriverKind.make("claudeAgent"),
+        sessionOverrides: () => ({
+          workBlockingReplacement: () =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(checked, undefined);
+              if (when === "during read") yield* Deferred.await(ended);
+              return blocked
+                ? {
+                    providerThreadId: refused!.providerThread.id,
+                    nativeThreadId: "native",
+                    work: ["shell"],
+                  }
+                : undefined;
+            }),
+        }),
+        beforePrompt: (turn) => {
+          if (refused) return turn.onPromptOffer ?? Effect.void;
+          refused = turn;
+          return Effect.fail(
+            new ProviderAdapter.ProviderAdapterTurnStartError({
+              driver: turn.providerThread.driver,
+              threadId: turn.threadId,
+              runId: turn.runId,
+              providerThreadId: turn.providerThread.id,
+              cause: { _tag: "ClaudeBackgroundWorkBlocksQueryReplacementError" },
+            }),
+          );
+        },
+      });
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(Effect.provide(runtime));
+      const starting = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter((e) => e.type === "run.updated" && e.payload.status === "starting"),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* worker.drain();
+      yield* Deferred.await(checked);
+      if (when === "after read") {
+        const provider = (yield* projection).providerThreads[0]!;
+        const before = yield* sink.latestSequence({ threadId });
+        for (let i = 0; i < 5; i++) {
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("progress-" + i),
+                threadId,
+                type: "provider-thread.updated",
+                occurredAt: yield* DateTime.now,
+                payload: provider,
+              },
+            ],
+          });
+          yield* orchestrator.resumeQueuedRuns;
+        }
+        expect(yield* sink.latestSequence({ threadId })).toBe(before + 5);
+        expect(started).toHaveLength(0);
+      }
+      blocked = false;
+      yield* Deferred.succeed(ended, undefined);
+      if (when === "after read") {
+        const provider = (yield* projection).providerThreads[0]!;
+        yield* sink.write({
+          events: [
+            {
+              type: "provider-thread.updated",
+              threadId,
+              id: EventId.make("roster-end"),
+              occurredAt: yield* DateTime.now,
+              payload: provider,
+            },
+          ],
+        });
+      }
+      yield* Fiber.join(starting);
+      yield* worker.drain();
+      expect(started.map((t) => t.runId)).toEqual([refused!.runId]);
+      expect((yield* projection).runs).toHaveLength(1);
+      if (freshSchedule) expect((yield* projection).runs[0]?.freshContext).toBe(true);
     }),
 );

@@ -8908,6 +8908,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             string,
             {
               readonly token: symbol;
+              readonly messageId: MessageId;
               readonly end: SDKMessage | undefined;
               readonly retired: "unopened" | "opened" | null;
               // Offered as Monitor progress, which starts no delegated follow-up.
@@ -14489,12 +14490,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const monitorEvent =
             ((yield* Ref.get(wakeReportsByNativeThread)).reports.get(nativeThreadId)?.size ?? 0) ===
               0 && isClaudeMonitorEventWake(buffered?.messages ?? []);
+          if ((yield* Ref.get(requestedContinuations)).has(nativeThreadId)) return;
+          const messageId = yield* idAllocator.allocate
+            .message({ threadId: route.threadId, ordinal: 1 })
+            .pipe(Effect.orDie);
           const shouldOffer = yield* Ref.modify(requestedContinuations, (current) => {
             if (current.has(nativeThreadId)) {
               return [false, current] as const;
             }
             const updated = new Map(current);
             updated.set(nativeThreadId, {
+              messageId,
               token,
               end: buffered?.messages.find(
                 (entry) => entry.type === "result" && !isClaudeEmptyTaskNotificationSuccess(entry),
@@ -14524,6 +14530,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               retireOfferedWake(nativeThreadId, token).pipe(Effect.andThen(announceTurnChange)),
             );
           yield* continuationRequests.offer({
+            messageId,
             threadId: route.threadId,
             providerThreadId: route.providerThreadId,
             driver: CLAUDE_PROVIDER,
@@ -18782,7 +18789,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   if (hookInput.session_crons.length > 0) {
                     sessionCronsByNativeThread.set(activeNativeThreadId, hookInput.session_crons);
                   } else {
-                    sessionCronsByNativeThread.delete(activeNativeThreadId);
+                    if (sessionCronsByNativeThread.delete(activeNativeThreadId))
+                      yield* emitRosterUpdate(activeNativeThreadId, yield* Ref.get(activeTurn));
                   }
                 }
                 if (goalsByNativeThread.get(activeNativeThreadId)?.status !== "active") return {};
@@ -22425,6 +22433,31 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Ref.get(queryContext).pipe(
               Effect.flatMap((live) => routerCoordinatorPending(live, providerThread, coordinator)),
             ),
+          workBlockingReplacement: Effect.fnUntraced(function* (threadId) {
+            const live = yield* Ref.get(queryContext);
+            if (!live || live.stopping || hasClaudeQueryEnded(live)) return;
+            const { nativeThreadId } = live;
+            const route = (yield* Ref.get(lastTurnRouteByNativeThread)).get(nativeThreadId);
+            if (route?.threadId !== threadId) return;
+            const wake = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
+            const work = [];
+            if (yield* liveProcessRunsBackgroundWork(live)) work.push("background work");
+            if (scheduledWakeupsByNativeThread.has(nativeThreadId)) work.push("scheduled wakeup");
+            if (sessionCronsByNativeThread.has(nativeThreadId)) work.push("scheduled job");
+            if (
+              wake?.retired === null ||
+              (work.length === 0 && (yield* holdsScheduledWork(nativeThreadId)))
+            )
+              work.push("pending result");
+            return work.length === 0
+              ? undefined
+              : {
+                  nativeThreadId,
+                  providerThreadId: route.providerThreadId,
+                  work,
+                  ...(wake?.retired === null ? { wakeMessageId: wake.messageId } : {}),
+                };
+          }),
           workHoldingAccountMove: Effect.fnUntraced(function* (providerThread) {
             const nativeThreadId = resolveAdoptedNativeThreadId(
               providerThread.nativeThreadRef?.nativeId ?? "",

@@ -292,6 +292,7 @@ import {
   isUnreadSteer,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
+import { selectParkedClaudeRun } from "./ParkRefusedClaudeRun.fork.ts";
 import { EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
 import {
   decideGuestMessageSend,
@@ -2628,6 +2629,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  const { claudeWaits } = threadDispatch;
   // Usage snapshots repeat the running turn. Once the queue is empty, only parking
   // another steer under the thread lock can give this attempt something to deliver.
   const checkedSteers = new Map<
@@ -4765,6 +4767,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly userStarted?: boolean;
         /** Fork: an agent asked for this start, so automation holds still apply. */
         readonly agentRequested?: boolean;
+        readonly retryClaude?: boolean;
         readonly beforeAgentNow?: boolean;
         /** The restart continuation of the latest run has finished deciding. */
         readonly continuationSettled?: boolean;
@@ -4831,7 +4834,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 run.boundaryOffer === undefined &&
                 (options.inboxFlush !== true || (isTimedInboxRun(run) && run.queueHeld !== true)),
             );
+      // A parked message owns the next ordinary start, including ahead of higher-priority
+      // reports. Only the exact wake offered by the blocked native process can pass.
+      const parked = projection.runs.find(
+        (r) => r.status === "queued" && r.waitsForBackgroundWork?.reason === "claude_replacement",
+      );
       let authorizedWakeThread: OrchestrationV2ProviderThread | undefined;
+      if (parked && isAvailableQueuedRun(projection, parked)) {
+        const selected = yield* selectParkedClaudeRun(
+          projection,
+          parked,
+          providerSessions,
+          claudeWaits,
+          isAvailableQueuedRun,
+          options?.userStarted === true || options?.retryClaude === true,
+        );
+        if (!selected || (options?.queuedRunId && options.queuedRunId !== selected.run.id)) return;
+        storedQueuedRun = selected.run;
+        authorizedWakeThread = selected.wakeThread;
+      }
       let currentWake: OrchestrationV2ConversationMessage | undefined;
       while (storedQueuedRun !== undefined) {
         const queuedMessage = projection.messages.find(
@@ -6108,6 +6129,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         ],
       );
+      if (claudeWaits.parked.get(threadId)?.runId === queuedRun.id)
+        claudeWaits.parked.delete(threadId);
       yield* offerCompletionsAfterMove(threadId);
     },
     (effect, threadId, options?) =>
@@ -6139,9 +6162,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * Fork: starts what waited for background work, if that work ended or no longer matters. It can
    * beat the run-end reaction, so the ended run's unread steers go first and its failure counts.
    */
-  const retryAfterBackgroundWork = (threadId: ThreadId) =>
+  const retryAfterBackgroundWork = (threadId: ThreadId, retryClaude = false) =>
     requeueUnreadSteers(threadId).pipe(
-      Effect.andThen(startNextQueuedRun(threadId, { latestRunEnded: true })),
+      Effect.andThen(startNextQueuedRun(threadId, { latestRunEnded: true, retryClaude })),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.interrupt
@@ -13023,6 +13046,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       releasedSteer !== undefined && command.dispatchMode.type === "start_immediately";
     const queueBehindRunBeforeWork =
       activeRun ??
+      projection.runs.find(
+        (r) =>
+          r.status === "queued" &&
+          r.waitsForBackgroundWork?.reason === "claude_replacement" &&
+          !r.queueHeld,
+      ) ??
       worktreeMissingRun ??
       steerFollowUpSource ??
       deferredRun ??
@@ -18686,6 +18715,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Queued run ${command.queuedRunId} is not queued.`,
+      });
+    }
+    if (storedQueuedRun.waitsForBackgroundWork?.reason === "claude_replacement") {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This message is waiting for Claude work to finish and needs its own turn.",
       });
     }
     if (storedQueuedRun.deliveryUncertain === true) {
@@ -26145,8 +26181,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     // Fork: a new, edited, removed or reordered message, or another account, can change what waits
     // for background work, or end the wait. The command has committed, so this must not fail it.
-    if (waitingForBackgroundWork.has(commandThreadId(command))) {
-      yield* retryAfterBackgroundWork(commandThreadId(command));
+    if (
+      waitingForBackgroundWork.has(commandThreadId(command)) ||
+      claudeWaits.parked.has(commandThreadId(command))
+    ) {
+      yield* retryAfterBackgroundWork(
+        commandThreadId(command),
+        command.type === "queued-run.edit" ||
+          command.type === "thread.account-choice.set" ||
+          command.type === "thread.runtime-mode.set" ||
+          command.type === "thread.metadata.update" ||
+          (command.type === "message.dispatch" &&
+            command.createdBy === "user" &&
+            !command.scheduledTaskId),
+      );
     }
 
     // A read after a push releases the wakes held for it, as does a stopped or unlinked watch. The
@@ -26766,6 +26814,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (stored.event.type !== "run.updated") return;
       const threadId = stored.event.threadId;
       const run = stored.event.payload;
+      if (run.status === "queued" && run.waitsForBackgroundWork?.reason === "claude_replacement") {
+        yield* activated;
+        yield* threadDispatch.withLock(threadId, retryAfterBackgroundWork(threadId));
+        return;
+      }
+      if (
+        run.status !== "queued" &&
+        claudeWaits.parked.get(threadId)?.runId === run.id &&
+        delegatedTaskTerminalStatus(run.status) !== null
+      )
+        claudeWaits.parked.delete(threadId);
       // Take parent and child locks sequentially, never nested: delegation holds the parent
       // while writing child events, so nesting parent inside child would invert the order.
       // The keyed semaphores are neither reentrant nor deadlock-aware.
@@ -26941,6 +27000,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (String(stored.commandId).startsWith("command:runtime-reconcile:")) return held;
         return (
           held ||
+          (run.status === "queued" &&
+            run.waitsForBackgroundWork?.reason === "claude_replacement") ||
           (run.delegatedTaskId !== undefined &&
             (run.status === "queued" || run.status === "starting" || run.status === "waiting")) ||
           run.status === "completed" ||
@@ -26981,13 +27042,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     });
 
+  // Subscribe before accepting starts. A change racing the refusal is observed either
+  // by this pass or by the parked run's own update, even if no roster event follows.
+  yield* (yield* serverSettings.subscribeChanges).pipe(
+    Stream.runForEach(() =>
+      Effect.gen(function* () {
+        claudeWaits.revision++;
+        for (const threadId of claudeWaits.parked.keys())
+          yield* threadReactions.run(
+            threadId,
+            threadDispatch.withLock(threadId, retryAfterBackgroundWork(threadId)),
+          );
+      }),
+    ),
+    forkParked,
+  );
   // Fork: a run's end starts the queue, but background work can also end without a turn of its own.
   yield* eventSink
     .stream({ afterSequence: terminalEventsAfterSequence, reactor: "lifecycle" })
     .pipe(
       Stream.filter(
         ({ event }) =>
-          waitingForBackgroundWork.has(event.threadId) &&
+          (waitingForBackgroundWork.has(event.threadId) ||
+            claudeWaits.parked.has(event.threadId)) &&
           (event.type === "provider-thread.updated" ||
             // A running one reports its progress all the time.
             (event.type === "subagent.updated" &&

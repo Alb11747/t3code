@@ -35,9 +35,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { agentTools } from "../mcp/resolveAgentTools.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ClaudeAdapter from "./Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
+import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { selfSelection } from "./PendingSelection.fork.ts";
@@ -138,8 +140,14 @@ const deliveries = [
   "stop during removal",
   "cancel after removal",
   "wake after removal",
+  "wake first removal",
+  "early wake removal",
+  "settings removal",
+  "race removal",
+  "cron removal",
   "ordinary removal",
   "scheduled removal",
+  "fresh removal",
   "child completion",
   "scheduled message",
   "user steering",
@@ -153,12 +161,14 @@ it.effect.each(deliveries)(
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace("claude-automatic-delivery");
         const sdkMessages = yield* Queue.unbounded<SDKMessage>();
+        const wakes = yield* Queue.unbounded<ProviderContinuationRequest>();
         const offers: SDKUserMessage[] = [];
         const nativeQueue: SDKUserMessage[] = [];
         // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The fake SDK interrupts its batch independently of the test fiber.
         const batchAbort = new AbortController();
         const sessions = yield* McpProviderSessions.McpProviderSessions;
         let opens = 0;
+        let options: ClaudeAdapter.ClaudeAgentSdkQueryOptions | undefined;
         const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
           instanceId: modelSelection.instanceId,
           settings,
@@ -168,11 +178,15 @@ it.effect.each(deliveries)(
           path: yield* Path.Path,
           random: yield* SecureRandom.SecureRandom,
           idAllocator: yield* IdAllocator.IdAllocatorV2,
+          continuationRequests: {
+            offer: (request) => Queue.offer(wakes, request).pipe(Effect.asVoid),
+          },
           queryRunner: {
             allocateSessionId: Effect.sync(() =>
               opens === 0 ? sessionId : sessionId + "-restarted",
             ),
-            open: () => {
+            open: (input) => {
+              options = input.options;
               opens++;
               return Effect.succeed({
                 messages: Stream.fromQueue(sdkMessages),
@@ -210,9 +224,20 @@ it.effect.each(deliveries)(
             assertComplete: Effect.void,
           },
         });
+        const settingsLayer = ServerSettings.layerTest({
+          promptSuggestionsEnabled: false,
+          responseStreamingMode: "turn",
+          providerInstances: {
+            [modelSelection.instanceId]: {
+              driver: adapter.driver,
+              config: { steerDelivery: "toolBoundary" },
+            },
+          },
+        }).pipe(Layer.orDie);
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const config = yield* ServerSettings.ServerSettingsService;
           const threadId = ThreadId.make("thread:automatic-delivery");
           const projectId = ProjectId.make("project:automatic-delivery");
           const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
@@ -220,7 +245,7 @@ it.effect.each(deliveries)(
               Stream.filter(predicate),
               Stream.take(1),
               Stream.runDrain,
-              Effect.forkScoped,
+              Effect.forkScoped({ startImmediately: true }),
             );
           yield* orchestrator.dispatch({
             type: "thread.create",
@@ -325,9 +350,38 @@ it.effect.each(deliveries)(
                   event.payload.pendingBackgroundTasks?.some((task) => task.taskId === name) ===
                     true,
               );
-            yield* addTask("shell");
+            const cron = Effect.fnUntraced(function* (enabled: boolean) {
+              const hooks = options?.hooks?.Stop?.flatMap((m) => m.hooks) ?? [];
+              assert.isNotEmpty(hooks);
+              for (const hook of hooks)
+                yield* Effect.promise((signal) =>
+                  hook(
+                    {
+                      hook_event_name: "Stop",
+                      session_id: sessionId,
+                      transcript_path: "/tmp/transcript.jsonl",
+                      cwd,
+                      stop_hook_active: false,
+                      session_crons: enabled
+                        ? [{ id: "job", schedule: "13 0 * * *", recurring: true, prompt: "Check" }]
+                        : [],
+                    },
+                    undefined,
+                    { signal },
+                  ),
+                );
+            });
+            if (delivery === "cron removal") yield* cron(true);
+            else yield* addTask("shell");
             yield* finish("first-result");
-            if (removal) {
+            if (
+              delivery === "cron removal" ||
+              delivery === "wake first removal" ||
+              delivery === "early wake removal" ||
+              delivery === "fresh removal"
+            )
+              yield* sessions.set(session);
+            else if (removal) {
               const during = yield* watchTask("during");
               yield* sessions.set({
                 ...session,
@@ -335,6 +389,10 @@ it.effect.each(deliveries)(
                   Effect.gen(function* () {
                     yield* addTask("during");
                     yield* Fiber.join(during).pipe(Effect.orDie);
+                    if (delivery === "race removal") {
+                      yield* sessions.set(original);
+                      yield* config.updateSettings({ codexPaused: true }).pipe(Effect.orDie);
+                    }
                     if (delivery === "stop during removal") {
                       const active = yield* orchestrator
                         .getThreadProjection(threadId)
@@ -360,7 +418,10 @@ it.effect.each(deliveries)(
             }
             const threads = yield* ThreadManagementService.ThreadManagementService;
             const senders = ["ordinary", "agent", "scheduled"];
-            const sender = senders.find((name) => delivery === name + " removal") ?? "ordinary";
+            const sender =
+              delivery === "fresh removal"
+                ? "scheduled"
+                : (senders.find((name) => delivery === name + " removal") ?? "ordinary");
             for (const id of removal ? [sender] : senders) {
               yield* threads.sendToThread({
                 projectId,
@@ -370,6 +431,7 @@ it.effect.each(deliveries)(
                 ...(id === "scheduled"
                   ? { scheduledTaskId: ScheduledTaskId.make("scheduled-task:check") }
                   : {}),
+                ...(delivery === "fresh removal" ? { freshContext: true } : {}),
                 text: "Message " + id,
                 attachments: [],
                 mode: "auto",
@@ -441,9 +503,87 @@ it.effect.each(deliveries)(
                     },
                   });
                 }
+                const watchRetry = () =>
+                  watch(
+                    (e) =>
+                      e.type === "run.updated" &&
+                      e.payload.id === pending.id &&
+                      e.payload.status === "starting",
+                  );
+                const sendWake = Effect.fnUntraced(function* () {
+                  yield* Queue.offer(
+                    sdkMessages,
+                    frame({
+                      type: "system",
+                      subtype: "task_notification",
+                      task_id: "shell",
+                      tool_use_id: "bash-shell",
+                      status: "completed",
+                      output_file: "/tmp/shell.output",
+                      summary: "done",
+                      uuid: "shell-end",
+                      session_id: sessionId,
+                    }),
+                  );
+                  yield* Queue.offer(
+                    sdkMessages,
+                    frame({
+                      type: "system",
+                      subtype: "init",
+                      uuid: "wake-init",
+                      session_id: sessionId,
+                    }),
+                  );
+                  const wake = yield* Queue.take(wakes);
+
+                  const started = yield* watch(
+                    (e) =>
+                      e.type === "run.updated" &&
+                      e.payload.userMessageId === wake.messageId &&
+                      e.payload.status === "starting",
+                  );
+                  yield* orchestrator.dispatch({
+                    type: "message.dispatch",
+                    threadId,
+                    commandId: CommandId.make("wake"),
+                    messageId: wake.messageId!,
+                    text: "Buffered",
+                    notification: wake.notification ?? {
+                      source: { kind: "background_task" },
+                      outcome: "updated",
+                      summary: "Ready",
+                    },
+                    attachments: [],
+                    dispatchMode: { type: "queue_after_active" },
+                    createdBy: "agent",
+                    creationSource: "provider",
+                  });
+
+                  return { ...wake, started };
+                });
+                const earlyWake = delivery === "early wake removal" ? yield* sendWake() : undefined;
+                const racing = delivery === "race removal" ? yield* watchRetry() : undefined;
                 if (delivery === "stop before removal") yield* stop(pending.id);
                 yield* worker.drain();
+                if (racing) {
+                  yield* Fiber.join(racing);
+                  yield* worker.drain();
+                  assert.lengthOf(offers, 2);
+                  yield* finish("race-result");
+                  return;
+                }
                 const projection = yield* orchestrator.getThreadProjection(threadId);
+                if (delivery === "fresh removal") {
+                  assert.equal(opens, 2);
+                  assert.equal(pending.freshContext, true);
+                  assert.lengthOf(offers, 2);
+                  assert.include(JSON.stringify(offers[1]?.message.content), "Message scheduled");
+                  assert.lengthOf(
+                    projection.runs.filter((r) => r.id === pending.id),
+                    1,
+                  );
+                  return;
+                }
                 assert.equal(opens, 1);
                 assert.lengthOf(offers, 1);
                 const run = projection.runs.find((r) => r.id === pending.id)!;
@@ -490,7 +630,110 @@ it.effect.each(deliveries)(
                 const provider = projection.providerThreads.find(
                   (t) => t.id === run.providerThreadId,
                 )!;
-                assert.equal(provider.status, "idle");
+                if (!earlyWake) assert.equal(provider.status, "idle");
+                if (delivery === "settings removal" || delivery === "cron removal") {
+                  if (delivery === "settings removal") {
+                    yield* sessions.set(session);
+                    const retry = yield* watchRetry();
+                    yield* config.updateSettings({ codexPaused: true });
+                    yield* Fiber.join(retry);
+                    yield* worker.drain();
+                    assert.equal(
+                      (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)?.status,
+                      "queued",
+                    );
+                  }
+                  for (let i = 0; i < 5; i++) yield* orchestrator.resumeQueuedRuns;
+                  yield* worker.drain();
+                  assert.lengthOf(offers, 1);
+                  assert.equal(
+                    (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)?.status,
+                    "queued",
+                  );
+                  const retry = yield* watchRetry();
+                  yield* sessions.set(original);
+                  if (delivery === "settings removal")
+                    yield* config.updateSettings({ codexPaused: false });
+                  else yield* cron(false);
+                  yield* Fiber.join(retry);
+                  yield* worker.drain();
+                  assert.lengthOf(offers, 2);
+                  assert.equal(opens, 1);
+                  yield* finish("released");
+                  return;
+                }
+                if (delivery === "wake first removal" || delivery === "early wake removal") {
+                  if (!earlyWake) {
+                    yield* orchestrator.dispatch({
+                      type: "thread.account-choice.set",
+                      commandId: CommandId.make("move-while-parked"),
+                      threadId,
+                      accountChoice: null,
+                      accountMove: {
+                        providerThreadId: provider.id,
+                        nativeThreadId: sessionId,
+                        movedAt: "2026-12-28T14:00:00.000Z",
+                      },
+                    });
+                    yield* worker.drain();
+                    assert.equal(
+                      (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+                        (r) => r.id === run.id,
+                      )?.waitsForBackgroundWork?.reason,
+                      "claude_replacement",
+                    );
+                  }
+                  yield* orchestrator.dispatch({
+                    type: "message.dispatch",
+                    threadId,
+                    commandId: CommandId.make("later"),
+                    messageId: MessageId.make("later"),
+                    text: "After parked",
+                    attachments: [],
+                    dispatchMode: { type: "queue_after_active" },
+                    createdBy: "agent",
+                    creationSource: "mcp",
+                  });
+                  const later = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+                    (r) => r.userMessageId === "later",
+                  )!;
+                  assert.equal(later.status, "queued");
+                  assert.isUndefined(later.waitsForBackgroundWork);
+                  const wake = earlyWake ?? (yield* sendWake());
+                  assert.equal(wake.providerThreadId, provider.id);
+                  yield* Fiber.join(wake.started);
+                  yield* worker.drain();
+                  const waking = yield* orchestrator.getThreadProjection(threadId);
+                  assert.equal(
+                    waking.runs.find((r) => r.userMessageId === wake.messageId)?.status,
+                    "running",
+                  );
+                  assert.equal(
+                    waking.runs.find((r) => r.id === run.id)?.waitsForBackgroundWork?.reason,
+                    "claude_replacement",
+                  );
+                  assert.lengthOf(offers, 1);
+                  yield* sessions.set(original);
+                  const resumed = yield* watchRetry();
+                  yield* finish("wake-done");
+                  yield* Fiber.join(resumed);
+                  yield* worker.drain();
+                  assert.lengthOf(offers, 2);
+                  assert.include(JSON.stringify(offers[1]?.message.content), "Message ordinary");
+                  const next = yield* watch(
+                    (e) =>
+                      e.type === "run.updated" &&
+                      e.payload.id === later.id &&
+                      e.payload.status === "starting",
+                  );
+                  yield* finish("resumed");
+                  yield* Fiber.join(next);
+                  yield* worker.drain();
+                  assert.lengthOf(offers, 3);
+                  assert.include(JSON.stringify(offers[2]?.message.content), "After parked");
+                  yield* finish("later-done");
+                  return;
+                }
                 assert.include(
                   provider.pendingBackgroundTasks?.map((t) => t.taskId) ?? [],
                   "during",
@@ -801,16 +1044,9 @@ it.effect.each(deliveries)(
               ProviderAdapterRegistry.layerSingle(adapter),
               {
                 runEffectWorker: false,
-                settings: {
-                  providerInstances: {
-                    [modelSelection.instanceId]: {
-                      driver: adapter.driver,
-                      config: { steerDelivery: "toolBoundary" },
-                    },
-                  },
-                },
+                settingsLayer,
               },
-            ),
+            ).pipe(Layer.provideMerge(settingsLayer)),
           ),
         );
       }).pipe(

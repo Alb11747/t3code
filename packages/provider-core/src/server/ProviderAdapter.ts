@@ -1067,6 +1067,16 @@ export interface ProviderAdapterSessionRuntime {
     accept?: (event: ProviderAdapterEvent) => boolean,
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  /** Fork: only the wake offered by the protected process may pass its parked request. */
+  readonly workBlockingReplacement?: (threadId: ThreadId) => Effect.Effect<
+    | {
+        readonly nativeThreadId: string;
+        readonly providerThreadId: ProviderThreadId;
+        readonly work: readonly string[];
+        readonly wakeMessageId?: MessageId;
+      }
+    | undefined
+  >;
   /**
    * Fork: finished background work whose result still reaches the agent only through this live
    * process. Closing the session now would lose it, so the agent would never be woken.

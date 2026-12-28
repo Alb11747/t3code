@@ -1430,6 +1430,7 @@ export const layer: Layer.Layer<
       sharedPaths: ReadonlySet<string> | undefined,
     ) {
       const { runId, threadId } = input;
+      const revision = threadCommands.claudeWaits.revision;
       let projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
       const run = projection.runs.find((candidate) => candidate.id === runId);
       if (run === undefined) {
@@ -5102,6 +5103,12 @@ export const layer: Layer.Layer<
               attempt,
               rootNode,
               runningProviderThread,
+              () =>
+                threadCommands.claudeWaits.parked.set(threadId, {
+                  runId,
+                  sessionId: providerSessionId,
+                  revision,
+                }),
             ),
           )
           .pipe(

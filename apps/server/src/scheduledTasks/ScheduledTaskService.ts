@@ -1186,7 +1186,12 @@ export const layer = Layer.effect(
       return occurrences.some((run) => run.queueHeld === true)
         ? { state: "held" as const }
         : firstQueued !== undefined && message !== undefined
-          ? { state: "queued" as const, runId: firstQueued.id, message }
+          ? {
+              state: "queued" as const,
+              runId: firstQueued.id,
+              message,
+              parked: firstQueued.waitsForBackgroundWork?.reason === "claude_replacement",
+            }
           : awaiting.some((run) => taskMessages.has(run.userMessageId))
             ? { state: "awaiting" as const }
             : unread.some((run) => taskMessages.has(run.userMessageId))
@@ -1875,6 +1880,7 @@ export const layer = Layer.effect(
           const promotes =
             scriptFailure === null &&
             open.state === "queued" &&
+            !open.parked &&
             !freshSession &&
             threadMode === "continue" &&
             active.sendMode === "auto" &&

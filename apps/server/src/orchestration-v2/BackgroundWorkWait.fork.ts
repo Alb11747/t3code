@@ -9,7 +9,10 @@ export const queuedBackgroundWork = (
 ): ReadonlyArray<string> | undefined =>
   runs.find(
     (run) =>
-      run.status === "queued" && run.queueHeld !== true && run.waitsForBackgroundWork !== undefined,
+      run.status === "queued" &&
+      run.queueHeld !== true &&
+      run.waitsForBackgroundWork !== undefined &&
+      !run.waitsForBackgroundWork.reason,
   )?.waitsForBackgroundWork?.work;
 
 /** One sentence for whoever sent a message that waits, or changed the account. */
@@ -42,6 +45,7 @@ export const backgroundWorkMarks = (
   const latest = latestExecutedRun(runs);
   return runs.flatMap((run) => {
     const mark = run.waitsForBackgroundWork;
+    if (mark?.reason === "claude_replacement") return [];
     const afterRunId = run.id === wait?.next ? latest?.id : mark?.afterRunId;
     if (run.status !== "queued" || afterRunId === undefined) return [];
     if (mark?.afterRunId === afterRunId && mark.work.join("\n") === wait?.work.join("\n"))

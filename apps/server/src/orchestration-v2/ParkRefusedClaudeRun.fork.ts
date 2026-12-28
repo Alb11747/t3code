@@ -4,10 +4,15 @@ import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
+  OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import type { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import type { ProviderSessionManagerV2Shape } from "./ProviderSessionManager.ts";
+import type { ThreadCommandExecutor } from "./ThreadCommandExecutor.ts";
+import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import type { EventSinkV2Shape } from "./EventSink.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
@@ -22,6 +27,7 @@ export const parkRefusedClaudeRun = Effect.fn("parkRefusedClaudeRun")(function* 
   attempt: OrchestrationV2RunAttempt,
   node: OrchestrationV2ExecutionNode,
   provider: OrchestrationV2ProviderThread,
+  onPark: () => void,
 ) {
   const { threadId, id: runId, providerInstanceId } = run;
   const current = yield* store.getRun(threadId, runId);
@@ -96,7 +102,7 @@ export const parkRefusedClaudeRun = Effect.fn("parkRefusedClaudeRun")(function* 
         payload: { ...other, queuePosition: index + 2 },
       });
   }
-  yield* sink.writeIfRunCurrent({
+  const result = yield* sink.writeIfRunCurrent({
     threadId,
     runId,
     activeAttemptId: attempt.id,
@@ -108,5 +114,58 @@ export const parkRefusedClaudeRun = Effect.fn("parkRefusedClaudeRun")(function* 
     },
     events,
   });
+  if (result.committed) onPark();
   return true;
+});
+
+// Called under the thread lock. The durable mark survives restart, but the process
+// and its protected work do not. A failed lookup is not evidence that it exited.
+export const selectParkedClaudeRun = Effect.fnUntraced(function* (
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "messages"
+  >,
+  parked: OrchestrationV2Run,
+  sessions: ProviderSessionManagerV2Shape,
+  waits: ThreadCommandExecutor["Service"]["claudeWaits"],
+  available: (
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
+    run: OrchestrationV2Run,
+  ) => boolean,
+  retry: boolean,
+) {
+  const { threadId } = parked;
+  const hold = waits.parked.get(threadId);
+  const resume = { run: parked, wakeThread: undefined };
+  if (hold?.runId !== parked.id) return resume;
+  const session = yield* sessions
+    .get(hold.sessionId, { touchActivity: false })
+    .pipe(Effect.orElseSucceed(() => undefined));
+  if (!session) return;
+  if (Option.isNone(session)) return resume;
+  const live = session.value;
+  const work = yield* live.workBlockingReplacement?.(threadId) ?? Effect.undefined;
+  if (work?.wakeMessageId) {
+    const wake = projection.runs.find(
+      (r) =>
+        r.status === "queued" &&
+        r.userMessageId === work.wakeMessageId &&
+        available(projection, r) &&
+        projection.messages.some(
+          (m) => m.id === r.userMessageId && isBufferedProviderNotification(m),
+        ),
+    );
+    if (wake) {
+      const wakeThread = projection.providerThreads.find(
+        (t) =>
+          t.id === work.providerThreadId &&
+          t.providerSessionId === hold.sessionId &&
+          t.nativeThreadRef?.nativeId === work.nativeThreadId,
+      );
+      if (!wakeThread || wake.providerInstanceId !== wakeThread.providerInstanceId) return;
+      return { run: wake, wakeThread };
+    }
+  }
+  if (retry || hold.revision !== waits.revision || (live.workBlockingReplacement && !work))
+    return resume;
 });

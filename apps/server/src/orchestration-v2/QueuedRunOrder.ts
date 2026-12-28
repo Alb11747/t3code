@@ -45,6 +45,14 @@ export function queuedSteeringRunIds(
   runs: ReadonlyArray<OrchestrationV2Run>,
   boundaryMessageIds: ReadonlySet<string> = new Set(),
 ) {
+  // A native wake can pass a parked run, but cannot claim it or the steers behind it.
+  if (
+    runs.some(
+      (run) =>
+        run.status === "queued" && run.waitsForBackgroundWork?.reason === "claude_replacement",
+    )
+  )
+    return new Set<OrchestrationV2Run["id"]>();
   const queuedMessageIds = new Set(
     runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
   );
@@ -341,6 +349,7 @@ export function queuedAgentReportBatch(
 // Output schemas, plan implementation, and workspace setup bind the run to one message. The caller checks model compatibility against the lead.
 function blocksQueuedBatch(run: OrchestrationV2Run) {
   return (
+    run.waitsForBackgroundWork?.reason === "claude_replacement" ||
     run.startedAt !== null ||
     run.queuedReportMessageIds !== undefined ||
     run.queueHeld === true ||
@@ -395,7 +404,10 @@ export function canJoinTurnOf(
   run: OrchestrationV2Run,
   target: OrchestrationV2Run | undefined,
 ): boolean {
-  return run.delegatedTaskId === undefined || target?.delegatedTaskId !== undefined;
+  return (
+    run.waitsForBackgroundWork?.reason !== "claude_replacement" &&
+    (run.delegatedTaskId === undefined || target?.delegatedTaskId !== undefined)
+  );
 }
 
 /**

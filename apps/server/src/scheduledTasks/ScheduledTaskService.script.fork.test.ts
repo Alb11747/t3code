@@ -92,7 +92,10 @@ const harness = Effect.gen(function* () {
   const sendFails = yield* Ref.make(false);
   const routerHeldRun = yield* Ref.make<RunId | null>(null);
   const heldOccurrence = yield* Ref.make<{
-    readonly run: OrchestrationV2Run;
+    readonly run: Pick<
+      OrchestrationV2Run,
+      "id" | "userMessageId" | "status" | "queueHeld" | "waitsForBackgroundWork"
+    >;
     readonly message: OrchestrationV2ConversationMessage;
   } | null>(null);
   const aliasTarget = yield* Ref.make(ThreadId.make("thread:alias-first"));
@@ -568,6 +571,7 @@ it.effect("an item found while the last delivery is open is reported once that e
 it.effect.each([
   { waiting: "Item 5 failed.", state: '{"seen":5}', hours: 10 },
   { waiting: "Item 4 failed.", state: null, hours: 2 },
+  { waiting: "Item 5 failed.", parked: true, state: null, hours: 2 },
   {
     waiting: "Item 5 failed.",
     modelSelection: input.modelSelection as ModelSelection,
@@ -583,7 +587,7 @@ it.effect.each([
   },
 ])(
   "steering the waiting copy saves state only for a matching delivery ($#)",
-  ({ waiting, state, hours, ...requirements }) =>
+  ({ waiting, state, hours, parked, ...requirements }) =>
     run((service, test) =>
       Effect.gen(function* () {
         const { task } = yield* service.upsert(
@@ -593,9 +597,18 @@ it.effect.each([
         yield* Ref.set(test.heldOccurrence, {
           run: {
             id: RunId.make("run:waiting"),
+            ...(parked
+              ? {
+                  waitsForBackgroundWork: {
+                    reason: "claude_replacement",
+                    afterRunId: RunId.make("run:waiting"),
+                    work: ["shell"],
+                  },
+                }
+              : {}),
             status: "queued",
             userMessageId: messageId,
-          } as OrchestrationV2Run,
+          },
           message: {
             id: messageId,
             scheduledTaskId: task.id,
