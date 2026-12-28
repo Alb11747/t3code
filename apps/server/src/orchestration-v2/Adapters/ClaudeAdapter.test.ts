@@ -9972,28 +9972,36 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         );
 
         changed = true;
-        const refused = yield* h
-          .startTurn("Read my files.", { providerTurnOrdinal: 3 })
-          .pipe(Effect.flip);
-        assert.instanceOf(
-          refused.cause,
-          ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
-        );
-        assert.equal(h.claude.closeCount(), 0);
+        if (change === "add server") {
+          yield* h.startTurn("Read my files.", { providerTurnOrdinal: 3 });
+          yield* h.claude.emitAndWait(wakeTurnInit);
+          yield* h.claude.emitAndWait(F.assistantText("Still waiting."));
+          yield* h.finishTurn("Still waiting.");
+          assert.equal(h.claude.processCount(), 1);
+        } else {
+          const refused = yield* h
+            .startTurn("Read my files.", { providerTurnOrdinal: 3 })
+            .pipe(Effect.flip);
+          assert.instanceOf(
+            refused.cause,
+            ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+          );
+          assert.equal(h.claude.closeCount(), 0);
 
-        // Reverting the refused message, which Claude never got, leaves the wakeup scheduled.
-        const reverted = yield* h.runtime.rollbackThread({
-          providerThread: h.lastProviderThread(),
-          target: {
-            type: "provider_turn",
-            checkpointId: CheckpointId.make("cp-revert-refused"),
-            appRunOrdinal: 2,
-            providerTurn: keptTurn,
-          },
-          providerThreadTurns: [keptTurn],
-          restoreFiles: false,
-        });
-        assert.isTrue(reverted.providerThread.rollbackKeptBackgroundWork);
+          // Reverting the refused message, which Claude never got, leaves the wakeup scheduled.
+          const reverted = yield* h.runtime.rollbackThread({
+            providerThread: h.lastProviderThread(),
+            target: {
+              type: "provider_turn",
+              checkpointId: CheckpointId.make("cp-revert-refused"),
+              appRunOrdinal: 2,
+              providerTurn: keptTurn,
+            },
+            providerThreadTurns: [keptTurn],
+            restoreFiles: false,
+          });
+          assert.isTrue(reverted.providerThread.rollbackKeptBackgroundWork);
+        }
         assert.equal(h.claude.closeCount(), 0);
         assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
 
@@ -10015,7 +10023,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         }
         yield* h.claude.emitAndWait(F.assistantText("WOKE"));
         yield* h.finishTurn("WOKE");
-        assert.equal(h.harness.terminals()[2]?.status, "completed");
+        assert.equal(h.harness.terminals()[change === "add server" ? 3 : 2]?.status, "completed");
         assert.equal(backgroundWorkHoldsCompletion(h.publishedRoster()), rescheduled);
         assert.equal(yield* h.hasPendingBackgroundWork, rescheduled);
         if (!rescheduled) {

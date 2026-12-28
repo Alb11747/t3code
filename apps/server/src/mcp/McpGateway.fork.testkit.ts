@@ -1,3 +1,16 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { EnvironmentId, RunAttemptId } from "@t3tools/contracts/baseSchemas";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as DateTime from "effect/DateTime";
+import * as Queue from "effect/Queue";
+import * as Layer from "effect/Layer";
+import {
+  makeWakeHarnessWithOptions,
+  makeClaudeTestTurnInput,
+  wakeTaskStarted,
+  turnOneResult,
+} from "../orchestration-v2/Adapters/ClaudeAdapterV2.fork.testkit.ts";
 // Called once by McpGateway.test.ts with its harness: servers told which thread is calling.
 import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -9,7 +22,7 @@ import type * as Scope from "effect/Scope";
 
 import type * as EventSink from "../orchestration-v2/EventSink.ts";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as McpClientOAuth from "./McpClientOAuth.ts";
 import type * as McpGateway from "./McpGateway.ts";
 import { agentTools } from "./resolveAgentTools.ts";
@@ -86,6 +99,86 @@ export function runCallerIdentitySuite<E>(harness: Harness<E>) {
       authorizationHeader: `Bearer session-${session}`,
       tools: agentTools([server], ["kept"]),
     });
+
+  it.live("calls the original gateway tool in the retained Claude process after an addition", () =>
+    Effect.gen(function* () {
+      const { upstream, services, gateway } = yield* setup;
+      const tasks = tasksAt(`${upstream.base}/mcp`);
+      const extra = { ...tasks, name: "extra" };
+      const { handler } = yield* handlerFor(services, { enabled: true, servers: [tasks, extra] });
+      const h = yield* makeWakeHarnessWithOptions({ threadId: threadA, freshQueueOnReopen: true });
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const endpoint = "http://127.0.0.1:3773/mcp";
+      const authorizationHeader = "Bearer session-a";
+      const set = Effect.fnUntraced(function* (servers: ResolvedMcpServer[]) {
+        const tools = yield* gateway.route({
+          enabled: true,
+          providerInstanceId: claude,
+          threadId: threadA,
+          credentialId: "credential-a",
+          endpoint,
+          authorizationHeader,
+          tools: agentTools(servers, []),
+        });
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("gateway-test"),
+          threadId: h.threadId,
+          providerSessionId: "credential-a",
+          providerInstanceId: claude,
+          endpoint,
+          authorizationHeader,
+          tools,
+          browserToolsAvailable: true,
+        });
+      });
+      const now = yield* DateTime.now;
+      const turn = (ordinal: number) =>
+        makeClaudeTestTurnInput({
+          threadId: h.threadId,
+          providerThread: h.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-" + ordinal),
+          text: "Continue",
+          attachments: [],
+          providerTurnOrdinal: ordinal,
+          nativeThreadHasTurns: ordinal > 1,
+        });
+      yield* set([tasks]);
+      yield* h.runtime.startTurn(turn(1));
+      const launched = h.getOpenedOptions()?.mcpServers?.tasks;
+      if (!launched || launched.type !== "http") return yield* Effect.die("missing HTTP route");
+      const path = new URL(launched.url).pathname;
+      const headers = launched.headers ?? {};
+      const init = yield* call(handler, path, { headers });
+      assert.strictEqual(init.status, 200);
+      const session = init.headers.get("mcp-session-id");
+      assert.isNotNull(session);
+      yield* h.offerAndWait(wakeTaskStarted);
+      yield* h.offerAndWait(turnOneResult);
+      yield* Queue.take(h.terminalReceipts);
+      yield* set([tasks, extra]);
+      yield* h.runtime.startTurn(turn(2));
+      assert.lengthOf(h.processQueues, 1);
+      assert.lengthOf(h.offeredMessages, 2);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+      const response = yield* call(handler, path, {
+        headers: { ...headers, "mcp-session-id": session },
+        body: rpc("tools/call", 2, { name: "echo" }),
+      });
+      assert.strictEqual(response.status, 200);
+      assert.include(yield* Effect.promise(() => response.text()), '"text":"done"');
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          McpProviderSessions.layer,
+        ),
+      ),
+    ),
+  );
 
   it.live("retains sessions and streams only for unchanged routed servers of this credential", () =>
     Effect.gen(function* () {

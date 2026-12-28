@@ -8,6 +8,7 @@ import { assert, it } from "@effect/vitest";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
 import {
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -31,6 +32,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { agentTools } from "../mcp/resolveAgentTools.ts";
 import * as ClaudeAdapter from "./Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
@@ -126,6 +128,7 @@ const result = (uuid: string, aborted = false) =>
   });
 
 const deliveries = [
+  "MCP addition",
   "child completion",
   "scheduled message",
   "user steering",
@@ -133,7 +136,7 @@ const deliveries = [
 ] as const;
 
 it.effect.each(deliveries)(
-  "queues %s without cancelling tools when native boundary input is unavailable",
+  "handles %s without interrupting Claude tools or background work",
   (delivery) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -143,6 +146,8 @@ it.effect.each(deliveries)(
         const nativeQueue: SDKUserMessage[] = [];
         // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The fake SDK interrupts its batch independently of the test fiber.
         const batchAbort = new AbortController();
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        let opens = 0;
         const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
           instanceId: modelSelection.instanceId,
           settings,
@@ -154,8 +159,9 @@ it.effect.each(deliveries)(
           idAllocator: yield* IdAllocator.IdAllocatorV2,
           queryRunner: {
             allocateSessionId: Effect.succeed(sessionId),
-            open: () =>
-              Effect.succeed({
+            open: () => {
+              opens++;
+              return Effect.succeed({
                 messages: Stream.fromQueue(sdkMessages),
                 offer: (message) =>
                   Effect.sync(() => {
@@ -183,7 +189,8 @@ it.effect.each(deliveries)(
                 stopTask: () => Effect.void,
                 interrupt: Effect.die("automatic delivery must never interrupt"),
                 close: Effect.void,
-              }),
+              });
+            },
             forkSession: () => Effect.die("unused"),
             subagentLaunchToolUseId: () => Effect.succeed(null),
             subagentModel: () => Effect.succeed(null),
@@ -216,6 +223,17 @@ it.effect.each(deliveries)(
             createdBy: "user",
             creationSource: "web",
           });
+          const session = {
+            threadId,
+            environmentId: EnvironmentId.make("test"),
+            providerSessionId: "synthetic",
+            providerInstanceId: modelSelection.instanceId,
+            endpoint: "https://example.invalid/t3",
+            authorizationHeader: "test",
+            browserToolsAvailable: true,
+            tools: agentTools([], []),
+          };
+          if (delivery === "MCP addition") yield* sessions.set(session);
           const running = yield* watch(
             (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
           );
@@ -232,6 +250,71 @@ it.effect.each(deliveries)(
           });
           yield* worker.drain();
           yield* Fiber.join(running);
+          if (delivery === "MCP addition") {
+            const finish = Effect.fnUntraced(function* (id: string) {
+              const done = yield* watch(
+                (event) => event.type === "run.updated" && event.payload.status === "completed",
+              );
+              yield* Queue.offer(sdkMessages, result(id));
+              yield* Fiber.join(done);
+              yield* worker.drain();
+            });
+            yield* Queue.offer(
+              sdkMessages,
+              frame({
+                type: "system",
+                subtype: "task_started",
+                task_id: "shell",
+                tool_use_id: "bash",
+                is_backgrounded: true,
+                task_type: "local_bash",
+                description: "Build",
+                uuid: "task-start",
+                session_id: sessionId,
+              }),
+            );
+            yield* finish("first-result");
+            yield* sessions.set({
+              ...session,
+              tools: agentTools(
+                [
+                  {
+                    name: "extra",
+                    transport: { type: "http", url: "https://example.invalid/mcp", headers: [] },
+                  },
+                ],
+                [],
+              ),
+            });
+            const threads = yield* ThreadManagementService.ThreadManagementService;
+            for (const id of ["ordinary", "agent", "scheduled"]) {
+              yield* threads.sendToThread({
+                projectId,
+                commandId: CommandId.make(id),
+                threadId,
+                messageId: MessageId.make(id),
+                ...(id === "scheduled"
+                  ? { scheduledTaskId: ScheduledTaskId.make("scheduled-task:check") }
+                  : {}),
+                text: "Message " + id,
+                attachments: [],
+                mode: "auto",
+                createdBy: id === "agent" ? "agent" : "user",
+                creationSource: id === "agent" ? "mcp" : "web",
+              });
+              yield* worker.drain();
+              assert.include(JSON.stringify(offers.at(-1)?.message.content), "Message " + id);
+              yield* finish(id + "-result");
+            }
+            const projection = yield* orchestrator.getThreadProjection(threadId);
+            assert.deepEqual(
+              projection.runs.map((run) => run.status),
+              Array(4).fill("completed"),
+            );
+            assert.lengthOf(offers, 4);
+            assert.equal(opens, 1);
+            return;
+          }
           const pending = yield* watch(
             (event) =>
               event.type === "turn-item.updated" &&

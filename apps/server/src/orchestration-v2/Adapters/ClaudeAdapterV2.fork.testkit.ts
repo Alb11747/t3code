@@ -1,3 +1,6 @@
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import * as Redacted from "effect/Redacted";
+import { agentTools } from "../../mcp/resolveAgentTools.ts";
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import type { SDKMessage, SDKResultMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -139,6 +142,7 @@ export interface ClaudeAdapterForkSuiteInput<HarnessError, CaptureError> {
     readonly interrupt?: Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
     readonly environment?: NodeJS.ProcessEnv;
     readonly settings?: ClaudeSettings;
+    readonly lostStdioRoute?: () => boolean;
     readonly freshQueueOnReopen?: boolean;
     readonly allocateSessionId?: Effect.Effect<string>;
     readonly claimAgentMessages?: ProviderContinuationRequests.ClaimAgentMessages;
@@ -3028,9 +3032,10 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       uuid,
       session_id: WAKE_NATIVE_SESSION,
     });
-  const routerMarksHarness = (baseUrl: string) =>
+  const routerMarksHarness = (baseUrl: string, lostStdioRoute = () => false) =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({
+        lostStdioRoute,
         settings: {
           ...DEFAULT_CLAUDE_SETTINGS,
           launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"${baseUrl}","ANTHROPIC_CUSTOM_HEADERS":"X-Team: blue\\nX-T3-Router-Delegate: 0\\nX-T3-Router-Worker: 0\\nX-T3-Router-Coordinator: 0\\nX-T3-Router-Thread: thread:parent"}}'`,
@@ -3287,6 +3292,113 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       yield* finish("00000000-0000-4000-8000-000000000d04");
       yield* harness.runtime.startTurn(turn(6, started));
       assert.lengthOf(harness.processQueues, 2);
+    }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
+  );
+
+  it.effect("defers only new MCP servers until the shell result has been read", () =>
+    Effect.gen(function* () {
+      let lost = false;
+      const { harness, turn, wake, finish } = yield* routerMarksHarness(
+        "https://gateway.example/api",
+        () => lost,
+      );
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const http = (name: string, value = "one"): ResolvedMcpServer => ({
+        name,
+        transport: {
+          type: "http",
+          url: "https://example.invalid/mcp",
+          headers: [{ name: "X-Test", value, sensitive: true }],
+        },
+      });
+      const original = http("original");
+      const extra = http("extra");
+      const command: ResolvedMcpServer = {
+        name: "command",
+        transport: { type: "stdio", command: "files", args: [], env: [] },
+      };
+      const set = (
+        servers: ResolvedMcpServer[],
+        authorizationHeader = "test",
+        skills: string[] = [],
+        disabled: string[] = [],
+      ) =>
+        sessions.set({
+          threadId: harness.threadId,
+          environmentId: EnvironmentId.make("test"),
+          providerSessionId: "synthetic",
+          providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          endpoint: "https://example.invalid/t3",
+          authorizationHeader,
+          browserToolsAvailable: true,
+          tools: agentTools(servers, skills, disabled),
+        });
+      yield* set([original]);
+      yield* harness.runtime.startTurn(turn(1, {}));
+      yield* harness.offerAndWait(wakeTaskStarted);
+      yield* harness.offerAndWait(turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+      let ordinal = 1;
+      const refuse = Effect.fnUntraced(function* (
+        policy: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy> = {},
+      ) {
+        const input = turn(++ordinal, {});
+        const error = yield* harness.runtime
+          .startTurn({ ...input, runtimePolicy: { ...input.runtimePolicy, ...policy } })
+          .pipe(Effect.flip);
+        assert.instanceOf(
+          error.cause,
+          ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError,
+        );
+        assert.isTrue(yield* harness.hasPendingBackgroundWork);
+      });
+      for (const servers of [
+        [],
+        [extra],
+        [http("original", "two")],
+        [http("original", "two"), extra],
+      ]) {
+        yield* set(servers);
+        yield* refuse();
+      }
+      const both = [original, extra];
+      yield* set(both, "changed");
+      yield* refuse();
+      yield* set(both, "test", ["review"]);
+      yield* refuse();
+      yield* set(both, "test", [], ["off"]);
+      yield* refuse();
+      yield* set(both);
+      yield* refuse({ runtimeMode: "approval-required" });
+      yield* refuse({ environment: { LOGIN: Redacted.make("different") } });
+      lost = true;
+      yield* refuse();
+      lost = false;
+      assert.lengthOf(harness.offeredMessages, 1);
+      for (const servers of [
+        both,
+        both,
+        [original, http("extra", "two")],
+        [original],
+        [original, command],
+      ]) {
+        yield* set(servers);
+        yield* harness.runtime.startTurn(turn(++ordinal, {}));
+        yield* finish("result-" + ordinal);
+        assert.isTrue(yield* harness.hasPendingBackgroundWork);
+        assert.lengthOf(harness.processQueues, 1);
+      }
+      yield* harness.offerAndWait(wakeNotification);
+      yield* harness.offerAndWait(wakeTurnInit);
+      yield* harness.runtime.startTurn(wake(++ordinal));
+      yield* finish("wake-result");
+      assert.lengthOf(harness.processQueues, 1);
+      for (const uuid of ["reopened", "reused"]) {
+        yield* harness.runtime.startTurn(turn(++ordinal, {}));
+        assert.lengthOf(harness.processQueues, 2);
+        assert.isDefined(harness.getOpenedOptions()?.mcpServers?.command);
+        yield* finish(uuid);
+      }
     }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
   );
 
@@ -7373,6 +7485,7 @@ const makeChangeSignal = Effect.gen(function* () {
 // harness cannot observe being handled (a shut-down query, a replaced process).
 
 export const makeWakeHarnessWithOptions = (options?: {
+  readonly threadId?: ThreadId;
   readonly forkSession?: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["forkSession"];
   readonly close?: (sdkMessages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
   readonly interrupt?: Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
@@ -7401,6 +7514,7 @@ export const makeWakeHarnessWithOptions = (options?: {
   readonly nativeSessionId?: string;
   readonly settings?: ClaudeSettings;
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
+  readonly lostStdioRoute?: () => boolean;
   readonly freshQueueOnReopen?: boolean;
   readonly endFirstProcess?: Effect.Effect<void>;
   readonly claimAgentMessages?: ProviderContinuationRequests.ClaimAgentMessages;
@@ -7617,6 +7731,7 @@ export const makeWakeHarnessWithOptions = (options?: {
                 }).pipe(Effect.andThen(() => options?.renameSession?.(title) ?? Effect.void)),
               backgroundTasks: options?.backgroundTasks ?? (() => Effect.succeed(false)),
               mcpServerStatus: options?.mcp?.mcpServerStatus ?? Effect.succeed([]),
+              lostStdioRoute: options?.lostStdioRoute ?? (() => false),
               hasListeningServer: Effect.succeed(false),
               readMcpResource:
                 options?.mcp?.readMcpResource ?? (() => Effect.die("unexpected MCP resource read")),
@@ -7637,7 +7752,7 @@ export const makeWakeHarnessWithOptions = (options?: {
         assertComplete: Effect.void,
       },
     });
-    const threadId = ThreadId.make("thread-claude-wake");
+    const threadId = options?.threadId ?? ThreadId.make("thread-claude-wake");
     const runtime = yield* adapter.openSession({
       threadId,
       providerSessionId: ProviderSessionId.make("provider-session-claude-wake"),

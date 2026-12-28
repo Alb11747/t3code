@@ -54,6 +54,7 @@ import {
   detachClaudeCompactionTask,
   isUnusedClaudeCompaction,
 } from "./claudePreparedCompaction.ts";
+import { onlyAddsMcpServers } from "./ClaudeMcpAdditions.fork.ts";
 import { claudeGatewayQuotaFailure } from "./claudeGatewayQuota.fork.ts";
 import { prepareCompactionNotice } from "./compactionReminder.fork.ts";
 
@@ -18821,11 +18822,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               cause: new ClaudeBackgroundWorkBlocksQueryReplacementError(),
             });
           let compactsInProcess = false;
+          let policyServers = mcpOverrides.mcpServers;
           const queryPolicyKeyWith = (marks: ClaudeRouterMarks, forBackgroundWork = false) =>
             claudeEffectiveQueryPolicyKey(
               queryPolicy,
               {
                 ...mcpOverrides,
+                mcpServers: policyServers,
                 environmentKey: forBackgroundWork
                   ? ProviderAdapter.runtimePolicyEnvironmentAccountKey(turnInput.runtimePolicy)
                   : environmentKey,
@@ -18866,6 +18869,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               (scheduledWakeupsByNativeThread.has(nativeThreadId) ||
                 sessionCronsByNativeThread.has(nativeThreadId) ||
                 (yield* liveProcessRunsBackgroundWork(existing)));
+          }
+          // Fork: defer additions only while replacing this process would destroy work.
+          if (
+            !turnInput.resume &&
+            existing !== null &&
+            existing.nativeThreadId === nativeThreadId &&
+            !hasClaudeQueryEnded(existing) &&
+            onlyAddsMcpServers(existing.options.mcpServers, policyServers) &&
+            ((yield* liveProcessRunsBackgroundWork(existing)) ||
+              (yield* holdsScheduledWork(nativeThreadId)))
+          ) {
+            policyServers = existing.options.mcpServers;
           }
           // Fork: a turn that differs only in its router marks keeps the process and its marks while a
           // reopen would end background work, cancel a wakeup or lose an owed wake. The first turn
@@ -19082,6 +19097,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (compactsInProcess) return yield* skippedForBackgroundWork();
           // Fork: a process opened from here on sends the marks this turn asked for.
           routerWorkMarks = requestedRouterMarks;
+          policyServers = mcpOverrides.mcpServers;
           queryPolicyKey = queryPolicyKeyWith(requestedRouterMarks);
 
           // Replacing this thread's process kills its background work, even with a new native identity.
