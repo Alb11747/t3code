@@ -37,12 +37,12 @@ interface ThreadBinding {
   /** HTTP servers the gateway may sign in to, as configured, secrets materialized. */
   readonly candidates: ReadonlyMap<string, McpGatewayUpstream>;
   /** The subset the session was pointed at the gateway for. */
-  readonly routed: ReadonlySet<string>;
-  /** Upstream MCP session ids each routed server issued to this credential. */
-  readonly sessions: Map<string, Set<string>>;
-  /** Routed servers T3 holds no usable grant for, as the relay last found. */
-  readonly signInRequired: Set<string>;
-  /** Done once the binding is replaced or revoked; open relays end with it. */
+  readonly routed: ReadonlyMap<string, RoutedServer>;
+}
+
+interface RoutedServer {
+  readonly sessions: Set<string>;
+  signInRequired: boolean;
   readonly revoked: Deferred.Deferred<void>;
 }
 
@@ -144,9 +144,17 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const endRoutes = (binding: ThreadBinding, retained?: ReadonlyMap<string, RoutedServer>) =>
+    Effect.forEach(
+      binding.routed,
+      ([name, route]) =>
+        retained?.get(name) === route ? Effect.void : Deferred.succeed(route.revoked, undefined),
+      { discard: true },
+    );
+
   const revoke = (binding: ThreadBinding) => {
     binding.stdio.closeWhere(() => true);
-    return Deferred.succeed(binding.revoked, undefined);
+    return endRoutes(binding);
   };
 
   /** Removes bindings matching `drop` and ends their relays. */
@@ -199,30 +207,44 @@ const make = Effect.gen(function* () {
         },
       });
     }
-    const freshRevoked = yield* Deferred.make<void>();
     const displaced = yield* Ref.modify(bindings, (map) => {
       const previous = map.get(input.threadId);
       const sameSession =
         previous?.credentialId === input.credentialId &&
         previous.providerInstanceId === input.providerInstanceId;
-      if (sameSession && sameUpstreams(previous, candidates, routed))
-        return [undefined, map] as const;
+      // Removing a candidate still ends all in-flight relays. Unchanged servers keep
+      // their session IDs for the next request under this credential.
+      const removed =
+        sameSession && [...previous.candidates.keys()].some((name) => !candidates.has(name));
+      const routes = new Map<string, RoutedServer>();
+      for (const name of routed) {
+        const old = sameSession ? previous.routed.get(name) : undefined;
+        routes.set(
+          name,
+          old &&
+            JSON.stringify(previous?.candidates.get(name)) === JSON.stringify(candidates.get(name))
+            ? removed
+              ? { ...old, revoked: Deferred.makeUnsafe<void>() }
+              : old
+            : { sessions: new Set(), signInRequired: false, revoked: Deferred.makeUnsafe<void>() },
+        );
+      }
       const binding: ThreadBinding = {
         credentialId: input.credentialId,
         providerInstanceId: input.providerInstanceId,
         candidates,
-        routed,
+        routed: routes,
         stdio: sameSession ? previous.stdio : new StdioRoutes(),
-        sessions: new Map(),
-        signInRequired: new Set(),
-        revoked: freshRevoked,
       };
-      return [{ previous, sameSession }, new Map(map).set(input.threadId, binding)] as const;
+      return [
+        { previous, sameSession, routes },
+        new Map(map).set(input.threadId, binding),
+      ] as const;
     });
-    if (displaced?.previous) {
+    if (displaced.previous) {
       // An HTTP sign-in can change mid-query. The CLI still has its original command URLs.
       yield* displaced.sameSession
-        ? Deferred.succeed(displaced.previous.revoked, undefined)
+        ? endRoutes(displaced.previous, displaced.routes)
         : revoke(displaced.previous);
     }
     return agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers);
@@ -247,29 +269,30 @@ const make = Effect.gen(function* () {
     if (binding === undefined) return undefined;
     // A credential the thread has since replaced reaches nothing, even while it still resolves.
     if (binding.credentialId !== scope.thread.providerSessionId) return undefined;
-    if (!binding.routed.has(name)) return undefined;
+    const route = binding.routed.get(name);
+    if (!route) return undefined;
     const target = binding.candidates.get(name);
     if (target === undefined) return undefined;
     const epoch = yield* Ref.get(policyEpoch);
     const serverEnded = yield* serverEpoch(name);
-    const sessions = binding.sessions.get(name) ?? new Set<string>();
-    binding.sessions.set(name, sessions);
+    const { sessions } = route;
     return {
       upstream: target,
       ended: Effect.raceAll([
-        Deferred.await(binding.revoked),
+        Deferred.await(route.revoked),
         Deferred.await(epoch),
         Deferred.await(serverEnded),
       ]),
       active: Effect.all([
-        Deferred.isDone(binding.revoked),
+        Deferred.isDone(route.revoked),
         Deferred.isDone(epoch),
         Deferred.isDone(serverEnded),
       ]).pipe(Effect.map((done) => !done.some(Boolean))),
       ownsSession: (sessionId: string) => sessions.has(sessionId),
       claimSession: (sessionId: string) => void sessions.add(sessionId),
-      setSignInRequired: (required: boolean) =>
-        void (required ? binding.signInRequired.add(name) : binding.signInRequired.delete(name)),
+      setSignInRequired: (required: boolean) => {
+        route.signInRequired = required;
+      },
       dropSession: (sessionId: string) => void sessions.delete(sessionId),
     } satisfies McpGatewayRoute;
   });
@@ -310,7 +333,7 @@ const make = Effect.gen(function* () {
       name: string,
     ) {
       const binding = (yield* Ref.get(bindings)).get(threadId);
-      return binding?.routed.has(name) === true && binding.signInRequired.has(name);
+      return binding?.routed.get(name)?.signInRequired === true;
     }),
     routes: Effect.fn("McpGateway.routes")(function* (threadId: ThreadId, name: string) {
       return (yield* Ref.get(bindings)).get(threadId)?.routed.has(name) === true;
@@ -337,21 +360,5 @@ const make = Effect.gen(function* () {
     }),
   });
 });
-
-function sameUpstreams(
-  binding: ThreadBinding,
-  candidates: ReadonlyMap<string, McpGatewayUpstream>,
-  routed: ReadonlySet<string>,
-) {
-  if (binding.routed.size !== routed.size || binding.candidates.size !== candidates.size) {
-    return false;
-  }
-  for (const name of routed) if (!binding.routed.has(name)) return false;
-  for (const [name, upstream] of candidates) {
-    const known = binding.candidates.get(name);
-    if (known === undefined || JSON.stringify(known) !== JSON.stringify(upstream)) return false;
-  }
-  return true;
-}
 
 export const layer = Layer.effect(McpGateway, make);

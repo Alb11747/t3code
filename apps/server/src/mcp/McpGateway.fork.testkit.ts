@@ -30,6 +30,7 @@ interface Harness<E> {
         readonly base: string;
         readonly hits: ReadonlyArray<{ readonly headers: Record<string, unknown> }>;
         readonly refused: Set<string>;
+        readonly releaseHeld: () => void;
       };
       readonly services: Services;
       readonly gateway: McpGateway.McpGateway["Service"];
@@ -85,6 +86,93 @@ export function runCallerIdentitySuite<E>(harness: Harness<E>) {
       authorizationHeader: `Bearer session-${session}`,
       tools: agentTools([server], ["kept"]),
     });
+
+  it.live("retains sessions and streams only for unchanged routed servers of this credential", () =>
+    Effect.gen(function* () {
+      const { upstream, services, gateway } = yield* setup;
+      const tasks = tasksAt(`${upstream.base}/mcp`);
+      const other = { ...tasks, name: "other" };
+      const direct: ResolvedMcpServer = {
+        name: "docs",
+        transport: { type: "http", url: `${upstream.base}/docs`, headers: [] },
+      };
+      const route = (
+        servers: ResolvedMcpServer[],
+        providerInstanceId = claude,
+        credentialId = "credential-a",
+      ) =>
+        gateway.route({
+          enabled: true,
+          providerInstanceId,
+          threadId: threadA,
+          credentialId,
+          endpoint: "http://127.0.0.1:3773/mcp",
+          authorizationHeader: "Bearer session-a",
+          tools: agentTools(servers, []),
+        });
+      const { handler } = yield* handlerFor(services, {
+        enabled: true,
+        servers: [tasks, other, direct],
+      });
+      const request = (name: string, method = "tools/call", bearer = "session-a") =>
+        call(handler, "/mcp/up/" + name, {
+          bearer,
+          body: rpc(method, 2, { name: "echo" }),
+          ...(method === "initialize" ? {} : { headers: { "mcp-session-id": "upstream-session" } }),
+        });
+      const check = Effect.fnUntraced(function* (name: string, status: number, method?: string) {
+        const response = yield* request(name, method);
+        assert.strictEqual(response.status, status);
+        const body = yield* Effect.promise(() => response.text());
+        if (status === 200 && !method) assert.include(body, '"text":"done"');
+      });
+      const stream = Effect.fnUntraced(function* () {
+        const response = yield* call(handler, "/mcp/up/tasks", {
+          bearer: "session-a",
+          body: rpc("tools/call", 3, { name: "slow" }),
+          headers: { "mcp-session-id": "upstream-session" },
+        });
+        const reader = response.body!.getReader();
+        assert.isFalse((yield* Effect.promise(() => reader.read())).done);
+        return reader;
+      });
+      yield* route([tasks]);
+      yield* check("tasks", 200, "initialize");
+      const kept = yield* stream();
+      yield* route([tasks, direct]);
+      yield* check("tasks", 200);
+      yield* route([tasks, direct, other]);
+      yield* check("tasks", 200);
+      yield* check("other", 404);
+      yield* check("other", 200, "initialize");
+      upstream.releaseHeld();
+      assert.isTrue((yield* Effect.promise(() => kept.read())).done);
+      const changed = { ...other, transport: { ...other.transport, headers: [] } };
+      yield* route([tasks, changed]);
+      yield* route([tasks, other]);
+      yield* check("other", 404);
+      yield* check("tasks", 200);
+      yield* route([tasks]);
+      yield* check("tasks", 200);
+      yield* route([tasks, other]);
+      yield* check("other", 200, "initialize");
+      const ended = yield* stream();
+      yield* route([other]);
+      assert.isTrue((yield* Effect.promise(() => ended.read())).done);
+      yield* route([tasks, other]);
+      yield* check("tasks", 404);
+      yield* check("other", 200);
+      yield* routeFor(gateway, threadB, "b", other);
+      assert.strictEqual((yield* request("other", "tools/call", "session-b")).status, 404);
+      yield* route([other], ProviderInstanceId.make("another"));
+      yield* route([other]);
+      yield* check("other", 404);
+      yield* check("other", 200, "initialize");
+      yield* route([other], claude, "credential-a-old");
+      yield* route([other]);
+      yield* check("other", 404);
+    }).pipe(Effect.scoped),
+  );
 
   it.live("gives an agent a caller-identity server only through the gateway", () =>
     Effect.gen(function* () {
