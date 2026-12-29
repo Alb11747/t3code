@@ -133,7 +133,12 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
-import { queueSelectionUpdates, refusalNotice, selfSelection } from "./PendingSelection.fork.ts";
+import {
+  queueSelectionUpdates,
+  readSelectionQueue,
+  refusalNotice,
+  selfSelection,
+} from "./PendingSelection.fork.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -4564,10 +4569,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     now: DateTime.Utc,
   ) {
-    const projection = yield* getProjectionWithPendingEvents(commandThreadId(command), events, {
-      omitNodes: true,
-      recentCommandRuns: { keepRunIds: [], omitOlderCompletedRuns: true },
-    });
+    const threadId = commandThreadId(command);
+    const projection = yield* readSelectionQueue(
+      projectionStore,
+      threadId,
+      yield* Ref.get(events),
+    ).pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     const append = emit(events, command);
     for (const group of queueSelectionUpdates(
       projection,
