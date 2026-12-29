@@ -18,6 +18,7 @@ import * as TestClock from "effect/testing/TestClock";
 import {
   CheckpointScopeId,
   CommandId,
+  ContextHandoffId,
   ContextTransferId,
   EnvironmentId,
   MessageId,
@@ -9300,8 +9301,49 @@ it.effect.each(["schedule", "main"] as const)(
         yield* finishBatchFixtureTurn(h, threadId, 0);
         const main = h.started[0]!;
         const now = yield* DateTime.now;
+        const { thread } = yield* engine.getThreadProjection(threadId);
+        const parentThreadId = ThreadId.make("parent");
         yield* sink.write({
           events: [
+            {
+              id: EventId.make("side-chat"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...thread,
+                lineage: {
+                  parentThreadId,
+                  rootThreadId: parentThreadId,
+                  relationshipToParent: "fork",
+                  sideChat: true,
+                },
+              },
+            },
+            {
+              id: EventId.make("digest"),
+              type: "context-handoff.updated",
+              threadId,
+              runId: main.runId,
+              occurredAt: now,
+              payload: {
+                id: ContextHandoffId.make("digest"),
+                transferId: ContextTransferId.make("parent-transfer"),
+                threadId,
+                targetRunId: main.runId,
+                fromProviderThreadIds: [],
+                toProviderThreadId: main.providerThread.id,
+                coveredRunOrdinals: { from: 1, to: 1 },
+                strategy: "manual_context",
+                status: "ready",
+                summaryMessageId: null,
+                summaryText: "PARENT-DIGEST-SENTINEL",
+                delivery: { nativeThreadId: "original", status: "injected", itemIds: [] },
+                createdByProviderInstanceId: null,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
             turnItemUpdatedEvent(
               "summary",
               withSummary(
@@ -9430,7 +9472,11 @@ it.effect.each(["schedule", "main"] as const)(
           assert.include(prompt, "BLUE-ANSWER");
           assert.include(prompt, "SIDE-CONTEXT");
           assert.notInclude(prompt, "MAIN-SUMMARY-SENTINEL");
-        } else assert.include(prompt, "MAIN-SUMMARY-SENTINEL");
+          assert.notInclude(prompt, "PARENT-DIGEST-SENTINEL");
+        } else {
+          assert.include(prompt, "MAIN-SUMMARY-SENTINEL");
+          assert.include(prompt, "PARENT-DIGEST-SENTINEL");
+        }
       }).pipe(Effect.provide(h.layer));
     }),
 );

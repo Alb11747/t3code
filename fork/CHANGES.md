@@ -9,7 +9,7 @@ than the fork's fix. Keep each entry on a single line; the sync script deletes
 the line of a change whose upstream PR merged. Closing an issue alone does not
 revert a patch. See `fork/README.md` for how to add or drop an entry.
 
-- `fix(server): isolate scheduled conversation recovery after resume fails`: Keep the main conversation and its private compaction summary out of a replacement session answering a schedule's question. No configuration.
+- `fix(server): isolate scheduled conversation recovery after resume fails`: Keep the main conversation, its private compaction summary and any side chat parent digest out of a replacement session answering a schedule's question. No configuration.
 - `fix(claude): deliver messages during background work after MCP additions`: [#333](https://github.com/Alb11747/t3code/issues/333) keeps the original tools until protected work clears, with all original servers and other policy checks intact. Related [upstream #64463](https://github.com/pingdotgg/t3code/pull/64463) also defers removals. No configuration.
 - `fix(server): retain unchanged MCP gateway sessions on reroute`: [#333](https://github.com/Alb11747/t3code/issues/333) keeps session ownership and open relays per routed server while its full upstream configuration, provider and credential match. Removals, settings changes and sign-out still interrupt active calls. No configuration.
 - `test(web): give the Auto balance fixture an online network signal`: The two-machine test supplies its own browser connectivity state so both fake machines can connect in the isolated runner. Fork-only. Issue and PR: none. Config: none.

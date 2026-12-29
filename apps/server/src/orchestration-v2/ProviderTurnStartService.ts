@@ -3207,6 +3207,11 @@ export const layer: Layer.Layer<
               .pipe(Effect.map((records) => records.runs))
           : Effect.succeed(projection.runs),
       );
+      // History and the separately delivered parent digest share one destination. Recovery
+      // can identify a scheduled session whose first run fell outside the start projection.
+      let scheduledDestination =
+        providerMessage.askingProviderThreadId === providerThread.id ||
+        (activeSideChatHandoffs.length > 0 && continuedScheduledSession(run));
       const prepareRecoveryHandoff = Effect.fn("ProviderTurnStartService.prepareRecoveryHandoff")(
         function* () {
           const runs = yield* handoffRuns;
@@ -3221,25 +3226,22 @@ export const layer: Layer.Layer<
               .filter((source) => isScheduledFreshRun(source, prompts))
               .map((source) => source.id),
           );
-          // A failed native resume must not expand a schedule's question into the main conversation.
-          const sideSession =
-            providerMessage.askingProviderThreadId === providerThread.id ||
-            runs.some(
-              (source) =>
-                source.ordinal === providerThread.firstRunOrdinal && sideRuns.has(source.id),
-            );
-          const includePrefix = !sideSession && boundary === 0;
+          scheduledDestination ||= runs.some(
+            (source) =>
+              source.ordinal === providerThread.firstRunOrdinal && sideRuns.has(source.id),
+          );
+          const includePrefix = !scheduledDestination && boundary === 0;
           const from = Math.max(
             1,
             boundary,
-            sideSession ? (providerThread.firstRunOrdinal ?? 1) : 1,
+            scheduledDestination ? (providerThread.firstRunOrdinal ?? 1) : 1,
           );
           // One kept-run predicate feeds both the stored range and the item filter below, so
           // coverage cannot claim a run the filter excludes. Seeding at `from` preserves
           // `to >= from` when no kept run exists.
           const isIncludedRun = (source: OrchestrationV2Run) =>
             source.ordinal >= from &&
-            (!sideSession || source.providerThreadId === providerThread.id) &&
+            (!scheduledDestination || source.providerThreadId === providerThread.id) &&
             source.ordinal < run.ordinal &&
             source.status !== "rolled_back";
           const includedRunIds = new Set<OrchestrationV2Run["id"]>();
@@ -3260,7 +3262,7 @@ export const layer: Layer.Layer<
               (yield* projectionStore.getProviderSwitchHistory(
                 input.threadId,
                 [...includedRunIds, ...(includePrefix ? [null] : [])],
-                sideSession
+                scheduledDestination
                   ? undefined
                   : {
                       excludeSideSessions: prompts.flatMap((item) =>
@@ -4090,7 +4092,7 @@ export const layer: Layer.Layer<
             all.findIndex((other) => other.id === attachment.id) === index,
         );
       const sideChatHandoffForThread = (targetThread: OrchestrationV2ProviderThread) => {
-        if (run.freshContext === true) return undefined;
+        if (run.freshContext === true || scheduledDestination) return undefined;
         if (sideChatHandoff !== undefined) return sideChatHandoff;
         if (contextBoundary > 0) return undefined;
         const hasFullSummary = effectiveHandoffs.some(
