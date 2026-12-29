@@ -1898,6 +1898,34 @@ it.effect("registers a linked source, batches its replay once and stops after re
       ReportToNotices.ReportToNotices,
     );
     const outbox = yield* EffectOutbox.EffectOutboxV2;
+    // Build the subscription index from disk only after both forks exist, as on restart.
+    const point = yield* finishTurn(childId, "fork-point");
+    const forks = [ThreadId.make("ordinary-fork"), ThreadId.make("side-chat")];
+    for (const targetThreadId of forks) {
+      yield* engine.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make(`fork:${targetThreadId}`),
+        sourceThreadId: childId,
+        targetThreadId,
+        sourcePoint: { type: "run", runId: point.runId },
+        sideChat: targetThreadId === forks[1],
+        createdBy: "user",
+        creationSource: "web",
+      });
+    }
+    const rebuilt = yield* engine.getSubscriptions;
+    expect(rebuilt.linkedSources.has(childId)).toBe(true);
+    for (const fork of forks) {
+      const ended = yield* finishTurn(fork, `private-${fork}`);
+      yield* notices.handle(ended);
+      const job =
+        EffectOutbox.peerReportEffectPrefix(registration!, "send") +
+        subscriptionNoticeId(reviewerId, fork, ended.runId);
+      expect(yield* outbox.get(job)).toEqual(Option.none());
+      expect(rebuilt.linkedSources.has(fork)).toBe(false);
+      expect((yield* inboxOf(fork)).thread.linkedSubscribers).toBeUndefined();
+    }
+    expect((yield* inboxOf(childId)).thread.linkedSubscribers).toEqual([registration]);
     const enqueue = (id: string) =>
       Effect.gen(function* () {
         const route = (yield* inboxOf(childId)).thread.linkedSubscribers![0]!;
