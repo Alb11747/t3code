@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AuthSessionId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
@@ -15,6 +15,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 
 import packageJson from "../../../../package.json" with { type: "json" };
+import { SessionStore } from "../../../auth/SessionStore.ts";
 import { resolveMirrorVersion, resolveNewestVersion } from "../../../cli/update.ts";
 import { forkLineageRefusal } from "../../../cloud/selfUpdate.fork.ts";
 import { ServerSelfUpdate } from "../../../cloud/selfUpdate.ts";
@@ -47,7 +48,30 @@ export const handler = McpToolAccess.either(
     Effect.flatMap(local(environmentId), (service) => service.check),
   ),
   McpToolAccess.writesEnvironment(({ environmentId }: Input, recheck) =>
-    Effect.flatMap(local(environmentId), (service) => service.install(recheck)),
+    Effect.gen(function* () {
+      const service = yield* local(environmentId);
+      // Environment writes reload thread modes, but an outside client's ceiling is request-scoped.
+      const authorize = recheck.pipe(
+        Effect.flatMap(({ scope }) =>
+          scope.client === undefined
+            ? Effect.void
+            : service.verifyActive(AuthSessionId.make(scope.client.sessionId)).pipe(
+                Effect.tapError((error) =>
+                  Effect.logDebug("Update session check failed", { reason: error._tag }),
+                ),
+                Effect.mapError(
+                  () =>
+                    new OrchestratorMcpFailure({
+                      code: "capability_denied",
+                      message: "Cannot confirm an active MCP session.",
+                    }),
+                ),
+              ),
+        ),
+      );
+      yield* authorize;
+      return yield* service.install(authorize);
+    }),
   ),
 );
 
@@ -89,7 +113,13 @@ export const make = Effect.fn("AgentUpdate.make")(function* (options: {
   const { installedVersion, desktop, blocked, updater } = options;
   const check =
     blocked === undefined
-      ? options.check
+      ? options.check.pipe(
+          Effect.map((report) => {
+            if (report.availableVersion === null) return report;
+            const reason = forkLineageRefusal(installedVersion, report.availableVersion);
+            return reason ? { ...report, availableVersion: null, status: reason } : report;
+          }),
+        )
       : Effect.succeed({
           installedVersion,
           availableVersion: null,
@@ -100,7 +130,7 @@ export const make = Effect.fn("AgentUpdate.make")(function* (options: {
   ) {
     if (blocked !== undefined) return yield* refused(blocked);
     // Without a channel the desktop checks its own feed. Its last report may be stale.
-    const available = desktop ? undefined : yield* check;
+    const available = desktop ? undefined : yield* options.check;
     if (available?.availableVersion === null) return available;
     const targetVersion = available?.availableVersion ?? installedVersion;
     const refusal = forkLineageRefusal(installedVersion, targetVersion);
@@ -149,10 +179,10 @@ export const make = Effect.fn("AgentUpdate.make")(function* (options: {
     return {
       installedVersion,
       availableVersion: result.targetVersion,
-      status: "Restarting. This turn resumes if recovery is enabled and safe.",
+      status: "Launcher accepted. Update pending. Stop now. Verify the version after recovery.",
     };
   });
-  return AgentUpdate.of({
+  return {
     check,
     install: Effect.fn("AgentUpdate.install")(function* <R>(
       recheck: Effect.Effect<unknown, OrchestratorMcpFailure, R>,
@@ -161,7 +191,7 @@ export const make = Effect.fn("AgentUpdate.make")(function* (options: {
       if (Option.isNone(result)) return yield* refused("A T3 Code update is already in progress.");
       return result.value;
     }),
-  });
+  };
 });
 
 export const layer = Layer.effect(
@@ -182,7 +212,7 @@ export const layer = Layer.effect(
     const blocked = supported
       ? managedUpdateRefusal(policy.document, desktop ? undefined : channel)
       : "This server cannot update itself. Use the desktop app or background service.";
-    return yield* make({
+    const service = yield* make({
       installedVersion,
       desktop,
       blocked,
@@ -212,10 +242,12 @@ export const layer = Layer.effect(
             }),
           ),
     });
+    return AgentUpdate.of({ ...service, verifyActive: (yield* SessionStore).verifyActive });
   }),
 );
 
 export const layerTest = Layer.succeed(AgentUpdate, {
+  verifyActive: Effect.fn("AgentUpdate.verifyActive")(() => Effect.die("Unexpected session check")),
   check: Effect.die("Unexpected T3 update check"),
   install: Effect.fn("AgentUpdate.install")(() => Effect.die("Unexpected T3 install")),
 });

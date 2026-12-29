@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -29,6 +30,15 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as Toolkit from "effect/ai/Toolkit";
+import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
+import { liveThreadsLayer } from "../mcp/McpToolAccess.testkit.ts";
+import * as McpToolAccess from "../mcp/McpToolAccess.ts";
+import {
+  AgentUpdate as UpdateService,
+  UpdateTool,
+} from "../mcp/toolkits/environment/updateTool.fork.ts";
+import { ThreadManagementService } from "./ThreadManagementService.ts";
 import * as AgentUpdate from "../mcp/toolkits/environment/agentUpdate.fork.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ServerActivation } from "../serverActivation.ts";
@@ -565,37 +575,91 @@ const runStates = (threadId: ThreadId) =>
     );
   });
 
-it.effect("resumes the calling turn once after a desktop updater handoff", () =>
-  Effect.gen(function* () {
-    const threadId = ThreadId.make("update-caller");
-    yield* createWatchingThread(threadId, 1);
-    yield* send(threadId, "update", "start_immediately");
-    yield* (yield* EventSink.EventSinkV2).write({ events: yield* resumableTurnEvents(threadId) });
-    const accepted = yield* Deferred.make<string>();
-    const service = yield* AgentUpdate.make({
-      installedVersion: "1.0.0",
-      desktop: true,
-      blocked: undefined,
-      check: Effect.die("Install asks the desktop to check its own feed"),
-      prepare: () => Effect.succeed({ sent: [], skipped: [], timedOut: false }),
-      updater: {
-        update: () =>
-          Effect.succeed({
-            method: "desktop-app",
-            targetVersion: "1.0.1",
-            desktopUpdateToken: "handoff",
+it.effect.each(["desktop-app", "boot-service"] as const)(
+  "resumes the calling turn once after a %s handoff",
+  (method) =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("update-caller");
+      yield* createWatchingThread(threadId, 1);
+      yield* send(threadId, "update", "start_immediately");
+      yield* (yield* EventSink.EventSinkV2).write({ events: yield* resumableTurnEvents(threadId) });
+      const desktop = method === "desktop-app";
+      const accepted = yield* Deferred.make<string>();
+      const service = yield* AgentUpdate.make({
+        installedVersion: "1.0.0",
+        desktop,
+        blocked: undefined,
+        check: desktop
+          ? Effect.die("Install asks the desktop to check its own feed")
+          : Effect.succeed({
+              installedVersion: "1.0.0",
+              availableVersion: "1.0.1",
+              status: "available",
+            }),
+        prepare: () => Effect.succeed({ sent: [], skipped: [], timedOut: false }),
+        updater: {
+          update: Effect.fnUntraced(function* ({ targetVersion }, progress) {
+            if (desktop) return { method, targetVersion: "1.0.1", desktopUpdateToken: "handoff" };
+            assert.equal(targetVersion, "1.0.1");
+            assert.isDefined(progress);
+            yield* progress("installing");
+            yield* Deferred.succeed(accepted, "launcher");
+            return { method, targetVersion, updateId: "launcher" };
           }),
-        commitDesktopUpdate: (id) =>
-          Deferred.succeed(accepted, id).pipe(Effect.andThen(Effect.never)),
-      },
-    });
-    const caller = yield* service.install(Effect.void).pipe(Effect.forkChild);
-    assert.equal(yield* Deferred.await(accepted), "handoff");
-    yield* Fiber.interrupt(caller);
-    yield* (yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService).recover;
-    yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).runOnce();
-    assert.sameMembers(yield* runStates(threadId), ["cancelled", "starting resume of 0"]);
-  }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }))),
+          commitDesktopUpdate: (id) =>
+            Deferred.succeed(accepted, id).pipe(Effect.andThen(Effect.never)),
+        },
+      });
+      const tools = Toolkit.make(UpdateTool);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const install = Effect.gen(function* () {
+        const toolkit = yield* tools;
+        return yield* toolkit
+          .handle("t3_update", { action: "install" })
+          .pipe(Stream.unwrap, Stream.runCollect);
+      }).pipe(
+        Effect.updateService(ThreadManagementService, (threads) => ({
+          ...threads,
+          getThreadShell: orchestrator.getThreadShell,
+        })),
+        Effect.provide(
+          Layer.merge(
+            liveThreadsLayer,
+            McpToolAccess.HandlersLayer.layer(
+              McpToolAccess.toLayer(tools, { t3_update: AgentUpdate.handler }),
+            ),
+          ),
+        ),
+        Effect.provideService(UpdateService, {
+          ...service,
+          verifyActive: () => Effect.die("Unexpected client"),
+        }),
+        Effect.provideService(McpInvocationContext, {
+          environmentId: EnvironmentId.make("local"),
+          requestNamespace: "thread:update-caller",
+          thread: { threadId, providerSessionId: threadId, providerInstanceId: instanceId },
+          client: undefined,
+          capabilities: new Set(["orchestration" as const]),
+          issuedAt: 0,
+        }),
+      );
+      if (desktop) {
+        const caller = yield* install.pipe(Effect.forkChild);
+        assert.equal(yield* Deferred.await(accepted), "handoff");
+        yield* Fiber.interrupt(caller);
+      } else {
+        const replies = yield* install;
+        const reply = replies.at(-1)?.result;
+        assert.isDefined(reply);
+        assert("status" in reply);
+        assert.match(reply.status, /pending/);
+        assert.equal(yield* Deferred.await(accepted), "launcher");
+        assert.deepEqual(yield* runStates(threadId), ["running"]);
+      }
+      yield* (yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService).recover;
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).runOnce();
+      assert.sameMembers(yield* runStates(threadId), ["cancelled", "starting resume of 0"]);
+    }).pipe(Effect.provide(makeLayerTest({ continueThreadsAfterServerUpdate: true }))),
 );
 
 // Any other automatic message took the place of the resumed turn in the same way.

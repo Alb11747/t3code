@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
+import type { SessionStore } from "../../../auth/SessionStore.ts";
 import { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
 import { McpInvocationContext } from "../../McpInvocationContext.ts";
 
@@ -20,6 +21,7 @@ export const refused = (message: string) =>
 export class AgentUpdate extends Context.Service<
   AgentUpdate,
   {
+    readonly verifyActive: SessionStore["Service"]["verifyActive"];
     readonly check: Effect.Effect<typeof Status.Type, OrchestratorMcpFailure>;
     readonly install: <R>(
       recheck: Effect.Effect<unknown, OrchestratorMcpFailure, R>,
@@ -29,7 +31,7 @@ export class AgentUpdate extends Context.Service<
 
 export const UpdateTool = Tool.make("t3_update", {
   description:
-    "Check or install T3 Code here. Successful install (live full-access/default) ends this turn. It resumes after restart if recovery is enabled and safe.",
+    "Check or install T3 Code here (install needs live full-access/default). On acceptance, stop. Restart may interrupt you. If recovery resumes you, verify the version.",
   parameters: Schema.Struct({
     action: Schema.Literals(["check", "install"]),
     // A distinct schema keeps this local even when the caller supplies a target.
