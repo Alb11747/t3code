@@ -1,13 +1,15 @@
 import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts/orchestrationV2";
 
+export const SUMMARY_BYTES = 100_000;
+
 // Both renderers escape text, so measure the same serialized form as the other history.
-// Keep at least half the remaining space for recent activity after the newest request and reply.
+// The caller has already reserved the newest instruction and reply.
 export function fitSummary(
   message: OrchestrationV2HistoricalMessage,
   remaining: number,
   cost: (value: OrchestrationV2HistoricalMessage) => number,
 ) {
-  const limit = Math.floor(remaining / 2);
+  const limit = Math.min(SUMMARY_BYTES, remaining);
   if (cost(message) <= limit) return message;
   const shortened = (length: number) => ({
     ...message,

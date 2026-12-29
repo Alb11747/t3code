@@ -537,6 +537,49 @@ const claude = {
   driver: ProviderDriverKind.make("claudeAgent"),
 };
 const claudeSelection = { instanceId: claude.instanceId, model: "claude-opus-5-6" };
+
+effectIt.effect(
+  "continues on Claude after Codex runs out of quota without asking Codex for a summary",
+  () =>
+    Effect.gen(function* () {
+      const { start, read, started, startAttempt, threadId, orchestrator, projection } =
+        yield* prepareStart({
+          switchTargets: [claude],
+          quotaWait: "return-error",
+          check: ({ modelSelection }) =>
+            Effect.succeed(
+              modelSelection.instanceId === claude.instanceId
+                ? { status: "available" }
+                : { status: "limited", resetAt: null },
+            ),
+        });
+      yield* start;
+      expect((yield* read).status).toBe("failed");
+      expect(started).toHaveLength(0);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        threadId,
+        commandId: CommandId.make("escape"),
+        messageId: MessageId.make("message:escape"),
+        text: "Continue from the handoff note.",
+        attachments: [],
+        modelSelection: claudeSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const runId = (yield* projection).runs.at(-1)!.id;
+      yield* startAttempt({ threadId, runId });
+      expect(started).toHaveLength(1);
+      expect(started[0]?.providerThread.providerInstanceId).toBe(claude.instanceId);
+      expect(started[0]?.message.text.split("Continue from the handoff note.")).toHaveLength(2);
+      const notices = (yield* projection).turnItems.filter(
+        (entry) => entry.type === "system_notice" && entry.title === "Provider handoff",
+      );
+      expect(notices).toMatchObject([{ message: expect.stringContaining("No summary included.") }]);
+    }),
+);
+
 type SavedFunding = Pick<
   OrchestrationV2ThreadProjection["thread"],
   "planUsageOnly" | "codexFunding" | "codexQuotaWait"

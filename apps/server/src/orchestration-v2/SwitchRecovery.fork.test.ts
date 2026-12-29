@@ -25,6 +25,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapterSupport.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { CODEX_COMPACTION_LOOP_CODE } from "./Adapters/CodexCompactionLoop.fork.ts";
+import { withSummary } from "./CompactionSummary.fork.ts";
 import { compactionLoopContinuationId } from "./CompactionLoopRecovery.fork.ts";
 import { EffectOutboxV2 } from "./EffectOutbox.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
@@ -743,6 +744,37 @@ it.effect.each([
             completedAt: null,
           },
         });
+        yield* store.apply(
+          turnItemUpdatedEvent(
+            "interrupted-compaction",
+            withSummary(
+              makeTurnItem(threadId, TurnItemId.make("interrupted-summary"), now, {
+                type: "compaction",
+                driver: ProviderDriverKind.make("claudeAgent"),
+                ordinal: 8,
+                nodeId: target.rootNodeId,
+                runId: target.id,
+                providerThreadId: target.providerThreadId,
+              }),
+              "saved before interruption",
+            ),
+          ),
+        );
+        if (scenario === "send now") {
+          yield* store.apply(
+            turnItemUpdatedEvent(
+              "uncaptured-compaction",
+              makeTurnItem(threadId, TurnItemId.make("newer-summary"), now, {
+                type: "compaction",
+                driver: ProviderDriverKind.make("claudeAgent"),
+                ordinal: 9,
+                nodeId: target.rootNodeId,
+                runId: target.id,
+                providerThreadId: target.providerThreadId,
+              }),
+            ),
+          );
+        }
         const commandId = CommandId.make("steer-C");
         const targetRunId = target.id;
         if (scenario === "send now") {
@@ -772,6 +804,16 @@ it.effect.each([
         }
         const effects = yield* outbox.listByCommandId(commandId);
         expect(effects.filter((e) => e.request.type === "provider-turn.restart")).toHaveLength(1);
+        if (cross) {
+          const history = (yield* read).contextHandoffs.findLast(
+            (h) => h.targetRunId === targetRunId,
+          )?.history;
+          expect(history?.messages[0]?.text).toContain("saved before interruption");
+          expect(history?.coverage.includes("newer Claude compaction")).toBe(
+            scenario === "send now",
+          );
+          expect(history?.messages.some((message) => message.text === "C")).toBe(false);
+        }
         const restarted = (yield* read).runs.find((r) => r.id === targetRunId)!;
         expect(restarted).toMatchObject({
           status: "starting",

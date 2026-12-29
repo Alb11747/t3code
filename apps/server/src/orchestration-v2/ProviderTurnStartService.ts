@@ -60,7 +60,7 @@ import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCi
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import { takePreparedSummary, withSummary } from "./CompactionSummary.fork.ts";
+import { handoffNotice, takePreparedSummary, withSummary } from "./CompactionSummary.fork.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -114,7 +114,7 @@ import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.t
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
-  handoffBudget,
+  handoffBudgets,
   handoffWindow,
   attachmentTokenAllowance,
   estimateTextTokens,
@@ -3105,7 +3105,7 @@ export const layer: Layer.Layer<
           retryAttachments?: ReadonlyArray<ChatAttachment>,
         ) {
           const attachments = promptAttachments;
-          return handoffBudget({
+          return handoffBudgets({
             tokenCap,
             modelContextWindow,
             userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
@@ -4430,6 +4430,7 @@ export const layer: Layer.Layer<
       const persistHandoff = Effect.fn("ProviderTurnStartService.persist")(function* (
         handoff: OrchestrationV2ContextHandoff,
         firstWrite = false,
+        notice?: string,
       ) {
         const updatedAt = yield* DateTime.now;
         const { history: _history, ...record } = handoff;
@@ -4448,6 +4449,17 @@ export const layer: Layer.Layer<
                 ? { ...handoff, updatedAt }
                 : { ...record, summaryText: "", bodyOmitted: true, updatedAt },
             },
+            ...(notice === undefined
+              ? []
+              : [
+                  handoffNotice(
+                    yield* idAllocator.allocate.event({ threadId }),
+                    run,
+                    projection.turnItems,
+                    updatedAt,
+                    notice,
+                  ),
+                ]),
           ],
         });
       });
@@ -4469,6 +4481,7 @@ export const layer: Layer.Layer<
           const unstoredHandoffIds = new Set(retryHandoffIds);
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
+            forkTransferIds,
             deferInline: compact || slashCommand,
             providerThread: targetThread,
             runId: run.id,
@@ -4483,8 +4496,8 @@ export const layer: Layer.Layer<
                       ...history,
                     }),
                 }),
-            persist: (handoff) =>
-              persistHandoff(handoff, unstoredHandoffIds.has(handoff.id)).pipe(
+            persist: (handoff, notice) =>
+              persistHandoff(handoff, unstoredHandoffIds.has(handoff.id), notice).pipe(
                 Effect.tap(() => Effect.sync(() => unstoredHandoffIds.delete(handoff.id))),
               ),
           });

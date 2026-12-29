@@ -1,13 +1,21 @@
-import type { RunId } from "@t3tools/contracts/baseSchemas";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
+import type { EventId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
 import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
   OrchestrationV2HistoricalMessage,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { PostCompactHookInput } from "@anthropic-ai/claude-agent-sdk";
 
 type Compaction = Extract<OrchestrationV2TurnItem, { type: "compaction" }>;
-type Summary = { readonly text: string; readonly through?: number; readonly sourceRunId?: RunId };
+type Summary = {
+  readonly text: string;
+  readonly through?: number;
+  readonly sourceRunId?: RunId;
+  readonly gap?: boolean;
+};
 
 // The adapter and projection writer share an in-process value. Neither the provider event
 // logger nor the client/event codecs serialize symbol keys.
@@ -21,8 +29,9 @@ export function withSummary<T extends object>(
   text: string | undefined,
   through?: number,
   sourceRunId?: RunId,
+  gap = false,
 ) {
-  return text?.trim() ? { ...item, [summary]: { text, through, sourceRunId } } : item;
+  return text?.trim() ? { ...item, [summary]: { text, through, sourceRunId, gap } } : item;
 }
 
 export function takePreparedSummary<T extends object>(value: T) {
@@ -152,7 +161,7 @@ export function summarizedHistory(items: readonly ProviderSwitchHistoryItem[], s
       status: item.status,
       kind: "compaction",
     };
-    return { first, through, threadId: item.threadId };
+    return { first, through, threadId: item.threadId, gap: saved.gap };
   }
   return undefined;
 }
@@ -161,4 +170,68 @@ export function summarizedHistory(items: readonly ProviderSwitchHistoryItem[], s
 export function restoreSummary(decoded: object, original: object) {
   const saved = summaryOf(original);
   if (saved) Object.assign(decoded, { [summary]: saved });
+}
+
+export const summaryGap = "A newer Claude compaction has no saved summary.";
+
+export const messageRecovery = (threadId: string) =>
+  `For original messages use t3_thread_read({threadId:${JSON.stringify(threadId)},view:"messages",afterPosition:-1,includeOriginalMessages:true}). While hasMore, pass nextPosition as afterPosition.`;
+
+export function handoffStatus(
+  messages: readonly OrchestrationV2HistoricalMessage[],
+  omitted: number,
+  gap: boolean,
+  threadId: string,
+) {
+  const summary = messages.find((message) => message.kind === "compaction");
+  const shortened = summary?.text.endsWith("[Summary shortened to fit the handoff.]");
+  const state = !summary
+    ? "No summary included"
+    : shortened
+      ? "Shortened Claude summary"
+      : "Full Claude summary";
+  return [
+    state + ".",
+    ...(gap ? [summaryGap] : []),
+    ...(omitted ? [`${omitted} history ${omitted === 1 ? "item" : "items"} omitted.`] : []),
+    ...(shortened || gap || !summary ? [messageRecovery(threadId)] : []),
+  ].join(" ");
+}
+
+export function handoffNotice(
+  id: EventId,
+  run: OrchestrationV2Run,
+  turnItems: readonly OrchestrationV2TurnItem[],
+  updatedAt: OrchestrationV2TurnItem["updatedAt"],
+  message: string,
+): OrchestrationV2DomainEvent {
+  const { threadId, id: runId, rootNodeId, providerThreadId, providerInstanceId } = run;
+  return {
+    id,
+    type: "turn-item.updated",
+    threadId,
+    runId,
+    providerInstanceId,
+    occurredAt: updatedAt,
+    payload: {
+      id: derive.runSignalTurnItem({ runId, signal: "handoff-coverage" }),
+      threadId,
+      runId,
+      nodeId: rootNodeId,
+      providerThreadId,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal:
+        turnItems.reduce((n, item) => (item.runId === runId ? Math.max(n, item.ordinal) : n), 0) +
+        1,
+      status: "completed",
+      startedAt: updatedAt,
+      completedAt: updatedAt,
+      updatedAt,
+      type: "system_notice",
+      title: "Provider handoff",
+      message,
+    },
+  };
 }

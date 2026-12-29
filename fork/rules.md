@@ -138,7 +138,7 @@ A loop failure holds the queue and new automation, including agent sends and Sen
 
 Committed provider handoffs never appear pending. Switches preserve queued input, permissions and separate provider credentials. Failures are visible without lost or duplicate continuations. Only the verified thread itself can defer a busy provider switch. The latest choice survives restart and applies after the turn and any prerequisite compaction, before the next prompt. A refusal clears the choice and explains why once, preserving the current provider and queue holds.
 
-A provider handoff starts with the latest readable Claude summary that covers unseen conversation, followed by later messages. Preserve the latest request and mark any shortening. Only completed main-conversation compactions after the last clear and outside rolled-back runs qualify. Keep summaries out of client timelines. Without a usable summary, keep the existing history selection.
+A provider handoff starts with the latest readable Claude summary that covers unseen conversation, followed by later messages. Reserve the current request first. Give the summary a separate allowance within the receiving context window and keep the newest later messages in order. Report missing or shortened summaries and history omissions after delivery. Direct readers to the original messages when a summary is incomplete. Only completed main-conversation compactions after the last clear and outside rolled-back runs qualify. Keep summaries out of client timelines. Without a usable summary, keep the existing history selection.
 
 ### scheduled-side-conversation
 

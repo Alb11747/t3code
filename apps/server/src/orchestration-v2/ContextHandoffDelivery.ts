@@ -1,3 +1,4 @@
+import { handoffStatus, summaryGap, messageRecovery } from "./CompactionSummary.fork.ts";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isCompactionCommandMessage,
@@ -9,6 +10,7 @@ import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
+  type handoffBudgets,
   historyCost,
   renderHistory,
   selectHistory,
@@ -58,13 +60,19 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly runId?: RunId;
-    readonly budget: number | Effect.Effect<number, BudgetError>;
+    readonly budget:
+      | number
+      | Effect.Effect<number | ReturnType<typeof handoffBudgets>, BudgetError>;
     readonly deferInline?: boolean;
+    readonly forkTransferIds?: ReadonlySet<string>;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
     readonly inject?: (
       history: ProviderAdapter.ProviderAdapterHistoricalContext,
     ) => Effect.Effect<boolean, InjectError>;
-    readonly persist: (handoff: OrchestrationV2ContextHandoff) => Effect.Effect<void, PersistError>;
+    readonly persist: (
+      handoff: OrchestrationV2ContextHandoff,
+      notice?: string,
+    ) => Effect.Effect<void, PersistError>;
   }) {
     const nativeThreadId = input.providerThread.nativeThreadRef?.nativeId ?? undefined;
     const pending = input.handoffs.filter(
@@ -75,7 +83,9 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     );
     if (pending.length === 0 || (input.deferInline && input.inject === undefined))
       return NOTHING_INLINE;
-    const budget = typeof input.budget === "number" ? input.budget : yield* input.budget;
+    const limits = typeof input.budget === "number" ? input.budget : yield* input.budget;
+    const budget = typeof limits === "number" ? limits : limits.history;
+    const summaryAllowance = typeof limits === "number" ? 0 : limits.total - limits.history;
     let coverage = pending
       .map(
         (handoff) =>
@@ -106,6 +116,15 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         : {}),
       text: quoteSlashCommands(message.text),
     }));
+    const hasSummary = messages.some((message) => message.kind === "compaction");
+    if (hasSummary) {
+      const recovery =
+        coverage +
+        "\nActivity reads cannot recover private summaries. " +
+        messageRecovery(input.providerThread.appThreadId ?? pending[0]!.threadId);
+      // An optional hint must not turn a tight handoff into a refused start.
+      if (historyCost([], recovery) + 512 <= budget) coverage = recovery;
+    }
     const attached = (index: number) => {
       const { attachedComments, attachedExcerpts } = stored[index]!;
       return {
@@ -135,44 +154,68 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         ? { attached }
         : {}),
       coverage: fullCoverage,
+      summaryAllowance,
       omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
       omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
       budget,
     });
-    if (historyCost(selected.messages, selected.context) > budget) {
+    const includesSummary = selected.messages.some((message) => message.kind === "compaction");
+    if (
+      historyCost(selected.messages, selected.context) >
+      budget + (includesSummary ? summaryAllowance : 0)
+    ) {
       if (input.deferInline) return NOTHING_INLINE;
       return yield* new ContextHandoffBudgetError();
     }
     const omittedItemIds = new Set(selected.omittedItemIds);
+    // Report the actual delivery once, after the second trim. Retry deltas have no transfer.
+    const transfer = pending.find(
+      (handoff) =>
+        handoff.transferId != null &&
+        !input.forkTransferIds?.has(handoff.transferId) &&
+        (handoff.strategy === "full_thread_summary" ||
+          handoff.strategy === "delta_since_target_last_seen"),
+    );
+    const notice =
+      transfer &&
+      handoffStatus(
+        selected.messages,
+        selected.omittedItems,
+        pending.some((handoff) => handoff.history?.coverage.includes(summaryGap)),
+        transfer.threadId,
+      );
     const persist = (status: "pending" | "injected" | "inline") =>
       Effect.forEach(
         pending,
         (handoff) =>
-          input.persist({
-            ...handoff,
-            ...(nativeThreadId === undefined
-              ? {}
-              : {
-                  delivery: {
-                    nativeThreadId,
-                    status,
-                    ...(input.runId === undefined ? {} : { runId: input.runId }),
-                    omittedItemIds: (handoff.history?.messages ?? [])
-                      .filter((message) => omittedItemIds.has(message.itemId))
-                      .map((message) => message.itemId),
-                    itemIds: selected.messages
-                      .filter((message) =>
-                        handoff.history?.messages.some(
-                          (candidate) => candidate.itemId === message.itemId,
-                        ),
-                      )
-                      .map((message) => message.itemId),
-                  },
-                }),
-          }),
+          input.persist(
+            {
+              ...handoff,
+              ...(nativeThreadId === undefined
+                ? {}
+                : {
+                    delivery: {
+                      nativeThreadId,
+                      status,
+                      ...(input.runId === undefined ? {} : { runId: input.runId }),
+                      omittedItemIds: (handoff.history?.messages ?? [])
+                        .filter((message) => omittedItemIds.has(message.itemId))
+                        .map((message) => message.itemId),
+                      itemIds: selected.messages
+                        .filter((message) =>
+                          handoff.history?.messages.some(
+                            (candidate) => candidate.itemId === message.itemId,
+                          ),
+                        )
+                        .map((message) => message.itemId),
+                    },
+                  }),
+            },
+            status !== "pending" && handoff === transfer ? notice : undefined,
+          ),
         { discard: true },
       );
-    const unsent = Effect.forEach(pending, input.persist, { discard: true });
+    const unsent = Effect.forEach(pending, (handoff) => input.persist(handoff), { discard: true });
     let offered = persist("pending");
     if (input.inject !== undefined && nativeThreadId !== undefined) {
       if (

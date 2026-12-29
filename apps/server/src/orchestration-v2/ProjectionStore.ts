@@ -9632,7 +9632,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
       if (options && runIds?.length) {
         // Only runs already selected by the handoff are eligible, including for a delta or rewind.
-        const [row] = yield* sql<PayloadRow & { text: string; through: number }>`
+        const latest = (requireSummary: boolean) =>
+          sql<PayloadRow & { text: string | null; through: number | null }>`
           SELECT payload_json, json_extract(payload_json, '$.handoffSummary') AS text,
             json_extract(payload_json, '$.summaryThrough') AS through
           FROM orchestration_v2_projection_turn_items AS item
@@ -9640,18 +9641,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE thread_id = ${threadId} AND type = 'compaction' AND status = 'completed'
             AND parent_item_id IS NULL AND ${runIdsMatchOnIndex(runIds)}
             AND provider_thread_id NOT IN (SELECT value FROM json_each(${encodeIdList(options.excludeSideSessions)}))
-            AND json_type(payload_json, '$.handoffSummary') = 'text'
+            AND json_extract(payload_json, '$.driver') = 'claudeAgent'
+            ${requireSummary ? sql`AND json_type(payload_json, '$.handoffSummary') = 'text'` : sql``}
             AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs AS source
               WHERE source.run_id = item.run_id AND source.status <> 'rolled_back'
                 AND json_extract(source.payload_json, '$.rootNodeId') = item.node_id)
           ORDER BY ordinal DESC, turn_item_id DESC LIMIT 1
         `.pipe(Effect.mapError(controlReadError(threadId)));
-        if (row) {
+        const [newest] = yield* latest(false);
+        const row = newest?.text === null ? (yield* latest(true))[0] : newest;
+        if (row?.text) {
           const item = yield* decodeTurnItemPayload(row.payload_json).pipe(
             Effect.mapError(controlReadError(threadId)),
           );
           const index = items.findIndex((candidate) => candidate.id === item.id);
-          if (index >= 0) items[index] = withSummary(item, row.text, row.through);
+          if (index >= 0)
+            items[index] = withSummary(
+              item,
+              row.text,
+              row.through ?? undefined,
+              undefined,
+              row !== newest,
+            );
         }
       }
       return items;

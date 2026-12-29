@@ -1,4 +1,4 @@
-import { fitSummary } from "./fitSummary.fork.ts";
+import { fitSummary, SUMMARY_BYTES } from "./fitSummary.fork.ts";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -126,7 +126,7 @@ export function handoffWindow(input: {
 }
 
 // One UTF-8 byte per remaining token keeps the native context window reservation pessimistic.
-export function handoffBudget(input: {
+export function handoffBudgets(input: {
   readonly tokenCap: number;
   readonly userText: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -134,7 +134,7 @@ export function handoffBudget(input: {
   readonly nativeContextEstimate: number;
   readonly modelContextWindow?: number | undefined;
   readonly retryPromptReserve?: number | undefined;
-}): number {
+}) {
   const usage = input.providerThread.contextUsage;
   const modelWindow = Math.min(
     input.modelContextWindow ?? usage?.maxTokens ?? 128_000,
@@ -157,8 +157,16 @@ export function handoffBudget(input: {
           window,
           modelWindow - Math.min(input.retryPromptReserve, Math.ceil(modelWindow / 2)),
         );
-  return Math.max(0, Math.min(handoffByteCap(input.tokenCap), limit - native - current));
+  const available = Math.max(0, limit - native - current);
+  const history = Math.min(handoffByteCap(input.tokenCap), available);
+  return { history, total: Math.min(history + SUMMARY_BYTES, available) };
 }
+
+export function handoffBudget(input: Parameters<typeof handoffBudgets>[0]): number {
+  return handoffBudgets(input).history;
+}
+
+export { SUMMARY_BYTES };
 
 export const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;
 
@@ -314,6 +322,7 @@ export function selectHistory(input: {
   readonly omittedItems?: number;
   readonly omittedItemIds?: ReadonlyArray<string>;
   readonly budget: number;
+  readonly summaryAllowance?: number;
   /** Comments and excerpts for the message at an index, asked only of messages that were selected. */
   readonly attached?: (
     index: number,
@@ -359,7 +368,13 @@ export function selectHistory(input: {
     );
   const tryAdd = (index: number) => {
     const message = messages[index];
-    if (message === undefined || selected.has(index) || message.text.length > remaining) return;
+    if (
+      message === undefined ||
+      message.kind === "compaction" ||
+      selected.has(index) ||
+      message.text.length > remaining
+    )
+      return;
     const cost = costOf(message);
     if (cost > remaining) return;
     selected.add(index);
@@ -405,14 +420,18 @@ export function selectHistory(input: {
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   const summaryIndex = messages.findLastIndex((message) => message.kind === "compaction");
   if (summaryIndex >= 0) {
-    const summary = fitSummary(messages[summaryIndex]!, remaining, costOf);
+    const allowance = Math.min(SUMMARY_BYTES, input.summaryAllowance ?? 0);
+    const summary = fitSummary(messages[summaryIndex]!, remaining + allowance, costOf);
     if (summary) {
       selected.add(summaryIndex);
       expanded.set(summaryIndex, summary);
-      remaining -= costOf(summary);
+      remaining -= Math.max(0, costOf(summary) - allowance);
     }
-  }
-  tryAdd(messages.findIndex(isInstruction));
+    // With the earlier conversation summarized, spend the tail on the newest messages.
+    for (let index = messages.length - 1; index > summaryIndex; index--) {
+      if (isTurn(messages[index]!)) tryAdd(index);
+    }
+  } else tryAdd(messages.findIndex(isInstruction));
   tryAdd(
     messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
   );
@@ -424,7 +443,7 @@ export function selectHistory(input: {
   addAttached();
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
   const omittedItemIds = messages
-    .filter((_, index) => !selected.has(index))
+    .filter((message, index) => message.kind !== "compaction" && !selected.has(index))
     .map((message) => message.itemId);
   const omittedItems = maxOmitted - selected.size;
   return {

@@ -3204,8 +3204,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const readProviderSwitchItems = (
     threadId: ThreadId,
-    runIds: ReadonlyArray<RunId>,
-    projection: OrchestrationV2ThreadProjection,
+    runIds: ReadonlyArray<RunId | null>,
+    projection: Pick<OrchestrationV2ThreadProjection, "providerThreads">,
     source: OrchestrationV2ProviderThread | undefined,
     isSideSession: ReturnType<typeof scheduledSideSessions>,
   ) =>
@@ -3227,11 +3227,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const readHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>
     projectionStore
       .getHandoffItems(threadId, runIds)
-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-
-  const readBoundedHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId>) =>
-    projectionStore
-      .getBoundedHandoffItems(threadId, runIds)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
 
   /**
@@ -11017,13 +11012,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
       const contextBoundary = contextBoundaryOrdinal(input.projection);
-      const localItems = yield* readBoundedHandoffItems(
+      // The interrupted attempt still owns the run until the restart events commit.
+      const sourceRuns = input.projection.runs.filter(
+        (run) =>
+          run.ordinal >= contextBoundary &&
+          run.ordinal < targetRun.ordinal &&
+          isHandoffSourceRun(run),
+      );
+      const localItems = (yield* readProviderSwitchItems(
         input.command.threadId,
-        contextBoundary === 0
-          ? undefined
-          : input.projection.runs
-              .filter((run) => run.ordinal >= contextBoundary)
-              .map((run) => run.id),
+        [
+          ...sourceRuns.map((run) => run.id),
+          targetRun.id,
+          ...(contextBoundary === 0 ? [null] : []),
+        ],
+        input.projection,
+        providerThread,
+        scheduledSideSessions(input.projection),
+      )).filter(
+        (item) =>
+          !("type" in item && item.type === "user_message" && item.messageId === input.messageId),
       );
       restartHandoff = yield* contextHandoffService
         .prepareProviderHandoff({
@@ -11032,13 +11040,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           transferId,
           fromProviderThreadIds: Array.from(
             new Set([
-              ...input.projection.runs.flatMap((run) =>
-                isHandoffSourceRun(run) &&
-                run.ordinal >= contextBoundary &&
-                run.ordinal < targetRun.ordinal &&
-                run.providerThreadId !== null
-                  ? [run.providerThreadId]
-                  : [],
+              ...sourceRuns.flatMap((run) =>
+                run.providerThreadId === null ? [] : [run.providerThreadId],
               ),
               providerThread.id,
             ]),

@@ -5,8 +5,11 @@ import * as Layer from "effect/Layer";
 import * as ServerConfig from "../config.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { makeProviderThread } from "../../testkit/PersistenceFixtures.ts";
+import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 import { expect, it } from "@effect/vitest";
 import {
+  ContextTransferId,
   MessageId,
   ProviderThreadId,
   ThreadId,
@@ -14,7 +17,13 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { historyCost, selectHistory } from "@t3tools/provider-core/server/handoffBudget";
+import {
+  handoffBudgets,
+  historyCost,
+  historyResponseItems,
+  selectHistory,
+  SUMMARY_BYTES,
+} from "@t3tools/provider-core/server/handoffBudget";
 import * as DateTime from "effect/DateTime";
 import {
   compactionPair,
@@ -113,6 +122,43 @@ it("keeps the summary marker and the latest instruction through a second trim", 
   }
 });
 
+it("reserves a separate measured summary allowance and keeps the newest tail in order", () => {
+  const first = summarizedHistory(
+    [withSummary(item, "界😀".repeat(14000))],
+    "full_thread_summary",
+  )!.first;
+  const tail = Array.from({ length: 12 }, (_, index) => ({
+    ...first,
+    itemId: TurnItemId.make("tail-" + index),
+    role: "user" as const,
+    kind: "user_message",
+    text: index + " " + "x".repeat(1000),
+  }));
+  const prepared = selectHistory({
+    messages: [first, ...tail],
+    coverage: "History",
+    budget: 5000,
+    summaryAllowance: SUMMARY_BYTES,
+  });
+  expect(prepared.messages[0]?.text).toBe(first.text);
+  expect(prepared.messages.slice(1)).toEqual(tail.slice(1 - prepared.messages.length));
+  expect(prepared.omittedItems).toBeGreaterThan(0);
+  expect(historyCost(prepared.messages, prepared.context)).toBeLessThanOrEqual(105000);
+  const injected = historyResponseItems(prepared.messages, prepared.context);
+  expect(Buffer.byteLength(JSON.stringify(injected[1]))).toBeGreaterThan(98000);
+  expect(Buffer.byteLength(JSON.stringify(injected[1]))).toBeLessThanOrEqual(SUMMARY_BYTES);
+  const delivered = selectHistory({
+    messages: prepared.messages,
+    coverage: "History",
+    budget: 5000,
+    summaryAllowance: 12000,
+  });
+  expect(delivered.messages[0]?.text).toContain("shortened");
+  expect(delivered.messages[0]?.text).not.toMatch(/[\uD800-\uDFFF]/u);
+  expect(delivered.messages.at(-1)).toEqual(tail.at(-1));
+  expect(historyCost(delivered.messages, delivered.context)).toBeLessThanOrEqual(17000);
+});
+
 const layerTest = ContextHandoffService.layer.pipe(
   Layer.provide(IdAllocator.layer),
   Layer.provide(NodeCrypto.layerSecureRandom),
@@ -163,5 +209,102 @@ it.effect(
         items: [message(3), marker, message(5)],
       });
       expect(delta.history?.messages.map((m) => m.text)).toEqual(["answer 3", "answer 5"]);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "reports only delivered coverage, reserves the new prompt and never offers private item reads",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const providerThread = makeProviderThread(
+        item.threadId,
+        ProviderThreadId.make("receiver"),
+        now,
+        {
+          nativeThreadRef: {
+            nativeId: "native",
+            driver: ProviderDriverKind.make("codex"),
+            strength: "strong",
+          },
+        },
+      );
+      const limits = (modelContextWindow: number, userText: string) =>
+        handoffBudgets({
+          modelContextWindow,
+          providerThread,
+          userText,
+          attachments: [],
+          tokenCap: 16000,
+          nativeContextEstimate: 0,
+        });
+      expect(limits(300000, "request")).toEqual({ history: 64000, total: 164000 });
+      expect(limits(128000, "continue")).toEqual({ history: 64000, total: 95990 });
+      expect(limits(32000, "界".repeat(6000))).toEqual({ history: 0, total: 0 });
+      for (const mode of ["full", "short", "dropped", "missing", "retry"] as const) {
+        const handoff = yield* service.prepareProviderHandoff({
+          threadId: item.threadId,
+          targetRunId: RunId.make("next"),
+          transferId: mode === "retry" ? null : ContextTransferId.make("transfer"),
+          fromProviderThreadIds: [ProviderThreadId.make("source")],
+          toProviderThreadId: providerThread.id,
+          fromProviderInstanceId: ProviderInstanceId.make("claude"),
+          toProviderInstanceId: ProviderInstanceId.make("codex"),
+          coveredRunOrdinals: { from: 1, to: 3 },
+          createdAt: now,
+          strategy: "full_thread_summary",
+          items: mode === "missing" ? [] : [withSummary(item, "界".repeat(30000))],
+        });
+        const notices: string[] = [];
+        const result = yield* deliverContextHandoffs({
+          handoffs: [handoff],
+          providerThread,
+          alreadyDeliveredItemIds: new Set(),
+          budget:
+            mode === "dropped"
+              ? 1100
+              : Effect.succeed(limits(mode === "short" ? 32000 : 300000, "continue")),
+          ...(mode === "full" ? { inject: () => Effect.succeed(true) } : {}),
+          persist: (_, notice) =>
+            Effect.sync(() => {
+              if (notice) notices.push(notice);
+            }),
+        });
+        yield* result.offered;
+        if (mode !== "full") expect(notices).toEqual([]);
+        yield* result.delivered;
+        const status = {
+          full: "Full Claude summary.",
+          short: "Shortened Claude summary.",
+          dropped: "No summary included. 1 history item omitted.",
+          missing: "No summary included.",
+          retry: undefined,
+        }[mode];
+        expect(notices.map((notice) => notice.split(" For original messages")[0])).toEqual(
+          status ? [status] : [],
+        );
+        if (mode === "dropped") {
+          expect(result.context).not.toContain("Omitted item IDs");
+          expect(result.context).not.toContain("Claude summary of earlier conversation");
+        }
+        if (mode === "short" || mode === "missing" || mode === "dropped") {
+          expect(notices[0]).toContain(
+            'view:"messages",afterPosition:-1,includeOriginalMessages:true',
+          );
+          expect(notices[0]).toContain("nextPosition as afterPosition");
+        }
+        if (mode === "short") {
+          expect(result.context).toContain("Activity reads cannot recover private summaries");
+          expect(result.context).toContain("t3_thread_read");
+        }
+      }
+      const dropped = selectHistory({
+        messages: [summarizedHistory([withSummary(item, "large")], "full_thread_summary")!.first],
+        budget: 300,
+        coverage: "History",
+      });
+      expect(dropped.omittedItems).toBe(1);
+      expect(dropped.omittedItemIds).toEqual([]);
+      expect(dropped.context).not.toContain(item.id);
     }).pipe(Effect.provide(layerTest)),
 );

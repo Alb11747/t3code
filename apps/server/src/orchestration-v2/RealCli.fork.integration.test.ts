@@ -30,6 +30,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -283,6 +284,49 @@ const withRealCli = <E>(
       ),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+it.live.skipIf(skipReason("codex") !== undefined)(
+  "injects a large summary as one historical assistant item before the next prompt",
+  () =>
+    withRealCli("codex", ({ mock, thread }) =>
+      Effect.gen(function* () {
+        yield* thread.send("before");
+        const projection = yield* thread.idle;
+        const providerThread = projection.providerThreads.at(-1)!;
+        const session = Option.getOrThrow(
+          yield* (yield* ProviderSessionManager.ProviderSessionManagerV2).get(
+            providerThread.providerSessionId!,
+          ),
+        );
+        const text = "summary start " + "界😀".repeat(14000) + " summary end";
+        assert.isTrue(
+          yield* session.injectHistory!({
+            providerThread,
+            context: "Historical context",
+            messages: [
+              {
+                kind: "compaction",
+                role: "assistant",
+                text,
+                itemId: projection.turnItems[0]!.id,
+                threadId: projection.thread.id,
+                providerThreadId: providerThread.id,
+                runId: projection.runs[0]!.id,
+                status: "completed",
+              },
+            ],
+          }),
+        );
+        yield* thread.send("after");
+        yield* thread.idle;
+        assert.isTrue(mock.requests.at(-1)?.conversation.includes(text));
+        assert.deepEqual(
+          mock.requests.map((request) => request.prompt),
+          ["before", "after"],
+        );
+      }),
+    ),
+);
 
 it.live.skipIf(skipReason("codex") !== undefined)(
   "hands off an openai conversation to cliproxy without prompting the saved route again",

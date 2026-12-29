@@ -26,6 +26,7 @@ import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
   handoffByteCap,
+  SUMMARY_BYTES,
   handoffCoverage,
   type HistoricalAttachedContext,
   historicalMessage,
@@ -39,7 +40,7 @@ import {
   formatComposerContextProviderPayload,
 } from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
-import { summarizedHistory } from "./CompactionSummary.fork.ts";
+import { summarizedHistory, summaryGap } from "./CompactionSummary.fork.ts";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type {
   HandoffHistoryItem,
@@ -800,9 +801,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const omittedRuns = new Map(
         unread.flatMap((item) => (item.runId === null ? [] : [[item.runId, item.ordinal]])),
       );
-      const coverage = handoffCoverage(input);
-      const commented = new Map<string, OrchestrationV2TurnItem>();
       const summary = summarizedHistory(input.items, input.strategy);
+      const coverage = handoffCoverage(input) + (summary?.gap ? "\n" + summaryGap : "");
+      const commented = new Map<string, OrchestrationV2TurnItem>();
       const select = (prefix: typeof summary) =>
         selectHistory({
           messages: [
@@ -835,6 +836,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coverage,
           omittedItems: unread.length,
           budget: historyBudget,
+          summaryAllowance: prefix ? SUMMARY_BYTES : 0,
         });
       let selected = select(summary);
       if (summary && selected.messages[0]?.kind !== "compaction") selected = select(undefined);
