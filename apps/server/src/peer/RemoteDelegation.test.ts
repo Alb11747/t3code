@@ -309,7 +309,10 @@ const boxToolkitLayer = (
       if ((yield* Ref.get(thread.launched)) !== threadId) return null;
       const linkOrigin = yield* Ref.get(thread.linkOrigin);
       return {
-        ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
+        ...liveThreadShell(threadId, {
+          runtimeMode: "full-access",
+          activeRunId: (yield* Ref.get(thread.runless)) ? null : runId,
+        }),
         projectId: boxProject,
         pendingBackgroundTasks: yield* Ref.get(thread.backgroundWork),
         ...(linkOrigin === null ? {} : { linkOrigin }),
