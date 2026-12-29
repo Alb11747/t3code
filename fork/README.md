@@ -178,6 +178,10 @@ authorized scope without waiting for another approval. A good plan covers:
 
 Maintainers use a separate worktree based on fetched fork `origin/main`. The plan owner reviews helper changes and test results before committing.
 
+### Independent review
+
+For each required plan or implementation review, choose an independent reviewer who did not author the work and starts with fresh context. High-risk work requires two such reviewers, preferably from different model families. Prefer a provider other than the author’s. When quota or delay matters, same-provider reviews count in full, including Codex reviewing Codex. A shared provider or family alone never requires a repeat review or a backlog entry.
+
 Before any maintainer task push, including check branches and PR follow-ups, complete independent review appropriate to the risk. Give the reviewer the request, base, exact diff and check results. Resolve findings or explain dismissals. Renew review if the revision changes. Sync candidates follow the separate review procedure in _Syncing with upstream_.
 
 If the shared checkout is on another branch or has someone else's changes,
@@ -822,7 +826,7 @@ its `Upstream-PR:` trailer. A `Related-PR:` trailer keeps the patch.
    (`sync/candidate` into `upstream-main`) instead. Ship one by running
    **Fork sync** with `mode=promote` and `candidate_sha=<full reviewed SHA>`;
    promotion fails if `sync/candidate` changed since review. Merging the PR does nothing.
-   A candidate is reviewed locally by a subagent: the resolver's own review in `T3-RESOLVER.md` step 7 (Astra at medium effort, or Opus when the model pick chose Opus), or `delegate_task` to `gpt-astra` at medium effort when you take a sync over. Codex's GitHub code review also reviews these PRs when automatic review is on for this repository in ChatGPT's Codex settings. That draws on the plan's Code Review usage, which is separate from its other Codex usage and can run out. It is a second look: when that usage is used up, skip it and go on with the local review alone, without waiting or asking; Codex ignores `@codex` comments from the workflow's bot.
+   For local [independent review](#independent-review), follow step 7 of `T3-RESOLVER.md`, including when taking over a sync. Codex's GitHub code review also reviews these PRs when automatic review is on for this repository in ChatGPT's Codex settings. That draws on the plan's Code Review usage, which is separate from its other Codex usage and can run out. It is a second look: when that usage is used up, skip it and go on with the local review alone, without waiting or asking; Codex ignores `@codex` comments from the workflow's bot.
 
 Workflow modes are `sync` (default, including the watchdog's), `resume` (the resolver
 dispatches with a full `candidate_sha` and numeric `request_run_id`), and
@@ -946,7 +950,7 @@ Push follow-ups to the same branch. For a partial sync resolution, use the scope
 
 For a ready PR targeting `Alb11747/t3code:main`, maintainers may take over remaining work after two hours without contributor activity. Count from the latest opening, ready event, push, or substantive contributor edit or reply. Ignore bot reviews and CI updates. Check the timeline, head SHA and any active claim before starting and again before publishing. If the contributor resumes, coordinate before continuing. Preserve their commits and attribution, make follow-up commits on a maintainer branch, and keep the usual review, validation and sync gates. This permission does not authorize an automatic merge.
 
-Confirm the target is `Alb11747/t3code:main`. Check scope, issue and credits before accepting a contribution. Ask for missing attribution. Review the exact PR head with Claude or Neon and follow the independent review requirements for the risk involved. Record the reviewed SHA and model in the review, then append reviewer credit to the PR body. Recheck changed commits before merging.
+Confirm the target is `Alb11747/t3code:main`. Check scope, issue and credits before accepting a contribution. Ask for missing attribution. Get [independent review](#independent-review) of the exact PR head. Record the reviewed SHA and each reviewer’s model in the review, then append reviewer credit to the PR body. Recheck changed commits before merging.
 
 Treat the branch as untrusted. Inspect the diff and scripts before running anything. Validate in an isolated environment without maintainer credentials, live data or privileged workflows. Follow [the landing procedure](#adding-a-change) for the combined revision, including the sync guard and exact-commit receipt. Preserve human authorship and model trailers. Fast-forward `main` to the validated commit. The GitHub merge and squash buttons would create a different commit.
 
