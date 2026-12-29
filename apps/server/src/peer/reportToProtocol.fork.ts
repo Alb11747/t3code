@@ -11,6 +11,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 
 import { ReportToNotice } from "./reportToNotice.fork.ts";
+import { PeerSubscription } from "./subscriptionProtocol.fork.ts";
 
 export const PeerReportToTool = Tool.make("t3_peer_report_to", {
   description: "Validate a reportTo recipient or deliver an automatic report over a peer link.",
@@ -50,17 +51,14 @@ export const PeerReportersTool = Tool.make("t3_peer_reporters", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 
 // A distinct peer method prevents old hosts from treating a subscription as an owner notice.
-export const PeerSubscriptionTool = Tool.make("t3_peer_subscription", {
+export const PeerSubscriptionTool = Tool.make(PeerSubscription.name, {
   description: "Check a linked subscription, register a listener or deliver its report.",
   parameters: Schema.Struct({
     threadId: ThreadId,
     action: Schema.Literals(["inspect", "register", "deliver"]),
     notice: Schema.optional(ReportToNotice),
   }),
-  success: Schema.Struct({
-    subscribed: Schema.Boolean,
-    next: Schema.Array(Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId })),
-  }),
+  success: PeerSubscription.success,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: [Digest.Digest, McpInvocationContext.McpInvocationContext, ThreadManagementService],

@@ -16,7 +16,7 @@ import * as Option from "effect/Option";
 
 import { PeerMcpClient } from "../peer/PeerMcpClient.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
-import { PeerSubscriptionTool } from "../peer/reportToProtocol.fork.ts";
+import { PeerSubscription } from "../peer/subscriptionProtocol.fork.ts";
 import { isReportToRecipient } from "./DispatchModeLimit.ts";
 
 // Only the peer handler and the outbox can change this routing cache. A client metadata
@@ -88,8 +88,8 @@ export const visitPeer = Effect.fn("LinkedSubscriptions.visitPeer")(function* (
   const reply = yield* peers
     .call({
       environmentId,
-      tool: PeerSubscriptionTool.name,
-      success: PeerSubscriptionTool.successSchema,
+      tool: PeerSubscription.name,
+      success: PeerSubscription.success,
       arguments: { action: register ? "register" : "inspect", threadId: source.threadId },
       sender: { environmentId: here, threadId: listener.id, title: listener.title },
       limits: { runtimeMode: listener.runtimeMode, interactionMode: listener.interactionMode },
