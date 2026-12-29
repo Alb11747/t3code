@@ -31,6 +31,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { UptimeHistory } from "./alwaysOn.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
+import { revokedDuringStaging } from "./selfUpdate.fork.testkit.ts";
 import * as ServerSelfUpdate from "./selfUpdate.ts";
 
 interface HarnessOptions {
@@ -216,6 +217,10 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
 });
 
 it.layer(NodeServices.layer)("server self update", (it) => {
+  it.effect("refuses launcher activation when the agent loses access during staging", () =>
+    revokedDuringStaging(makeHarness()),
+  );
+
   it.effect.each([{ asset: "checksums", status: 504 }])(
     "reports an HTTP $status downloading $asset and allows retry",
     ({ asset, status }) =>

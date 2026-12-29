@@ -1,14 +1,16 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
-import type { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
   DEFAULT_PREPARE_RESTART_BUDGET_MS,
   DEFAULT_PREPARE_RESTART_DOWNTIME_MS,
 } from "@t3tools/contracts/prepareRestart.fork";
+import { ServerSelfUpdateError } from "@t3tools/contracts/server";
 import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 
@@ -27,6 +29,8 @@ import { McpInvocationContext } from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 
 import { AgentUpdate, refused, type UpdateTool } from "./updateTool.fork.ts";
+
+const isMcpFailure = Schema.is(OrchestratorMcpFailure);
 
 const local = Effect.fn("AgentUpdate.local")(function* (target: EnvironmentId | undefined) {
   const scope = yield* McpInvocationContext;
@@ -115,9 +119,23 @@ export const make = Effect.fn("AgentUpdate.make")(function* (options: {
       ),
     );
     yield* recheck;
+    // The service reports installing after staging, immediately before launcher handoff.
+    // Desktop has a separate commit boundary below.
+    const authorizeHandoff = recheck.pipe(
+      Effect.provide(yield* Effect.context<R>()),
+      Effect.asVoid,
+      Effect.mapError((cause) => new ServerSelfUpdateError({ reason: cause.message, cause })),
+    );
     const result = yield* updater
-      .update({ targetVersion })
-      .pipe(Effect.mapError((error) => refused(error.reason)));
+      .update(
+        { targetVersion },
+        desktop ? undefined : (stage) => (stage === "installing" ? authorizeHandoff : Effect.void),
+      )
+      .pipe(
+        Effect.mapError((error) =>
+          isMcpFailure(error.cause) ? error.cause : refused(error.reason),
+        ),
+      );
     if (result.method === "desktop-app") {
       const reason = forkLineageRefusal(installedVersion, result.targetVersion);
       if (reason) return yield* refused(reason);
