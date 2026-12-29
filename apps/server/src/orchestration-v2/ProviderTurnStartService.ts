@@ -3221,12 +3221,25 @@ export const layer: Layer.Layer<
               .filter((source) => isScheduledFreshRun(source, prompts))
               .map((source) => source.id),
           );
-          const from = Math.max(1, boundary);
+          // A failed native resume must not expand a schedule's question into the main conversation.
+          const sideSession =
+            providerMessage.askingProviderThreadId === providerThread.id ||
+            runs.some(
+              (source) =>
+                source.ordinal === providerThread.firstRunOrdinal && sideRuns.has(source.id),
+            );
+          const includePrefix = !sideSession && boundary === 0;
+          const from = Math.max(
+            1,
+            boundary,
+            sideSession ? (providerThread.firstRunOrdinal ?? 1) : 1,
+          );
           // One kept-run predicate feeds both the stored range and the item filter below, so
           // coverage cannot claim a run the filter excludes. Seeding at `from` preserves
           // `to >= from` when no kept run exists.
           const isIncludedRun = (source: OrchestrationV2Run) =>
-            source.ordinal >= boundary &&
+            source.ordinal >= from &&
+            (!sideSession || source.providerThreadId === providerThread.id) &&
             source.ordinal < run.ordinal &&
             source.status !== "rolled_back";
           const includedRunIds = new Set<OrchestrationV2Run["id"]>();
@@ -3237,7 +3250,7 @@ export const layer: Layer.Layer<
             to = Math.max(to, source.ordinal);
           }
           const items = [
-            ...(boundary === 0
+            ...(includePrefix
               ? yield* ContextHandoffService.readInheritedHandoffItems(
                   projectionStore,
                   projection.thread,
@@ -3246,14 +3259,16 @@ export const layer: Layer.Layer<
             ...historyWithPromptReference(
               (yield* projectionStore.getProviderSwitchHistory(
                 input.threadId,
-                [...includedRunIds, ...(boundary === 0 ? [null] : [])],
-                {
-                  excludeSideSessions: prompts.flatMap((item) =>
-                    item.runId && sideRuns.has(item.runId) && item.providerThreadId
-                      ? [item.providerThreadId]
-                      : [],
-                  ),
-                },
+                [...includedRunIds, ...(includePrefix ? [null] : [])],
+                sideSession
+                  ? undefined
+                  : {
+                      excludeSideSessions: prompts.flatMap((item) =>
+                        item.runId && sideRuns.has(item.runId) && item.providerThreadId
+                          ? [item.providerThreadId]
+                          : [],
+                      ),
+                    },
               )).flatMap((item) => ("skipped" in item ? [] : [item])),
             ),
           ];

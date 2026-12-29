@@ -1,3 +1,6 @@
+import { makeNode, makeTurnItem, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import { withSummary } from "./CompactionSummary.fork.ts";
+import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import { startAccountNoticeId } from "./StartAccountNotice.fork.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -9266,4 +9269,168 @@ it.effect.each([
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
+);
+
+it.effect.each(["schedule", "main"] as const)(
+  "isolates a scheduled question during failed native resume (%s)",
+  (destination) =>
+    Effect.gen(function* () {
+      const resumed: ProviderThreadId[] = [];
+      const h = yield* nextTurnSelectionHarness("resume-question-" + destination, {
+        providerDriver: ProviderDriverKind.make("claudeAgent"),
+        replacementNativeThreadId: "replacement",
+        sessionOverrides: () => ({
+          resumeThread: ({ providerThread }) => {
+            resumed.push(providerThread.id);
+            return Effect.fail(
+              new ProviderAdapter.ProviderAdapterResumeThreadError({
+                driver: providerThread.driver,
+                providerSessionId: providerThread.providerSessionId!,
+                providerThreadId: providerThread.id,
+              }),
+            );
+          },
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const engine = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const threadId = yield* h.startFirstTurn;
+        yield* finishBatchFixtureTurn(h, threadId, 0);
+        const main = h.started[0]!;
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            turnItemUpdatedEvent(
+              "summary",
+              withSummary(
+                makeTurnItem(threadId, TurnItemId.make("private"), now, {
+                  type: "compaction",
+                  driver: main.providerThread.driver,
+                  nodeId: main.rootNodeId,
+                  runId: main.runId,
+                  providerThreadId: main.providerThread.id,
+                  ordinal: 2,
+                }),
+                "MAIN-SUMMARY-SENTINEL",
+              ),
+            ),
+          ],
+        });
+        yield* engine.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("daily"),
+          threadId,
+          messageId: MessageId.make("daily"),
+          text: "SIDE-CONTEXT",
+          attachments: [],
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("daily"),
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "server",
+        });
+        yield* worker.drain();
+        yield* finishBatchFixtureTurn(h, threadId, 1);
+        const side = h.started[1]!;
+        const providerThreadId = side.providerThread.id;
+        assert.notEqual(providerThreadId, main.providerThread.id);
+        const nodeId = NodeId.make("question");
+        const requestId = RuntimeRequestId.make("question");
+        const base = { threadId, nodeId, occurredAt: now };
+        yield* sink.write({
+          events: [
+            {
+              ...base,
+              id: EventId.make("question-node"),
+              type: "node.updated",
+              payload: makeNode(threadId, nodeId, now, {
+                kind: "user_input_request",
+                status: "waiting",
+                runId: side.runId,
+                providerThreadId,
+                runtimeRequestId: requestId,
+                completedAt: null,
+              }),
+            },
+            {
+              ...base,
+              id: EventId.make("question-request"),
+              type: "runtime-request.updated",
+              payload: {
+                id: requestId,
+                nodeId,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input",
+                status: "pending",
+                responseCapability: { type: "message" },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+            {
+              ...base,
+              id: EventId.make("question-item"),
+              type: "turn-item.updated",
+              payload: {
+                id: TurnItemId.make("question"),
+                type: "user_input_request",
+                threadId,
+                runId: side.runId,
+                nodeId,
+                providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 3,
+                status: "waiting",
+                title: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                requestId,
+                questions: [
+                  { id: "color", header: "Color", question: "Which color?", options: [] },
+                ],
+              },
+            },
+          ],
+        });
+        yield* (yield* ProviderSessionManagerV2).closeInstance(instanceId);
+        if (destination === "schedule") {
+          yield* engine.dispatch({
+            type: "runtime-request.respond",
+            threadId,
+            commandId: CommandId.make("answer"),
+            requestId,
+            answers: { color: "BLUE-ANSWER" },
+          });
+        } else {
+          yield* engine.dispatch({
+            type: "message.dispatch",
+            threadId,
+            commandId: CommandId.make("continue"),
+            messageId: MessageId.make("continue"),
+            text: "continue",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+        yield* worker.drain();
+        const target = destination === "schedule" ? providerThreadId : main.providerThread.id;
+        assert.equal(resumed.at(-1), target);
+        const recovered = h.started[2]!;
+        assert.equal(recovered.providerThread.id, target);
+        const prompt = recovered.message.text;
+        if (destination === "schedule") {
+          assert.include(prompt, "BLUE-ANSWER");
+          assert.include(prompt, "SIDE-CONTEXT");
+          assert.notInclude(prompt, "MAIN-SUMMARY-SENTINEL");
+        } else assert.include(prompt, "MAIN-SUMMARY-SENTINEL");
+      }).pipe(Effect.provide(h.layer));
+    }),
 );
