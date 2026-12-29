@@ -15,6 +15,12 @@ import type {
   OrchestrationV2ConversationMessage,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import {
+  applyToProjection,
+  emptyProjection,
+  type ProjectionStoreV2Shape,
+} from "./ProjectionStore.ts";
 
 // Only the verified local MCP invocation can grant this to one dispatch. It is never a wire field.
 export const selfSelection = Context.Reference<
@@ -56,6 +62,34 @@ export function refusalNotice(
     updatedAt: now,
   };
 }
+
+// A picker change must not decode even the last finished turn. Read only queued
+// runs and their prompts, then apply this command's changes under the thread lock.
+export const readSelectionQueue = Effect.fnUntraced(function* (
+  store: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  threadId: ThreadId,
+  events: ReadonlyArray<OrchestrationV2DomainEvent>,
+) {
+  const pending = events.filter((event) => event.threadId === threadId);
+  const created = pending.find((event) => event.type === "thread.created");
+  if (created) return pending.reduce(applyToProjection, emptyProjection(created));
+
+  const { thread, runs } = yield* store.getThreadRecords(threadId, ["runs"], {
+    runStatuses: ["queued"],
+  });
+  const messages =
+    runs.length === 0
+      ? []
+      : (yield* store.getThreadRecords(threadId, ["messages"], {
+          messageIds: runs.map((run) => run.userMessageId),
+          messageRoles: ["user"],
+        })).messages;
+  return pending.reduce<OrchestrationV2ThreadProjection>(applyToProjection, {
+    ...emptyProjection({ payload: thread, occurredAt: thread.updatedAt }),
+    runs,
+    messages,
+  });
+});
 
 // Clients can send the unchanged picker with every prompt. Keep later explicit picks and
 // buffered output on their own providers, including while a message is held.
