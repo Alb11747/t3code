@@ -4650,7 +4650,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? ("thread.model-selection.set" as const)
             : ("provider.switch" as const),
         threadId,
-        commandId,
+        // Each deferral advances this stream. Clearing it and enqueueing its effects commit
+        // together, so a retry cannot detach twice when a later turn reuses the same session.
+        commandId: CommandId.make(`${commandId}:${yield* eventSink.latestSequence({ threadId })}`),
         modelSelection: target,
       };
       const disabled = instanceDisabledForProject(
@@ -6629,8 +6631,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const resumeQueuedRuns = Effect.gen(function* () {
-    for (const id of yield* projectionStore.getRecoveryThreadIds("pending-selection")) {
-      yield* threadDispatch.withLock(id, applyPendingSelection(id));
+    for (const threadId of yield* projectionStore.getRecoveryThreadIds("pending-selection")) {
+      yield* threadDispatch.withLock(threadId, applyPendingSelection(threadId)).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Failed to apply pending V2 selection after recovery", {
+            threadId,
+            cause,
+          }),
+        ),
+      );
     }
     const threadIds = yield* projectionStore.getRecoveryThreadIds("queued-runs");
     let resumed = 0;

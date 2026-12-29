@@ -8618,7 +8618,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               return sql`
                 SELECT thread_id FROM orchestration_v2_projection_threads
                 WHERE archived_at IS NULL AND deleted_at IS NULL
-                  AND json_type(payload_json, '$.pendingModelSelection') = 'object'
+                  -- Let the per-thread read diagnose malformed JSON without losing the other candidates.
+                  AND CASE WHEN json_valid(payload_json)
+                    THEN json_type(payload_json, '$.pendingModelSelection') = 'object'
+                    ELSE 1 END
               `;
             case "queued-runs":
               return sql`

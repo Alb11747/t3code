@@ -13,10 +13,16 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { makeScriptedProviderAdapter } from "../../testkit/McpToolkitSupport.ts";
 import { makeTurnItem, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapterSupport.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { CODEX_COMPACTION_LOOP_CODE } from "./Adapters/CodexCompactionLoop.fork.ts";
 import { compactionLoopContinuationId } from "./CompactionLoopRecovery.fork.ts";
@@ -30,15 +36,17 @@ import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 const threadId = ThreadId.make("thread:recovery");
 const first = { instanceId: ProviderInstanceId.make("codex"), model: "old" };
 const next = { instanceId: ProviderInstanceId.make("alternate"), model: "new" };
+const claude = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude" };
 const layer = ProviderReplayHarness.layerWithRegistry(
   { name: "switch-recovery" },
   Registry.layerFromAdapters(
-    [first, next].map(({ instanceId, model }) =>
+    [first, next, claude].map(({ instanceId, model }) =>
       makeScriptedProviderAdapter({
         instanceId,
         model,
-        driver: ProviderDriverKind.make("codex"),
-        capabilities: CodexProviderCapabilities,
+        driver: ProviderDriverKind.make(instanceId === claude.instanceId ? "claudeAgent" : "codex"),
+        capabilities:
+          instanceId === claude.instanceId ? ClaudeProviderCapabilities : CodexProviderCapabilities,
         cwd: process.cwd(),
         turns: [],
       }),
@@ -102,6 +110,128 @@ const setup = Effect.gen(function* () {
     .pipe(Effect.provideService(selfSelection, { threadId, commandId }));
   return { engine, store, now, run, read, setStatus, send, defer };
 });
+
+it.effect("detaches a reused Codex session once per deferred switch, including after retry", () =>
+  Effect.gen(function* () {
+    const { engine, store, now, read, send } = yield* setup;
+    const outbox = yield* EffectOutboxV2;
+    const sessionId = derive.providerSession({ providerInstanceId: first.instanceId });
+    const workerId = "switch-test";
+    const detaches: string[] = [];
+    for (const [index, modelSelection] of [claude, first, claude].entries()) {
+      if (index > 0) yield* send("turn-" + index);
+      const run = (yield* read).runs.at(-1)!;
+      if (modelSelection === claude) {
+        yield* store.apply({
+          type: "provider-session.attached",
+          id: EventId.make("attach-" + index),
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: sessionId,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: first.instanceId,
+            status: "ready",
+            cwd: process.cwd(),
+            model: first.model,
+            capabilities: CodexProviderCapabilities,
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
+          },
+        });
+      }
+      const commandId = CommandId.make("switch-" + index);
+      yield* engine
+        .dispatch({ type: "provider.switch", threadId, commandId, modelSelection })
+        .pipe(Effect.provideService(selfSelection, { threadId, commandId }));
+      expect((yield* read).thread.pendingModelSelection).toEqual(modelSelection);
+      yield* store.apply({
+        type: "run.updated",
+        id: EventId.make("finish-" + index),
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+      });
+      yield* engine.resumeQueuedRuns;
+      yield* engine.resumeQueuedRuns;
+      expect((yield* read).thread.modelSelection).toEqual(modelSelection);
+      // Leave the first settled detach in the outbox when Codex is attached again.
+      for (;;) {
+        const claimed = yield* outbox.claimNext({ workerId });
+        if (Option.isNone(claimed)) break;
+        const { id: effectId, request } = claimed.value;
+        if (request.type === "provider-session.detach" && request.providerSessionId === sessionId) {
+          detaches.push(effectId);
+          if (detaches.length === 1) {
+            yield* outbox.retry({ workerId, effectId, delayMs: 0, error: "retry" });
+            continue;
+          }
+        }
+        expect(yield* outbox.succeed({ workerId, effectId })).toBe(true);
+      }
+    }
+    expect(detaches).toHaveLength(3);
+    expect(detaches[0]).toBe(detaches[1]);
+    expect(detaches[2]).not.toBe(detaches[0]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect.each(["decode", "invalid JSON", "write"] as const)(
+  "logs a failed pending switch and resumes healthy queued work (%s)",
+  (failure) =>
+    Effect.gen(function* () {
+      const { engine, store, now, read, send, defer, setStatus } = yield* setup;
+      const sql = yield* SqlClient.SqlClient;
+      const bad = ThreadId.make("thread:broken");
+      yield* store.apply({
+        type: "thread.created",
+        id: EventId.make("create-broken"),
+        threadId: bad,
+        occurredAt: now,
+        payload: { ...(yield* read).thread, id: bad, pendingModelSelection: next },
+      });
+      if (failure === "write") {
+        yield* sql`CREATE TRIGGER reject_switch BEFORE UPDATE ON orchestration_v2_projection_threads
+          WHEN OLD.thread_id = 'thread:broken'
+          BEGIN SELECT RAISE(ABORT, 'switch failed'); END`;
+      } else if (failure === "decode") {
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.pendingModelSelection', json('{}'))
+          WHERE thread_id = ${bad}`;
+      } else {
+        yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{' WHERE thread_id = ${bad}`;
+      }
+      yield* defer;
+      yield* send("queued");
+      yield* setStatus("completed");
+      const warnings: unknown[] = [];
+      yield* engine.resumeQueuedRuns.pipe(
+        Effect.provide(
+          Logger.layer([
+            Logger.make(({ logLevel, message }) => {
+              if (logLevel === "Warn") warnings.push(message);
+            }),
+          ]),
+        ),
+      );
+      expect(warnings).toContainEqual([
+        expect.any(String),
+        expect.objectContaining({ threadId: bad, cause: expect.anything() }),
+      ]);
+      expect((yield* read).runs.find((r) => r.userMessageId === "queued")).toMatchObject({
+        status: "starting",
+        modelSelection: next,
+      });
+      expect(yield* store.getRecoveryThreadIds("pending-selection")).toEqual([bad]);
+      if (failure === "write") {
+        yield* sql`DROP TRIGGER reject_switch`;
+        yield* engine.resumeQueuedRuns;
+        expect((yield* store.getThread(bad)).modelSelection).toEqual(next);
+      }
+    }).pipe(Effect.provide(Layer.merge(layer, SqlitePersistence.layerMemory))),
+);
 
 // Drive the worker's final guarded command before the independent run-end reactor takes the lock.
 it.effect.each(["pending", "applied", "model only", "stop"] as const)(
