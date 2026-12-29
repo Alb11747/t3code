@@ -43,6 +43,7 @@ import {
 } from "./ReportInboxBatch.fork.ts";
 import {
   isSubscriptionNotice,
+  isSubscriptionReview,
   QUIET_REVIEW_INSTRUCTION,
   subscriptionNoticeId,
 } from "./SubscriptionNotice.fork.ts";
@@ -281,13 +282,20 @@ export const validate = Effect.fn("ThreadSubscriptions.validate")(function* (
   for (const entry of linked) yield* visitPeer(peers, here, thread, entry, true);
 });
 
+const linkedCompletion = (message: OrchestrationV2ConversationMessage) => {
+  const source = message.notification?.source;
+  return source?.kind === "reporting_thread" && source.subscriptionCompletedAt !== undefined;
+};
+
 /** A passive owner completion only has a timer when it doubles as a subscription. */
-const usesSubscriptionDeadline = (run: OrchestrationV2Run) =>
-  isSubscriptionNotice(run.userMessageId) ||
-  (run.inboxOnly === true &&
-    run.inboxFlushAt !== undefined &&
-    run.userMessageId.startsWith(REPORT_TO_NOTICE_MESSAGE_PREFIX) &&
-    run.userMessageId.endsWith(":finished"));
+export const sharedSubscriptionDeadline = (
+  run: OrchestrationV2Run,
+  message?: OrchestrationV2ConversationMessage,
+) =>
+  run.inboxOnly === true &&
+  run.inboxFlushAt !== undefined &&
+  run.userMessageId.startsWith(REPORT_TO_NOTICE_MESSAGE_PREFIX) &&
+  (run.userMessageId.endsWith(":finished") || (message !== undefined && linkedCompletion(message)));
 
 // A peer notice has an opaque, stable ID. Read only timed peer messages to distinguish a
 // shared completion from a failure or hold, including after the timer worker restarts.
@@ -306,19 +314,16 @@ export const subscriptionDeadlines = Effect.fnUntraced(function* (
     .map((run) => run.userMessageId);
   const linked = messageIds.length
     ? (yield* store.getThreadRecords(threadId, ["messages"], { messageIds })).messages.filter(
-        (message) => {
-          const source = message.notification?.source;
-          return (
-            source?.kind === "reporting_thread" && source.subscriptionCompletedAt !== undefined
-          );
-        },
+        linkedCompletion,
       )
     : [];
   const shared = new Set(linked.map((message) => message.id));
   return {
     linked,
     isQuiet: (run: OrchestrationV2Run) =>
-      usesSubscriptionDeadline(run) || shared.has(run.userMessageId),
+      isSubscriptionNotice(run.userMessageId) ||
+      sharedSubscriptionDeadline(run) ||
+      shared.has(run.userMessageId),
   };
 });
 
@@ -400,7 +405,7 @@ export const unreadOwnerReport = Effect.fnUntraced(function* (
     run.status !== (outcome === "cancelled" ? "interrupted" : outcome) ||
     (run.status === "interrupted" && run.startedAt === null) ||
     run.completedAt === null ||
-    isSubscriptionNotice(run.userMessageId) ||
+    isSubscriptionReview(run) ||
     !subscriptionAllows(listener, source, run.completedAt)
   )
     return;

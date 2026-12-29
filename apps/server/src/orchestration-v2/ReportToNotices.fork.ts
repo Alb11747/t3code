@@ -91,7 +91,7 @@ import {
   reportToDeliveryFailureItemId,
 } from "./ReportToDeliveryFailure.fork.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
+import { isSubscriptionReview } from "./SubscriptionNotice.fork.ts";
 import {
   type SubscriptionIndex,
   reportResult,
@@ -535,7 +535,7 @@ const make = Effect.gen(function* () {
         ...(run.status === "completed" && reportOn === DEFAULT_THREAD_REPORT_ON
           ? {
               inboxOnly: true as const,
-              subscriptionTurnEndedAt: isSubscriptionNotice(run.userMessageId)
+              subscriptionTurnEndedAt: isSubscriptionReview(run)
                 ? undefined
                 : (run.completedAt ?? undefined),
             }
@@ -615,7 +615,7 @@ const make = Effect.gen(function* () {
       completedAt === null ||
       !isReportableRun(run) ||
       (run.status === "interrupted" && run.startedAt === null) ||
-      isSubscriptionNotice(run.userMessageId) ||
+      isSubscriptionReview(run) ||
       (yield* isQuietCompaction(run))
     )
       return;

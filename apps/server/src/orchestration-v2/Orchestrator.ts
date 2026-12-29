@@ -5706,7 +5706,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         orderedQueue[0]?.id === storedQueuedRun.id;
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
-        ...(options?.inboxFlush === true ? { inboxOnly: undefined, inboxFlushAt: undefined } : {}),
+        ...(options?.inboxFlush === true
+          ? {
+              inboxOnly: undefined,
+              inboxFlushAt: undefined,
+              ...(ThreadSubscriptions.sharedSubscriptionDeadline(queuedRun, queuedMessage)
+                ? { subscriptionReview: true as const }
+                : {}),
+            }
+          : {}),
         waitsForBackgroundWork: undefined,
         providerThreadId: queuedProviderThread.id,
         ordinal,

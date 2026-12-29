@@ -1153,6 +1153,8 @@ export const OrchestrationV2Run = Schema.Struct({
   inboxOnly: Schema.optional(Schema.Literal(true)),
   /** Fork: a timed FYI. With no turn by then, T3 starts one that delivers every pending FYI. */
   inboxFlushAt: Schema.optional(Schema.DateTimeUtc),
+  /** Fork: a subscription deadline started this turn with the owner's copy of the report. */
+  subscriptionReview: Schema.optional(Schema.Literal(true)),
   /** Legacy sends omit this field and keep their independent queue delivery. */
   queueIntent: Schema.optionalKey(Schema.Literals(["auto", "queue"])),
   steerWhenReadyRunId: Schema.optional(RunId),

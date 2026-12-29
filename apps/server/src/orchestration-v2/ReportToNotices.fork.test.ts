@@ -1725,6 +1725,37 @@ it.effect("reports a review to the reviewer's owner but not to its subscribers",
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
+  "reports an owner review but only forwards ordinary work to subscribers (%s)",
+  (on) =>
+    Effect.gen(function* () {
+      const notices = yield* ReportToNotices.ReportToNotices;
+      yield* setup({ threadId: ownerId, on });
+      yield* createThread(reviewerId);
+      yield* updateThread(ownerId, {
+        reportTo: { threadId: reviewerId },
+        subscribeTo: [{ threadId: childId }],
+        subscriptionDeliverWithinMinutes: 5,
+      });
+      yield* updateThread(reviewerId, {
+        subscribeTo: [{ threadId: ownerId }],
+        subscriptionDeliverWithinMinutes: 5,
+      });
+      yield* notices.handle(yield* finishTurn(childId, "work"));
+      if (on === DEFAULT_THREAD_REPORT_ON)
+        expect(yield* (yield* FyiFlush.make).flush(ownerId)).toBe(true);
+      const [review] = (yield* inboxOf(ownerId)).runs;
+      expect(review?.status).toBe("starting");
+      expect(review?.subscriptionReview).toBe(on === "turn" ? undefined : true);
+      yield* notices.handle(yield* endRun(review!, "completed"));
+      yield* notices.recover();
+      const { messages, runs } = yield* inboxOf(reviewerId);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]?.text).toContain("which reports to you");
+      expect(runs[0]?.inboxFlushAt !== undefined).toBe(on === "turn");
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("refuses subscriptions that loop, repeat, cross environments or exceed permissions", () =>
   Effect.gen(function* () {
     const engine = yield* Orchestrator.OrchestratorV2;
@@ -1938,6 +1969,11 @@ const linkedReportCase = (
         ],
       });
       yield* updateThread(reviewerId, { subscriptionDeliverWithinMinutes: 5 });
+      yield* createThread(auditorId);
+      yield* updateThread(auditorId, {
+        subscribeTo: [{ threadId: reviewerId }],
+        subscriptionDeliverWithinMinutes: 5,
+      });
       const ended = yield* finishTurn(childId, "shared");
       yield* notices.handle(ended);
       yield* TestClock.adjust("2 minutes");
@@ -1962,6 +1998,7 @@ const linkedReportCase = (
         expect(runs[0]?.inboxFlushAt).toBeUndefined();
         return;
       }
+      expect(runs[0]?.subscriptionReview).toBeUndefined();
       const deadline = DateTime.add(ended.occurredAt, { minutes: 5 });
       expect(runs[0]?.inboxFlushAt).toEqual(deadline);
       const flush = yield* FyiFlush.make;
@@ -1972,7 +2009,14 @@ const linkedReportCase = (
         yield* TestClock.adjust("2 minutes");
         expect((yield* inboxOf(reviewerId)).runs[0]?.status).toBe("queued");
         yield* TestClock.adjust("1 minute");
+        const store = yield* ProjectionStore.ProjectionStoreV2;
         expect((yield* inboxOf(reviewerId)).runs.map((run) => run.status)).toEqual(["starting"]);
+        const review = yield* store.getRun(reviewerId, runs[0]!.id);
+        expect(review).toMatchObject({ status: "starting", subscriptionReview: true });
+        yield* notices.handle(yield* endRun(review!, "completed"));
+        expect((yield* inboxOf(auditorId)).messages).toHaveLength(0);
+        yield* notices.recover();
+        expect((yield* inboxOf(auditorId)).messages).toHaveLength(0);
         return;
       }
       revoked = true;
