@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Struct from "effect/Struct";
 import type * as Scope from "effect/Scope";
 
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -89,7 +90,7 @@ export const layer = Layer.effect(
             (row) =>
               row.threadId === request.ownerId &&
               row.environmentId === request.environmentId &&
-              row.boundAt === request.boundAt,
+              (!subscription || row.boundAt === request.boundAt),
           );
           const reportTo: ThreadReportTo | null | undefined = subscription
             ? registration
@@ -157,13 +158,16 @@ export const layer = Layer.effect(
             yield* failed("The owner's environment is no longer linked.");
             return;
           }
-          if (
-            subscription &&
-            (registration === undefined ||
-              link.value.access !== "full-access" ||
-              !subscriptionWithinModes(registration, reporter))
-          )
-            return;
+          // Ownership and subscription can start at different times. Only pass the completion
+          // time to an owner whose current registration also covered this turn.
+          const subscribed =
+            registration !== undefined &&
+            "send" in notice &&
+            notice.send.completedAt !== undefined &&
+            Date.parse(registration.boundAt) <= Date.parse(notice.send.completedAt) &&
+            link.value.access === "full-access" &&
+            subscriptionWithinModes(registration, reporter);
+          if (subscription && !subscribed) return;
           // The outbox runs this source's owner report first, including retries. Only suppress
           // the quiet copy while that same owner binding still covers the turn.
           const owner = reporter.reportTo;
@@ -190,7 +194,7 @@ export const layer = Layer.effect(
                 ...("send" in notice
                   ? {
                       notice: {
-                        ...notice.send,
+                        ...(subscribed ? notice.send : Struct.omit(notice.send, ["completedAt"])),
                         text: `${notice.send.text}\n\nReporting thread ${formatThreadLink({ environmentId, threadId: reporter.id }, reporter.title)}`,
                       },
                     }

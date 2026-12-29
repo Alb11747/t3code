@@ -36,6 +36,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
@@ -1773,7 +1774,9 @@ it.effect("refuses subscriptions that loop, repeat, cross environments or exceed
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("registers a linked source, batches its replay once and stops after removal", () => {
+const linkedReportCase = (
+  mode: "subscriber" | "restart" | "unsubscribe" | "new registration" | "old sender",
+) => {
   const away = EnvironmentId.make("away");
   let revoked = false;
   let forward: PeerMcpClient["Service"]["call"] | undefined;
@@ -1820,8 +1823,24 @@ it.effect("registers a linked source, batches its replay once and stops after re
     expect((yield* inboxOf(reviewerId)).thread.subscribeTo).toBeUndefined();
     forward = (input) =>
       Effect.gen(function* () {
+        const argsIn = input.arguments;
+        const call = server.callTool({
+          name: input.tool,
+          arguments:
+            mode === "old sender" && input.tool === PeerReportToTool.name
+              ? {
+                  ...argsIn,
+                  notice: Struct.omit(argsIn.notice as Record<string, unknown>, ["completedAt"]),
+                }
+              : argsIn,
+        });
+        if (input.tool === PeerReportToTool.name) {
+          yield* call;
+          const replay = yield* call;
+          expect(replay.isError).toBeFalsy();
+          return replay.structuredContent;
+        }
         expect(input.tool).toBe(PeerSubscriptionTool.name);
-        const call = server.callTool({ name: input.tool, arguments: input.arguments });
         // A lost acknowledgement replays the same transport notice.
         if (input.arguments.action === "deliver") yield* call;
         const result = yield* call;
@@ -1898,6 +1917,82 @@ it.effect("registers a linked source, batches its replay once and stops after re
       ReportToNotices.ReportToNotices,
     );
     const outbox = yield* EffectOutbox.EffectOutboxV2;
+    if (mode !== "subscriber") {
+      // The simulated source and listener share a database but have different link identities.
+      yield* TestClock.adjust(1);
+      const now = yield* DateTime.now;
+      const reportTo = {
+        threadId: reviewerId,
+        environmentId: registration!.environmentId,
+        boundAt: DateTime.formatIso(now),
+      };
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            type: "thread.metadata-updated",
+            id: EventId.make("event:linked-owner"),
+            threadId: childId,
+            occurredAt: now,
+            payload: { ...source, reportTo },
+          },
+        ],
+      });
+      yield* updateThread(reviewerId, { subscriptionDeliverWithinMinutes: 5 });
+      const ended = yield* finishTurn(childId, "shared");
+      yield* notices.handle(ended);
+      yield* TestClock.adjust("2 minutes");
+      if (mode === "new registration") {
+        yield* updateThread(childId, {}).pipe(
+          Effect.provideService(Registration, {
+            entry: { ...registration!, boundAt: DateTime.formatIso(yield* DateTime.now) },
+            remove: false,
+          }),
+        );
+      }
+      yield* remote.start();
+      yield* outbox.awaitSettled(
+        EffectOutbox.peerReportEffectPrefix(registration!, "send") +
+          subscriptionNoticeId(reviewerId, childId, ended.runId),
+      );
+      const { messages, runs } = yield* inboxOf(reviewerId);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]?.text).toContain("which reports to you");
+      expect(runs).toHaveLength(1);
+      if (mode === "new registration" || mode === "old sender") {
+        expect(runs[0]?.inboxFlushAt).toBeUndefined();
+        return;
+      }
+      const deadline = DateTime.add(ended.occurredAt, { minutes: 5 });
+      expect(runs[0]?.inboxFlushAt).toEqual(deadline);
+      const flush = yield* FyiFlush.make;
+      yield* updateThread(reviewerId, { subscriptionDeliverWithinMinutes: 60 });
+      expect(yield* flush.nextDeadline(reviewerId)).toEqual(deadline);
+      if (mode === "restart") {
+        yield* flush.start();
+        yield* TestClock.adjust("2 minutes");
+        expect((yield* inboxOf(reviewerId)).runs[0]?.status).toBe("queued");
+        yield* TestClock.adjust("1 minute");
+        expect((yield* inboxOf(reviewerId)).runs.map((run) => run.status)).toEqual(["starting"]);
+        return;
+      }
+      revoked = true;
+      expect(yield* flush.flush(reviewerId)).toBe(false);
+      revoked = false;
+      yield* engine.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("settle:linked-owner"),
+        threadId: reviewerId,
+      });
+      yield* flush.start();
+      yield* TestClock.adjust("4 minutes");
+      expect(yield* flush.nextDeadline(reviewerId)).toBeUndefined();
+      expect((yield* inboxOf(reviewerId)).runs[0]?.status).toBe("queued");
+      yield* updateThread(reviewerId, { subscribeTo: [] });
+      const after = yield* inboxOf(reviewerId);
+      expect(after.runs[0]?.status).toBe("queued");
+      expect(after.runs[0]?.inboxFlushAt).toBeUndefined();
+      return;
+    }
     // Build the subscription index from disk only after both forks exist, as on restart.
     const point = yield* finishTurn(childId, "fork-point");
     const forks = [ThreadId.make("ordinary-fork"), ThreadId.make("side-chat")];
@@ -1976,4 +2071,13 @@ it.effect("registers a linked source, batches its replay once and stops after re
     yield* outbox.awaitSettled(yield* enqueue("after-revocation"));
     expect((yield* inboxOf(reviewerId)).messages).toHaveLength(4);
   }).pipe(Effect.scoped, Effect.provide(layerTest.pipe(Layer.provideMerge(links))));
-});
+};
+
+it.effect("registers a linked source, batches its replay once and stops after removal", () =>
+  linkedReportCase("subscriber"),
+);
+
+it.effect.each(["restart", "unsubscribe", "new registration", "old sender"] as const)(
+  "applies only an eligible subscription deadline to the linked owner's single FYI (%s)",
+  linkedReportCase,
+);

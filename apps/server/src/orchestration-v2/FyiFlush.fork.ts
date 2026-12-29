@@ -17,10 +17,7 @@ import { waitNoticeTooEarly } from "./HoldNotice.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isSubscriptionNotice } from "./SubscriptionNotice.fork.ts";
-import {
-  subscriptionNoticeAllowed,
-  usesSubscriptionDeadline as isQuiet,
-} from "./ThreadSubscriptions.fork.ts";
+import { subscriptionDeadlines, subscriptionNoticeAllowed } from "./ThreadSubscriptions.fork.ts";
 
 /**
  * Fork: delivers timed FYIs. A thread holding FYIs with deadlines gets one in-memory timer for the
@@ -75,8 +72,22 @@ export const make = Effect.gen(function* () {
     const { settledAt, snoozedUntil } = thread;
     const now = yield* DateTime.now;
     const snoozed = snoozedUntil != null && DateTime.isGreaterThan(snoozedUntil, now);
+    const { linked, isQuiet } = yield* subscriptionDeadlines(projections, threadId, runs);
+    // A revoked link removes the subscription wake, but the owner still has its passive copy.
+    const blocked = new Set<string>();
+    for (const message of linked) {
+      if (
+        !(yield* subscriptionNoticeAllowed(
+          message,
+          thread,
+          projections.findThread,
+          projections.subscriptionLinkAllowed,
+        ))
+      )
+        blocked.add(message.id);
+    }
     const wakes = runs
-      .filter((run) => settledAt === null || !isQuiet(run))
+      .filter((run) => !blocked.has(run.userMessageId) && (settledAt === null || !isQuiet(run)))
       .map((run) =>
         snoozed && run.inboxFlushAt !== undefined && isQuiet(run)
           ? { ...run, inboxFlushAt: DateTime.max(run.inboxFlushAt, snoozedUntil) }

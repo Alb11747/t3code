@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 
 import { isReportToRecipient } from "../../../orchestration-v2/DispatchModeLimit.ts";
 import { REPORT_TO_NOTICE_MESSAGE_PREFIX } from "../../../orchestration-v2/ReportToDeliveryFailure.fork.ts";
+import { subscriptionNoticeAllowed } from "../../../orchestration-v2/ThreadSubscriptions.fork.ts";
 import { isSubscriptionNotice } from "../../../orchestration-v2/SubscriptionNotice.fork.ts";
 import {
   linkedListenerAllowed,
@@ -147,9 +148,39 @@ const receive = Effect.fn("mcp.peerReportTo")(function* (
       message: "The reportTo relationship would wake both threads in a loop.",
     });
 
+  const source = {
+    kind: "reporting_thread" as const,
+    childThreadId: sender.threadId,
+    environmentId: sender.environmentId,
+  };
+  const notification = {
+    source: {
+      ...source,
+      subscriptionModes: client.narrowedTo,
+      subscriptionCompletedAt: notice.completedAt,
+    },
+    outcome: notice.outcome,
+    summary: notice.summary,
+    preview: notice.preview,
+    detail: formatThreadLink(sender, sender.title),
+  };
+  // A passive completion may be the subscriber's only copy. An old peer supplies no
+  // completion time, and a stale route must never give an ordinary owner a wake.
+  const subscribed =
+    subscription ||
+    (notice.inboxOnly === true &&
+      notice.outcome === "completed" &&
+      notice.completedAt !== undefined &&
+      client.access === "full-access" &&
+      (yield* subscriptionNoticeAllowed(
+        { notification },
+        owner,
+        threads.getThreadShell,
+        (yield* subscriptionPeers)?.allowed,
+      ).pipe(Effect.mapError(unavailable))));
+  const minutes = subscribed ? owner.subscriptionDeliverWithinMinutes : undefined;
   // A timed notice comes without inboxOnly, so an older receiver delivers it at once. A failure
   // to an owner that is mid-turn keeps the old next-tool-boundary delivery, as locally.
-  const minutes = subscription ? owner.subscriptionDeliverWithinMinutes : undefined;
   const timed =
     notice.inboxOnly !== true &&
     notice.flushAfterMs !== undefined &&
@@ -176,22 +207,11 @@ const receive = Effect.fn("mcp.peerReportTo")(function* (
             }),
           }
         : {}),
-      ...(minutes == null ? {} : { inboxFlushAt: DateTime.add(yield* DateTime.now, { minutes }) }),
+      ...(minutes == null || notice.completedAt === undefined
+        ? {}
+        : { inboxFlushAt: DateTime.add(DateTime.makeUnsafe(notice.completedAt), { minutes }) }),
       linkedSender: sender,
-      notification: {
-        source: {
-          kind: "reporting_thread",
-          childThreadId: sender.threadId,
-          environmentId: sender.environmentId,
-          ...(subscription
-            ? { subscriptionModes: client.narrowedTo, subscriptionCompletedAt: notice.completedAt }
-            : {}),
-        },
-        outcome: notice.outcome,
-        summary: notice.summary,
-        preview: notice.preview,
-        detail: formatThreadLink(sender, sender.title),
-      },
+      notification: subscribed ? notification : { ...notification, source },
       attachments: [],
       dispatchMode: { type: "queue_after_active" },
       createdBy: "agent",

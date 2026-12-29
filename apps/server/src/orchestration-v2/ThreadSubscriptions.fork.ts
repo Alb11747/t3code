@@ -282,12 +282,45 @@ export const validate = Effect.fn("ThreadSubscriptions.validate")(function* (
 });
 
 /** A passive owner completion only has a timer when it doubles as a subscription. */
-export const usesSubscriptionDeadline = (run: OrchestrationV2Run) =>
+const usesSubscriptionDeadline = (run: OrchestrationV2Run) =>
   isSubscriptionNotice(run.userMessageId) ||
   (run.inboxOnly === true &&
     run.inboxFlushAt !== undefined &&
     run.userMessageId.startsWith(REPORT_TO_NOTICE_MESSAGE_PREFIX) &&
     run.userMessageId.endsWith(":finished"));
+
+// A peer notice has an opaque, stable ID. Read only timed peer messages to distinguish a
+// shared completion from a failure or hold, including after the timer worker restarts.
+export const subscriptionDeadlines = Effect.fnUntraced(function* (
+  store: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  threadId: ThreadId,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+) {
+  const messageIds = runs
+    .filter(
+      (run) =>
+        run.inboxOnly &&
+        run.inboxFlushAt !== undefined &&
+        run.userMessageId.startsWith(`${REPORT_TO_NOTICE_MESSAGE_PREFIX}peer:`),
+    )
+    .map((run) => run.userMessageId);
+  const linked = messageIds.length
+    ? (yield* store.getThreadRecords(threadId, ["messages"], { messageIds })).messages.filter(
+        (message) => {
+          const source = message.notification?.source;
+          return (
+            source?.kind === "reporting_thread" && source.subscriptionCompletedAt !== undefined
+          );
+        },
+      )
+    : [];
+  const shared = new Set(linked.map((message) => message.id));
+  return {
+    linked,
+    isQuiet: (run: OrchestrationV2Run) =>
+      usesSubscriptionDeadline(run) || shared.has(run.userMessageId),
+  };
+});
 
 /** Remove unread notices in the same commit as the list change, even with no wake scheduled. */
 export const removedReports = Effect.fn("ThreadSubscriptions.removedReports")(function* (
@@ -300,7 +333,8 @@ export const removedReports = Effect.fn("ThreadSubscriptions.removedReports")(fu
   );
   if (!removed?.length) return;
   const { runs } = yield* store.getThreadRecords(before.id, ["runs"], { runStatuses: ["queued"] });
-  const queued = runs.filter(usesSubscriptionDeadline);
+  const { isQuiet } = yield* subscriptionDeadlines(store, before.id, runs);
+  const queued = runs.filter(isQuiet);
   if (!queued.length) return;
   const projection = yield* store.getThreadRecords(before.id, ["messages", "nodes", "attempts"], {
     messageIds: queued.map((run) => run.userMessageId),

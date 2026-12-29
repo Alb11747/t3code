@@ -308,7 +308,17 @@ const make = Effect.gen(function* () {
         thread,
         { ...destination, environmentId: destination.environmentId },
         {
-          send: { messageId: ids.messageId, text, outcome, summary, preview, ...delivery },
+          send: {
+            messageId: ids.messageId,
+            text,
+            outcome,
+            summary,
+            preview,
+            ...delivery,
+            ...(input.subscriptionTurnEndedAt === undefined
+              ? {}
+              : { completedAt: DateTime.formatIso(input.subscriptionTurnEndedAt) }),
+          },
           ...(active === undefined ? {} : { active }),
         },
       );
