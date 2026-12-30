@@ -105,7 +105,7 @@
   "apps/mobile/src/features/threads/ThreadGuestShareSheet.test.tsx",
   "apps/mobile/src/features/threads/ThreadMarkdownImage.test.tsx",
   "apps/mobile/src/features/threads/ThreadScreenHost.test.tsx",
-  "apps/mobile/src/features/threads/UsageLimitRecoveryCard.test.tsx",
+  "apps/mobile/src/features/threads/UsageLimitRecoveryCard.fork.testkit.tsx",
   "apps/mobile/src/features/threads/git/GitBranchesSheet.occupancy.test.tsx",
   "apps/mobile/src/features/threads/git/GitBranchesSheet.pagination.test.tsx",
   "apps/mobile/src/features/threads/git/GitBranchesSheet.test.tsx",

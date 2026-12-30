@@ -126,6 +126,13 @@ it("expires even a remounted card when the automatic retry is due, but never ext
       limitRecovery: { runId, resetAt, autoResume: true, nextCheckAt },
     });
   const dueAt = "2026-06-20T00:20:00.000Z";
+  const snoozedUntil = "2026-06-20T00:40:00.000Z";
+  const snoozed = { ...cardFor(dueAt), snoozedUntil };
+  expect(refusedTurnRelease(snoozed, resetAt, true)?.resetMs).toBe(Date.parse(snoozedUntil));
+  expect(
+    refusedTurnRelease({ ...snoozed, snoozedUntil: "2026-06-22T00:00:00.000Z" }, resetAt, true)
+      ?.resetMs,
+  ).toBe(Date.parse(resetAt));
   expect(refusedTurnRelease(cardFor(dueAt), resetAt, true)?.resetMs).toBe(Date.parse(dueAt));
   expect(refusedTurnRelease(cardFor("2026-06-22T00:00:00.000Z"), resetAt, true)?.resetMs).toBe(
     Date.parse(resetAt),

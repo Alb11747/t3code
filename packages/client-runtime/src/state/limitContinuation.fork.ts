@@ -102,7 +102,10 @@ export function threadLimitContinuation(input: {
 
 /** A retry, quota check or snooze can outlive the router's actual reset. */
 export function refusedTurnRelease(
-  thread: Pick<EnvironmentThreadShell, "id" | "runtime" | "latestRun" | "archivedAt" | "source">,
+  thread: Pick<
+    EnvironmentThreadShell,
+    "id" | "runtime" | "latestRun" | "archivedAt" | "source" | "snoozedUntil"
+  >,
   noticeResetAt: string | null,
   permitted: boolean,
 ) {
@@ -123,12 +126,14 @@ export function refusedTurnRelease(
   const recovery = source.limitRecovery;
   // A release can already be resuming this run when a card is opened on another device.
   const reset = Date.parse(noticeResetAt);
+  // An account change makes the retry due immediately, but a user snooze still blocks it.
+  const snooze = thread.snoozedUntil ? Date.parse(thread.snoozedUntil) : 0;
   const resetMs =
     recovery?.autoResume &&
     recovery.runId === latestRun.runId &&
     recovery.resetAt === noticeResetAt &&
     recovery.nextCheckAt
-      ? Math.min(reset, Date.parse(recovery.nextCheckAt))
+      ? Math.min(reset, Math.max(snooze, Date.parse(recovery.nextCheckAt)))
       : reset;
   if (!Number.isFinite(resetMs)) return null;
   return { runId: latestRun.runId, threadId: thread.id, resetMs };
