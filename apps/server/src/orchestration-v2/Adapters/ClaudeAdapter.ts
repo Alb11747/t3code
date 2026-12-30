@@ -6280,7 +6280,7 @@ const awaitClaudeUserInputAnswers = Effect.fn("awaitClaudeUserInputAnswers")(fun
 
 /** Claude Code reports a crashed session as a blank error followed by this diagnostic. */
 function claudeSessionCrashError(error: string): string | undefined {
-  const name = /^\[session_crash\] error_name=(\S+)/.exec(error)?.[1];
+  const name = /^\[session_crash\] error_name=([A-Za-z][A-Za-z0-9_]*)(?=\s|$)/.exec(error)?.[1];
   if (name === undefined) return undefined;
   const next = "The conversation is kept; the next message resumes it.";
   return name === "AbortError"
@@ -6702,7 +6702,7 @@ function providerFailureFromResult(
       ? "Claude API rate limit reached. Try again later."
       : terminalResultError(message.terminal_reason, failureHint ?? apiErrorMessage);
   if (message.subtype !== "success") {
-    const text = listedError ?? structuredError ?? message.errors.join("\n");
+    const text = listedError ?? structuredError ?? "";
     return makeProviderFailure({
       message: text,
       quotedFrom: text === structuredError ? undefined : claudeQuoteSource(text),
