@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+import { promptSuggestionTurn } from "@t3tools/client-runtime/requested-prompt-suggestion";
 import { useAtomValue } from "@effect/atom-react";
 import { offeredPromptSuggestion } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -21,7 +23,7 @@ export function usePromptSuggestion(
   environmentId: EnvironmentId,
   shell: EnvironmentThreadShell | null,
   runs: ReadonlyArray<OrchestrationV2Run>,
-): OrchestrationV2PromptSuggestion | null {
+) {
   // Older servers decode the missing setting as false, so true also proves the method exists.
   const enabled = useAtomValue(
     environmentPresentations.presentationsAtom,
@@ -36,9 +38,17 @@ export function usePromptSuggestion(
         })
       : NO_SUGGESTION,
   );
-  return offeredPromptSuggestion(
+  const automatic = offeredPromptSuggestion(
     AsyncResult.getOrElse(result, () => null),
     shell?.latestRun,
     runs,
+  );
+  const turn = shell === null ? null : promptSuggestionTurn(shell.latestRun);
+  return useMemo(
+    () =>
+      turn === null
+        ? null
+        : { turn, automatic: automatic?.text ?? null, runId: automatic?.runId ?? null },
+    [turn, automatic],
   );
 }

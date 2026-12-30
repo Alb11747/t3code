@@ -1686,6 +1686,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
       if ((event.isCtrlPressed || event.isMetaPressed) && event.isAltPressed && !event.isShiftPressed) {
         return when (event.keyCode) {
+          KeyEvent.KEYCODE_G -> "composer.suggestPrompt"
           KeyEvent.KEYCODE_I -> "toggleInspector"
           else -> null
         }

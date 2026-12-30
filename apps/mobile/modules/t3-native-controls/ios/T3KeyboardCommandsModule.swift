@@ -49,6 +49,13 @@ public final class T3KeyboardCommandsView: ExpoView {
       enabledCommand("back", input: "[", modifiers: .command, action: #selector(goBack), title: "Back"),
       enabledCommand("files", input: "f", modifiers: [.command, .shift], action: #selector(openFiles), title: "Open Files"),
       enabledCommand("terminal", input: "t", modifiers: [.command, .shift], action: #selector(openTerminal), title: "Open Terminal"),
+      enabledCommand(
+        "composer.suggestPrompt",
+        input: "g",
+        modifiers: [.command, .alternate],
+        action: #selector(suggestPrompt),
+        title: "Suggest Next Prompt"
+      ),
       enabledCommand("review", input: "r", modifiers: [.command, .shift], action: #selector(openReview), title: "Open Review"),
       enabledCommand(
         "copyThreadReference",
@@ -162,6 +169,7 @@ public final class T3KeyboardCommandsView: ExpoView {
   @objc private func openFiles() { emit("files") }
   @objc private func openTerminal() { emit("terminal") }
   @objc private func openReview() { emit("review") }
+  @objc private func suggestPrompt() { emit("composer.suggestPrompt") }
   @objc private func copyThreadReference() { emit("copyThreadReference") }
   @objc private func handleToggleSidebar() { emit("toggleSidebar") }
   @objc private func cycleHost() { emit("cycleHost") }

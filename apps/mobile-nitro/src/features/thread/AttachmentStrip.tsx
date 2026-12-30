@@ -48,7 +48,14 @@ const SECRET_MENU_ITEM = {
   systemImage: "lock",
 } as const;
 
-/** apps/mobile's ComposerAttachmentButton: Camera / Photo Library / Choose Files / Add Secret. */
+const SUGGEST_PROMPT_ITEM = {
+  id: "composer.suggestPrompt",
+  title: msg("Suggest next prompt"),
+  group: "",
+  on: false,
+  systemImage: "text.bubble",
+} as const;
+
 export function AttachButton(props: {
   readonly size: number;
   readonly enabled: boolean;
@@ -57,6 +64,7 @@ export function AttachButton(props: {
   readonly onPick: (source: "media" | "camera" | "files") => void;
   /** Present when the environment can keep a key out of chat. */
   readonly onAddSecret?: () => void;
+  readonly onSuggestPrompt?: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -64,6 +72,7 @@ export function AttachButton(props: {
     ...MEDIA_MENU,
     ...(props.supportsFiles ? [FILES_MENU_ITEM] : []),
     ...(props.onAddSecret ? [SECRET_MENU_ITEM] : []),
+    ...(props.onSuggestPrompt ? [SUGGEST_PROMPT_ITEM] : []),
   ];
   return (
     <View
@@ -87,6 +96,7 @@ export function AttachButton(props: {
           onSelect={(id) => {
             const item = items.find((candidate) => candidate.id === id);
             if (item?.id === "secret") props.onAddSecret?.();
+            else if (item?.id === "composer.suggestPrompt") props.onSuggestPrompt?.();
             else if (item !== undefined) props.onPick(item.id);
           }}
         />

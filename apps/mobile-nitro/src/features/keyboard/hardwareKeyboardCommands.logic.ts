@@ -19,6 +19,7 @@ export type HardwareKeyboardCommand =
   | "terminal"
   | "review"
   | "copyThreadReference"
+  | "composer.suggestPrompt"
   | "toggleSidebar"
   | "toggleInspector"
   | "cycleHost"

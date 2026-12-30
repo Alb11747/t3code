@@ -14,6 +14,8 @@ import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
+import type { MobilePromptSuggestion } from "@t3tools/client-runtime/requested-prompt-suggestion";
+import { useRequestedPromptSuggestion } from "./useRequestedPromptSuggestion.fork.ts";
 import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
@@ -43,7 +45,7 @@ import type {
   OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import {
   collectAssistantCitations,
   serializeAssistantCitation,
@@ -632,7 +634,11 @@ export const Composer = memo(function Composer(props: {
     /** Background work refused a send, whose error says to press Stop. */
     readonly onBackgroundWorkRefusal: () => void;
     /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
-    readonly promptSuggestion: OrchestrationV2PromptSuggestion | null;
+    readonly promptSuggestion:
+      | (MobilePromptSuggestion & {
+          readonly runId: RunId | null;
+        })
+      | null;
   };
 }) {
   const theme = useTheme();
@@ -1587,14 +1593,34 @@ export const Composer = memo(function Composer(props: {
     (compatibility.status === "unsupported" || compatibility.status === "broken")
       ? { message: compatibility.message, broken: compatibility.status === "broken" }
       : null;
+  const canOffer =
+    draft.length === 0 && editable && !controls?.busy && queuedEdit === null && !freshSession;
+  const { requested, suggestPrompt } = useRequestedPromptSuggestion({
+    threadRef: props.threadRef,
+    offer: props.run?.promptSuggestion,
+    supported: picks.config?.environment.capabilities.promptSuggestionRequest,
+    connected,
+    available:
+      canOffer && !dictating && !importsPending && !sendInFlight && controls?.queuedCount === 0,
+    draft,
+    hasContent,
+    focusIfEmpty: () => {
+      if (
+        latestDraftKey.current !== draftKey ||
+        draftRef.current ||
+        sendInFlightRef.current ||
+        !attachmentsCurrent()
+      )
+        return false;
+      editor.current?.focus();
+      return true;
+    },
+  });
+  const offer = props.run?.promptSuggestion;
   const offeredPromptSuggestion =
-    draft.length === 0 &&
-    editable &&
-    controls?.busy !== true &&
-    queuedEdit === null &&
-    !freshSession &&
-    props.run?.promptSuggestion?.runId !== sentOverSuggestionRunId
-      ? (props.run?.promptSuggestion?.text ?? null)
+    canOffer && requested?.text !== null
+      ? (requested?.text ??
+        (offer?.runId !== sentOverSuggestionRunId ? (offer?.automatic ?? null) : null))
       : null;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
   const expanded = textSize.expanded && (draft !== "" || offeredPromptSuggestion !== null);
@@ -1781,6 +1807,7 @@ export const Composer = memo(function Composer(props: {
       enabled={editable}
       supportsFiles={supportsFiles}
       {...(canAddSecret ? { onAddSecret: addSecret } : {})}
+      {...(suggestPrompt ? { onSuggestPrompt: suggestPrompt } : {})}
       onPick={(source) =>
         void pickDraftAttachments({
           key: draftKey,
@@ -2064,7 +2091,11 @@ export const Composer = memo(function Composer(props: {
             {expanded ? null : attachButton}
             <View layout={textLayout}>
               <ComposerEditor
-                placeholder={offeredPromptSuggestion ?? placeholder}
+                placeholder={
+                  requested?.text === null
+                    ? m(msg("Suggesting a prompt…"))
+                    : (offeredPromptSuggestion ?? placeholder)
+                }
                 placeholderHint={offeredPromptSuggestion === null ? undefined : suggestionHint}
                 textColor={theme.foreground}
                 placeholderColor={theme.secondary}

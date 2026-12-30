@@ -1,3 +1,5 @@
+import type { MobilePromptSuggestion } from "@t3tools/client-runtime/requested-prompt-suggestion";
+import { useRequestedPromptSuggestion } from "./useRequestedPromptSuggestion.fork";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -175,7 +177,7 @@ export interface ThreadComposerProps {
   readonly canOperateThread: boolean;
   readonly placeholder: string;
   /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
-  readonly promptSuggestion?: string | null;
+  readonly promptSuggestion?: MobilePromptSuggestion | null;
   readonly contentMaxWidth?: number;
   readonly draftControls?: ReactNode;
   readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
@@ -673,9 +675,56 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     isExpanded ||
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
+  const nativePasteSubmit = useSubmitAfterNativeImages({
+    draftKey: composerDraftKey,
+    readResetGeneration,
+    blocked: voiceInput.blocksSubmission,
+    onPasteImages: props.onNativePasteImages,
+    onSubmit: (followUp) => {
+      if (canSend) void handleSend(followUp);
+    },
+  });
+
+  const { pendingImages: pendingNativeImageCount, pendingText: pendingPastedTextAttachmentCount } =
+    nativePasteSubmit;
+  const contextImports = useAtomValue(composerContextImportsAtom);
+  const { requested, suggestPrompt } = useRequestedPromptSuggestion({
+    threadRef: { environmentId: props.environmentId, threadId: props.selectedThread.id },
+    offer: props.promptSuggestion,
+    supported: props.serverConfig?.environment.capabilities.promptSuggestionRequest,
+    connected: props.connectionState === "connected",
+    available:
+      !isSubmissionLocked &&
+      !isEditorLocked &&
+      !showDictationLevel &&
+      pendingNativeImageCount === 0 &&
+      pendingPastedTextAttachmentCount === 0 &&
+      !contextImports[composerDraftKey],
+    draft: draftMessage,
+    hasContent: hasContent || draftContext !== undefined,
+    focusIfEmpty: () => {
+      const draft = getComposerDraftSnapshot(composerDraftKey);
+      if (
+        !ownsActiveDraft() ||
+        nativePasteSubmit.isPending() ||
+        draft.text ||
+        draft.attachments.length ||
+        draft.context ||
+        appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
+      )
+        return false;
+      inputRef.current?.focus();
+      return true;
+    },
+  });
   const offeredPromptSuggestion =
-    draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
-  const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
+    draftMessage.length === 0 && requested?.text !== null
+      ? (requested?.text ?? props.promptSuggestion?.automatic ?? null)
+      : null;
+  const editorPlaceholder =
+    requested?.text === null
+      ? gt`Suggesting a prompt…`
+      : (offeredPromptSuggestion ?? props.placeholder);
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const showsCommandMenu =
@@ -705,18 +754,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     () => compactEditor.rowHeight.get(),
     (height) => rowHeight?.set(height),
   );
-  const nativePasteSubmit = useSubmitAfterNativeImages({
-    draftKey: composerDraftKey,
-    readResetGeneration,
-    blocked: voiceInput.blocksSubmission,
-    onPasteImages: props.onNativePasteImages,
-    onSubmit: (followUp) => {
-      if (canSend) void handleSend(followUp);
-    },
-  });
-
-  const { pendingImages: pendingNativeImageCount, pendingText: pendingPastedTextAttachmentCount } =
-    nativePasteSubmit;
   const hasEditingAttachments =
     queuedEditAttachments.length > 0 || stripAttachments.length > 0 || pendingNativeImageCount > 0;
   const attachmentBlockReason = composerAttachmentUploadBlockReason(
@@ -729,7 +766,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     },
     messages,
   );
-  const contextImports = useAtomValue(composerContextImportsAtom);
   const sendBlockedReason =
     (queuedEdit?.saving === true ? gt`Saving…` : null) ??
     props.sendBlockedReason ??
@@ -1150,6 +1186,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 supportsFiles={
                   props.serverConfig?.environment.capabilities.fileAttachments !== undefined
                 }
+                {...(suggestPrompt ? { onSuggestPrompt: suggestPrompt } : {})}
                 onPickMedia={props.onPickDraftMedia}
                 onPickFiles={props.onPickDraftFiles}
                 {...(canAddSecret
