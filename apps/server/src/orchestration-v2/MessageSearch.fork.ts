@@ -191,13 +191,29 @@ const formatMatch = (row: typeof CandidateRow.Type, maxChars: number): MessageSe
   };
   // Reserve space for every user comment before spending the remaining budget on quoted text.
   const excerpts = collectAssistantCitations(source).map(({ citation }) => ({
-    quote: citation.text,
+    text: withoutWebhookUrlToken(citation.text),
+    quote: "",
     comment: citation.comment === undefined ? undefined : take(citation.comment),
   }));
-  const citations = excerpts.flatMap(({ quote, comment }) => {
-    const excerpt = take(quote);
-    return excerpt || comment
-      ? [{ quote: excerpt, ...(comment === undefined ? {} : { comment }) }]
+  // Shortest first, so what a short quote leaves over goes to the longer ones.
+  excerpts
+    .toSorted((left, right) => left.text.length - right.text.length)
+    .forEach((excerpt, index) => {
+      const share = Math.floor(remaining / (excerpts.length - index));
+      excerpt.quote = truncate(excerpt.text, share).text;
+      remaining -= excerpt.quote.length;
+    });
+  const citations = excerpts.flatMap(({ text, quote, comment }) => {
+    const quoteTruncated = quote.length < text.length;
+    truncated ||= quoteTruncated;
+    return text || comment
+      ? [
+          {
+            quote,
+            ...(quoteTruncated ? { quoteTruncated } : {}),
+            ...(comment === undefined ? {} : { comment }),
+          },
+        ]
       : [];
   });
   return {

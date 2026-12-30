@@ -507,8 +507,8 @@ it.effect("seeks to a project time range and pages messages across selected thre
     assert.deepEqual(ids(quotedDecision), [MessageId.make("long-quote")]);
     assert.deepInclude(quotedDecision.matches[0], {
       citations: [
-        { quote: longQuote.slice(0, 2000 - decision.length) },
-        { quote: "", comment: decision },
+        { quote: longQuote.slice(0, 985), quoteTruncated: true },
+        { quote: longQuote.slice(0, 985), quoteTruncated: true, comment: decision },
       ],
       truncated: true,
     });
@@ -531,6 +531,94 @@ it.effect("seeks to a project time range and pages messages across selected thre
       const emptyThread = yield* messages.search({ ...input, threadId: coordinator, since, until });
       assert.deepEqual(ids(emptyThread), []);
       assert.isFalse(emptyThread.more);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+// regression: https://github.com/Alb11747/t3code/issues/339, the first quotes used up the space.
+it.effect("shares the space after comments among all quotes and marks each cut one", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const messages = yield* MessageSearch.MessageSearch;
+    const cite = (text: string, comment?: string) =>
+      serializeAssistantCitation({
+        version: 1,
+        environmentId: EnvironmentId.make("env:messages"),
+        threadId: coordinator,
+        messageId: MessageId.make("quoted-answer"),
+        text,
+        start: 0,
+        end: text.length,
+        prefix: "",
+        suffix: "",
+        ...(comment === undefined ? {} : { comment }),
+      });
+    const long = (index: number) => `${index} `.padEnd(250, "synthetic ");
+    const token = "A".repeat(43);
+    const hook = `/api/hooks/task/${token}`;
+    yield* createProject();
+    yield* Effect.forEach(
+      [
+        thread(coordinator),
+        message(
+          coordinator,
+          "many",
+          Array.from({ length: 10 }, (_, index) => cite(long(index), "What is this?")).join(" "),
+        ),
+        message(
+          coordinator,
+          "mixed",
+          [cite("🕒".repeat(50)), cite("short", "Why?"), cite(long(1)), cite(hook)].join(" "),
+        ),
+      ],
+      projections.apply,
+      { discard: true },
+    );
+    const search = (id: string, maxChars: number) =>
+      messages
+        .search({ threadId: coordinator, limit: 10, maxChars })
+        .pipe(
+          Effect.map(
+            ({ matches }) =>
+              matches.find(({ messageId }) => messageId === MessageId.make(id))!.citations!,
+          ),
+        );
+    const used = (citations: Effect.Success<ReturnType<typeof search>>) =>
+      citations.reduce((sum, { quote, comment = "" }) => sum + quote.length + comment.length, 0);
+
+    const many = yield* search("many", 900);
+    assert.deepEqual(
+      many,
+      Array.from({ length: 10 }, (_, index) => ({
+        quote: long(index).slice(0, 77),
+        quoteTruncated: true as const,
+        comment: "What is this?",
+      })),
+    );
+    assert.equal(used(many), 900);
+
+    // 130 comment characters leave no room for any quote.
+    const noRoom = yield* search("many", 130);
+    assert.deepEqual(
+      noRoom,
+      Array.from({ length: 10 }, () => ({
+        quote: "",
+        quoteTruncated: true as const,
+        comment: "What is this?",
+      })),
+    );
+
+    const mixed = yield* search("mixed", 100);
+    assert.isAtMost(used(mixed), 100);
+    assert.deepEqual(mixed[1], { quote: "short", comment: "Why?" });
+    assert.match(mixed[0]!.quote, /^(?:🕒)+$/u);
+    assert.isTrue(mixed[0]!.quoteTruncated);
+    assert.isTrue(mixed[2]!.quoteTruncated);
+    for (const maxChars of [100, 2000]) {
+      assert.notInclude(JSON.stringify(yield* search("mixed", maxChars)), "AAAA");
+    }
+    for (const citation of yield* search("mixed", 2000)) {
+      assert.notProperty(citation, "quoteTruncated");
     }
   }).pipe(Effect.provide(layerTest)),
 );

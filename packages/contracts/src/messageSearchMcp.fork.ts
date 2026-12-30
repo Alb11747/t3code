@@ -82,7 +82,14 @@ const MessageSearchMatch = Schema.Struct({
   createdAt: IsoDateTime,
   text: Schema.String,
   citations: Schema.optional(
-    Schema.Array(Schema.Struct({ quote: Schema.String, comment: Schema.optional(Schema.String) })),
+    Schema.Array(
+      Schema.Struct({
+        quote: Schema.String,
+        /** The quote was cut, to nothing if no space was left. A separate field takes no `maxChars`. */
+        quoteTruncated: Schema.optional(Schema.Boolean),
+        comment: Schema.optional(Schema.String),
+      }),
+    ),
   ),
   truncated: Schema.Boolean,
 });
