@@ -1706,7 +1706,11 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   readonly fileChangeKindsByItem: Map<string, CodexFileChangeKinds>;
   readonly asyncMessageIds: Set<string>;
   offeredCommandIds?: Set<string>;
-  pendingCommandWakes?: Array<Effect.Effect<void>>;
+  pendingCommandWakes?: Array<{
+    readonly id: string;
+    readonly processId: string | undefined;
+    readonly wake: Effect.Effect<void>;
+  }>;
   readonly finalAnswerItemIds: Set<string>;
   readonly completedFinalAnswerTexts: Set<string>;
   readonly itemPositions: Map<
@@ -4437,7 +4441,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (completion) queueToolCompletion(completion);
             const items = current.get(nativeTurnId);
             if (items === undefined || !items.has(nativeItemId)) {
-              return [{ turnDrained: !items?.size, awaited: false }, current] as const;
+              return [{ turnDrained: !items?.size, tracked: undefined }, current] as const;
             }
             const remaining = new Map(items);
             remaining.delete(nativeItemId);
@@ -4447,8 +4451,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             } else {
               updated.set(nativeTurnId, remaining);
             }
-            const awaited = items.get(nativeItemId)?.awaited !== undefined;
-            return [{ turnDrained: remaining.size === 0, awaited }, updated] as const;
+            const tracked = items.get(nativeItemId);
+            return [{ turnDrained: remaining.size === 0, tracked }, updated] as const;
           });
 
         interface PendingMcpCapture {
@@ -8167,16 +8171,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Untracking can let an update close this dispatch fiber. Hand the wake to
               // the server queue before accepting an interruption.
               yield* Effect.gen(function* () {
-                const { turnDrained, awaited } = yield* clearRunningCommandItem(
+                const { turnDrained, tracked } = yield* clearRunningCommandItem(
                   payload.turnId,
                   item.id,
                   { ...artifacts, sessionScoped: settledUnknown },
                 );
-                // Codex cannot read another tool result while closing its answer.
-                const closing =
-                  context.finalAnswerItemIds.size > 0 || context.completedFinalAnswerTexts.size > 0;
+                // Codex can already be composing its final answer before the first item arrives.
                 if (
-                  (settled || (awaited && closing)) &&
+                  (settled || tracked?.awaited !== undefined) &&
                   context.subagent === null &&
                   continuationRequests !== undefined &&
                   !userStopped &&
@@ -8210,7 +8212,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       },
                     });
                     if (settled) yield* wake;
-                    else (context.pendingCommandWakes ??= []).push(wake);
+                    else {
+                      (context.pendingCommandWakes ??= []).push({
+                        id: item.id,
+                        processId: tracked?.processId,
+                        wake,
+                      });
+                    }
                   }
                 }
                 yield* syncBackgroundWait(context.providerThread);
@@ -10036,7 +10044,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 const wakes = input.context.pendingCommandWakes;
                 delete input.context.pendingCommandWakes;
                 if (input.status === "completed" && !interrupting) {
-                  yield* Effect.all(wakes, { discard: true });
+                  yield* Effect.forEach(wakes, ({ wake }) => wake, { discard: true });
                 }
               }
               if (input.context.subagent === null) {
@@ -11733,19 +11741,25 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const matched = yield* Ref.modify(runningCommandItemsByTurn, (current) => {
                 const updated = new Map(current);
                 const matches = new Set<string>();
-                for (const [turnId] of turns) {
+                const match = (id: string, processId?: string) => {
+                  const taskId =
+                    processId !== undefined && requested.has(processId) ? processId : id;
+                  if (!requested.has(taskId)) return undefined;
+                  matches.add(taskId);
+                  return taskId;
+                };
+                for (const [turnId, turn] of turns) {
+                  if (!awaited && turn.pendingCommandWakes !== undefined) {
+                    turn.pendingCommandWakes = turn.pendingCommandWakes.filter(
+                      ({ id, processId }) => match(id, processId) === undefined,
+                    );
+                  }
                   const items = current.get(turnId);
                   if (items === undefined) continue;
                   const next = new Map(items);
                   for (const item of items.values()) {
-                    const taskId =
-                      item.processId !== undefined && requested.has(item.processId)
-                        ? item.processId
-                        : requested.has(item.id)
-                          ? item.id
-                          : undefined;
+                    const taskId = match(item.id, item.processId);
                     if (taskId === undefined) continue;
-                    matches.add(taskId);
                     const { awaited: _previous, ...command } = item;
                     next.set(
                       item.id,

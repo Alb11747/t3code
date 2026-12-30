@@ -4087,9 +4087,14 @@ export function runCodexCancellationForkSuite(
   layerAdapterTest: CodexAdapterTestLayer,
 ) {
   describe("CodexAdapterV2 fork cancellation and retries", () => {
-    it.effect.each(["completed", "interrupted", "failed"] as const)(
-      "an awaited command finishing during the final answer wakes only on success ($0)",
-      (status) =>
+    it.effect.each([
+      { when: "before", status: "completed" },
+      { when: "during", status: "completed" },
+      { when: "during", status: "interrupted" },
+      { when: "during", status: "failed" },
+    ] as const)(
+      "an awaited command finishing $when the final answer wakes only on success ($status)",
+      ({ when, status }) =>
         Effect.gen(function* () {
           const started = yield* Deferred.make<{ threadId: string; turnId: string }>();
           const { thread, controller, harness, continuationRequests } = yield* openCodexHarness({
@@ -4113,8 +4118,10 @@ export function runCodexCancellationForkSuite(
           });
           assert.deepEqual(marked.matched, ["4242"]);
           const item = { type: "agentMessage", id: "answer", phase: "final_answer", text: "" };
-          yield* controller.emitItem({ ...ids, phase: "started", item });
+          const startAnswer = controller.emitItem({ ...ids, phase: "started", item });
+          if (when === "during") yield* startAnswer;
           yield* controller.emitCommand({ ...command, status: "completed" });
+          if (when === "before") yield* startAnswer;
           yield* controller.emitItem({
             ...ids,
             phase: "completed",
@@ -4125,6 +4132,66 @@ export function runCodexCancellationForkSuite(
           yield* turn.awaitTerminal();
           assert.lengthOf(continuationRequests, status === "completed" ? 1 : 0);
         }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("clears just the acknowledged completion and wakes once per other command", () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<{ threadId: string; turnId: string }>();
+        const { thread, controller, harness, continuationRequests } = yield* openCodexHarness({
+          client: {
+            onTurnStart: ({ threadId, turnId }) =>
+              Deferred.succeed(started, { threadId, turnId }).pipe(Effect.asVoid),
+          },
+        });
+        const turn = yield* thread.startTurn("Wait for the checks.");
+        const ids = yield* Deferred.await(started);
+        const commands = ["one", "two", "three"].map((id, index) => ({
+          ...ids,
+          id,
+          command: id,
+          processId: String(100 + index),
+        }));
+        for (const command of commands) {
+          yield* controller.emitCommand({ ...command, status: "inProgress" });
+        }
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.input === "three",
+        );
+        const providerThread = thread.currentProviderThread();
+        const marked = yield* harness.session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: ["100", "101", "102"],
+          awaited: true,
+        });
+        assert.lengthOf(marked.matched, 3);
+        for (const command of commands) {
+          yield* controller.emitCommand({ ...command, status: "completed" });
+        }
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.type === "command_execution" &&
+            e.turnItem.input === "three" &&
+            e.turnItem.status === "completed",
+        );
+        const cleared = yield* harness.session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: ["101"],
+          awaited: false,
+        });
+        assert.deepEqual(cleared.matched, ["101"]);
+        assert.isEmpty(continuationRequests);
+        yield* controller.completeTurn({ ...ids, status: "completed" });
+        yield* turn.awaitTerminal();
+        assert.deepEqual(
+          continuationRequests.map((request) => request.detail),
+          [
+            "Background command completed (exit 0): one",
+            "Background command completed (exit 0): three",
+          ],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
     );
 
     it.effect("reloads MCP once for closed transports and ignores other tool errors", () =>
