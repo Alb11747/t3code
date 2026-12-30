@@ -4005,6 +4005,148 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
 });
 
 describe("CodexAdapter retries, failure classification, reasoning & media", () => {
+  it.effect("gives each native capacity wait and the retries after it their own limit", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-native-capacity-waits",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const notices = [
+                {
+                  additionalDetails: "Selected model is at capacity. Please try a different model.",
+                  wait: "11 minutes",
+                },
+                { additionalDetails: "Selected model is at capacity", wait: "6 minutes" },
+                { additionalDetails: "The response stream disconnected.", wait: "1 minute" },
+              ] as const;
+              for (const [index, { additionalDetails, wait }] of notices.entries()) {
+                yield* controller.emitError({
+                  threadId,
+                  turnId,
+                  willRetry: true,
+                  message: `Reconnecting... ${index + 1}/5`,
+                  additionalDetails,
+                  codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+                });
+                yield* Effect.sleep(wait);
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Continue.");
+      yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+      yield* TestClock.adjust("18 minutes");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isFalse(controller.requests().some((r) => r.method === "turn/interrupt"));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("fails a silent capacity child once and wakes the idle parent", () =>
+    Effect.gen(function* () {
+      const { harness, thread, continuationRequests } = yield* openCodexHarness({
+        scenario: "silent-child",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitSubagentStarted({
+                parentThreadId: threadId,
+                parentTurnId: turnId,
+                childThreadId: "silent-child",
+                childTurnId: "child-turn",
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              yield* controller.emitError({
+                threadId: "silent-child",
+                turnId: "child-turn",
+                willRetry: true,
+                message: "Selected model is at capacity",
+                codexErrorInfo: "serverOverloaded",
+              });
+            }),
+        },
+      });
+      yield* thread.turn("Spawn child.");
+      yield* TestClock.adjust("13 minutes");
+      assert.isEmpty(continuationRequests);
+      yield* TestClock.adjust("2 minutes");
+      assert.equal(harness.subagents().at(-1)?.status, "failed");
+      assert.lengthOf(continuationRequests, 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["recover", "stop-silent", "stop-backoff", "stop-replacement"] as const)(
+    "keeps a silent capacity run open across empty continuations (%s)",
+    (phase) =>
+      Effect.gen(function* () {
+        let count = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `silent-${phase}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                count++;
+                if (count === 109) {
+                  yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                  return;
+                }
+                if (count === 1)
+                  yield* controller.emitAgentText({
+                    threadId,
+                    turnId,
+                    text: "Progress before waiting.",
+                  });
+                yield* controller.emitError({
+                  threadId,
+                  turnId,
+                  willRetry: true,
+                  message: "Reconnecting... 1/5",
+                  additionalDetails: "Selected model is at capacity",
+                  codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+                });
+              }),
+            onTurnInterrupt: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+          },
+        });
+        const turn = yield* thread.startTurn("Continue.");
+        const retry = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "error",
+        );
+        yield* TestClock.adjust("13 minutes");
+        assert.equal(count, 1);
+        if (phase !== "stop-silent") {
+          yield* TestClock.adjust("1 minute");
+          assert.isEmpty(harness.terminals());
+          assert.lengthOf(
+            controller.requests().filter((r) => r.method === "turn/interrupt"),
+            1,
+          );
+        }
+        if (phase === "recover") {
+          // 108 silent waits of 14 minutes exceed the fork's ordinary 24-hour retry window.
+          yield* TestClock.adjust("27 hours");
+          assert.equal(count, 109);
+          assert.equal(harness.assistantText(), "Progress before waiting.");
+          assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        } else {
+          if (phase === "stop-replacement") yield* TestClock.adjust("10 seconds");
+          yield* turn.interrupt({ providerTurnId: retry.turnItem.providerTurnId! });
+          assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+          yield* TestClock.adjust("16 minutes");
+          assert.equal(count, phase === "stop-replacement" ? 2 : 1);
+        }
+        for (const start of controller
+          .requests()
+          .filter((r) => r.method === "turn/start")
+          .slice(1)) {
+          assert.deepEqual((start.params as { input: unknown }).input, []);
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("resolves retryable app-server errors on resumed provider activity", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({
@@ -10063,6 +10205,7 @@ describe("CodexAdapter post-settle continuation", () => {
     "recover",
     "completion-only",
     "past-limit",
+    "silent-recover",
     "stop",
     "stop-continued",
     "stop-starting",
@@ -10141,16 +10284,53 @@ describe("CodexAdapter post-settle continuation", () => {
             { type: "emit_inbound", frame: { id: 4, result: {} } },
           );
         }
-        entries.push(
-          ...(outcome === "completion-only" ? failureEntries(0).slice(1) : failureEntries(0)),
-        );
+        const silent = outcome === "silent-recover";
+        if (silent) {
+          entries.push(
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "error",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId(0),
+                  willRetry: true,
+                  error: capacityError,
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: {
+                id: 4,
+                method: "turn/interrupt",
+                params: { threadId: nativeThreadId, turnId: nativeTurnId(0) },
+              },
+            },
+            { type: "emit_inbound", frame: { id: 4, result: {} } },
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId(0), status: "interrupted" }),
+                },
+              },
+            },
+          );
+        } else {
+          entries.push(
+            ...(outcome === "completion-only" ? failureEntries(0).slice(1) : failureEntries(0)),
+          );
+        }
         if (outcome === "completion-only") entries.push(...failureEntries(0).slice(1));
         const retryTwice = changedTier !== undefined || outcome === "switch-model";
         const retries = outcome === "past-limit" ? 5 : outcome === "stop" ? 0 : retryTwice ? 2 : 1;
         const longCapacityWaitMs = 25 * 60 * 60 * 1_000;
         const steeredText = "Use the smaller change.";
         for (let attempt = 1; attempt <= retries; attempt++) {
-          const startId = 3 + attempt + (changedTier === undefined ? 0 : 1);
+          const startId = 3 + attempt + (changedTier === undefined && !silent ? 0 : 1);
           const start = codexReplayPreamble({
             nativeThreadId,
             nativeTurnId: nativeTurnId(attempt),
@@ -10245,23 +10425,27 @@ describe("CodexAdapter post-settle continuation", () => {
             if (outcome === "past-limit" && attempt === retries) {
               // Codex 0.171 reports the capacity cause in additionalDetails on
               // native retry notices, then sends serverOverloaded on exhaustion.
-              entries.push({
-                type: "emit_inbound",
-                frame: {
-                  method: "error",
-                  params: {
-                    threadId: nativeThreadId,
-                    turnId: nativeTurnId(attempt),
-                    willRetry: true,
-                    error: {
-                      message: "Reconnecting... 3/5",
-                      codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
-                      additionalDetails: capacityError.message,
+              const interval = 12 * 60_000;
+              for (let elapsed = 0; elapsed < longCapacityWaitMs; elapsed += interval) {
+                entries.push({
+                  type: "emit_inbound",
+                  afterMs: elapsed === 0 ? 0 : interval,
+                  frame: {
+                    method: "error",
+                    params: {
+                      threadId: nativeThreadId,
+                      turnId: nativeTurnId(attempt),
+                      willRetry: true,
+                      error: {
+                        message: "Reconnecting... 3/5",
+                        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+                        additionalDetails: capacityError.message,
+                      },
                     },
                   },
-                },
-              });
-              entries.push(...failureEntries(attempt, longCapacityWaitMs));
+                });
+              }
+              entries.push(...failureEntries(attempt, interval));
             } else {
               entries.push(...failureEntries(attempt));
             }
@@ -10288,6 +10472,7 @@ describe("CodexAdapter post-settle continuation", () => {
           }
           if (
             outcome === "recover" ||
+            silent ||
             (retryTwice && attempt === retries) ||
             outcome === "completion-only" ||
             outcome === "started-first" ||
@@ -10428,6 +10613,11 @@ describe("CodexAdapter post-settle continuation", () => {
             }) ?? Effect.void
           );
         }
+        if (silent) {
+          yield* Deferred.await(nativeCapacityWait);
+          yield* TestClock.adjust("14 minutes");
+          assert.equal(interrupts, 1);
+        }
         for (let attempt = 1; attempt <= Math.max(retries, 1); attempt++) {
           const milestone = yield* Queue.take(milestones);
           assert.equal(milestone.type, "turn_item.updated");
@@ -10527,6 +10717,7 @@ describe("CodexAdapter post-settle continuation", () => {
         assert.equal(
           terminal?.status,
           outcome === "recover" ||
+            silent ||
             outcome === "switch-model" ||
             outcome === "keep-changed-tier" ||
             outcome === "completion-only" ||
@@ -10566,7 +10757,7 @@ describe("CodexAdapter post-settle continuation", () => {
           assert.isAbove(terminal.failureItemOrdinal, retryItems.at(-1)!.ordinal);
         }
 
-        if (outcome === "recover") {
+        if (outcome === "recover" || silent) {
           const fs = yield* FileSystem.FileSystem;
           const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-capacity-retry-" });
           const localTranscript = yield* decodeReplayTranscriptJson(
@@ -10630,6 +10821,7 @@ describe("CodexAdapter post-settle continuation", () => {
               Stream.runHead,
               Effect.forkChild({ startImmediately: true }),
             );
+            if (silent) yield* TestClock.adjust("14 minutes");
             yield* TestClock.adjust("10 seconds");
             yield* Fiber.join(completed);
             yield* worker.drain();

@@ -279,6 +279,8 @@ import { claudeGatewayQuotaFailure as gatewayQuotaFailure } from "./claudeGatewa
 import { prepareCompactionNotice } from "./compactionReminder.fork.ts";
 
 const CODEX_PROVIDER = CODEX_DRIVER_KIND;
+// Settle the native turn before the session manager stops the entire run at 15 minutes.
+const CODEX_CAPACITY_RETRY_BUDGET_MS = 14 * 60_000;
 // How long Stop waits for Codex to end the turn before the user is offered Force stop.
 const CODEX_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 
@@ -1741,6 +1743,8 @@ interface ActiveCodexProviderRetry {
   readonly errorInfo?: CodexErrorInfo | null;
   readonly retry: OrchestrationV2ProviderRetry;
   readonly failure: OrchestrationV2ProviderFailure;
+  // Null during a native capacity wait. Keep startedAt for the retry row.
+  readonly ordinaryRetryStartedAt: DateTime.Utc | null;
   readonly startedAt: DateTime.Utc;
   readonly itemOrdinal: number;
   readonly id: TurnItemId | undefined;
@@ -1749,9 +1753,10 @@ interface ActiveCodexProviderRetry {
 }
 
 function retryRemainingMs(state: ActiveCodexProviderRetry, now: DateTime.Utc) {
+  if (state.ordinaryRetryStartedAt === null) return CODEX_CAPACITY_RETRY_BUDGET_MS;
   return Math.max(
     0,
-    DateTime.toEpochMillis(state.startedAt) +
+    DateTime.toEpochMillis(state.ordinaryRetryStartedAt) +
       PROVIDER_RETRY_BUDGET_MS -
       DateTime.toEpochMillis(now),
   );
@@ -7723,6 +7728,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const itemOrdinal =
               previous?.itemOrdinal ??
               (yield* resolveItemOrdinal(context, codexFailureItemKey(context)));
+            const modelCapacity =
+              code === "serverOverloaded" ||
+              (code === "responseStreamDisconnected" &&
+                additionalDetails?.startsWith("Selected model is at capacity") === true);
             const state: ActiveCodexProviderRetry = {
               id: previous === undefined ? codexFailureItemId(context) : previous.id,
               ...(previous?.context === undefined ? {} : { context: previous.context }),
@@ -7737,6 +7746,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               retry,
               failure,
               startedAt: previous?.startedAt ?? updatedAt,
+              ordinaryRetryStartedAt: modelCapacity
+                ? null
+                : (previous?.ordinaryRetryStartedAt ?? updatedAt),
               itemOrdinal,
               ...(previous?.itemProviderTurnId === undefined
                 ? {}
@@ -7747,14 +7759,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               updated.set(context.providerTurnId, state);
               return updated;
             });
-            // Codex 0.171 reports its server-directed delay as a stream retry
-            // notice with the capacity cause in additionalDetails.
-            const modelCapacity =
-              notificationCode === "serverOverloaded" ||
-              (notificationCode === "responseStreamDisconnected" &&
-                payload.error.additionalDetails ===
-                  "Selected model is at capacity. Please try a different model.");
-            if (!modelCapacity) yield* watchProviderRetry(context, state);
+            yield* watchProviderRetry(context, state);
             yield* emitProviderEvent({
               type: "turn_item.updated",
               driver: CODEX_PROVIDER,
@@ -9174,6 +9179,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               retryDelayMs: yield* overloadRetryDelay(event.failure.code, attempt, startedAt, now),
             },
             startedAt,
+            ordinaryRetryStartedAt: input.providerRetry?.ordinaryRetryStartedAt ?? now,
             itemOrdinal: input.providerRetry?.itemOrdinal ?? event.failureItemOrdinal,
             itemProviderTurnId: input.providerRetry?.itemProviderTurnId ?? context.providerTurnId,
           };
@@ -10148,13 +10154,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         const watchProviderRetry = Effect.fn("CodexAdapter.watchProviderRetry")(
           function* (context: ActiveCodexTurnContext, state: ActiveCodexProviderRetry) {
-            // Both retry notices and replacement turns keep the original deadline.
+            // Ordinary retries share a deadline between capacity waits.
             yield* Effect.sleep(retryRemainingMs(state, yield* DateTime.now));
+            // A silent stream retry can be Codex waiting for capacity. Preserve that
+            // cause so root continuations use the unbounded capacity policy.
+            const capacity = state.ordinaryRetryStartedAt === null;
             const interrupt = yield* finalizeCodexTurn({
               context,
               nativeTurnId: context.nativeTurnId,
               status: "failed",
               completedAt: yield* DateTime.now,
+              ...(capacity
+                ? {
+                    failureErrorInfo: "serverOverloaded" as const,
+                    failureMessage: state.failure.message,
+                  }
+                : {}),
               stalledRetry: {
                 state,
                 failure: {
