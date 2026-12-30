@@ -1654,6 +1654,7 @@ const spendsDirectLogin = (input: {
 }) => input.runtimePolicy.codexAdmission?.nativeRoute === true;
 
 interface ActiveCodexTurnContext extends CodexSteerState {
+  retrySteerIds?: readonly string[];
   promptPending?: boolean;
   hookStopReason?: string;
   appliedServiceTier?: string;
@@ -4033,6 +4034,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             yield* Ref.update(providerRetries, (current) =>
               new Map(current).set(next.providerTurnId, state),
             );
+            if (state.ordinaryRetryStartedAt === null) yield* watchProviderRetry(next, state);
+            if (hold.context.pendingSteers?.size) {
+              next.pendingSteers = hold.context.pendingSteers;
+              next.retrySteerIds = [...next.pendingSteers.keys()];
+            }
             yield* emitOverloadRetryRow(next, state, "running");
           }
           yield* Deferred.succeed(hold.next, next);
@@ -6124,7 +6130,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           context: ActiveCodexTurnContext,
           clientId: string | null | undefined,
         ) {
-          const updates = recordCodexSteers(context, clientId);
+          // A replacement starts with one native prompt for all unread steers.
+          const batch = context.retrySteerIds;
+          const updates =
+            batch && clientId === batch[0]
+              ? batch.flatMap((id) => recordCodexSteers(context, id))
+              : recordCodexSteers(context, clientId);
           if (updates.some((update) => update.atPromptStart)) {
             // Codex can start the next prompt without completing the streamed answer. Close it
             // before placing the steer, and only deduplicate retries within the same prompt.
@@ -9179,7 +9190,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               retryDelayMs: yield* overloadRetryDelay(event.failure.code, attempt, startedAt, now),
             },
             startedAt,
-            ordinaryRetryStartedAt: input.providerRetry?.ordinaryRetryStartedAt ?? now,
+            ordinaryRetryStartedAt:
+              event.failure.code === "serverOverloaded"
+                ? null
+                : (input.providerRetry?.ordinaryRetryStartedAt ?? now),
             itemOrdinal: input.providerRetry?.itemOrdinal ?? event.failureItemOrdinal,
             itemProviderTurnId: input.providerRetry?.itemProviderTurnId ?? context.providerTurnId,
           };
@@ -9294,16 +9308,36 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ],
                   },
                 };
+          // Interrupt drops unread steers in Codex. Preserve their order and wait for
+          // the replacement's userMessage receipt before confirming any of them.
+          const unread = Array.from(
+            hold.context.pendingSteers?.values() ?? [],
+            ({ message }) => message,
+          );
           yield* submitNativeTurn(
             turnInput,
             "turn/start",
-            nativeTurnStartParams(turnInput, []).pipe(
+            Effect.forEach(unread, (message) =>
+              toCodexInput(message, turnInput.modelSelection.model),
+            ).pipe(
+              Effect.flatMap((parts) => nativeTurnStartParams(turnInput, parts.flat())),
               Effect.flatMap(
                 Effect.fnUntraced(function* (params) {
                   if (yield* codexPaused) return yield* pausedSubmission;
                   const acceptance = nativeTurnAcceptances.get(nativeThreadId);
                   if (acceptance !== undefined) acceptance.requestSent = true;
-                  return yield* client.request("turn/start", params);
+                  const first = unread[0];
+                  if (!first) return yield* client.request("turn/start", params);
+                  const attached = buildCodexAttachedTextContext(
+                    unread.flatMap((message) => message.attachedTexts ?? []),
+                  );
+                  return yield* client.request("turn/start", {
+                    ...params,
+                    clientUserMessageId: first.messageId,
+                    ...(Object.keys(attached).length
+                      ? { additionalContext: { ...params.additionalContext, ...attached } }
+                      : {}),
+                  });
                 }),
               ),
               Effect.map(({ turn }) => ({
@@ -9401,6 +9435,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (!hasActiveDescendants) {
                 return yield* holdForOverloadRetry({ ...input, ...overloadRetry, event });
               }
+              // The root has settled. Start one fresh stall window for the child,
+              // without masking a child that never produces another event.
+              if (input.providerRetry?.ordinaryRetryStartedAt === null)
+                yield* emitOverloadRetryRow(input.context, input.providerRetry, "running");
               // Retrying now would orphan the turn's running subagents, so the
               // retry waits for them (see flushReadyRootTerminals).
               const nativeThreadId = input.context.providerThread.nativeThreadRef?.nativeId;
@@ -9621,6 +9659,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId: ready.context.projectionThreadId,
                   providerTurn: overloadRetry.failedTurn,
                 });
+                if (overloadRetry.providerRetry?.ordinaryRetryStartedAt === null) {
+                  yield* emitOverloadRetryRow(
+                    ready.context,
+                    overloadRetry.providerRetry,
+                    "interrupted",
+                  );
+                  yield* emitRootTerminal(ready.context, {
+                    ...event,
+                    status: "interrupted",
+                    failure: null,
+                  });
+                  continue;
+                }
                 if (overloadRetry.providerRetry !== undefined) {
                   yield* emitOverloadRetryRow(ready.context, overloadRetry.providerRetry, "failed");
                 }
