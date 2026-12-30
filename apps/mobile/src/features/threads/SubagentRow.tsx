@@ -49,14 +49,17 @@ type SubagentRowSubagent = Pick<
   readonly driver?: OrchestrationV2Subagent["driver"] | undefined;
 };
 
-/** Fork: the router wait label (Stalled, Held) of an active child, or null. */
+/** Fork: the hold, limit or queue label of an active child, or null. */
 export function useSubagentHeldStatusLabel(
   environmentId: EnvironmentId,
   subagent: Pick<OrchestrationV2Subagent, "childThreadId" | "status">,
 ): string | null {
   const messages = useMessages();
+  const childWait = useAtomValue(environmentThreadShells.childWaitsAtom(environmentId), (waits) =>
+    subagent.childThreadId === null ? undefined : waits.get(subagent.childThreadId),
+  );
   return useAtomValue(environmentThreadShells.subagentWaitsAtom(environmentId), (waits) =>
-    subagentRowWaitLabel(subagent, waits, messages),
+    subagentRowWaitLabel(subagent, waits, messages, childWait),
   );
 }
 
@@ -136,7 +139,7 @@ export function SubagentRowContent(props: {
               </Text>
             ) : null}
           </View>
-          {props.elapsed}
+          {presentation.tone === "stalled" ? null : props.elapsed}
           {presentation.canOpenThread ? (
             <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-subtle" />
           ) : null}

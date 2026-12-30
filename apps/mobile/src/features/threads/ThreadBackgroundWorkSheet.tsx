@@ -32,7 +32,7 @@ import { useChildThreadInputs } from "../../state/entities";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
-import { useSubagentWaits } from "../../state/subagentWaits.fork";
+import { useChildWaits, useSubagentWaits } from "../../state/subagentWaits.fork";
 import { PullRequestDiffStats } from "../pull-requests/PullRequestPresentation";
 import { pullRequestListReviewStatus } from "../pull-requests/pullRequestList";
 import {
@@ -75,6 +75,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const pendingTasks = thread?.pendingBackgroundTasks ?? [];
   const turnItems = detail?.projection.turnItems ?? [];
   const subagentWaits = useSubagentWaits(target.environmentId);
+  const childWaits = useChildWaits(target.environmentId);
   const presentation = presentPendingBackgroundWork(
     pendingTasks,
     m,
@@ -173,13 +174,14 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                   reach.ownConnection,
                   reach.isLinked,
                 );
+                const waitLabel = subagentRowWaitLabel(
+                  { childThreadId: row.childThreadId, status: agent?.status ?? "pending" },
+                  subagentWaits,
+                  m,
+                  row.childThreadId === null ? undefined : childWaits.get(row.childThreadId),
+                );
                 const info = agent
-                  ? resolveSubagentRowPresentation(
-                      agent,
-                      !!child,
-                      m,
-                      subagentRowWaitLabel(agent, subagentWaits, m),
-                    )
+                  ? resolveSubagentRowPresentation(agent, !!child, m, waitLabel)
                   : null;
                 const title = agent?.title ? info?.title : item.label;
                 const progress = subagentCardDetail(info?.detail || agent?.prompt.slice(0, 500));
@@ -188,7 +190,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                     ? request.hasPendingApprovals
                       ? gt`Open approval`
                       : gt`Open question`
-                    : info?.statusLabel;
+                    : (info?.statusLabel ?? waitLabel);
                 return (
                   <Pressable
                     key={item.taskId}
@@ -213,7 +215,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                           {status}
                         </Text>
                       ) : null}
-                      {agent?.startedAt ? (
+                      {agent?.startedAt && info?.tone !== "stalled" ? (
                         <AgentElapsed environmentId={target.environmentId} subagent={agent} />
                       ) : null}
                     </View>

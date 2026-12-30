@@ -229,14 +229,14 @@ function AgentRow(props: {
   const { row, target } = props;
   const { agent, request, item } = row;
   const waits = useAtomValue(environmentThreadShells.subagentWaitsAtom(props.environmentId));
-  const info = agent
-    ? resolveSubagentRowPresentation(
-        agent,
-        target !== null,
-        m,
-        subagentRowWaitLabel(agent, waits, m),
-      )
-    : null;
+  const childWaits = useAtomValue(environmentThreadShells.childWaitsAtom(props.environmentId));
+  const waitLabel = subagentRowWaitLabel(
+    { childThreadId: row.childThreadId, status: agent?.status ?? "pending" },
+    waits,
+    m,
+    row.childThreadId === null ? undefined : childWaits.get(row.childThreadId),
+  );
+  const info = agent ? resolveSubagentRowPresentation(agent, target !== null, m, waitLabel) : null;
   const title = (agent?.title ? info?.title : undefined) ?? item.label;
   const progress = subagentCardDetail(info?.detail || agent?.prompt.slice(0, 500));
   const status =
@@ -244,7 +244,7 @@ function AgentRow(props: {
       ? request.hasPendingApprovals
         ? m(msg("Open approval"))
         : m(msg("Open question"))
-      : info?.statusLabel;
+      : (info?.statusLabel ?? waitLabel);
   const body = (
     <View
       layout={{ minHeight: 56, justifyContent: "center", gap: 2, paddingTop: 6, paddingBottom: 6 }}
@@ -264,7 +264,9 @@ function AgentRow(props: {
             {status}
           </Text>
         ) : null}
-        {agent ? <Elapsed environmentId={props.environmentId} timing={agent} /> : null}
+        {agent && info?.tone !== "stalled" ? (
+          <Elapsed environmentId={props.environmentId} timing={agent} />
+        ) : null}
       </View>
       {progress && progress !== title ? (
         <Text fontSize={12} color={theme.muted} numberOfLines={1}>

@@ -8,6 +8,10 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { MessageResolver } from "../i18n/messages";
 import { environmentThreadShells } from "./threads";
 
+export function useChildWaits(environmentId: EnvironmentId) {
+  return useAtomValue(environmentThreadShells.childWaitsAtom(environmentId));
+}
+
 /** Fork: every held subagent's wait in one environment; the map changes only when a wait does. */
 export function useSubagentWaits(
   environmentId: EnvironmentId,

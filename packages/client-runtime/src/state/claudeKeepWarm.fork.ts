@@ -30,6 +30,8 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { EnvironmentThreadShell, ThreadStructureTurnItem } from "./models.ts";
+import type { ChildWait } from "./childWait.fork.ts";
+import { formatUpcomingTime } from "./upcomingTime.fork.ts";
 import { isActiveSubagentStatus } from "./subagentRuntime.ts";
 
 /**
@@ -228,10 +230,18 @@ export function subagentRowWaitLabel(
   subagent: Pick<OrchestrationV2Subagent, "childThreadId" | "status">,
   waits: ReadonlyMap<ThreadId, SubagentWait>,
   resolve: M = mSource,
+  childWait?: ChildWait,
 ): string | null {
   if (subagent.childThreadId === null || !isActiveSubagentStatus(subagent.status)) return null;
   const wait = waits.get(subagent.childThreadId);
-  return wait === undefined ? null : subagentWaitStatusLabel(wait, resolve);
+  if (wait !== undefined) return subagentWaitStatusLabel(wait, resolve);
+  if (childWait === undefined) return null;
+  if (childWait.kind === "queued") return resolve(msg("Queued"));
+  // oxlint-disable-next-line effecttsgo/global-date -- Relative to the local day on the phone.
+  const time = formatUpcomingTime(childWait.until, Date.now(), resolve);
+  return time === ""
+    ? resolve(msg("Waiting for limit"))
+    : resolve(msg`Waiting for limit · ${{ time }}`);
 }
 
 export const subagentWaitKindLabel = (

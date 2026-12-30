@@ -1975,6 +1975,7 @@ function Subagents({
   );
   const reach = useLinkedThreadReach(threadRef.environmentId, agents);
   const waits = useAtomValue(environmentThreadShells.subagentWaitsAtom(threadRef.environmentId));
+  const childWaits = useAtomValue(environmentThreadShells.childWaitsAtom(threadRef.environmentId));
   return (
     <View layout={ACTIVITY_GROUP_END}>
       {agents.map((agent) => {
@@ -1988,7 +1989,12 @@ function Subagents({
           agent,
           target !== null,
           m,
-          subagentRowWaitLabel(agent, waits, m),
+          subagentRowWaitLabel(
+            agent,
+            waits,
+            m,
+            agent.childThreadId === null ? undefined : childWaits.get(agent.childThreadId),
+          ),
         );
         return (
           <Pressable
