@@ -25,7 +25,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapterSupport.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { CODEX_COMPACTION_LOOP_CODE } from "./Adapters/CodexCompactionLoop.fork.ts";
-import { withSummary } from "./CompactionSummary.fork.ts";
+import { summarizedHistory, withSummary } from "./CompactionSummary.fork.ts";
 import { compactionLoopContinuationId } from "./CompactionLoopRecovery.fork.ts";
 import { EffectOutboxV2 } from "./EffectOutbox.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
@@ -875,9 +875,35 @@ it.effect.each([
       const expected = distinct ? edited : c;
       expect(yield* finish("after")).toEqual(expected);
       expect(selection).toEqual(cross ? next : c);
+      if (restart && cross) yield* send("later message");
       expect(yield* finish("sibling")).toEqual(cross ? next : expected);
       expect((yield* delivery("after")).starts).toBe(1);
-    }).pipe(Effect.provide(layer)),
+      if (restart && cross) {
+        // A later switch to a fresh receiver still needs the previous attempt's summary.
+        yield* finish("later message");
+        yield* send("switch again", undefined, claude);
+        const snapshot = yield* read;
+        const receiver = snapshot.runs.find((r) => r.userMessageId === "switch again")!;
+        const history = snapshot.contextHandoffs.findLast(
+          (h) => h.targetRunId === receiver.id,
+        )?.history;
+        expect(history?.messages[0]?.text).toContain("saved before interruption");
+        expect(history?.messages.some((m) => m.text === "later message")).toBe(true);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE orchestration_v2_projection_turn_items
+          SET payload_json = json_set(payload_json, '$.handoffSummary', ${" \t\n "})
+          WHERE thread_id = ${threadId} AND turn_item_id = 'interrupted-summary'`;
+        const fallback = yield* store.getProviderSwitchHistory(
+          threadId,
+          snapshot.runs.map((r) => r.id),
+          { excludeSideSessions: [] },
+        );
+        expect(summarizedHistory(fallback, "full_thread_summary")).toBeUndefined();
+        expect(
+          fallback.some((m) => "type" in m && m.type === "user_message" && m.text === "start"),
+        ).toBe(true);
+      }
+    }).pipe(Effect.provide(Layer.merge(layer, SqlitePersistence.layerMemory))),
 );
 
 it.effect.each([false, true])(

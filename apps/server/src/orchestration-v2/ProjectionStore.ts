@@ -9644,13 +9644,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND json_extract(payload_json, '$.driver') = 'claudeAgent'
             ${requireSummary ? sql`AND json_type(payload_json, '$.handoffSummary') = 'text'` : sql``}
             AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs AS source
-              WHERE source.run_id = item.run_id AND source.status <> 'rolled_back'
-                AND json_extract(source.payload_json, '$.rootNodeId') = item.node_id)
+              WHERE source.thread_id = item.thread_id AND source.run_id = item.run_id
+                AND source.status <> 'rolled_back'
+                AND (json_extract(source.payload_json, '$.rootNodeId') = item.node_id
+                  OR EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_run_attempts AS attempt
+                    WHERE attempt.thread_id = item.thread_id AND attempt.run_id = item.run_id
+                      AND attempt.root_node_id = item.node_id AND attempt.status = 'superseded'
+                      AND attempt.provider_thread_id = item.provider_thread_id
+                  )))
           ORDER BY ordinal DESC, turn_item_id DESC LIMIT 1
         `.pipe(Effect.mapError(controlReadError(threadId)));
         const [newest] = yield* latest(false);
         const row = newest?.text === null ? (yield* latest(true))[0] : newest;
-        if (row?.text) {
+        if (typeof row?.text === "string" && row.text.trim()) {
           const item = yield* decodeTurnItemPayload(row.payload_json).pipe(
             Effect.mapError(controlReadError(threadId)),
           );

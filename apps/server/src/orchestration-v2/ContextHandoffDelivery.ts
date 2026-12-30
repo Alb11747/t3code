@@ -103,6 +103,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const stored = pending
       .flatMap((handoff) => handoff.history?.messages ?? [])
       .filter((message) => {
+        if (message.kind === "compaction" && !message.text.trim()) return false;
         if (seen.has(message.itemId)) return false;
         seen.add(message.itemId);
         return true;

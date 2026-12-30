@@ -241,7 +241,7 @@ it.effect(
       expect(limits(300000, "request")).toEqual({ history: 64000, total: 164000 });
       expect(limits(128000, "continue")).toEqual({ history: 64000, total: 95990 });
       expect(limits(32000, "界".repeat(6000))).toEqual({ history: 0, total: 0 });
-      for (const mode of ["full", "short", "dropped", "missing", "retry"] as const) {
+      for (const mode of ["full", "short", "dropped", "missing", "blank", "retry"] as const) {
         const handoff = yield* service.prepareProviderHandoff({
           threadId: item.threadId,
           targetRunId: RunId.make("next"),
@@ -257,7 +257,20 @@ it.effect(
         });
         const notices: string[] = [];
         const result = yield* deliverContextHandoffs({
-          handoffs: [handoff],
+          handoffs: [
+            mode === "blank"
+              ? {
+                  ...handoff,
+                  history: {
+                    ...handoff.history!,
+                    messages: handoff.history!.messages.map((message) => ({
+                      ...message,
+                      text: " \t\n ",
+                    })),
+                  },
+                }
+              : handoff,
+          ],
           providerThread,
           alreadyDeliveredItemIds: new Set(),
           budget:
@@ -278,6 +291,7 @@ it.effect(
           short: "Shortened Claude summary.",
           dropped: "No summary included. 1 history item omitted.",
           missing: "No summary included.",
+          blank: "No summary included.",
           retry: undefined,
         }[mode];
         expect(notices.map((notice) => notice.split(" For original messages")[0])).toEqual(
