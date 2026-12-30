@@ -27,6 +27,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import {
   compactionPair,
+  handoffStatus,
   preparedSummary,
   summarizedHistory,
   withSummary,
@@ -442,3 +443,33 @@ it.effect.each(["full_thread_summary", "delta_since_target_last_seen"] as const)
       }
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.each([
+  ["cut-off reply", "interrupted", "interrupted"],
+  ["closed text before Stop", "completed", "interrupted"],
+  ["closed text before failure", "completed", "failed"],
+  ["unfinished text", "interrupted", "completed"],
+  ["superseded reply", "completed", "completed"],
+])("keeps the large-history warning for %s", (scenario, status, runStatus) => {
+  const reply = {
+    role: "assistant" as const,
+    kind: "assistant_message",
+    threadId: item.threadId,
+    runId: item.runId,
+    itemId: TurnItemId.make("reply"),
+    providerThreadId: null,
+    status,
+    runStatus,
+    text: "## Handoff\nDecis",
+  };
+  const history =
+    scenario === "superseded reply"
+      ? [
+          { ...reply, text: "## Handoff\nRun the tests." },
+          { ...reply, itemId: TurnItemId.make("later"), text: "Tests passed." },
+        ]
+      : [reply];
+  expect(handoffStatus(history, 0, false, item.threadId, false, true)).toContain(
+    "Large history transferred without a summary.",
+  );
+});

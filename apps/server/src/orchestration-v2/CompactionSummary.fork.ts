@@ -189,16 +189,14 @@ export function handoffStatus(
   const summary = messages.find((message) => message.kind === "compaction");
   const shortened = summary?.text.includes("[Summary shortened to fit the handoff.]");
   const dropped = offeredSummary && !summary;
-  const missing =
-    !summary &&
-    !dropped &&
-    largeFullHistory &&
-    !messages.some(
-      (m) =>
-        m.kind === "assistant_message" &&
-        m.text.startsWith(HANDOFF_HEADING) &&
-        m.text.split("\n", 1)[0]?.trimEnd() === HANDOFF_HEADING,
-    );
+  const reply = messages.findLast((message) => message.kind === "assistant_message");
+  // Imported and inherited messages can lack a local run. A known failed or stopped run
+  // disqualifies even text the adapter already marked complete.
+  const prepared =
+    reply?.status === "completed" &&
+    (reply.runStatus ?? "completed") === "completed" &&
+    reply.text.split("\n", 1)[0]?.trimEnd() === HANDOFF_HEADING;
+  const missing = !summary && !dropped && largeFullHistory && !prepared;
   if (!shortened && !gap && !omitted && !dropped && !missing) return;
   const otherOmissions = omitted - Number(dropped);
   return [
