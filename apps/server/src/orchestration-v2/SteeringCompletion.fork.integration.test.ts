@@ -1,3 +1,4 @@
+import { selfSelection } from "./PendingSelection.fork.ts";
 import { makeNode, makeTurnItem, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import { withSummary } from "./CompactionSummary.fork.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
@@ -407,7 +408,7 @@ const finishBatchFixtureTurn = Effect.fnUntraced(function* (
   threadId: ThreadId,
   index: number,
   resumeQueue = true,
-  status: "completed" | "failed" = "completed",
+  status: "completed" | "failed" | "interrupted" = "completed",
   answer?: string,
   failureClass: "provider_error" | "usage_limit" = "provider_error",
 ) {
@@ -496,6 +497,97 @@ const finishBatchFixtureTurn = Effect.fnUntraced(function* (
   yield* orchestrator.resumeQueuedRuns;
   yield* worker.drain();
 });
+
+it.effect.each(["queued", "usage limit", "interrupted", "uncaptured"] as const)(
+  "transfers earlier work without an extra source turn (%s)",
+  (scenario) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const uncaptured = scenario === "uncaptured";
+        const target = {
+          instanceId: ProviderInstanceId.make("receiver"),
+          driver: ProviderDriverKind.make(uncaptured ? "codex" : "claudeAgent"),
+        };
+        const harness = yield* nextTurnSelectionHarness("prepared-switch", {
+          providerDriver: ProviderDriverKind.make(uncaptured ? "claudeAgent" : "codex"),
+          switchTargets: [target],
+        });
+        yield* Effect.gen(function* () {
+          const engine = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* harness.startFirstTurn;
+          const first = harness.started[0]!;
+          const answer =
+            (uncaptured ? "Earlier work" : "## Handoff\nKeep SQLite") + "x".repeat(35000);
+          const commandId = CommandId.make("switch");
+          const change = engine.dispatch({
+            type: "provider.switch",
+            threadId,
+            commandId,
+            modelSelection: { instanceId: target.instanceId, model: "test-model" },
+          });
+          if (uncaptured) {
+            yield* Queue.offer(harness.events, {
+              type: "turn_item.updated",
+              driver: first.providerThread.driver,
+              turnItem: makeTurnItem(threadId, TurnItemId.make("uncaptured"), yield* DateTime.now, {
+                type: "compaction",
+                driver: first.providerThread.driver,
+                runId: first.runId,
+                nodeId: first.rootNodeId,
+                providerThreadId: first.providerThread.id,
+                providerTurnId: ProviderTurnId.make(`provider-turn:${first.attemptId}`),
+              }),
+            });
+          }
+          if (scenario === "queued") {
+            yield* change.pipe(Effect.provideService(selfSelection, { threadId, commandId }));
+            yield* sendBatchFixture(threadId, "next request", "user");
+          }
+          yield* finishBatchFixtureTurn(harness, threadId, 0, true, "completed", answer);
+          if (scenario !== "queued") {
+            if (!uncaptured) {
+              yield* sendBatchFixture(threadId, "second request", "user", true);
+              yield* worker.drain();
+              yield* finishBatchFixtureTurn(
+                harness,
+                threadId,
+                1,
+                true,
+                scenario === "interrupted" ? "interrupted" : "failed",
+                undefined,
+                "usage_limit",
+              );
+            }
+            yield* change;
+            yield* sendBatchFixture(threadId, "next request", "user", true);
+            yield* worker.drain();
+          }
+          assert.deepEqual(
+            harness.started.map((t) => t.providerThread.providerInstanceId),
+            [
+              first.providerThread.providerInstanceId,
+              ...(scenario === "queued" || uncaptured
+                ? []
+                : [first.providerThread.providerInstanceId]),
+              target.instanceId,
+            ],
+          );
+          const prompt = harness.started.at(-1)!.message.text;
+          assert.equal(prompt.includes(answer), true);
+          assert.equal(prompt.split("next request").length, 2);
+          const projection = yield* engine.getThreadProjection(threadId);
+          if (uncaptured) assert.isTrue(projection.turnItems.some((t) => t.type === "compaction"));
+          const notices = projection.turnItems.filter(
+            (t) =>
+              t.type === "system_notice" &&
+              t.message.includes("Large history transferred without a summary."),
+          );
+          assert.lengthOf(notices, uncaptured ? 1 : 0);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
 
 it.effect.each([
   { canSteer: true, terminalStatus: "interrupted", stopping: false },

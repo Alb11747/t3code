@@ -26,6 +26,7 @@ import {
   threadAccountMoveSent,
 } from "@t3tools/contracts/threadAccount.fork";
 import { selectionResult, selfSelection } from "../../../orchestration-v2/PendingSelection.fork.ts";
+import { handoffRequest } from "../../../orchestration-v2/PreparedHandoff.fork.ts";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -736,6 +737,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           }
           sequence ??= 0;
         }
+        const self = scope.client === undefined && scope.thread?.threadId === thread.id;
+        let selection;
         if (modelSelection !== undefined) {
           const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
           const commandId = yield* newCommandId();
@@ -749,22 +752,32 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             .pipe(
               Effect.provideService(
                 selfSelection,
-                scope.client === undefined && scope.thread?.threadId === thread.id
-                  ? { threadId: thread.id, commandId }
-                  : undefined,
+                self ? { threadId: thread.id, commandId } : undefined,
               ),
               Effect.mapError(dispatchFailure),
             );
           sequence = result.sequence;
+          const current = selectionResult((yield* readThread(thread.id, [])).projection.thread);
+          selection = current;
+          if (self && current.pendingModelSelection?.instanceId === modelSelection.instanceId) {
+            const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+            const driver = (id: ModelSelection["instanceId"]) =>
+              providers.find((p) => p.instanceId === id)?.driver;
+            selection = {
+              ...current,
+              ...handoffRequest(
+                driver(current.modelSelection.instanceId),
+                driver(modelSelection.instanceId),
+              ),
+            };
+          }
         }
         return {
           sequence: yield* required(
             sequence,
             "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `compactionLimits`, `priority`, `autoSettle`, `needsAttention`, `reportTo`, `subscribeTo` or `account",
           ),
-          ...(modelSelection === undefined
-            ? {}
-            : selectionResult((yield* readThread(thread.id, [])).projection.thread)),
+          ...selection,
           ...(accountWarning === undefined ? {} : { accountWarning }),
         };
       }),

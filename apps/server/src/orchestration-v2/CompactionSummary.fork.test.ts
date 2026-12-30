@@ -358,3 +358,87 @@ it.effect(
       expect(dropped.context).not.toContain(item.id);
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect.each(["full_thread_summary", "delta_since_target_last_seen"] as const)(
+  "reports only real omissions after fitting a prepared reply in %s",
+  (strategy) =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const providerThread = makeProviderThread(
+        item.threadId,
+        ProviderThreadId.make("receiver"),
+        now,
+      );
+      const reply = "## Handoff\n" + "Decisions and reasons. ".repeat(120) + "Run replay next.";
+      const instruction = "## Handoff\n" + "x".repeat(34000);
+      const handoff = yield* service.prepareProviderHandoff({
+        threadId: item.threadId,
+        targetRunId: RunId.make("next"),
+        transferId: ContextTransferId.make("transfer"),
+        fromProviderThreadIds: [ProviderThreadId.make("source")],
+        toProviderThreadId: providerThread.id,
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+        coveredRunOrdinals: { from: 1, to: 3 },
+        createdAt: now,
+        strategy,
+        items: [
+          { id: TurnItemId.make("older"), unread: true, ordinal: 1, runId: item.runId },
+          {
+            ...item,
+            id: TurnItemId.make("instruction"),
+            ordinal: 2,
+            type: "user_message",
+            messageId: MessageId.make("instruction"),
+            text: instruction,
+            createdBy: "user",
+            creationSource: "web",
+            inputIntent: "turn_start",
+            attachments: [],
+          },
+          {
+            ...item,
+            id: TurnItemId.make("reply"),
+            ordinal: 3,
+            type: "assistant_message",
+            messageId: MessageId.make("reply"),
+            text: reply,
+            streaming: false,
+          },
+        ],
+      });
+      expect(handoff.history?.messages.map((m) => m.text)).toEqual([instruction, reply]);
+      for (const fits of [true, false]) {
+        const notices: string[] = [];
+        const result = yield* deliverContextHandoffs({
+          handoffs: [handoff],
+          providerThread,
+          alreadyDeliveredItemIds: new Set(),
+          budget: Effect.succeed(
+            handoffBudgets({
+              modelContextWindow: fits ? 56000 : 51500,
+              providerThread,
+              userText: "Queued next request",
+              attachments: [],
+              tokenCap: 16000,
+              nativeContextEstimate: 0,
+            }),
+          ),
+          persist: (_, notice) =>
+            Effect.sync(() => {
+              if (notice) notices.push(notice);
+            }),
+        });
+        yield* result.offered;
+        yield* result.delivered;
+        expect(result.context).toContain(instruction);
+        expect(result.context.includes(reply)).toBe(fits);
+        expect(result.context.includes("Decisions and reasons")).toBe(fits);
+        expect(notices).toHaveLength(1);
+        expect(notices[0]).toContain(fits ? "1 history item omitted" : "2 history items omitted");
+        expect(notices[0]?.includes("Large history transferred without a summary.")).toBe(
+          !fits && strategy === "full_thread_summary",
+        );
+      }
+    }).pipe(Effect.provide(layerTest)),
+);

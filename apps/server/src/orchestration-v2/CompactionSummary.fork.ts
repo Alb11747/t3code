@@ -1,3 +1,4 @@
+import { HANDOFF_HEADING } from "./PreparedHandoff.fork.ts";
 import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import type { EventId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
@@ -188,7 +189,16 @@ export function handoffStatus(
   const summary = messages.find((message) => message.kind === "compaction");
   const shortened = summary?.text.includes("[Summary shortened to fit the handoff.]");
   const dropped = offeredSummary && !summary;
-  const missing = !summary && !dropped && largeFullHistory;
+  const missing =
+    !summary &&
+    !dropped &&
+    largeFullHistory &&
+    !messages.some(
+      (m) =>
+        m.kind === "assistant_message" &&
+        m.text.startsWith(HANDOFF_HEADING) &&
+        m.text.split("\n", 1)[0]?.trimEnd() === HANDOFF_HEADING,
+    );
   if (!shortened && !gap && !omitted && !dropped && !missing) return;
   const otherOmissions = omitted - Number(dropped);
   return [

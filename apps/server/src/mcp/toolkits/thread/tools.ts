@@ -354,6 +354,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
       sequence: NonNegativeInt,
       modelSelection: Schema.optional(ModelSelection),
       pendingModelSelection: Schema.optional(ModelSelection),
+      handoffRequest: Schema.optional(Schema.String),
       accountWarning: Schema.optional(Schema.String),
     }),
   ]),

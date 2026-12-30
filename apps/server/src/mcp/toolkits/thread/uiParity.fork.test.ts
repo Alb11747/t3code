@@ -47,6 +47,20 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const otherInstanceId = ProviderInstanceId.make("codex-other");
+const claudeId = ProviderInstanceId.make("custom-claude");
+const providers = [instanceId, otherInstanceId, claudeId].map((id) => ({
+  instanceId: id,
+  driver: ProviderDriverKind.make(id === claudeId ? "claudeAgent" : "codex"),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready" as const,
+  auth: { status: "authenticated" as const },
+  checkedAt: "2026-06-01T12:00:00.000Z",
+  models: [],
+  slashCommands: [],
+  skills: [],
+}));
 const threadId = ThreadId.make("thread:ui-parity");
 const resetsAt = "2026-12-02T15:00:00.000Z";
 const layerDatabase = SqlitePersistence.layerMemory;
@@ -59,11 +73,11 @@ const layerOrchestration = ThreadManagement.layer.pipe(
       ProviderReplayHarness.layerWithRegistry(
         { name: "ui-parity" },
         ProviderAdapterRegistry.layerFromAdapters(
-          [instanceId, otherInstanceId].map(
-            (id) =>
+          providers.map(
+            ({ instanceId: id, driver }) =>
               ({
                 instanceId: id,
-                driver: ProviderDriverKind.make("codex"),
+                driver,
                 getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
                 planSelectionTransition: () =>
                   Effect.succeed({ type: "apply_on_next_turn" as const }),
@@ -73,7 +87,9 @@ const layerOrchestration = ThreadManagement.layer.pipe(
         ),
         { databaseLayer: layerDatabase, runEffectWorker: false },
       ),
-      ServerSettings.layerTest(),
+      ServerSettings.layerTest({
+        providerInstances: { [claudeId]: { driver: "claudeAgent", enabled: true, config: {} } },
+      }),
     ),
   ),
 );
@@ -84,7 +100,7 @@ const layerTest = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(NodeCrypto.layer),
   Layer.provide(
-    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed(providers) }),
   ),
   Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
   Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
@@ -148,28 +164,37 @@ const resultOf = (result: McpSchema.CallToolResult) => {
 };
 
 it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
-  it.effect.each(["queued", "held", "empty", "cancelled"] as const)(
+  it.effect.each(["queued", "held", "empty", "cancelled", "reverse", "forward"] as const)(
     "defers a busy thread's own provider switch (%s)",
     (scenario) =>
       Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
         const id = ThreadId.make(`thread:self-switch:${scenario}`);
-        const active = { instanceId, model: "test" };
-        const pending = { instanceId: otherInstanceId, model: "test" };
-        yield* threads.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make(`create:self-switch:${scenario}`),
-          projectId: ProjectId.make("project:ui-parity"),
-          threadId: id,
-          title: "Self switch",
-          modelSelection: active,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          createdBy: "user",
-          creationSource: "web",
-        });
+        const active = {
+          instanceId: scenario === "reverse" ? claudeId : instanceId,
+          model: "test",
+        };
+        const pending = {
+          instanceId:
+            scenario === "forward" || scenario === "cancelled" ? claudeId : otherInstanceId,
+          model: "test",
+        };
+        const create = (threadId: ThreadId) =>
+          threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${threadId}`),
+            projectId: ProjectId.make("project:ui-parity"),
+            threadId,
+            title: "Self switch",
+            modelSelection: active,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        yield* create(id);
         yield* threads.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`dispatch:self-switch:${scenario}`),
@@ -184,7 +209,11 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         const self = {
           ...scope,
           client: undefined,
-          thread: { threadId: id, providerInstanceId: instanceId, providerSessionId: "self" },
+          thread: {
+            threadId: id,
+            providerInstanceId: active.instanceId,
+            providerSessionId: "self",
+          },
         };
         const configure = (args: Record<string, unknown>, invocation = scope) =>
           call("t3_thread_configure", { threadId: id, ...args }, invocation).pipe(
@@ -193,6 +222,22 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         expect((yield* configure({ modelSelection: pending })).isError).toBe(true);
         const linked = { ...scope, client: { ...scope.client!, linked: true } };
         expect((yield* configure({ modelSelection: pending }, linked)).isError).toBe(true);
+        if (scenario === "forward") {
+          const other = ThreadId.make("thread:other");
+          yield* create(other);
+          const outside = yield* configure({ threadId: other, modelSelection: pending }, self);
+          expect(outside).toMatchObject({ isError: false, value: { modelSelection: pending } });
+          expect(outside.value).not.toHaveProperty("handoffRequest");
+        }
+        if (scenario === "cancelled") {
+          const modelOnly = yield* configure(
+            { modelSelection: { ...active, model: "other" } },
+            self,
+          );
+          expect(modelOnly.isError).toBe(false);
+          expect(modelOnly.value).not.toHaveProperty("handoffRequest");
+          expect((yield* configure({ modelSelection: active }, self)).isError).toBe(false);
+        }
         const funding = { codexFunding: "plan-only", codexQuotaWait: "until-reset" };
         const result = yield* configure(
           {
@@ -210,6 +255,10 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
           isError: false,
           value: { modelSelection: active, pendingModelSelection: pending },
         });
+        if (pending.instanceId !== claudeId)
+          expect(result.value).not.toHaveProperty("handoffRequest");
+        else expect(result.value.handoffRequest).toContain("## Handoff");
+        expect((yield* configure({}, self)).value).not.toHaveProperty("handoffRequest");
         expect((yield* configure({})).value).toMatchObject({
           modelSelection: active,
           pendingModelSelection: pending,
@@ -217,7 +266,9 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
           ...funding,
         });
         if (scenario === "cancelled") {
-          expect((yield* configure({ modelSelection: active })).isError).toBe(false);
+          const cancel = yield* configure({ modelSelection: active });
+          expect(cancel.isError).toBe(false);
+          expect(cancel.value).not.toHaveProperty("handoffRequest");
           expect((yield* configure({})).value).not.toHaveProperty("pendingModelSelection");
         }
         for (const key of scenario === "queued" || scenario === "held" ? ["first", "second"] : []) {
@@ -271,7 +322,7 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
           ...funding,
         });
         expect(after.thread.pendingModelSelection).toBeUndefined();
-        if (scenario === "empty" || scenario === "cancelled") {
+        if (scenario !== "queued" && scenario !== "held") {
           expect(after.runs).toHaveLength(1);
           return;
         }

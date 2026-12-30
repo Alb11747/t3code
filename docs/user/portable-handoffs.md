@@ -2,6 +2,8 @@
 
 When you switch providers mid-thread, continue after a portable restart, or fork a thread the provider cannot resume natively, T3 Code transfers a budgeted selection of conversation history to the new provider session.
 
+Before you switch a long thread away from Codex yourself, ask the agent for a concise handoff reply covering decisions, constraints, progress, next steps and how to recover missing context.
+
 ## What transfers
 
 - Short conversations transfer intact.

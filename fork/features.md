@@ -112,7 +112,7 @@ Family names select the newest eligible unmarked model. An explicit provider win
 
 ### Provider handoffs
 
-The executing provider and model reflect actual execution, including proxy substitutions, independently of future selections. An agent can use `t3_thread_configure` to switch its own provider after its turn. The tool shows the active and pending selections. Choosing the active selection cancels a pending change. Provider switches, including interrupted turns, carry the latest eligible saved Claude summary and recent messages within the receiving context window. A notice explains how to read original messages when a summary is shortened, history is missing or a large history transfers without a summary.
+The executing provider and model reflect actual execution, including proxy substitutions, independently of future selections. An agent can use `t3_thread_configure` to switch its own provider after its turn. The tool shows the active and pending selections. When leaving Codex or another non-Claude driver for a different driver, it asks the agent for a concise handoff in its final reply. Choosing the active selection cancels a pending change. Provider switches, including interrupted turns, carry the latest eligible saved Claude summary and recent messages within the receiving context window. A notice explains how to read original messages when a summary is shortened, history is missing or a large history transfers without a summary.
 
 ### Prompt suggestions
 

@@ -71,6 +71,7 @@ import { formatThreadLink, threadLinkCandidates } from "@t3tools/shared/threadLi
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
+import { handoffRequest } from "../../apps/server/src/orchestration-v2/PreparedHandoff.fork.ts";
 import {
   scheduledResponseContext,
   withInlineContext,
@@ -2128,6 +2129,17 @@ export const t3Default = (
       };
     // A read of the calling thread names it, as the real tool does.
     case "t3_thread_configure":
+      if (sample.testCase.area === "prepared-handoff" && input.modelSelection) {
+        const active = { instanceId: "codex", model: sample.base.model };
+        const pending =
+          (input.modelSelection as { instanceId?: string }).instanceId === "claudeAgent";
+        return {
+          sequence: 42,
+          modelSelection: pending ? active : input.modelSelection,
+          ...(pending ? { pendingModelSelection: input.modelSelection } : {}),
+          ...handoffRequest("codex", pending ? "claudeAgent" : undefined),
+        };
+      }
       return Object.keys(input).every((key) => key === "threadId" || key === "environmentId") &&
         (input.threadId === undefined || input.threadId === EVAL_THREAD_ID)
         ? {
