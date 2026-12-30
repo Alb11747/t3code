@@ -19,7 +19,7 @@ import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandE
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { dispatchFailure, newCommandId, readCaller, unavailable } from "../../threadAccess.ts";
-import { type AskedQuestion, QuestionToolkit } from "./tools.fork.ts";
+import { type AskedQuestion, OPEN_CARD_NEXT, QuestionToolkit } from "./tools.fork.ts";
 
 const notActive = () =>
   new OrchestratorMcpFailure({
@@ -208,7 +208,11 @@ const make = Effect.gen(function* () {
               error._tag === "OrchestratorMcpFailure" ? error : unavailable(),
             ),
           );
-        return { requestId, ...(openRequestIds.length === 0 ? {} : { openRequestIds }) };
+        return {
+          requestId,
+          ...(openRequestIds.length === 0 ? {} : { openRequestIds }),
+          next: OPEN_CARD_NEXT,
+        };
       }),
     ),
   } satisfies McpToolAccess.Handlers<typeof QuestionToolkit.tools>;

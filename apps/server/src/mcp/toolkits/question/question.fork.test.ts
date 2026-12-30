@@ -40,7 +40,7 @@ import {
   waitForProjection,
 } from "../../OrchestratorMcpToolkit.fork.testkit.ts";
 import * as QuestionHandlers from "./handlers.fork.ts";
-import { QuestionToolkit } from "./tools.fork.ts";
+import { OPEN_CARD_NEXT, QuestionToolkit } from "./tools.fork.ts";
 
 const modelSelection = { ...codexSelection, instanceId };
 
@@ -160,8 +160,8 @@ it.live("posts one card, keeps the turn running and delivers the answer into it"
       const requestId = RuntimeRequestId.make(
         (asked.structuredContent as { requestId: string }).requestId,
       );
-      expect(asked.structuredContent).toEqual({ requestId });
-      expect(raced.structuredContent).toEqual({ requestId });
+      expect(asked.structuredContent).toEqual({ requestId, next: OPEN_CARD_NEXT });
+      expect(raced.structuredContent).toEqual({ requestId, next: OPEN_CARD_NEXT });
 
       const open = yield* orchestrator.getThreadProjection(threadId);
       const [run] = open.runs;
@@ -180,12 +180,16 @@ it.live("posts one card, keeps the turn running and delivers the answer into it"
         blocking: false,
       });
 
-      expect((yield* invoke({ questions: [color] })).structuredContent).toEqual({ requestId });
+      expect((yield* invoke({ questions: [color] })).structuredContent).toEqual({
+        requestId,
+        next: OPEN_CARD_NEXT,
+      });
 
       const other = yield* invoke({ questions: [{ question: "Which size?" }] });
       expect(other.structuredContent).toEqual({
         requestId: expect.any(String),
         openRequestIds: [requestId],
+        next: OPEN_CARD_NEXT,
       });
       const otherId = (other.structuredContent as { requestId: string }).requestId;
       expect((yield* invoke({ withdraw: otherId })).isError).toBe(false);

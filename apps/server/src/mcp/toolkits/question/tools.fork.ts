@@ -24,6 +24,12 @@ const Question = Schema.Struct({
 });
 
 /**
+ * Codex loads tool descriptions on demand, so a later turn may see only the earlier result.
+ */
+export const OPEN_CARD_NEXT =
+  "This card stays open until answered there. If the user answers in a message instead, pass this requestId as `withdraw` before you reply.";
+
+/**
  * Fork: a question that does not hold the turn, for coordinators that must stay reachable.
  * Not `ask_question`: Antigravity has a tool of that name, which waits, and titles calls by it.
  */
@@ -39,6 +45,7 @@ const AskUserTool = Tool.make("t3_ask_user", {
   success: Schema.Struct({
     requestId: Schema.optional(RuntimeRequestId),
     openRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
+    next: Schema.optional(Schema.String),
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
