@@ -31,6 +31,7 @@ import {
   type SubagentWait,
   subagentWaitsByThread,
 } from "./claudeKeepWarm.fork.ts";
+import { childWaitsByThread, type ChildWait } from "./childWait.fork.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
@@ -880,6 +881,15 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-subagent-waits:${environmentId}`));
   });
 
+  // Fork: queued and limited children are not router holds. Keep them out of hold rollups.
+  const childWaitsAtom = Atom.family((environmentId: EnvironmentId) => {
+    let previous: ReadonlyMap<ThreadId, ChildWait> = new Map();
+    return Atom.make((get) => {
+      previous = childWaitsByThread(get(environmentThreadsAtom(environmentId)), previous);
+      return previous;
+    }).pipe(Atom.withLabel(`environment-child-waits:${environmentId}`));
+  });
+
   const childRollupsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ChildRollups => ({
       requests: get(pendingSubagentRequestsAtom(environmentId)),
@@ -1482,6 +1492,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     delegatedUnderParentAtom,
     pendingSubagentRequestsAtom,
     subagentWaitsAtom,
+    childWaitsAtom,
     threadShellsForProjectRefsAtom: (refs: ReadonlyArray<ScopedProjectRef>) =>
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),

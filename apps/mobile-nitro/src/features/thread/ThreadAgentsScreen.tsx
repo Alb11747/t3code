@@ -355,6 +355,7 @@ function AgentRowBody(props: {
   const { row, tree } = props;
   const { environmentId, reach } = tree;
   const waits = useAtomValue(environmentThreadShells.subagentWaitsAtom(environmentId));
+  const childWaits = useAtomValue(environmentThreadShells.childWaitsAtom(environmentId));
   const { childShell } = row;
   const displaySubagent =
     row.subagent ??
@@ -383,7 +384,14 @@ function AgentRowBody(props: {
     displaySubagent,
     target !== null,
     m,
-    subagentRowWaitLabel(displaySubagent, waits, m),
+    subagentRowWaitLabel(
+      displaySubagent,
+      waits,
+      m,
+      displaySubagent.childThreadId === null
+        ? undefined
+        : childWaits.get(displaySubagent.childThreadId),
+    ),
   );
 
   return (
@@ -398,14 +406,16 @@ function AgentRowBody(props: {
           <MetaText medium color={toneColor(theme, presentation.tone)}>
             {presentation.statusLabel}
           </MetaText>
-          <MetaElapsed
-            environmentId={environmentId}
-            timing={{
-              status: row.status,
-              startedAt: row.startedAt === null ? null : DateTime.formatIso(row.startedAt),
-              completedAt: row.completedAt === null ? null : DateTime.formatIso(row.completedAt),
-            }}
-          />
+          {presentation.tone === "stalled" ? null : (
+            <MetaElapsed
+              environmentId={environmentId}
+              timing={{
+                status: row.status,
+                startedAt: row.startedAt === null ? null : DateTime.formatIso(row.startedAt),
+                completedAt: row.completedAt === null ? null : DateTime.formatIso(row.completedAt),
+              }}
+            />
+          )}
           {presentation.runsOn === null ? null : (
             <>
               <MetaSeparator />

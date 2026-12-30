@@ -82,11 +82,19 @@ export function ThreadWorkflowGroup(props: {
   const open = rail.find((item) => item.key === selected);
   const label = group.workflow.workflowName ?? group.workflow.title;
   const waits = useAtomValue(environmentThreadShells.subagentWaitsAtom(props.environmentId));
+  const childWaits = useAtomValue(environmentThreadShells.childWaitsAtom(props.environmentId));
   const { statusLabel, tone } = resolveSubagentRowPresentation(
     props.subagent,
     false,
     m,
-    subagentRowWaitLabel(props.subagent, waits, m),
+    subagentRowWaitLabel(
+      props.subagent,
+      waits,
+      m,
+      props.subagent.childThreadId === null
+        ? undefined
+        : childWaits.get(props.subagent.childThreadId),
+    ),
   );
   const stop = useSubagentStop({ environmentId: props.environmentId, subagent: props.subagent });
 
@@ -101,7 +109,9 @@ export function ThreadWorkflowGroup(props: {
             <MetaText medium color={toneColor(theme, tone)}>
               {statusLabel}
             </MetaText>
-            <MetaElapsed environmentId={props.environmentId} timing={group.workflow} />
+            {tone === "stalled" ? null : (
+              <MetaElapsed environmentId={props.environmentId} timing={group.workflow} />
+            )}
           </>
         }
         onPress={
@@ -230,6 +240,8 @@ function WorkflowMemberRow(props: {
       ? NO_THREAD_SHELL_ATOM
       : environmentThreadShells.threadShellAtom(scopeThreadRef(props.environmentId, threadId)),
   );
+  const waits = useAtomValue(environmentThreadShells.subagentWaitsAtom(props.environmentId));
+  const childWaits = useAtomValue(environmentThreadShells.childWaitsAtom(props.environmentId));
   const presentation = resolveSubagentRowPresentation(
     {
       title: member.title,
@@ -240,6 +252,12 @@ function WorkflowMemberRow(props: {
     },
     false,
     m,
+    subagentRowWaitLabel(
+      { childThreadId: threadId, status: member.status },
+      waits,
+      m,
+      threadId === null ? undefined : childWaits.get(threadId),
+    ),
   );
   const { detail, error } = workflowMemberDetail(member);
   const metadata = workflowMemberMetadata(member, props.provider.provider, m);
@@ -263,7 +281,7 @@ function WorkflowMemberRow(props: {
               <MetaSeparator />
               <MetaText>{workflowMemberCachedLabel(m)}</MetaText>
             </>
-          ) : (
+          ) : presentation.tone === "stalled" ? null : (
             <MetaElapsed environmentId={props.environmentId} timing={member} />
           )}
           {providerName !== null || labels.length > 0 ? (

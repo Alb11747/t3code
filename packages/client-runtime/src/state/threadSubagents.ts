@@ -20,6 +20,7 @@ import {
   type SubagentWorkflowGroup,
 } from "./subagentRuntime.ts";
 import { selectLatestSubagentsByChildThread } from "./threadRelationships.ts";
+import { childWait } from "./childWait.fork.ts";
 import { resolveActiveThreadRun } from "./threadWorkflows.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -134,9 +135,13 @@ export function deriveThreadTurnSubagents(
 
   let liveCount = 0;
   let settledCount = 0;
+  const waiting = new Set(
+    family?.shells.filter((child) => childWait(child) !== null).map((child) => child.id),
+  );
   for (const subagent of subagents) {
-    if (isActiveSubagentStatus(subagent.status)) liveCount += 1;
-    else if (isTerminalSubagentStatus(subagent.status)) settledCount += 1;
+    if (isActiveSubagentStatus(subagent.status)) {
+      if (subagent.childThreadId === null || !waiting.has(subagent.childThreadId)) liveCount += 1;
+    } else if (isTerminalSubagentStatus(subagent.status)) settledCount += 1;
   }
   return {
     runId,
@@ -153,17 +158,19 @@ export function resolveSubagentPillSegment(
   resolve: M = mSource,
 ): SubagentPillSegment | null {
   if (turn === null) return null;
+  const hasOpenWork =
+    turn.liveCount > 0 || turn.subagents.some((agent) => isActiveSubagentStatus(agent.status));
   // Finished agents stay reachable until a later turn replaces them; workflows always stay reachable.
   if (
     !turn.turnActive &&
     !turn.latestTurn &&
-    turn.liveCount === 0 &&
+    !hasOpenWork &&
     !turn.subagents.some((subagent) => subagent.workflow !== undefined)
   ) {
     return null;
   }
   const total = turn.subagents.length;
-  if (turn.liveCount > 0) {
+  if (hasOpenWork) {
     return {
       label: `${turn.liveCount}/${total}`,
       accessibilityLabel: resolve(
@@ -1184,8 +1191,10 @@ export function deriveThreadSubagentsOverview(input: {
         : row.status;
     totalCount += 1;
     statuses.push(effectiveStatus);
-    if (isActiveSubagentStatus(effectiveStatus)) liveCount += 1;
-    else if (isTerminalSubagentStatus(effectiveStatus)) settledCount += 1;
+    if (isActiveSubagentStatus(effectiveStatus)) {
+      // Waiting rows can still be opened or stopped, but are not doing work.
+      if (childWait(row.childShell) === null) liveCount += 1;
+    } else if (isTerminalSubagentStatus(effectiveStatus)) settledCount += 1;
   };
   for (const row of rows) countRow(row);
   for (const descendants of workflowMemberDescendants.values()) {

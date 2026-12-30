@@ -106,7 +106,9 @@ export function ThreadWorkflowGroup(props: {
             >
               {statusLabel}
             </Text>
-            <WorkflowElapsed environmentId={props.environmentId} timing={group.workflow} />
+            {tone === "stalled" ? null : (
+              <WorkflowElapsed environmentId={props.environmentId} timing={group.workflow} />
+            )}
           </>
         }
         onPress={
@@ -232,6 +234,10 @@ function WorkflowMemberRow(props: {
     },
     false,
     m,
+    useSubagentHeldStatusLabel(props.environmentId, {
+      childThreadId: threadId,
+      status: member.status,
+    }),
   );
   const { detail, error } = workflowMemberDetail(member);
   const metadata = workflowMemberMetadata(member, props.provider.provider, m);
@@ -255,7 +261,9 @@ function WorkflowMemberRow(props: {
             {presentation.statusLabel}
           </Text>
           {cached === null ? (
-            <WorkflowElapsed environmentId={props.environmentId} timing={member} />
+            presentation.tone === "stalled" ? null : (
+              <WorkflowElapsed environmentId={props.environmentId} timing={member} />
+            )
           ) : (
             <>
               <MetaSeparator />

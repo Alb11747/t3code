@@ -63,7 +63,7 @@ import { useSubagentStop } from "./useSubagentStop";
 import { MetaSeparator, ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useLinkedThreadReach } from "../../state/linkedThread";
-import { useSubagentWaits } from "../../state/subagentWaits.fork";
+import { useChildWaits, useSubagentWaits } from "../../state/subagentWaits.fork";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
@@ -626,6 +626,7 @@ function AgentRowBody(props: {
   const gt = useGT();
   const messages = useMessages();
   const waits = useSubagentWaits(tree.environmentId);
+  const childWaits = useChildWaits(tree.environmentId);
   const { childShell } = row;
   const displaySubagent =
     row.subagent ??
@@ -659,7 +660,14 @@ function AgentRowBody(props: {
     displaySubagent,
     target !== null,
     messages,
-    subagentRowWaitLabel(displaySubagent, waits, messages),
+    subagentRowWaitLabel(
+      displaySubagent,
+      waits,
+      messages,
+      displaySubagent.childThreadId === null
+        ? undefined
+        : childWaits.get(displaySubagent.childThreadId),
+    ),
   );
 
   return (
@@ -678,11 +686,13 @@ function AgentRowBody(props: {
           >
             {presentation.statusLabel}
           </Text>
-          <AgentElapsed
-            environmentId={tree.environmentId}
-            row={row}
-            tickSeconds={tree.tickSeconds}
-          />
+          {presentation.tone === "stalled" ? null : (
+            <AgentElapsed
+              environmentId={tree.environmentId}
+              row={row}
+              tickSeconds={tree.tickSeconds}
+            />
+          )}
           {presentation.runsOn !== null ? (
             <>
               <MetaSeparator />

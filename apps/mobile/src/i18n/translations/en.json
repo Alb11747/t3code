@@ -8178,5 +8178,12 @@
     ["work"],
     ". The waiting message retries automatically when the work ends or relevant settings change. Send now can’t skip it because messages stay in order. You can end the work or recurring job, or restore the previous server setting if appropriate."
   ],
-  "91a93eccb36c1980": "You can also remove the waiting message."
+  "91a93eccb36c1980": "You can also remove the waiting message.",
+  "c7339361069e827c": "Waiting for limit",
+  "aa2b423a3dc01fb8": [
+    "Waiting for limit · ",
+    [
+      "time"
+    ]
+  ]
 }

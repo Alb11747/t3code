@@ -64,6 +64,9 @@ function AgentStatus({
   const presentation = resolveSubagentRowPresentation(agent, false, messages, heldLabel);
   return (
     <>
+      {presentation.tone === "stalled" ? null : (
+        <AgentElapsed environmentId={environmentId} agent={agent} />
+      )}
       <Text className="text-xs text-foreground-muted">{presentation.statusLabel}</Text>
       <SubagentStatusDot tone={presentation.tone} placement="sheet" />
     </>
@@ -163,7 +166,6 @@ export function ThreadSubagentGroup(props: {
             >
               {presentation.title}
             </Text>
-            <AgentElapsed environmentId={props.environmentId} agent={agent} />
             <AgentStatus environmentId={props.environmentId} agent={agent} />
           </WorkLogPressable>
         );
