@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
 import {
   accountMoveNeedsConfirm,
+  accountMovePolicy,
   accountRequestKind,
   createAccountSendGuard,
   sendJoinsRunningTurn,
@@ -54,6 +55,18 @@ function setup() {
 }
 
 // https://github.com/Alb11747/t3code/issues/241
+it("keeps the resumed wait for immediate and compact-first moves", () => {
+  const moves: Array<[RouterAccountAlias | null, boolean, boolean]> = [];
+  const policy = accountMovePolicy({ stall: false }, true, (...args) => moves.push(args));
+  expect(policy.waits).toBe(true);
+  policy.move(PRO);
+  policy.move(PRO, true);
+  expect(moves).toEqual([
+    [PRO, true, false],
+    [PRO, true, true],
+  ]);
+});
+
 describe("accountMoveNeedsConfirm", () => {
   it("asks before a large context leaves the account that has it cached", () => {
     const asks = (

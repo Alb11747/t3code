@@ -67,6 +67,20 @@ export function previewAccount(
   return preview && !preview.approximate ? preview.account : null;
 }
 
+/** The switch and both confirmation actions must agree after a temporary pause expires. */
+export function accountMovePolicy(
+  choice: { readonly stall: boolean } | null,
+  resumed: boolean,
+  set: (account: RouterAccountAlias | null, wait: boolean, compactFirst: boolean) => void,
+) {
+  const waits = choice !== null && (choice.stall || resumed);
+  return {
+    waits,
+    move: (account: RouterAccountAlias | null, compactFirst = false) =>
+      set(account, waits, compactFirst),
+  };
+}
+
 /**
  * Whether moving the conversation to `account` asks first: its context is large and another account
  * has it cached, so the move writes all of it again. Until the first preview arrives the warm

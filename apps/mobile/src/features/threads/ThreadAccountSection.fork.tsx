@@ -6,6 +6,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   accountMoveNeedsConfirm,
+  accountMovePolicy,
   previewAccount,
 } from "@t3tools/client-runtime/thread-account-guard";
 import { formatUpcomingTime } from "@t3tools/client-runtime/state/upcomingTime";
@@ -180,7 +181,7 @@ export function ThreadAccountSection(props: {
       byAlias(account),
     );
   };
-  const waits = choice ? choice.stall || stallResumed : false;
+  const { waits, move } = accountMovePolicy(choice, stallResumed, set);
   const pick = (account: UsageLimitSourceAccount | null) => {
     const alias = account?.routerAlias ?? null;
     if (alias === (choice?.account ?? null)) return;
@@ -209,16 +210,16 @@ export function ThreadAccountSection(props: {
       Dialog.alert(gt`Switch this thread to ${{ account: label(account) }}?`, message, [
         { text: gt`Cancel`, style: "cancel" },
         ...(offersCompaction
-          ? [{ text: gt`Compact first`, onPress: () => set(alias, choice?.stall ?? false, true) }]
+          ? [{ text: gt`Compact first`, onPress: () => move(alias, true) }]
           : []),
         {
           text: offersCompaction ? gt`Switch now` : gt`Switch account`,
-          onPress: () => set(alias, waits),
+          onPress: () => move(alias),
         },
       ]);
       return;
     }
-    set(alias, waits);
+    move(alias);
   };
 
   const nextAlias = nextPreview.data ? previewAccount(nextPreview.data) : state.next;
