@@ -194,7 +194,7 @@ Run now for an account releases every live held turn the hub reports on that acc
 
 ### Antigravity connected apps
 
-For the T3-managed `connected_apps` server with caller identity enabled, Antigravity sees stable aliases for tools whose prefixed names exceed 64 characters, use unsupported characters or end in the reserved alias suffix (two underscores and 12 hexadecimal digits). The server receives its original tool names. A same-name server in the Antigravity profile still takes precedence.
+For the T3-managed `connected_apps` server with caller identity enabled, Antigravity sees stable aliases for tools whose prefixed names exceed 64 characters, use unsupported characters or end in the reserved alias suffix (two underscores and 12 hexadecimal digits). The server receives its original tool names. If a successful tool call returns structured data missing from the text, the bridge adds it as JSON for Antigravity. A same-name server in the Antigravity profile still takes precedence.
 
 ### Provider recovery
 

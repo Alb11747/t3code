@@ -137,6 +137,15 @@ export function runCallerIdentitySuite<E>(harness: Harness<E>) {
     assert.strictEqual(collision.resolve(alias), original);
   });
 
+  it("leaves connected_apps tool errors unchanged even with structured details", () => {
+    const error = {
+      isError: true,
+      content: [{ type: "text", text: "Request failed" }],
+      structuredContent: { code: 42 },
+    };
+    assert.strictEqual(antigravityAliases().call(error), error);
+  });
+
   it.live("routes only Antigravity caller-identity connected_apps through the alias bridge", () =>
     Effect.gen(function* () {
       const { upstream, gateway, services } = yield* setup;
@@ -197,7 +206,12 @@ export function runCallerIdentitySuite<E>(harness: Harness<E>) {
       const input = new NodeStream.PassThrough();
       const replies = yield* Queue.unbounded<{
         id: number;
-        result?: { tools?: Array<{ name: string }>; nextCursor?: string };
+        result?: {
+          tools?: Array<{ name: string }>;
+          nextCursor?: string;
+          structuredContent?: unknown;
+          content?: unknown[];
+        };
         error?: { code: number };
         method?: string;
       }>();
@@ -243,7 +257,17 @@ export function runCallerIdentitySuite<E>(harness: Harness<E>) {
           (yield* send(rpc("tools/call", 6, { name, arguments: args }))).method,
           "notifications/progress",
         );
-        assert.strictEqual((yield* Queue.take(replies)).id, 6);
+        const reply = yield* Queue.take(replies);
+        assert.strictEqual(reply.id, 6);
+        const data = { profile: "fixture", count: 1 };
+        assert.deepStrictEqual(reply.result, {
+          structuredContent: data,
+          content: [
+            { type: "text", text: "Action completed." },
+            { type: "image", mimeType: "image/png", data: "AA==" },
+            { type: "text", text: original === "drive.find" ? prettyData : compactData },
+          ],
+        });
         const hit = upstream.hits.at(-1)!;
         assert.strictEqual(hit.headers["mcp-name"], original);
         assert.strictEqual(hit.body, rpc("tools/call", 6, { name: original, arguments: args }));
@@ -544,5 +568,20 @@ export function connectedAppsPage(params: unknown) {
   return {
     tools: [{ name: last ? "drive.find" : "gmail.get_profile", inputSchema: { type: "object" } }],
     ...(last ? {} : { nextCursor: "empty" }),
+  };
+}
+
+const compactData = '{"profile":"fixture","count":1}';
+const prettyData = '{ "count": 1, "profile": "fixture" }';
+
+export function connectedAppsCall(name?: string) {
+  if (name !== "gmail.get_profile" && name !== "drive.find") return undefined;
+  return {
+    structuredContent: { profile: "fixture", count: 1 },
+    content: [
+      { type: "text", text: "Action completed." },
+      { type: "image", mimeType: "image/png", data: "AA==" },
+      ...(name === "drive.find" ? [{ type: "text", text: prettyData }] : []),
+    ],
   };
 }

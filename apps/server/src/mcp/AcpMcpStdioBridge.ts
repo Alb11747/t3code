@@ -282,13 +282,17 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
         }
         if (
           aliases &&
-          request.method === "tools/list" &&
+          (request.method === "tools/list" || request.method === "tools/call") &&
           request.id !== undefined &&
           Predicate.isObject(entry) &&
           entry.id === request.id &&
           "result" in entry &&
           !("method" in entry)
         ) {
+          if (request.method === "tools/call") {
+            yield* writeMessage({ ...entry, result: aliases.call(entry.result) });
+            continue;
+          }
           if (requestGeneration !== sessionGeneration) {
             // Stop this response stream. forward sends the error with the original request ID.
             return yield* new AcpMcpBridgeError({

@@ -43,7 +43,11 @@ import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { connectStdio, makeStdioRoute } from "./StdioMcp.ts";
 import { spawnNative } from "../process/launchedChild.ts";
-import { connectedAppsPage, runCallerIdentitySuite } from "./McpGateway.fork.testkit.ts";
+import {
+  connectedAppsCall,
+  connectedAppsPage,
+  runCallerIdentitySuite,
+} from "./McpGateway.fork.testkit.ts";
 import { agentTools } from "./resolveAgentTools.ts";
 
 // Live clock throughout: the sign-in's expiry and the handler's refresh check must agree.
@@ -161,7 +165,9 @@ const mockUpstream = Effect.acquireRelease(
                 event({
                   jsonrpc: "2.0",
                   id: message.id,
-                  result: { content: [{ type: "text", text: "done" }] },
+                  result: connectedAppsCall(message.params?.name) ?? {
+                    content: [{ type: "text", text: "done" }],
+                  },
                 }),
               );
               return;
