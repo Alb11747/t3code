@@ -8180,25 +8180,14 @@
   ],
   "91a93eccb36c1980": "You can also remove the waiting message.",
   "c7339361069e827c": "Waiting for limit",
-  "aa2b423a3dc01fb8": [
-    "Waiting for limit · ",
-    [
-      "time"
-    ]
-  ],
+  "aa2b423a3dc01fb8": ["Waiting for limit · ", ["time"]],
   "c9c6654f0674eaad": "Suggesting a prompt…",
   "6f317e6facd47ded": "Could not suggest a prompt",
   "29ee72221dec78cb": "No suggestion for the next prompt",
   "1effe5bfcac7ccc7": "Switching writes the whole context again on the new account, which uses much more quota.",
   "b57e001c9eb31b6f": "The new account cannot use the previous account’s thinking, so it will be dropped.",
   "3c1689da9e4032a1": "Compacting first runs the compaction on the warm cache, so the new account writes only the summary.",
-  "55f0e490d25a1d1a": [
-    "Switch this thread to ",
-    [
-      "account"
-    ],
-    "?"
-  ],
+  "55f0e490d25a1d1a": ["Switch this thread to ", ["account"], "?"],
   "56ba5c6f9ff00611": "Compact first",
   "07b5a4820bbca8fb": "Switch now",
   "25a334ecb778630f": "Clear…",
