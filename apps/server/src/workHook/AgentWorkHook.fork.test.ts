@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -293,17 +294,35 @@ describe("AgentWorkHook", () => {
   it.live("lets every waiting call pass when the hook never answers", () =>
     Effect.gen(function* () {
       const path = yield* writeHook(
-        "export default ({ thread }) => { if (thread.title === 'endless') for (;;); return false; };",
+        `export default ({ thread }) => {
+          if (thread.title !== "endless") return false;
+          const channel = new BroadcastChannel(import.meta.url);
+          channel.postMessage("entered");
+          channel.close();
+          for (;;);
+        };`,
       );
+      // Concurrent file checks can finish in either order. Wait for the worker to enter the hook.
+      const channel = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeWorkerThreads.BroadcastChannel(NodeURL.pathToFileURL(path).href)),
+        (channel) => Effect.sync(() => channel.close()),
+      );
+      const entered = new Promise<void>((resolve) => {
+        channel.onmessage = () => resolve();
+      });
       yield* Effect.gen(function* () {
         const endless = { thread: { ...question.thread, title: "endless" } };
-        const verdicts = yield* Effect.all([ask(endless), ask()], { concurrency: 2 });
+        const behind = Effect.andThen(
+          Effect.promise(() => entered),
+          ask(),
+        );
+        const verdicts = yield* Effect.all([ask(endless), behind], { concurrency: 2 });
         const late = { problem: expect.stringContaining("within 2 seconds") };
         expect(verdicts).toEqual([late, late]);
         // The next call gets a fresh worker.
         expect(yield* ask()).toHaveProperty("refusal");
       }).pipe(Effect.provide(layerHook(path)));
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.live("lets the work go ahead on a broken file, and takes a changed one at once", () =>
