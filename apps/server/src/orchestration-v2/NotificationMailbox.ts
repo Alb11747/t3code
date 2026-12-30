@@ -80,6 +80,7 @@ export function withMessageReferences<Message extends PromptMessage>(
   session: Pick<ProviderAdapterSessionRuntime, "prefersMessageReferences" | "canAttachMessageText">,
   opensThread: boolean,
   deliveryId: RunAttemptId | ProviderTurnId,
+  position = 0,
 ): Message & Pick<ProviderAdapterTurnMessage, "attachedTexts"> {
   const reference = messageReference(message, session, opensThread);
   if (reference === undefined) return message;
@@ -92,7 +93,9 @@ export function withMessageReferences<Message extends PromptMessage>(
   });
   // A recovered completion already is the reference.
   if (message.text !== reference && session.canAttachMessageText?.(message.text) === true) {
-    const key = `t3_message_${NodeCrypto.createHash("sha256")
+    // Codex sorts context keys lexically. A hash alone can reverse successive instructions.
+    const order = String(position).padStart(6, "0");
+    const key = `t3_message_${order}_${NodeCrypto.createHash("sha256")
       .update(JSON.stringify([deliveryId, message.id]))
       .digest("hex")
       .slice(0, 12)}`;

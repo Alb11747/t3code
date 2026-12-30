@@ -94,11 +94,7 @@ import * as DelegateLaunches from "./DelegateLaunches.ts";
 import { isRouterDelegateRun } from "./DelegatedRunOwner.fork.ts";
 import * as EventSink from "./EventSink.ts";
 import { codexHoldStartEffect, type CodexAdmissionDelay } from "./EffectOutbox.ts";
-import {
-  messageReference,
-  withMessageReferences,
-  isBufferedProviderNotification,
-} from "./NotificationMailbox.ts";
+import { messageReference, isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
@@ -2722,9 +2718,6 @@ export const layer: Layer.Layer<
         );
       // Batch members and passive FYIs may lack individually retrievable turn items.
       const ownText = batchText !== undefined || attempt.recovery !== undefined;
-      const promptMessage = ownText
-        ? providerMessage
-        : withMessageReferences(providerMessage, session, opensThread, attempt.id);
       const historyReference = ownText
         ? undefined
         : messageReference(providerMessage, session, opensThread);
@@ -2744,13 +2737,14 @@ export const layer: Layer.Layer<
       const restartPrompt = yield* restartSteerPrompt({
         attempt,
         attempts: projection.attempts,
-        providerMessage: promptMessage,
+        providerMessage,
+        opensThread,
+        ownText,
         manualResume,
         session,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Fork: a batched or recovery turn sends its own text, so it carries no restart steers.
-      const attachedTexts = ownText ? [] : restartPrompt.attachedTexts;
-      const carriedSteerMessageIds = ownText ? [] : restartPrompt.carriedSteerMessageIds;
+      const { attachedTexts, carriedSteerMessageIds } = restartPrompt;
       const promptText =
         attempt.recovery === "drop_thinking"
           ? "Continue from where you stopped."
@@ -5082,6 +5076,9 @@ export const layer: Layer.Layer<
         attempt.reason === "initial" &&
         !manualResume &&
         !ownText &&
+        // Handoff sizing is already final. Send late Codex steers on the running turn instead.
+        (session.driver !== "codex" ||
+          (effectiveHandoffs.length === 0 && retryHandoff.handoffs.length === 0)) &&
         unsentResumeMessage === undefined &&
         run.outputSchema === undefined &&
         run.restartContinuationOfRunId === undefined

@@ -95,7 +95,8 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         queued.deliveryUncertain === true ||
         queued.boundaryOffer !== undefined ||
         queued.startupSteerAtToolBoundary === true ||
-        message.atToolBoundary === true ||
+        // Codex accepts steers at any time. Other providers may need a tool boundary.
+        (message.atToolBoundary === true && session.driver !== "codex") ||
         !canJoinTurnOf(queued, run) ||
         (message.askingProviderThreadId !== undefined &&
           message.askingProviderThreadId !== run.providerThreadId) ||
@@ -109,7 +110,13 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         (session.driver === "claudeAgent" && hasClaudeSkillMention(message.text))
       )
         break;
-      const part = withMessageReferences(message, session, false, input.attemptId);
+      const part = withMessageReferences(
+        message,
+        session,
+        false,
+        input.attemptId,
+        steers.length + 1,
+      );
       const text = promptPartText(part, previous.createdBy);
       const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
       const files = [...attachments, ...message.attachments];
@@ -134,8 +141,9 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
   function* (input: {
     readonly attempt: OrchestrationV2RunAttempt;
     readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
-    readonly providerMessage: OrchestrationV2ConversationMessage &
-      Pick<ProviderAdapterTurnMessage, "attachedTexts">;
+    readonly providerMessage: OrchestrationV2ConversationMessage;
+    readonly opensThread: boolean;
+    readonly ownText: boolean;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
   }) {
@@ -143,6 +151,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     const store = yield* ProjectionStore.ProjectionStoreV2;
     // Read after the interrupt settles so late receipts from the previous turn are visible.
     const carriedSteers =
+      !input.ownText &&
       attempt.reason === "steering_restart" &&
       input.session.supportsRestartSteerReceipts?.() === true &&
       !input.manualResume &&
@@ -167,12 +176,25 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               !item.textOmitted &&
               !isSlashCommandMessage({ role: "user", text: item.text }) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
-                ? [withMessageReferences(item, input.session, false, attempt.id)]
+                ? [item]
                 : [],
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
-    const promptMessages = [...carriedSteers, providerMessage];
+    const promptMessages = [
+      ...carriedSteers.map((item, index) =>
+        withMessageReferences(item, input.session, false, attempt.id, index),
+      ),
+      input.ownText
+        ? providerMessage
+        : withMessageReferences(
+            providerMessage,
+            input.session,
+            input.opensThread,
+            attempt.id,
+            carriedSteers.length,
+          ),
+    ];
     const promptText = promptMessages
       .map((part, index) => promptPartText(part, promptMessages[index - 1]?.createdBy))
       .join("\n\n");
@@ -182,7 +204,9 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
       // Fork: whose text opens the prompt, for the label it needs when an inbox message joins.
       firstPart: promptMessages[0]!,
       promptAttachments,
-      attachedTexts: promptMessages.flatMap((part) => part.attachedTexts ?? []),
+      attachedTexts: promptMessages.flatMap((part) =>
+        "attachedTexts" in part ? (part.attachedTexts ?? []) : [],
+      ),
       carriedSteerMessageIds: carriedSteers.map((steer) => steer.messageId),
     };
   },

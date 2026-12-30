@@ -286,6 +286,46 @@ const withRealCli = <E>(
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 it.live.skipIf(skipReason("codex") !== undefined)(
+  "delivers waiting Codex steers once in prompt order",
+  () =>
+    withRealCli("codex", ({ mock, thread }) =>
+      Effect.gen(function* () {
+        yield* thread.send("batch", { dispatchMode: { type: "defer_start" } });
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projection = yield* orchestrator.getThreadProjection(
+          ThreadId.make("thread:real-codex"),
+        );
+        const targetRunId = projection.runs[0]!.id;
+        const bodies = ["ONE", "TWO", "THREE"].map((name) => name + " payload".repeat(100));
+        for (const text of bodies) {
+          yield* thread.send(text.slice(0, text.indexOf(" ")), {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: ThreadId.make("worker"),
+            dispatchMode: { type: "steer_active", targetRunId },
+            text,
+          });
+        }
+        yield* orchestrator.dispatch({
+          type: "prepared-run.release",
+          commandId: CommandId.make("release"),
+          threadId: projection.thread.id,
+          runId: targetRunId,
+        });
+        yield* thread.idle;
+        assert.lengthOf(mock.requests, 1);
+        const conversation = mock.requests[0]!.conversation;
+        let previous = -1;
+        for (const body of bodies) {
+          assert.lengthOf(conversation.split(body), 2);
+          assert.isAbove(conversation.indexOf(body), previous);
+          previous = conversation.indexOf(body);
+        }
+      }),
+    ),
+);
+
+it.live.skipIf(skipReason("codex") !== undefined)(
   "delivers attached agent text once across a Codex restart and compaction",
   () =>
     withRealCli("codex", ({ mock, thread }) =>

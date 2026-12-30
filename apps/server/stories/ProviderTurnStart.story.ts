@@ -609,11 +609,10 @@ describe("Regressions: Provider turn startup", () => {
       // Both notices fit, but only one body fits alongside the prompt.
       const first = "First prompt".padEnd(PROVIDER_SEND_TURN_MAX_INPUT_CHARS - 2_000, "x");
       const steer = (text: string) =>
-        Thread.send(thread, text, {
+        Thread.steer(thread, text, {
           createdBy: "agent",
           creationSource: "mcp",
           senderThreadId: Thread.ref("worker"),
-          deliveryIntent: "steer",
         });
       const keys: string[] = [];
       const refuse = Story.fail(Provider.startTurn, (call) => {
