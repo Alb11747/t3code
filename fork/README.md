@@ -726,13 +726,7 @@ in dry-run mode to check scope and evidence. Our issue-first rule applies even w
    implementation do not end monitoring. T3 wakes the watching
    thread when checks finish, someone comments, or the branch conflicts. This
    needs the T3 server running, like the webhook.
-6. Carry urgent blockers immediately. For other fixes, wait for upstream review to settle. Cherry-pick the commit onto the fork's `main` with an `Upstream-PR:`
-   trailer (see _Adding a change_) and add its `CHANGES.md` entry. The
-   watching thread does this if the review outlasts the opening thread. When
-   a person's review changes the PR, add a follow-up commit with the same
-   trailer once that round settles. Once upstream merges it, sync reverts the
-   fork's copy automatically,
-   except for a fork-only copy kept after takeover (see below).
+6. Carry urgent blockers immediately. Otherwise, once [upstream review settles](upstream-work.md), the opening or watching thread brings each of our PRs into the fork without waiting for merge. Record the exact carried head SHA in `CHANGES.md`. After each new round settles, apply only the difference from that SHA, preserve fork fixes and update the SHA. Use the same `Upstream-PR:` trailer so sync replaces the carried commits with upstream’s merged version. Record fork-only fixes separately with `Related PR:` in [the change log](#adding-a-change). For a [takeover](#maintaining-your-upstream-prs), keep the `Related-PR:` trailer and reconcile the copies at sync.
 
 ## Maintaining your upstream PRs
 
