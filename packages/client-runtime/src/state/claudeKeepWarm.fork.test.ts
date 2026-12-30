@@ -11,6 +11,9 @@ import {
   heldRunIsCompaction,
   keepWarmHoldActions,
   keepWarmHoldCopy,
+  parkedClaudeRun,
+  parkedClaudeRunBlocksSend,
+  parkedClaudeRunCopy,
   queuedRunStatusLine,
   startWaitLabel,
   threadWait,
@@ -608,19 +611,65 @@ describe("background work an account change waits for", () => {
     expect(accountChangeWaitCopy("pin-may-linger")).toBeNull();
     expect(accountChangeWaitCopy(undefined)).toBeNull();
 
+    const status = "queued" as const;
     const waiting = { delivery: "queued" as const, deliveryLabel: "Waiting for background work" };
     const waitsForBackgroundWork = {
       work: ["Build", "Watch CI"],
       afterRunId: RunId.make("run"),
     };
-    expect(queuedRunStatusLine({ ...waiting, run: { waitsForBackgroundWork } })).toBe(
+    expect(queuedRunStatusLine({ ...waiting, run: { status, waitsForBackgroundWork } })).toBe(
       "Waiting for background work · Build, Watch CI",
     );
     expect(
-      queuedRunStatusLine({ delivery: "queued", deliveryLabel: "Queued", run: {} }),
+      queuedRunStatusLine({ delivery: "queued", deliveryLabel: "Queued", run: { status } }),
     ).toBeNull();
-    expect(queuedRunStatusLine({ delivery: "pending", deliveryLabel: "Pending", run: {} })).toBe(
-      "Pending",
+    expect(
+      queuedRunStatusLine({ delivery: "pending", deliveryLabel: "Pending", run: { status } }),
+    ).toBe("Pending");
+  });
+});
+
+describe("a message Claude refused to protect background work", () => {
+  const parked = {
+    id: RunId.make("parked"),
+    status: "queued" as const,
+    waitsForBackgroundWork: {
+      work: ["Watch CI"],
+      afterRunId: RunId.make("prior"),
+      reason: "claude_replacement" as const,
+    },
+  };
+  const later = { id: RunId.make("later"), status: "queued" as const };
+
+  it("lets only the parked message retry, and only while no turn runs", () => {
+    const idle = { parkedClaudeRun: parkedClaudeRun([later, parked]), canSendNow: true };
+    expect(parkedClaudeRunBlocksSend(idle, parked.id)).toBe(false);
+    expect(parkedClaudeRunBlocksSend(idle, later.id)).toBe(true);
+    // Its own wake runs ahead of it, and nothing may steer into that turn.
+    expect(parkedClaudeRunBlocksSend({ ...idle, canSendNow: false }, parked.id)).toBe(true);
+  });
+
+  it("leaves paused queues, account moves and released messages to their own controls", () => {
+    const { reason: _reason, ...accountMove } = parked.waitsForBackgroundWork;
+    for (const run of [
+      { ...parked, queueHeld: true },
+      { ...parked, waitsForBackgroundWork: accountMove },
+      later,
+    ]) {
+      const queue = { parkedClaudeRun: parkedClaudeRun([run]), canSendNow: true };
+      expect(queue.parkedClaudeRun).toBeNull();
+      expect(parkedClaudeRunBlocksSend(queue, later.id)).toBe(false);
+    }
+  });
+
+  it("names the work once, and offers removal only for a message with a row", () => {
+    expect(parkedClaudeRunCopy(parked, [{ run: parked }])).toMatch(
+      /Watch CI.*retries automatically.*recurring job.*remove the waiting message/,
+    );
+    expect(parkedClaudeRunCopy(parked, [{ run: later }])).not.toMatch(/remove the waiting message/);
+    const deliveryLabel = "Waiting for background work";
+    expect(queuedRunStatusLine({ delivery: "queued", deliveryLabel, run: parked })).toBe(
+      deliveryLabel,
     );
   });
 });

@@ -4,7 +4,11 @@ import {
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { queuedRunStatusLine } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import {
+  parkedClaudeRunBlocksSend,
+  parkedClaudeRunCopy,
+  queuedRunStatusLine,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -131,14 +135,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     { openQuestionCount: pendingRequests?.userInputs.length ?? 0 },
     m,
   );
-  const offersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
 
-  const hadQueuedRuns = useRef(queuedRuns.length > 0);
+  const parkedRun = workflow?.parkedClaudeRun ?? null;
+  const queueWaits = queuedRuns.length > 0 || parkedRun !== null;
+  const hadQueuedRuns = useRef(queueWaits);
   // Closes the native sheet once the server-side queue empties after it had runs.
   useEffect(() => {
-    if (queuedRuns.length > 0) hadQueuedRuns.current = true;
+    if (queueWaits) hadQueuedRuns.current = true;
     else if (hadQueuedRuns.current) uikit().dismissSheet();
-  }, [queuedRuns.length]);
+  }, [queueWaits]);
 
   const act = async (runId: RunId, action: QueueAction) => {
     if (resuming || busyRunId !== null) return;
@@ -218,6 +223,16 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           />
         </View>
       ) : null}
+      {parkedRun === null ? null : (
+        <Text
+          key="parked"
+          fontSize={14}
+          color={theme.muted}
+          layout={{ paddingTop: 12, paddingBottom: 12 }}
+        >
+          {parkedClaudeRunCopy(parkedRun, queuedRuns, m)}
+        </Text>
+      )}
       {failure === null ? null : (
         <Text key="failure" fontSize={14} color={theme.danger} layout={{ paddingTop: 12 }}>
           {failure.move
@@ -235,7 +250,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {editBlockedReason}
         </Text>
       ) : null}
-      {queuedRuns.length === 0 ? (
+      {!queueWaits ? (
         <Text
           key="empty"
           fontSize={14}
@@ -249,6 +264,10 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       {queuedRuns.map((entry, index) => {
         const { run, text, attachments, context, message, startsOwnTurn } = entry;
         const statusLine = queuedRunStatusLine(entry, m);
+        const offersSend =
+          workflow !== null &&
+          (workflow.canPromoteToSteer || workflow.canSendNow) &&
+          !parkedClaudeRunBlocksSend(workflow, run.id);
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
         const canSteer =
@@ -432,7 +451,10 @@ export function openQueueSheet(target: QueueTarget): void {
 export function QueuedPill(props: { readonly target: QueueTarget; readonly count: number }) {
   const theme = useTheme();
   const m = useMessages();
-  if (props.count === 0) return null;
+  // A parked notification has no row, so the count alone would hide why the thread waits.
+  const parked =
+    useAtomValue(environmentThreadDetails.queueWorkflowAtom(props.target))?.parkedClaudeRun != null;
+  if (props.count === 0 && !parked) return null;
   return (
     <View layout={{ alignItems: "center" }}>
       <Pressable onPress={() => openQueueSheet(props.target)}>
@@ -450,9 +472,11 @@ export function QueuedPill(props: { readonly target: QueueTarget; readonly count
         >
           <Icon name="list.number" size={13} color={theme.foreground} />
           <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-            {m(
-              msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
-            )}
+            {props.count === 0
+              ? m(msg("Waiting for background work"))
+              : m(
+                  msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
+                )}
           </Text>
         </GlassSurface>
       </Pressable>

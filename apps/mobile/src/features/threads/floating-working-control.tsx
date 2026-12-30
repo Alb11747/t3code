@@ -71,6 +71,8 @@ export function FloatingWorkingControl(props: {
   readonly agents: SubagentPillSegment | null;
   readonly onOpenAgents: () => void;
   readonly queuedCount: number;
+  /** Fork: the queue waits for background work, possibly behind a notification with no row. */
+  readonly queueParked: boolean;
   readonly onOpenQueue: () => void;
   readonly lift?: SharedValue<number>;
 }) {
@@ -91,7 +93,7 @@ export function FloatingWorkingControl(props: {
         ? [props.status.action]
         : [];
   const [agentsWidth, setAgentsWidth] = useState(0);
-  const hasQueue = props.queuedCount > 0;
+  const hasQueue = props.queuedCount > 0 || props.queueParked;
   const hasPreview = props.devicePreview !== null || props.browserPreview !== null;
   const [previewWidth, setPreviewWidth] = useState(0);
   const agents = props.agents;
@@ -281,14 +283,20 @@ export function FloatingWorkingControl(props: {
       {hasQueue ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt`${plural(
-            { count: props.queuedCount },
-            {
-              one: part`Open pending and queued messages, ${{ count: props.queuedCount }} message`,
-              other: part`Open pending and queued messages, ${{ count: props.queuedCount }} messages`,
-            },
-          )}`}
-          accessibilityHint={gt`Opens messages to send now, edit, or remove`}
+          accessibilityLabel={
+            props.queuedCount === 0
+              ? gt`Waiting for background work`
+              : gt`${plural(
+                  { count: props.queuedCount },
+                  {
+                    one: part`Open pending and queued messages, ${{ count: props.queuedCount }} message`,
+                    other: part`Open pending and queued messages, ${{ count: props.queuedCount }} messages`,
+                  },
+                )}`
+          }
+          accessibilityHint={
+            props.queuedCount === 0 ? undefined : gt`Opens messages to send now, edit, or remove`
+          }
           onPress={props.onOpenQueue}
           onLayout={(event) => setQueueWidth(settleWidth(event.nativeEvent.layout.width))}
           style={{ maxWidth: Math.min(overlayWidth, windowWidth) * 0.45 }}
@@ -299,13 +307,15 @@ export function FloatingWorkingControl(props: {
           ) : null}
           <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />
           <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
-            {gt`${plural(
-              { count: props.queuedCount },
-              {
-                one: part`${{ count: props.queuedCount }} message`,
-                other: part`${{ count: props.queuedCount }} messages`,
-              },
-            )}`}
+            {props.queuedCount === 0
+              ? gt`Waiting for background work`
+              : gt`${plural(
+                  { count: props.queuedCount },
+                  {
+                    one: part`${{ count: props.queuedCount }} message`,
+                    other: part`${{ count: props.queuedCount }} messages`,
+                  },
+                )}`}
           </Text>
         </Pressable>
       ) : null}

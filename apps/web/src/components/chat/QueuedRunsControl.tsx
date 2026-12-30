@@ -38,6 +38,10 @@ import {
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import {
+  parkedClaudeRunBlocksSend,
+  parkedClaudeRunCopy,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
@@ -94,11 +98,11 @@ function queuedImageResources(projection: ThreadQueueProjection | undefined) {
 
 export function QueuedRunsControl({
   ref,
-  parked,
+  parked = null,
   ...props
 }: {
   readonly ref?: Ref<QueuedRunsControlHandle>;
-  readonly parked?: Pick<QueuedThreadRun["run"], "id" | "waitsForBackgroundWork"> | undefined;
+  readonly parked?: Pick<QueuedThreadRun["run"], "id" | "waitsForBackgroundWork"> | null;
   readonly canOperateThread: boolean;
   readonly steerShortcut?: KeybindingShortcut | null;
   readonly editShortcutLabel?: string | null;
@@ -152,7 +156,10 @@ export function QueuedRunsControl({
     delivering: boolean,
     stopBlocksPromotion = false,
   ) =>
-    (!parked || (id === parked.id && workflow?.canSendNow === true)) &&
+    !parkedClaudeRunBlocksSend(
+      { parkedClaudeRun: parked, canSendNow: workflow?.canSendNow === true },
+      id,
+    ) &&
     !delivering &&
     !props.workspaceMissing &&
     (workflow?.canSendNow === true ||
@@ -313,13 +320,7 @@ export function QueuedRunsControl({
 
   const notice = parked?.waitsForBackgroundWork ? (
     <p className="mx-auto w-full max-w-(--chat-content-max-width) text-sm text-muted-foreground wrap-anywhere">
-      {gt`Restarting Claude would interrupt this work: ${{ work: parked.waitsForBackgroundWork.work.join(", ") }}. The waiting message retries automatically when the work ends or relevant settings change. Send now can’t skip it because messages stay in order. You can end the work or recurring job, or restore the previous server setting if appropriate.`}
-      {queued.some(({ run }) => run.id === parked.id) ? (
-        <>
-          {" "}
-          <T>You can also remove the waiting message.</T>
-        </>
-      ) : null}
+      {parkedClaudeRunCopy(parked, queued, messages)}
     </p>
   ) : null;
   if (items.length === 0) return notice;

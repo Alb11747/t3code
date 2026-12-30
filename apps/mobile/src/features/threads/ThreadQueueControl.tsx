@@ -7,7 +7,13 @@ import {
 } from "@t3tools/client-runtime/queued-run-edit";
 import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { queuedRunStatusLine } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import {
+  parkedClaudeRun,
+  parkedClaudeRunBlocksSend,
+  parkedClaudeRunCopy,
+  queuedRunStatusLine,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -75,6 +81,10 @@ const EMPTY_QUEUED_COUNT_ATOM = Atom.make(0).pipe(
   Atom.withLabel("mobile-thread-queue-count:empty"),
 );
 
+const selectQueueParked = (structure: ThreadStructure | null) =>
+  parkedClaudeRun(structure?.runs ?? []) !== null;
+const NOT_PARKED_ATOM = Atom.make(false).pipe(Atom.withLabel("mobile-thread-queue-parked:empty"));
+
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
 
@@ -85,6 +95,15 @@ function useThreadQueueWorkflow(target: QueueTarget) {
 export function useThreadQueuedCount(target: QueueTarget | null) {
   return useAtomValue(
     target === null ? EMPTY_QUEUED_COUNT_ATOM : environmentThreadDetails.queuedCountAtom(target),
+  );
+}
+
+/** A parked notification has no row, so the count alone would hide why the thread waits. */
+export function useThreadQueueParked(target: QueueTarget | null) {
+  return useAtomValue(
+    target === null
+      ? NOT_PARKED_ATOM
+      : environmentThreadDetails.structureValueAtom(target, selectQueueParked),
   );
 }
 
@@ -198,15 +217,17 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const movesFor = (index: number) =>
     canOperate && index >= pendingCount ? queuedRunMoves(reorderable, index - pendingCount, m) : [];
 
-  const hadQueuedRuns = useRef(queuedRuns.length > 0);
+  const parkedRun = workflow?.parkedClaudeRun ?? null;
+  const queueWaits = queuedRuns.length > 0 || parkedRun !== null;
+  const hadQueuedRuns = useRef(queueWaits);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator once the server-side queue empties after it had runs
   useEffect(() => {
-    if (queuedRuns.length > 0) {
+    if (queueWaits) {
       hadQueuedRuns.current = true;
       return;
     }
     if (hadQueuedRuns.current) navigation.goBack();
-  }, [navigation, queuedRuns.length]);
+  }, [navigation, queueWaits]);
 
   const act = async (runId: RunId, action: QueueAction) => {
     if (busyRef.current) return;
@@ -250,7 +271,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
     if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
-    if (action === "steer" && (workspaceMissing || entry.delivery === "delivering")) return;
+    if (
+      action === "steer" &&
+      (workspaceMissing ||
+        entry.delivery === "delivering" ||
+        (workflow !== null && parkedClaudeRunBlocksSend(workflow, runId)))
+    )
+      return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
@@ -297,6 +324,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       contentContainerClassName="pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
+      {parkedRun !== null ? (
+        <Text className="px-5 py-3 text-sm text-foreground-muted">
+          {parkedClaudeRunCopy(parkedRun, queuedRuns, m)}
+        </Text>
+      ) : null}
       {hasPending ? (
         <Text className="py-3 text-sm text-foreground-muted">
           <T>Messages are delivered when the agent can safely receive them.</T>
@@ -350,7 +382,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       {editBlockedReason !== null && queuedRuns.length > 0 ? (
         <Text className="px-5 py-3 text-sm text-foreground-muted">{editBlockedReason}</Text>
       ) : null}
-      {queuedRuns.length === 0 ? (
+      {!queueWaits ? (
         <Text className="px-5 pt-6 text-center text-sm text-foreground-muted">
           <T>No messages waiting.</T>
         </Text>
@@ -358,6 +390,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       {queuedRuns.map((entry, index) => {
         const { run, text, attachments, context, message } = entry;
         const statusLine = queuedRunStatusLine(entry, m);
+        const offersSend =
+          workflow !== null &&
+          (workflow.canPromoteToSteer || workflow.canSendNow) &&
+          !parkedClaudeRunBlocksSend(workflow, run.id);
         const rowEditBlockedReason = editBlockedReason ?? m(entry.editBlockedReason);
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
@@ -393,7 +429,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
                   actions={[
-                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow
+                    ...(offersSend
                       ? [
                           {
                             id: "steer",
@@ -429,7 +465,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                 >
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={title}
+                    accessibilityLabel={statusLine === null ? title : `${title}, ${statusLine}`}
                     accessibilityHint={
                       controls.canEdit
                         ? gt`Opens this message in the composer for editing`
@@ -478,7 +514,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     ) : null}
                   </Pressable>
                 </Menu>
-                {workflow?.canPromoteToSteer || workflow?.canSendNow ? (
+                {offersSend ? (
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"

@@ -10,6 +10,7 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { parkedClaudeRun } from "./claudeKeepWarm.fork.ts";
 import { compactionBlocksSteering } from "./composerDispatch.ts";
 import type { ThreadOutline, ThreadStructure } from "./models.ts";
 import type { V2ItemSupport } from "./itemSupport.ts";
@@ -69,6 +70,8 @@ export interface ThreadQueueWorkflowState {
   readonly activeRun: Run | null;
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
   readonly isHeld: boolean;
+  /** Fork: the message or notification Claude refused to protect background work. */
+  readonly parkedClaudeRun: Run | null;
   readonly canPromoteToSteer: boolean;
   /** The active run has no running provider turn; the server steers a follow-up into the next one. */
   readonly awaitsProviderTurn: boolean;
@@ -345,6 +348,7 @@ export function deriveThreadQueueWorkflowState(
         run.inboxOnly !== true &&
         run.deliveryUncertain !== true,
     ),
+    parkedClaudeRun: parkedClaudeRun(projection.runs),
     canSendNow:
       activeRun === null &&
       projection.thread.archivedAt == null &&

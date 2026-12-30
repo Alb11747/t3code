@@ -6,6 +6,7 @@ import {
   resolveQueuedEditExit,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
+import { parkedClaudeRunBlocksSend } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
@@ -237,6 +238,7 @@ export async function resumeQueue(ref: ThreadRef) {
 /** The queue sheet's Send now: starts the run when the thread is idle, else steers it in. */
 export function sendQueuedRunNow(ref: ThreadRef, runId: RunId) {
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
+  if (workflow !== null && parkedClaudeRunBlocksSend(workflow, runId)) return Promise.resolve(null);
   if (workflow?.canSendNow) {
     return runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
       environmentId: ref.environmentId,

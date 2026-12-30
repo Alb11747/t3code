@@ -13257,9 +13257,9 @@
     ["work"],
     ". The waiting message retries automatically when the work ends or relevant settings change. Send now can’t skip it because messages stay in order. You can end the work or recurring job, or restore the previous server setting if appropriate."
   ],
-  "866274d0391820d2": "You can also remove the waiting message.",
   "286cecbdc9dc25a1": "Checked for T3 Code updates",
   "55988ec28d33f469": "Tried to check for T3 Code updates",
   "fe38805c40790466": "Requested a T3 Code update",
-  "2282e9b02bec6898": "Tried to request a T3 Code update"
+  "2282e9b02bec6898": "Tried to request a T3 Code update",
+  "91a93eccb36c1980": "You can also remove the waiting message."
 }

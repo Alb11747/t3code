@@ -428,20 +428,68 @@ export function accountChangeWaitCopy(
 }
 
 /**
+ * The queued run Claude refused because starting it would stop protected work, or null. It can be a
+ * notification, which has no row in the queue. A paused queue keeps its own text and controls.
+ */
+export function parkedClaudeRun<
+  T extends Pick<OrchestrationV2Run, "status" | "queueHeld" | "waitsForBackgroundWork">,
+>(runs: ReadonlyArray<T>): T | null {
+  return (
+    runs.find(
+      (run) =>
+        run.status === "queued" &&
+        run.queueHeld !== true &&
+        run.waitsForBackgroundWork?.reason === "claude_replacement",
+    ) ?? null
+  );
+}
+
+/** Messages stay in order behind a parked run. Only that run may retry, and only as its own turn. */
+export function parkedClaudeRunBlocksSend(
+  queue: {
+    readonly parkedClaudeRun: Pick<OrchestrationV2Run, "id"> | null;
+    readonly canSendNow: boolean;
+  },
+  runId: RunId | null,
+): boolean {
+  const parked = queue.parkedClaudeRun;
+  return parked !== null && !(parked.id === runId && queue.canSendNow);
+}
+
+/** Why the queue waits behind a parked run, and how to end the wait. */
+export function parkedClaudeRunCopy(
+  parked: Pick<OrchestrationV2Run, "id" | "waitsForBackgroundWork">,
+  queuedRuns: ReadonlyArray<{ readonly run: Pick<OrchestrationV2Run, "id"> }>,
+  resolve: M = mSource,
+): string {
+  const work = parked.waitsForBackgroundWork?.work.join(", ") ?? "";
+  const notice = resolve(
+    msg`Restarting Claude would interrupt this work: ${{ work }}. The waiting message retries automatically when the work ends or relevant settings change. Send now can’t skip it because messages stay in order. You can end the work or recurring job, or restore the previous server setting if appropriate.`,
+  );
+  return queuedRuns.some(({ run }) => run.id === parked.id)
+    ? `${notice} ${resolve(msg("You can also remove the waiting message."))}`
+    : notice;
+}
+
+/**
  * The line under a queued message that is not simply queued, or null. A message that waits for
- * background work names it, since a phone has no hover to ask.
+ * background work names it, since a phone has no hover to ask. For a parked run the notice above
+ * the queue names it instead.
  */
 export function queuedRunStatusLine(
   entry: {
     readonly delivery: "queued" | "pending" | "delivering";
     readonly deliveryLabel: string;
-    readonly run: Pick<OrchestrationV2Run, "deliveryUncertain" | "waitsForBackgroundWork">;
+    readonly run: Pick<
+      OrchestrationV2Run,
+      "status" | "queueHeld" | "deliveryUncertain" | "waitsForBackgroundWork"
+    >;
   },
   resolve: M = mSource,
 ): string | null {
   const { run } = entry;
   const deliveryLabel = resolve(entry.deliveryLabel);
-  if (run.deliveryUncertain === true) return deliveryLabel;
+  if (run.deliveryUncertain === true || parkedClaudeRun([run]) !== null) return deliveryLabel;
   if (run.waitsForBackgroundWork !== undefined) {
     return `${deliveryLabel} · ${run.waitsForBackgroundWork.work.join(", ")}`;
   }

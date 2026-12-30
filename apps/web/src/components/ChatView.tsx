@@ -465,6 +465,7 @@ import {
   activeKeepWarmHold,
   heldRunIsCompaction,
   startHoldLabel,
+  parkedClaudeRun,
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME } from "./chat/draftHeroTransition";
 import {
@@ -4078,18 +4079,13 @@ export default function ChatView(props: ChatViewProps) {
     steerShortcuts[0] ??
     null;
   // Notifications can hold the queue even though they have no editable message row.
-  const parkedClaudeRun = serverProjection?.runs.find(
-    (run) =>
-      run.status === "queued" &&
-      !run.queueHeld &&
-      run.waitsForBackgroundWork?.reason === "claude_replacement",
-  );
+  const parkedRun = parkedClaudeRun(serverProjection?.runs ?? []);
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
         <QueuedRunsControl
           ref={queuedRunsControlRef}
-          parked={parkedClaudeRun}
+          parked={parkedRun}
           canOperateThread={canOperateThread}
           steerShortcut={steerShortcut}
           editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
