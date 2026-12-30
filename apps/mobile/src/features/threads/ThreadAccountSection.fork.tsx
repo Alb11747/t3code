@@ -1,8 +1,13 @@
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { accountChangeWaitCopy } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import { threadContextTokens } from "@t3tools/client-runtime/state/context-window";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { previewAccount } from "@t3tools/client-runtime/thread-account-guard";
+import {
+  accountMoveNeedsConfirm,
+  previewAccount,
+} from "@t3tools/client-runtime/thread-account-guard";
 import { formatUpcomingTime } from "@t3tools/client-runtime/state/upcomingTime";
 import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -71,6 +76,7 @@ export function ThreadAccountSection(props: {
   readonly threadId: ThreadId | null;
   readonly modelSelection: ModelSelection;
   readonly choice: ThreadAccountChoice | null;
+  readonly projection?: ThreadStructure | undefined;
   readonly onDraftChange?: (choice: ThreadAccountChoice | null) => void;
 }) {
   const { threadId, onDraftChange } = props;
@@ -118,7 +124,10 @@ export function ThreadAccountSection(props: {
   const canWaitForAccount = driver === "claudeAgent";
   const disabled = pending || (threadId !== null && !permitted);
 
-  async function run(perform: () => Promise<AsyncResult.AsyncResult<unknown, unknown>>) {
+  async function run(
+    perform: () => Promise<AsyncResult.AsyncResult<unknown, unknown>>,
+    target: UsageLimitSourceAccount | undefined,
+  ) {
     setPending(true);
     setError(null);
     const result = await perform();
@@ -132,6 +141,11 @@ export function ThreadAccountSection(props: {
       setError(
         gt`The thread’s choice was updated. The previous account pin may still be active on the router.`,
       );
+    } else if (AsyncResult.isSuccess(result) && result.value === "pending" && target) {
+      Dialog.alert(
+        gt`Compacting first`,
+        gt`The thread switches to ${{ account: label(target) }} on its next turn after the compaction. If the compaction is skipped, it stays on its account.`,
+      );
     } else if (AsyncResult.isSuccess(result)) {
       const waits = accountChangeWaitCopy(result.value, messages);
       if (waits !== null) Dialog.alert(waits.title, waits.description);
@@ -140,7 +154,7 @@ export function ThreadAccountSection(props: {
     nextPreview.refresh();
     compactionPreview.refresh();
   }
-  const set = (account: RouterAccountAlias | null, waitWhenOut: boolean) => {
+  const set = (account: RouterAccountAlias | null, waitWhenOut: boolean, compactFirst = false) => {
     const stall = canWaitForAccount && waitWhenOut;
     if (threadId === null) {
       onDraftChange?.(
@@ -150,23 +164,60 @@ export function ThreadAccountSection(props: {
       );
       return;
     }
-    void run(() =>
-      runSet({
-        environmentId: props.environmentId,
-        input: {
-          threadId,
-          account,
-          stall,
-          reportPinWarning: true,
-          reportBackgroundWork: true,
-        },
-      }),
+    void run(
+      () =>
+        runSet({
+          environmentId: props.environmentId,
+          input: {
+            threadId,
+            account,
+            stall,
+            reportPinWarning: true,
+            reportBackgroundWork: true,
+            ...(compactFirst ? { compactFirst, requireCompaction: true } : {}),
+          },
+        }),
+      byAlias(account),
     );
   };
   const waits = choice ? choice.stall || stallResumed : false;
   const pick = (account: UsageLimitSourceAccount | null) => {
     const alias = account?.routerAlias ?? null;
     if (alias === (choice?.account ?? null)) return;
+    if (
+      threadId !== null &&
+      account &&
+      alias !== null &&
+      accountMoveNeedsConfirm({
+        contextTokens: props.projection ? threadContextTokens(props.projection) : null,
+        preview: nextPreview,
+        account: alias,
+      })
+    ) {
+      const offersCompaction = canWaitForAccount && state.compactFirst === true;
+      const message = [
+        gt`Switching writes the whole context again on the new account, which uses much more quota.`,
+        state.owner !== null && state.owner !== alias
+          ? gt`The new account cannot use the previous account’s thinking, so it will be dropped.`
+          : null,
+        offersCompaction
+          ? gt`Compacting first runs the compaction on the warm cache, so the new account writes only the summary.`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" ");
+      Dialog.alert(gt`Switch this thread to ${{ account: label(account) }}?`, message, [
+        { text: gt`Cancel`, style: "cancel" },
+        ...(offersCompaction
+          ? [{ text: gt`Compact first`, onPress: () => set(alias, choice?.stall ?? false, true) }]
+          : []),
+        {
+          text: offersCompaction ? gt`Switch now` : gt`Switch account`,
+          onPress: () => set(alias, waits),
+        },
+      ]);
+      return;
+    }
     set(alias, waits);
   };
 

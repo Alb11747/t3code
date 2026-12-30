@@ -36,6 +36,7 @@ import { confirmThreadAccountForSend } from "../../state/thread-account-send-gua
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
+import type { ThreadRunNowParams } from "./ThreadRunNowSheet.fork";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 
 /**
@@ -192,26 +193,6 @@ export function KeepWarmStallCard({
     </Text>
   ) : null;
 
-  if (hold.released) {
-    return (
-      <View className="mx-3 mb-2 gap-2 rounded-xl border border-border bg-screen p-3">
-        <View className="gap-0.5">
-          <Text className="text-sm font-t3-medium">{title}</Text>
-          <Text className="text-xs text-foreground-muted">{description}</Text>
-        </View>
-        <View className="flex-row flex-wrap gap-2">
-          <Button
-            label={gt`Turn off`}
-            tone="secondary"
-            disabled={disabled}
-            onPress={() => void act("restore")}
-          />
-        </View>
-        {failure}
-      </View>
-    );
-  }
-
   const actions = keepWarmHoldActions({
     hold,
     accounts,
@@ -221,17 +202,45 @@ export function KeepWarmStallCard({
     heldCompaction:
       projection !== undefined && heldRunIsCompaction(projection, runtime?.activeRunId ?? null),
   });
-  const compactTargets = canSetAccount ? actions.compactAndSwitch : [];
-  // A cold hold keeps Pause on the card unless an account switch takes the spot.
-  const pauseInMore = actions.pause && (actions.compact || actions.switchAccount);
-  const hasMore = actions.snooze || pauseInMore || actions.compact || compactTargets.length > 0;
   const chooseRunNow = () =>
     navigation.dispatch(
       StackActions.push("ThreadRunNow", {
         environmentId,
         threadId: thread.id,
-      } satisfies ScopedThreadRef),
+        change: actions.changeRunNow,
+      } satisfies ThreadRunNowParams),
     );
+  const runningControls = (
+    <>
+      {actions.changeRunNow ? (
+        <Button label={gt`Change…`} tone="secondary" disabled={disabled} onPress={chooseRunNow} />
+      ) : null}
+      <Button
+        label={gt`Turn off`}
+        tone="secondary"
+        disabled={disabled}
+        onPress={() => void act("restore")}
+      />
+    </>
+  );
+
+  if (hold.released) {
+    return (
+      <View className="mx-3 mb-2 gap-2 rounded-xl border border-border bg-screen p-3">
+        <View className="gap-0.5">
+          <Text className="text-sm font-t3-medium">{title}</Text>
+          <Text className="text-xs text-foreground-muted">{description}</Text>
+        </View>
+        <View className="flex-row flex-wrap gap-2">{runningControls}</View>
+        {failure}
+      </View>
+    );
+  }
+
+  const compactTargets = canSetAccount ? actions.compactAndSwitch : [];
+  // A cold hold keeps Pause on the card unless an account switch takes the spot.
+  const pauseInMore = actions.pause && (actions.compact || actions.switchAccount);
+  const hasMore = actions.snooze || pauseInMore || actions.compact || compactTargets.length > 0;
   const runNow = () =>
     Alert.alert(
       gt`Run now until ${{ time: formatUpcomingTime(hold.resetAt, now, messages) }}?`,
@@ -250,12 +259,7 @@ export function KeepWarmStallCard({
       </View>
       <View className="flex-row flex-wrap gap-2">
         {hold.activeRelease ? (
-          <Button
-            label={gt`Turn off`}
-            tone="secondary"
-            disabled={disabled}
-            onPress={() => void act("restore")}
-          />
+          runningControls
         ) : actions.runNow === null ? null : actions.runNow.kind === "override" &&
           !actions.runNow.untilReset ? (
           // Without a known reset there is no safe default end.

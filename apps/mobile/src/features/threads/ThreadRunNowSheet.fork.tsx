@@ -47,14 +47,16 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 
+export type ThreadRunNowParams = ScopedThreadRef & { readonly change: boolean };
+
 /** Fork: Run now with another end, a usage limit, or priority threads first, as on web. */
-export function ThreadRunNowSheet({ route }: StaticScreenProps<ScopedThreadRef>) {
+export function ThreadRunNowSheet({ route }: StaticScreenProps<ThreadRunNowParams>) {
   const { environmentId, threadId } = route.params;
   // The last hold and the draft belong to one thread.
   return <ThreadRunNow key={scopedThreadKey(environmentId, threadId)} {...route.params} />;
 }
 
-function ThreadRunNow(ref: ScopedThreadRef) {
+function ThreadRunNow({ change, ...ref }: ThreadRunNowParams) {
   const gt = useGT();
   const navigation = useNavigation();
   const now = useNowMinuteMs();
@@ -62,23 +64,25 @@ function ThreadRunNow(ref: ScopedThreadRef) {
   const projection = useQuietThreadStructure(ref)?.projection;
   const runtime = projection === undefined ? null : deriveThreadStructureRuntime(projection);
   const hold = activeKeepWarmHold(projection?.turnItems ?? [], runtime?.activeRunId ?? null);
-  const runNow =
-    hold === null || hold.released || hold.activeRelease
-      ? null
-      : keepWarmHoldActions({ hold, accounts: undefined, model: null, now }).runNow;
-  const waiting = hold !== null && runNow?.kind === "override";
+  const actions =
+    hold === null ? null : keepWarmHoldActions({ hold, accounts: undefined, model: null, now });
+  const available =
+    hold !== null &&
+    (change
+      ? actions?.changeRunNow === true
+      : !hold.released && !hold.activeRelease && actions?.runNow?.kind === "override");
   // The server marks a hold released before the router answers, and takes it back on a refusal.
   // The form stays on the last hold meanwhile, so it keeps its choices and can show the refusal.
-  const [lastHold, setLastHold] = useState(waiting ? hold : null);
-  if (waiting && hold !== lastHold) setLastHold(hold);
-  const shownHold = waiting ? hold : lastHold;
+  const [lastHold, setLastHold] = useState(available ? hold : null);
+  if (available && hold !== lastHold) setLastHold(hold);
+  const shownHold = available ? hold : lastHold;
   if (thread === null || shownHold === null) {
     return (
       <View collapsable={false} className="flex-1 bg-sheet">
         <SheetHeader title={gt`Run now options`} onClose={() => navigation.goBack()} />
         <ScreenContent>
           <View className="px-5 pt-4">
-            <NotWaiting />
+            <Unavailable changing={change} />
           </View>
         </ScreenContent>
       </View>
@@ -88,17 +92,22 @@ function ThreadRunNow(ref: ScopedThreadRef) {
     <RunNowForm
       thread={thread}
       hold={shownHold}
-      waiting={waiting}
-      resetKnown={shownHold.resetUnknown !== true && Date.parse(shownHold.resetAt) > now}
+      available={available}
+      changing={change}
+      resetKnown={!change && shownHold.resetUnknown !== true && Date.parse(shownHold.resetAt) > now}
       now={now}
     />
   );
 }
 
-function NotWaiting() {
+function Unavailable({ changing }: { readonly changing: boolean }) {
   return (
     <Text className="text-sm text-foreground-muted">
-      <T>This thread is not waiting for quota anymore.</T>
+      {changing ? (
+        <T>Run now can no longer be changed for this thread.</T>
+      ) : (
+        <T>This thread is not waiting for quota anymore.</T>
+      )}
     </Text>
   );
 }
@@ -106,14 +115,15 @@ function NotWaiting() {
 function RunNowForm({
   thread,
   hold,
-  waiting,
+  available,
+  changing,
   resetKnown,
   now,
 }: {
   readonly thread: EnvironmentThreadShell;
   readonly hold: ClaudeKeepWarmHold;
-  /** False once the hold ended or Run now is on. */
-  readonly waiting: boolean;
+  readonly available: boolean;
+  readonly changing: boolean;
   readonly resetKnown: boolean;
   readonly now: number;
 }) {
@@ -136,7 +146,7 @@ function RunNowForm({
     orchestrationEnvironment.claudeKeepWarmAction.permissionAtom(environmentId),
   );
   const [edited, setDraft] = useState<RunNowDraft>(() =>
-    initialRunNowDraft(resetKnown, Date.now()),
+    initialRunNowDraft(resetKnown, Date.now(), changing ? hold : undefined),
   );
   const [picker, setPicker] = useState<{
     readonly field: "date" | "time";
@@ -186,14 +196,14 @@ function RunNowForm({
         onCancel={() => navigation.goBack()}
         dismissDisabled={pending}
         confirm={{
-          label: gt`Run now`,
-          disabled: !permitted || !waiting || badTime || alreadyAbove,
+          label: changing ? gt`Save` : gt`Run now`,
+          disabled: !permitted || !available || badTime || alreadyAbove,
           loading: pending,
           onPress: () => void submit(),
         }}
       />
       <ScreenContent>
-        {waiting || pending || error !== null ? (
+        {available || pending || error !== null ? (
           <ScrollView
             className="flex-1"
             nestedScrollEnabled
@@ -206,7 +216,7 @@ function RunNowForm({
                 {error}
               </Text>
             )}
-            {waiting || pending ? null : <NotWaiting />}
+            {available || pending ? null : <Unavailable changing={changing} />}
             <ListSection
               title={gt`Run now until`}
               problem={badTime ? gt`Choose a time in the next 7 days.` : undefined}
@@ -310,7 +320,10 @@ function RunNowForm({
                 disabled={pending}
                 onChange={(percent) => change({ percent })}
               />
-              {draft.percent < 100 && (accounts?.accounts.length ?? 0) > 1
+              {draft.percent < 100 &&
+              (draft.scope === "overall" ||
+                (changing && hold.scope === "overall") ||
+                (accounts?.accounts.length ?? 0) > 1)
                 ? (["account", "overall"] as const).map((scope) => (
                     <ListChoiceRow
                       key={scope}
@@ -334,7 +347,7 @@ function RunNowForm({
           </ScrollView>
         ) : (
           <View className="px-5 pt-4">
-            <NotWaiting />
+            <Unavailable changing={changing} />
           </View>
         )}
       </ScreenContent>
