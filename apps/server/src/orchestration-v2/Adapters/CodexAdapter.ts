@@ -9325,12 +9325,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 };
           // Interrupt drops unread steers in Codex. Preserve their order and wait for
           // the replacement's userMessage receipt before confirming any of them.
-          yield* submitNativeTurn(
+          const submit = submitNativeTurn(
             turnInput,
             "turn/start",
             Effect.gen(function* () {
-              const orphan = orphanTurns.get(nativeThreadId);
-              if (orphan?.retryContext === hold.context) yield* Deferred.await(orphan.ended);
               const unread = Array.from(
                 hold.context.pendingSteers?.values() ?? [],
                 ({ message }) => message,
@@ -9360,7 +9358,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               };
             }),
             { hold },
-          ).pipe(
+          );
+          // The native request outlives its caller. Keep this wait in the cancellable
+          // retry so Stop or timeout cannot leave a request waiting to send a steer.
+          const orphan = orphanTurns.get(nativeThreadId);
+          const retry =
+            orphan?.retryContext === hold.context
+              ? Deferred.await(orphan.ended).pipe(Effect.andThen(submit))
+              : submit;
+          yield* retry.pipe(
             // A running goal owns its retry separately from a public start.
             // Timing out abandons this start, so a late turn is stopped.
             Effect.timeout("2 minutes"),

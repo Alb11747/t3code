@@ -48,6 +48,8 @@ const threadId = ThreadId.make("thread:capacity");
 it.effect.each([
   "steer",
   "late",
+  "stop-wait",
+  "timeout-wait",
   "stuck-next",
   "no-notice",
   "quiet",
@@ -64,6 +66,7 @@ it.effect.each([
     const fake = yield* makeFakeCodexClient({
       onTurnInterrupt: ({ threadId, turnId, controller }) =>
         Effect.gen(function* () {
+          if (mode.endsWith("-wait")) yield* Effect.sleep("3 minutes");
           if (mode === "late") {
             yield* Effect.sleep("30 seconds");
             yield* controller.emitItem({
@@ -184,7 +187,7 @@ it.effect.each([
       });
       yield* advance("5 minutes");
       const runId = (yield* projection()).runs[0]!.id;
-      if (mode === "steer" || mode === "late") {
+      if (mode === "steer" || mode === "late" || mode.endsWith("-wait")) {
         for (const text of ["Stay here", "Skip B"]) {
           yield* orchestrator.dispatch({
             type: "message.dispatch",
@@ -202,6 +205,12 @@ it.effect.each([
       }
       if (mode !== "stop-silent") yield* advance("9 minutes");
       if (mode !== "stop-silent" && mode !== "stop-backoff") yield* advance("2 minutes");
+      if (mode === "timeout-wait") {
+        yield* advance("2 minutes");
+        assert.equal((yield* projection()).runs[0]?.status, "failed");
+        assert.lengthOf(starts, 1);
+        return;
+      }
       if (mode.startsWith("stop")) {
         const count = starts.length;
         assert.equal(count, mode === "stop-next" ? 2 : 1);
@@ -213,8 +222,8 @@ it.effect.each([
         });
         yield* drain;
         yield* advance("1 second");
-        yield* Fiber.join(terminal);
         assert.equal((yield* projection()).runs[0]?.status, "interrupted");
+        yield* Fiber.join(terminal);
         yield* advance("35 minutes");
         assert.lengthOf(starts, count);
         return;
