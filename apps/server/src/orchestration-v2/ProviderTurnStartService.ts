@@ -5054,6 +5054,9 @@ export const layer: Layer.Layer<
               }),
         ),
       );
+      const sizedHandoff =
+        session.driver === "codex" &&
+        (effectiveHandoffs.length > 0 || retryHandoff.handoffs.length > 0);
       const includeQueuedReports =
         runningRun.batchQueuedReports === true && deliverySession === session;
       const prepareProviderInput =
@@ -5077,8 +5080,7 @@ export const layer: Layer.Layer<
         !manualResume &&
         !ownText &&
         // Handoff sizing is already final. Send late Codex steers on the running turn instead.
-        (session.driver !== "codex" ||
-          (effectiveHandoffs.length === 0 && retryHandoff.handoffs.length === 0)) &&
+        !sizedHandoff &&
         unsentResumeMessage === undefined &&
         run.outputSchema === undefined &&
         run.restartContinuationOfRunId === undefined
@@ -5288,6 +5290,7 @@ export const layer: Layer.Layer<
                     const current = yield* projectionStore.getRun(run.threadId, run.id);
                     if (current === undefined) return false as const;
                     const prepared = yield* prepareQueuedAgentReportDelivery({
+                      sizedHandoff,
                       store: projectionStore,
                       sink: eventSink,
                       ids: idAllocator,

@@ -1053,18 +1053,24 @@ it.effect.each([
               },
             ],
           });
+        const store = yield* ProjectionStore.ProjectionStoreV2;
         const running = { ...starting, status: "running" as const, startedAt: now };
         yield* updateRun(running);
-        yield* prepareQueuedAgentReportDelivery({
-          store: yield* ProjectionStore.ProjectionStoreV2,
-          sink,
-          ids: yield* IdAllocator.IdAllocatorV2,
-          run: running,
-          message: messages.find((message) => message.id === "user-work")!,
-          providerText: "Update user-work",
-          leadPrefix: "",
-          includeQueuedReports: false,
-        });
+        const ids = yield* IdAllocator.IdAllocatorV2;
+        const prepare = (sizedHandoff: boolean) =>
+          prepareQueuedAgentReportDelivery({
+            sizedHandoff,
+            store,
+            sink,
+            ids,
+            run: running,
+            message: messages.find((message) => message.id === "user-work")!,
+            providerText: "Update user-work",
+            leadPrefix: "",
+            includeQueuedReports: false,
+          });
+        expect(yield* prepare(true)).toBeUndefined();
+        yield* prepare(false);
         yield* TestClock.adjust(MINUTE_MS);
         const lead = (yield* runsOf(ownerId)).runs.find((run) => run.id === starting.id)!;
         expect(lead.queuedBatchMembers).toHaveLength(1);

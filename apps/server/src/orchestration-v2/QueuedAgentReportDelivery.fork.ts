@@ -107,7 +107,9 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     /** Added before `providerText` once another message joins it. */
     readonly leadPrefix: string;
     readonly includeQueuedReports: boolean;
+    readonly sizedHandoff?: boolean;
   }) {
+    if (input.sizedHandoff) return undefined;
     const { store, sink, ids, run, message, leadPrefix } = input;
     const { threadId, rootNodeId, providerInstanceId, activeAttemptId } = run;
     if (activeAttemptId === null || rootNodeId === null) return undefined;

@@ -889,6 +889,10 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       });
       // The first prompt after a restart asks this before its thread loads.
       assert.isTrue(harness.session.canAttachMessageText?.("An agent message."));
+      for (const mention of ["$code-review", "$plugin:review"])
+        assert.isFalse(
+          harness.session.canAttachMessageText?.("Review this branch. ".repeat(20) + mention),
+        );
 
       const first = yield* harness
         .ensureThread({ threadId: ThreadId.make("thread-concurrent-1") })

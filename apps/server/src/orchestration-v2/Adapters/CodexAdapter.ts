@@ -12176,7 +12176,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           // The fork keeps the full prompt when this CLI cannot attach the text.
           prefersMessageReferences: false,
           canAttachMessageText: (text) =>
-            supportsAttachedTexts && Buffer.byteLength(text) <= CODEX_ATTACHED_TEXT_MAX_BYTES,
+            supportsAttachedTexts &&
+            Buffer.byteLength(text) <= CODEX_ATTACHED_TEXT_MAX_BYTES &&
+            text.search(SKILL_MENTION_PATTERN) === -1,
           supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
           reportsSteerAcceptance: true,
           startTurn: (turnInput) => {
