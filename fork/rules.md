@@ -78,7 +78,7 @@ Native delegation forks require the last completed boundary, source model and ap
 
 A reporting relationship alone never counts as work. A wait lasts through the continuation, required descendants and tracked background work, then clears.
 
-Failure, Stop, pending requests, background work, snoozes and pins prevent automatic settlement.
+Failure, Stop, pending requests, background work, snoozes and pins prevent automatic settlement. For a delegated thread this includes every background command T3 tracks, marked as awaited or not, because settling ends its process. That hold ends with the command or the session, or when the parent is settled, archived or deleted.
 
 ### needs-you-placement
 
