@@ -881,32 +881,21 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("sends one initialize when two threads start on a fresh session at once", () =>
+  it.effect("sends one initialize, before a session opens, for every thread on it", () =>
     Effect.gen(function* () {
-      const initializeAwaiting = yield* Deferred.make<void>();
-      const releaseInitialize = yield* Deferred.make<void>();
       const { harness, controller } = yield* openCodexHarness({
         scenario: "concurrent-initialize",
         ensureThread: false,
-        client: {
-          onRequest: (method, _params, _ctrl, fallback) =>
-            method === "initialize"
-              ? Deferred.succeed(initializeAwaiting, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseInitialize)),
-                  Effect.andThen(fallback()),
-                )
-              : fallback(),
-        },
       });
+      // The first prompt after a restart asks this before its thread loads.
+      assert.isTrue(harness.session.canAttachMessageText?.("An agent message."));
 
       const first = yield* harness
         .ensureThread({ threadId: ThreadId.make("thread-concurrent-1") })
         .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(initializeAwaiting);
       const second = yield* harness
         .ensureThread({ threadId: ThreadId.make("thread-concurrent-2") })
         .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.succeed(releaseInitialize, undefined);
 
       const threads = [yield* Fiber.join(first), yield* Fiber.join(second)];
       assert.lengthOf(
@@ -1699,6 +1688,49 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             : []),
         ],
       );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("attaches agent text beside the turn's context on turn/start and turn/steer", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "attached-agent-text",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Deferred.await(release).pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+            ),
+        },
+      });
+      // A four-byte character straddles the 4,000-byte limit.
+      const prefix = "a".repeat(3_999);
+      const body = `${prefix}🌍`;
+      const appContext = [{ key: "mcp_app_todos", text: "Filtered to overdue" }];
+      const turn = yield* thread.startTurn("Attached.", {
+        appContext,
+        attachedTexts: [{ key: "t3_message_one", text: body }],
+      });
+      yield* turn.awaitStarted();
+      for (const key of ["t3_message_two", "t3_message_three"]) {
+        yield* turn.steer("Attached.", { appContext, attachedTexts: [{ key, text: body }] });
+      }
+      yield* turn.steer("From a person.", { appContext });
+      yield* Deferred.succeed(release, undefined);
+      yield* turn.awaitTerminal();
+
+      const contexts = controller
+        .requests()
+        .filter(({ method }) => method === "turn/start" || method === "turn/steer")
+        .map(({ params }) => (params as { additionalContext?: unknown }).additionalContext);
+      const expected = (key: string) => ({
+        mcp_app_todos: { kind: "untrusted", value: "Filtered to overdue" },
+        [`t3_message_${key}_01`]: { kind: "untrusted", value: prefix },
+        [`t3_message_${key}_02`]: { kind: "untrusted", value: "🌍" },
+      });
+      assert.deepEqual(contexts, [expected("one"), expected("two"), expected("three"), undefined]);
+      assert.isTrue(harness.session.canAttachMessageText?.("a".repeat(40_000)));
+      assert.isFalse(harness.session.canAttachMessageText?.(body.repeat(10)));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

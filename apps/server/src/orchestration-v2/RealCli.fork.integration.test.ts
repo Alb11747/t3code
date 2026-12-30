@@ -286,6 +286,37 @@ const withRealCli = <E>(
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 it.live.skipIf(skipReason("codex") !== undefined)(
+  "delivers attached agent text once across a Codex restart and compaction",
+  () =>
+    withRealCli("codex", ({ mock, thread }) =>
+      Effect.gen(function* () {
+        yield* thread.send("before");
+        yield* thread.idle;
+        for (const name of ["direct", "resumed", "compacted"]) {
+          if (name === "resumed") {
+            const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            yield* sessions.closeInstance(clis.codex.instanceId);
+          }
+          const first = mockPrompt(name);
+          const last = `end-of-${name}`;
+          yield* thread.send(name, {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: ThreadId.make("worker"),
+            ...(name === "compacted" ? { compactFirst: true } : {}),
+            text: first + " 界🌍".repeat(700) + last,
+          });
+          yield* thread.idle;
+          const conversation = mock.requests.at(-1)!.conversation;
+          assert.include(conversation, "attached above as t3_message_");
+          for (const marker of [first, last])
+            assert.lengthOf(conversation.split(marker), 2, marker);
+        }
+      }),
+    ),
+);
+
+it.live.skipIf(skipReason("codex") !== undefined)(
   "injects a large summary as one historical assistant item before the next prompt",
   () =>
     withRealCli("codex", ({ mock, thread }) =>

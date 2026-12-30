@@ -1,4 +1,5 @@
 import {
+  RunAttemptId,
   RunId,
   EnvironmentId,
   ScheduledTaskId,
@@ -59,9 +60,13 @@ it("keeps a linked report body when the receiving thread can only read its summa
     },
   };
   const session = { prefersMessageReferences: true };
-  expect(withMessageReferences(message, session, false).text).toBe(message.text);
+  expect(withMessageReferences(message, session, false, RunAttemptId.make("attempt")).text).toBe(
+    message.text,
+  );
   const { notification: _notification, ...ordinary } = message;
-  expect(withMessageReferences(ordinary, session, false).text).toContain("t3_thread_read");
+  expect(
+    withMessageReferences(ordinary, session, false, RunAttemptId.make("attempt")).text,
+  ).toContain("t3_thread_read");
 });
 
 // Fill the full-text budget to exercise previews of the older results.

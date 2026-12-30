@@ -94,7 +94,11 @@ import * as DelegateLaunches from "./DelegateLaunches.ts";
 import { isRouterDelegateRun } from "./DelegatedRunOwner.fork.ts";
 import * as EventSink from "./EventSink.ts";
 import { codexHoldStartEffect, type CodexAdmissionDelay } from "./EffectOutbox.ts";
-import { withMessageReferences, isBufferedProviderNotification } from "./NotificationMailbox.ts";
+import {
+  messageReference,
+  withMessageReferences,
+  isBufferedProviderNotification,
+} from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
@@ -2720,18 +2724,21 @@ export const layer: Layer.Layer<
       const ownText = batchText !== undefined || attempt.recovery !== undefined;
       const promptMessage = ownText
         ? providerMessage
-        : withMessageReferences(providerMessage, session, opensThread);
+        : withMessageReferences(providerMessage, session, opensThread, attempt.id);
+      const historyReference = ownText
+        ? undefined
+        : messageReference(providerMessage, session, opensThread);
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
       const historyWithPromptReference = (
         items: ReadonlyArray<ProjectionStore.ProviderSwitchHistoryItem>,
       ) =>
-        promptMessage.text === providerMessage.text
+        historyReference === undefined
           ? items
           : items.map((item) =>
               "type" in item &&
               item.type === "user_message" &&
               item.messageId === providerMessage.id
-                ? { ...item, text: promptMessage.text }
+                ? { ...item, text: historyReference }
                 : item,
             );
       const restartPrompt = yield* restartSteerPrompt({
@@ -2742,6 +2749,7 @@ export const layer: Layer.Layer<
         session,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Fork: a batched or recovery turn sends its own text, so it carries no restart steers.
+      const attachedTexts = ownText ? [] : restartPrompt.attachedTexts;
       const carriedSteerMessageIds = ownText ? [] : restartPrompt.carriedSteerMessageIds;
       const promptText =
         attempt.recovery === "drop_thinking"
@@ -3108,7 +3116,9 @@ export const layer: Layer.Layer<
           return handoffBudgets({
             tokenCap,
             modelContextWindow,
-            userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
+            userText: [turnContext, userText, ...attachedTexts.map(({ text }) => text)]
+              .filter(Boolean)
+              .join("\n\n"),
             attachments:
               retryAttachments === undefined
                 ? attachments
@@ -5062,7 +5072,12 @@ export const layer: Layer.Layer<
           ? previousNativePromptCacheTtl(projection, loadedProviderThread)
           : undefined;
       // Read last, so a steer edited or cancelled during startup is not sent as it was.
-      const alone = { steers: [], promptText: userText, attachments: promptAttachments };
+      const alone = {
+        steers: [],
+        promptText: userText,
+        attachments: promptAttachments,
+        attachedTexts,
+      };
       const prompt =
         attempt.reason === "initial" &&
         !manualResume &&
@@ -5071,10 +5086,10 @@ export const layer: Layer.Layer<
         run.outputSchema === undefined &&
         run.restartContinuationOfRunId === undefined
           ? yield* joinWaitingSteers({
+              ...alone,
               run,
+              attemptId: attempt.id,
               providerMessage,
-              promptText: userText,
-              attachments: promptAttachments,
               session: deliverySession,
             }).pipe(
               Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
@@ -5331,6 +5346,7 @@ export const layer: Layer.Layer<
                   }).length,
                 }),
           attachments: prompt.attachments,
+          ...(prompt.attachedTexts.length === 0 ? {} : { attachedTexts: prompt.attachedTexts }),
           ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
           createdBy: message.createdBy,
           creationSource: message.creationSource,
