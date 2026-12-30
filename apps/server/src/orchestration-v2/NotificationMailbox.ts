@@ -103,7 +103,7 @@ export function withMessageReferences<Message extends PromptMessage>(
       taskIds === undefined
         ? "The full message is"
         : `Delegated ${taskIds.length === 1 ? "task" : "tasks"} finished. Details are`
-    } attached above as ${key}.`;
+    } attached above as ${key}. If unavailable, ${reference}`;
     return withText(text, [{ key, text: message.text }]);
   }
   return withText(reference);

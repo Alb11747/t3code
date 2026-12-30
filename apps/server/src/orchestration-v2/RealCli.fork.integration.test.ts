@@ -349,6 +349,16 @@ it.live.skipIf(skipReason("codex") !== undefined)(
           yield* thread.idle;
           const conversation = mock.requests.at(-1)!.conversation;
           assert.include(conversation, "attached above as t3_message_");
+          if (name === "compacted") {
+            for (const earlier of ["direct", "resumed"]) {
+              assert.include(
+                conversation,
+                JSON.stringify(
+                  `t3_thread_read {"threadId":"thread:real-codex","itemId":"turn-item:message:message%3A${earlier}"`,
+                ).slice(1, -1),
+              );
+            }
+          }
           for (const marker of [first, last])
             assert.lengthOf(conversation.split(marker), 2, marker);
         }
