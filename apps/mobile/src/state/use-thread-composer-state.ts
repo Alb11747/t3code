@@ -27,6 +27,7 @@ import {
   runStopRequested,
   threadSteersDuringCompaction,
 } from "@t3tools/client-runtime/state/thread-workflows";
+import { promptSuggestionTurn } from "@t3tools/client-runtime/requested-prompt-suggestion";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
@@ -577,18 +578,20 @@ export function useThreadComposerState(input: {
   // A fresh session cannot see what the suggestion refers to; a queued edit owns the composer.
   // A sent message is not yet a run, so the last run's suggestion would return until it starts.
   const promptSuggestion =
-    activeThreadBusy ||
-    selectedThreadQueuedMessages.length > 0 ||
+    !threadIdle ||
     selectedThreadPendingAcknowledgedMessages.length > 0 ||
-    isCompacting ||
     queuedRunEdit !== null ||
-    selectedDraft.freshContext === true
+    freshContext
       ? null
-      : (offeredPromptSuggestion(
-          promptSuggestionQuery.data,
-          latestRun,
-          selectedThreadProjection?.projection.runs ?? [],
-        )?.text ?? null);
+      : {
+          turn: promptSuggestionTurn(latestRun),
+          automatic:
+            offeredPromptSuggestion(
+              promptSuggestionQuery.data,
+              latestRun,
+              selectedThreadProjection?.projection.runs ?? [],
+            )?.text ?? null,
+        };
   const nowMinuteMs = useNowMinuteMs();
   const compactTokens =
     selectedDraft.freshContext === true

@@ -25,6 +25,7 @@ export function ComposerAttachmentButton(props: {
   readonly onPickFiles?: () => Promise<void>;
   /** Present when the environment can keep a key out of chat. */
   readonly onAddSecret?: () => void;
+  readonly onSuggestPrompt?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -53,6 +54,9 @@ export function ComposerAttachmentButton(props: {
     ...MEDIA_MENU_ACTIONS,
     ...(props.supportsFiles && props.onPickFiles ? [FILES_MENU_ACTION] : []),
     ...(props.onAddSecret ? [SECRET_MENU_ACTION] : []),
+    ...(props.onSuggestPrompt
+      ? [{ id: "composer.suggestPrompt", title: msg("Suggest next prompt"), image: "text.bubble" }]
+      : []),
   ];
 
   return (
@@ -82,6 +86,8 @@ export function ComposerAttachmentButton(props: {
               void props.onPickFiles?.();
             } else if (nativeEvent.event === "secret") {
               props.onAddSecret?.();
+            } else if (nativeEvent.event === "composer.suggestPrompt") {
+              props.onSuggestPrompt?.();
             }
           }}
         >

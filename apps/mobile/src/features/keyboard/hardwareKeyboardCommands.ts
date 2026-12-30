@@ -18,6 +18,7 @@ export type HardwareKeyboardCommand =
   | "terminal"
   | "review"
   | "copyThreadReference"
+  | "composer.suggestPrompt"
   | "toggleSidebar"
   | "cycleHost"
   // Native key capture reports the jump modifier held alone, and let go.
