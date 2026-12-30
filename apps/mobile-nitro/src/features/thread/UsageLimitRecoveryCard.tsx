@@ -1,3 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  makeRunRefusedNow,
+  refusedTurnRelease,
+} from "@t3tools/client-runtime/state/limitContinuation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -5,7 +10,7 @@ import {
   limitRecoveryOwnsSnooze,
   threadLimitNoticeResetAt,
 } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
@@ -17,7 +22,8 @@ import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { copyText, t3Platform } from "../../platform/native.ts";
+import { copyText, randomUUID, t3Platform } from "../../platform/native.ts";
+import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useDeadlinePassed, useNowAfter } from "../../state/threadList.ts";
 import type { resumeThreadRun } from "../../state/threadRun.ts";
@@ -76,6 +82,14 @@ function UsageLimitRecoveryCardContent(props: {
       Date.parse(
         thread.latestRun?.completedAt ?? thread.latestRun?.requestedAt ?? thread.updatedAt,
       );
+  const canRelease = useAtomValue(
+    orchestrationEnvironment.claudeKeepWarmAction.permissionAtom(environmentId),
+  );
+  const [runNow] = useState(makeRunRefusedNow);
+  const [releasedRun, setReleasedRun] = useState<RunId | null>(null);
+  const releasing = releasedRun === runId;
+  const refused = canSchedule ? refusedTurnRelease(thread, resetAt, canRelease) : null;
+  const releaseExpired = useDeadlinePassed(refused?.resetMs ?? null);
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
@@ -247,10 +261,33 @@ function UsageLimitRecoveryCardContent(props: {
               marginBottom: -12,
             }}
           >
+            {refused && !releaseExpired ? (
+              <RecoveryAction
+                label={m(msg("Run now"))}
+                disabled={actionPending || pending || releasing}
+                onPress={() =>
+                  void runNow({
+                    target: refused,
+                    nowMs: Date.now(),
+                    requestId: randomUUID,
+                    release: (input) =>
+                      runAtomCommand(
+                        appAtomRegistry,
+                        orchestrationEnvironment.claudeKeepWarmAction,
+                        { environmentId, input },
+                        { reportFailure: false },
+                      ),
+                    setRun: setReleasedRun,
+                    setError,
+                    resolve: mNow,
+                  })
+                }
+              />
+            ) : null}
             {continuation !== null ? (
               <RecoveryAction
                 label={m(msg`Continue on ${{ name: continuation.name }}`)}
-                disabled={actionPending}
+                disabled={actionPending || releasing}
                 onPress={() => void continueRun(continuation)}
               />
             ) : null}
@@ -267,12 +304,12 @@ function UsageLimitRecoveryCardContent(props: {
                         ? m(msg("Resume now"))
                         : m(msg("Resume at reset"))
                   }
-                  disabled={pending}
+                  disabled={pending || releasing}
                   onPress={() => void toggle("resume")}
                 />
                 <RecoveryAction
                   label={snoozed ? m(msg("Wake now")) : m(msg("Snooze until reset"))}
-                  disabled={pending || (!snoozed && resetPassed)}
+                  disabled={pending || releasing || (!snoozed && resetPassed)}
                   onPress={() => void toggle("snooze")}
                 />
               </>

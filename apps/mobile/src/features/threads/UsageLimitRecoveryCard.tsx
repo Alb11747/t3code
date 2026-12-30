@@ -1,3 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  makeRunRefusedNow,
+  refusedTurnRelease,
+} from "@t3tools/client-runtime/state/limitContinuation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -6,7 +11,7 @@ import {
   limitRecoveryOwnsSnooze,
   threadLimitNoticeResetAt,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { type EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, MessageId, type RunId } from "@t3tools/contracts/baseSchemas";
 import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -25,6 +30,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useDeadlinePassed, useNowAfter } from "../../lib/clock";
 import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
 import { uuidv4 } from "../../lib/uuid";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentScope } from "../../state/session";
@@ -62,6 +68,17 @@ export function UsageLimitRecoveryCard({
       Date.parse(
         thread.latestRun?.completedAt ?? thread.latestRun?.requestedAt ?? thread.updatedAt,
       );
+  const canRelease = useAtomValue(
+    orchestrationEnvironment.claudeKeepWarmAction.permissionAtom(environmentId),
+  );
+  const release = useAtomCommand(orchestrationEnvironment.claudeKeepWarmAction, {
+    reportFailure: false,
+  });
+  const [runNow] = useState(makeRunRefusedNow);
+  const [releasedRun, setReleasedRun] = useState<RunId | null>(null);
+  const releasing = releasedRun === runId;
+  const refused = canSchedule ? refusedTurnRelease(thread, resetAt, canRelease) : null;
+  const releaseExpired = useDeadlinePassed(refused?.resetMs ?? null);
   const waitingForQuota =
     recovery?.runId === runId && recovery?.resetUnknown === true && recovery.autoResume;
   const scheduled =
@@ -289,10 +306,27 @@ export function UsageLimitRecoveryCard({
         {chatGptLimit || canSchedule || (canUseCodexCredits && canOperate) || showsContinuation ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
+            {refused && !releaseExpired ? (
+              <RecoveryAction
+                label={gt`Run now`}
+                disabled={actionPending || pending || releasing}
+                onPress={() =>
+                  void runNow({
+                    target: refused,
+                    nowMs: Date.now(),
+                    requestId: uuidv4,
+                    release: (input) => release({ environmentId, input }),
+                    setRun: setReleasedRun,
+                    setError,
+                    resolve: m,
+                  })
+                }
+              />
+            ) : null}
             {showsContinuation ? (
               <RecoveryAction
                 label={gt`Continue on ${{ name: continuation.name }}`}
-                disabled={actionPending}
+                disabled={actionPending || releasing}
                 onPress={() => {
                   setActionPending(true);
                   void continuation.run().finally(() => setActionPending(false));
@@ -354,13 +388,13 @@ export function UsageLimitRecoveryCard({
                           ? gt`Resume now`
                           : gt`Resume at reset`
                     }
-                    disabled={pending}
+                    disabled={pending || releasing}
                     onPress={() => void toggle("resume")}
                   />
                 )}
                 <RecoveryAction
                   label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
-                  disabled={pending || (!snoozed && resetPassed)}
+                  disabled={pending || releasing || (!snoozed && resetPassed)}
                   onPress={() => void toggle("snooze")}
                 />
               </>
