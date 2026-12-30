@@ -228,7 +228,7 @@ export const OrchestratorMcpResetWindow = Schema.optional(
 /** Fork: who a thread reports to. "caller" names the calling thread. */
 const ReportToTarget = TrimmedNonEmptyString.annotate({
   description:
-    'Thread to report to, like a subagent without lineage: "caller" (you, the calling thread; no id needed) or a thread id here. It gets turn results as FYIs by default and wakes when this thread is marked settled, interrupted, fails, needs a person or is held. For long work; delegate_task for short.',
+    'Thread to report to, like a subagent without lineage: "caller" (you, the calling thread; no id needed) or a thread id here. By default it gets turn results and settlement as FYIs and wakes when this thread is interrupted, fails, needs a person or is held. For long work; delegate_task for short.',
 });
 export const OrchestratorMcpReportTo = Schema.optional(ReportToTarget);
 /** Fork: `t3_thread_configure` also takes null, which stops reporting. */
@@ -244,7 +244,7 @@ export const OrchestratorMcpReportOnChoice = Schema.Literals([
 export type OrchestratorMcpReportOnChoice = typeof OrchestratorMcpReportOnChoice.Type;
 export const OrchestratorMcpReportOn = Schema.optional(
   OrchestratorMcpReportOnChoice.annotate({
-    description: `"never": lineage and sidebar nesting, with no notices. "${DEFAULT_THREAD_REPORT_ON}" (default): ordinary turn results go to the owner’s inbox as FYIs. Marking the reporter settled or interrupting it wakes the owner. "settle": wake with a turn report when no more work is ready to run. "turn": wake after every turn. Every notifying mode wakes for failures, requests and holds.`,
+    description: `"never": lineage and sidebar nesting, with no notices. "${DEFAULT_THREAD_REPORT_ON}" (default): ordinary turn results and marking the reporter settled go to the owner’s inbox as FYIs. Interrupting it wakes the owner. "settle": wake with a turn report when no more work is ready to run. "turn": wake after every turn. Every notifying mode wakes for failures, requests and holds.`,
   }),
 );
 export const OrchestratorMcpFoldChildren = Schema.optional(

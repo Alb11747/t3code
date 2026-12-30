@@ -9465,7 +9465,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ? `This thread reports to ${link} after each turn.`
                   : reportTo.on === "settle"
                     ? `This thread reports to ${link} when its turn ends with no more work moving in the queue.`
-                    : `This thread files turn results as FYIs for ${link}. It alerts the owner on settlement, interruption, failure, input requests, and holds.`,
+                    : `This thread files turn results and settlement as FYIs for ${link}. It alerts the owner on interruption, failure, input requests, and holds.`,
           startedAt: now,
           completedAt: now,
           updatedAt: now,

@@ -226,7 +226,7 @@ const childRuns = Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
 );
 
 it.effect.each(["thread.settle", "thread.auto-settle"] as const)(
-  "keeps a default turn report in the owner's FYI inbox and wakes at %s",
+  "keeps a default turn report and a later %s in the owner's inbox without a wake",
   (type) =>
     Effect.gen(function* () {
       const notices = yield* ReportToNotices.ReportToNotices;
@@ -275,12 +275,11 @@ it.effect.each(["thread.settle", "thread.auto-settle"] as const)(
       expect(reports).toHaveLength(2);
       expect(reports[1]?.text).toContain("settled.");
       const after = yield* engine.getThreadProjection(ownerId);
-      expect(after.thread.settledAt).toBeNull();
+      expect(after.thread.settledAt).toEqual(before.thread.settledAt);
+      expect(after.runs).toHaveLength(2);
       expect(
         after.runs.find((candidate) => candidate.userMessageId === reports[1]?.id),
-      ).toMatchObject({
-        status: "starting",
-      });
+      ).toMatchObject({ inboxOnly: true, status: "queued", startedAt: null });
     }).pipe(Effect.provide(layerTest)),
 );
 

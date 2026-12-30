@@ -711,6 +711,8 @@ const make = Effect.gen(function* () {
       thread,
       owner: reportTo,
       key: `settled:${DateTime.formatIso(settledAt)}`,
+      // Settling is bookkeeping: whatever needs the owner has its own waking notice.
+      inboxOnly: true,
       text: `[T3 Code: ${threadName(thread)}, which reports to you, settled.]`,
       outcome: "completed",
       summary: `${threadName(thread)} settled`,
