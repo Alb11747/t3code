@@ -1,8 +1,19 @@
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
+import {
+  canRunRefusedNow,
+  type ClaudeKeepWarmActionInput,
+} from "@t3tools/contracts/claudeKeepWarm.fork";
+import { msg, type M } from "gt-i18n";
 import type { ServerProvider } from "@t3tools/contracts/server";
 
+import { errorDisplayMessage } from "../errors/translatable.ts";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "./runtime.ts";
 import { resolveModelShortName } from "../providerClients.ts";
 import type { EnvironmentThreadShell, ThreadOutline } from "./models.ts";
 import { threadHandoffClosesComposer } from "./peerLinks.ts";
@@ -87,4 +98,78 @@ export function threadLimitContinuation(input: {
     selection,
   );
   return name === null ? null : { runId, name };
+}
+
+/** A retry, quota check or snooze can outlive the router's actual reset. */
+export function refusedTurnRelease(
+  thread: Pick<EnvironmentThreadShell, "id" | "runtime" | "latestRun" | "archivedAt" | "source">,
+  noticeResetAt: string | null,
+  permitted: boolean,
+) {
+  const { runtime, latestRun, source } = thread;
+  const request = source.pendingRuntimeRequest;
+  if (
+    (request != null && request.blocking !== false) ||
+    !permitted ||
+    thread.archivedAt !== null ||
+    !latestRun ||
+    runtime?.status !== "failed" ||
+    runtime.lastErrorClass !== "usage_limit" ||
+    !canRunRefusedNow(runtime.lastErrorCode, runtime.lastError) ||
+    noticeResetAt === null ||
+    noticeResetAt !== runtime.usageLimitResetAt
+  )
+    return null;
+  const recovery = source.limitRecovery;
+  // A release can already be resuming this run when a card is opened on another device.
+  const reset = Date.parse(noticeResetAt);
+  const resetMs =
+    recovery?.autoResume &&
+    recovery.runId === latestRun.runId &&
+    recovery.resetAt === noticeResetAt &&
+    recovery.nextCheckAt
+      ? Math.min(reset, Date.parse(recovery.nextCheckAt))
+      : reset;
+  if (!Number.isFinite(resetMs)) return null;
+  return { runId: latestRun.runId, threadId: thread.id, resetMs };
+}
+
+/**
+ * One per native limit card. Ignore duplicate taps, including before the pending state renders
+ * and after success while the shell catches up. The server continues the run as part of release.
+ */
+export function makeRunRefusedNow() {
+  let sent: RunId | null = null;
+  return async (options: {
+    readonly target: NonNullable<ReturnType<typeof refusedTurnRelease>>;
+    readonly nowMs: number;
+    readonly requestId: () => string;
+    readonly release: (
+      input: ClaudeKeepWarmActionInput,
+    ) => Promise<AtomCommandResult<unknown, unknown>>;
+    readonly setRun: (run: RunId | null) => void;
+    readonly setError: (message: string | null) => void;
+    readonly resolve: M;
+  }) => {
+    const { runId, threadId, resetMs } = options.target;
+    if (sent === runId || !(options.nowMs < resetMs)) return;
+    sent = runId;
+    options.setRun(runId);
+    options.setError(null);
+    const result = await options.release({
+      threadId,
+      action: "release",
+      untilReset: true,
+      requestId: options.requestId(),
+    });
+    if (result._tag === "Success" || sent !== runId) return;
+    sent = null;
+    options.setRun(null);
+    if (!isAtomCommandInterrupted(result)) {
+      options.setError(
+        errorDisplayMessage(squashAtomCommandFailure(result), options.resolve) ??
+          options.resolve(msg("Could not resume thread")),
+      );
+    }
+  };
 }
