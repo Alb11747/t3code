@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { subagentRowWaitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import { rowWaitText, subagentRowWaitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import type {
   EnvironmentThreadShell,
   ThreadStructureTurnItem,
@@ -244,7 +244,7 @@ function AgentRow(props: {
       ? request.hasPendingApprovals
         ? m(msg("Open approval"))
         : m(msg("Open question"))
-      : (info?.statusLabel ?? waitLabel);
+      : (info?.statusLabel ?? rowWaitText(waitLabel));
   const body = (
     <View
       layout={{ minHeight: 56, justifyContent: "center", gap: 2, paddingTop: 6, paddingBottom: 6 }}

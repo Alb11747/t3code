@@ -222,6 +222,12 @@ export function subagentWaitStatusLabel(
   return wait.viaSubagent ? resolve(msg("Subagent waiting")) : subagentWaitKindLabel(wait, resolve);
 }
 
+// An inherited hold explains a descendant without stopping the running parent's timer.
+export type SubagentRowWaitLabel = string | { readonly descendant: string } | null;
+
+export const rowWaitText = (wait: SubagentRowWaitLabel) =>
+  typeof wait === "string" ? wait : (wait?.descendant ?? null);
+
 /**
  * The wait a subagent's row shows instead of its run status, or null. A native subagent has no run,
  * so only `waits` knows its hold; an ended subagent shows its result even if the hold lingers.
@@ -231,11 +237,13 @@ export function subagentRowWaitLabel(
   waits: ReadonlyMap<ThreadId, SubagentWait>,
   resolve: M = mSource,
   childWait?: ChildWait,
-): string | null {
+): SubagentRowWaitLabel {
   if (subagent.childThreadId === null || !isActiveSubagentStatus(subagent.status)) return null;
   const wait = waits.get(subagent.childThreadId);
-  if (wait !== undefined) return subagentWaitStatusLabel(wait, resolve);
-  if (childWait === undefined) return null;
+  if (wait && !wait.viaSubagent) return subagentWaitStatusLabel(wait, resolve);
+  if (childWait === undefined) {
+    return wait ? { descendant: subagentWaitStatusLabel(wait, resolve) } : null;
+  }
   if (childWait.kind === "queued") return resolve(msg("Queued"));
   // oxlint-disable-next-line effecttsgo/global-date -- Relative to the local day on the phone.
   const time = formatUpcomingTime(childWait.until, Date.now(), resolve);

@@ -1,4 +1,8 @@
 import {
+  rowWaitText,
+  type SubagentRowWaitLabel,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
+import {
   formatSubagentDisplayTitle,
   resolveSubagentMetadata,
   subagentCardDetail,
@@ -100,16 +104,16 @@ export function resolveSubagentRowPresentation(
   canOpenRemote = false,
   resolve: MessageResolver = m,
   /** Fork: the held child's wait label (Stalled, Held), or null when it is not held. */
-  heldStatusLabel: string | null = null,
+  heldStatusLabel: SubagentRowWaitLabel = null,
 ): SubagentRowPresentation {
   const live = isActiveSubagentStatus(subagent.status);
   return {
     title: rowTitle(subagent, resolve),
     detail: subagentCardPreview(subagent),
     statusLabel:
-      heldStatusLabel ??
+      rowWaitText(heldStatusLabel) ??
       subagentStatusLabel(orchestrationV2SubagentDisplayStatus(subagent), resolve),
-    tone: heldStatusLabel === null ? rowTone(subagent.status) : "stalled",
+    tone: typeof heldStatusLabel === "string" ? "stalled" : rowTone(subagent.status),
     live,
     canOpenThread:
       subagent.childThreadId !== null || (subagent.remoteChild !== undefined && canOpenRemote),

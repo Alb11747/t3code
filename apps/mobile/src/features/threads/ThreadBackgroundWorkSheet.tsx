@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { subagentRowWaitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import { rowWaitText, subagentRowWaitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import { presentPendingBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
@@ -190,7 +190,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                     ? request.hasPendingApprovals
                       ? gt`Open approval`
                       : gt`Open question`
-                    : (info?.statusLabel ?? waitLabel);
+                    : (info?.statusLabel ?? rowWaitText(waitLabel));
                 return (
                   <Pressable
                     key={item.taskId}

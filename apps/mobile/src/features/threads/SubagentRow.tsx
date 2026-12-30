@@ -53,14 +53,13 @@ type SubagentRowSubagent = Pick<
 export function useSubagentHeldStatusLabel(
   environmentId: EnvironmentId,
   subagent: Pick<OrchestrationV2Subagent, "childThreadId" | "status">,
-): string | null {
+) {
   const messages = useMessages();
   const childWait = useAtomValue(environmentThreadShells.childWaitsAtom(environmentId), (waits) =>
     subagent.childThreadId === null ? undefined : waits.get(subagent.childThreadId),
   );
-  return useAtomValue(environmentThreadShells.subagentWaitsAtom(environmentId), (waits) =>
-    subagentRowWaitLabel(subagent, waits, messages, childWait),
-  );
+  const waits = useAtomValue(environmentThreadShells.subagentWaitsAtom(environmentId));
+  return subagentRowWaitLabel(subagent, waits, messages, childWait);
 }
 
 export function SubagentRow(props: {
