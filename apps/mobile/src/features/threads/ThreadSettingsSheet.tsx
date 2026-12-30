@@ -1432,6 +1432,7 @@ export function ExistingThreadSettingsRouteScreen({
             threadId={selectedThread.id}
             modelSelection={modelSelection}
             choice={selectedThread.accountChoice ?? null}
+            projection={structure?.projection}
           />
           <ThreadCompactionLimitsSection projection={structure?.projection} config={serverConfig} />
           <ThreadReportFoldSection

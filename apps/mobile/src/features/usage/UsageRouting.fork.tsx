@@ -58,6 +58,12 @@ export function UsageRouting(props: {
   const permitted = useAtomValue(
     serverEnvironment.setThreadAccount.permissionAtom(props.environmentId),
   );
+  const runClearMargin = useAtomCommand(serverEnvironment.clearThreadAccountMargin, {
+    reportFailure: false,
+  });
+  const clearMarginPermitted = useAtomValue(
+    serverEnvironment.clearThreadAccountMargin.permissionAtom(props.environmentId),
+  );
   const runAccountRelease = useAtomCommand(orchestrationEnvironment.claudeKeepWarmAccountRelease, {
     reportFailure: false,
   });
@@ -258,15 +264,36 @@ export function UsageRouting(props: {
           <T>Safety-margin overrides</T>
         </Text>
       ) : null}
-      {routing.margins?.map((margin) => (
+      {routing.margins?.map(({ thread, session, ...margin }) => (
         <Row
-          key={`margin:${margin.thread?.id ?? margin.session}`}
-          title={titleOf(margin.thread, margin.session)}
+          key={`margin:${thread?.id ?? session}`}
+          title={titleOf(thread, session)}
           detail={[
             gt`${{ percent: Math.round(margin.headroomScale * 100) }}% of the usual headroom`,
             margin.actor ? gt`set by ${{ actor: margin.actor }}` : undefined,
             until(margin.expiresAt),
           ]}
+          action={
+            thread
+              ? {
+                  label: gt`Clear…`,
+                  disabled: pending || !clearMarginPermitted,
+                  onPress: () =>
+                    void Dialog.confirm({
+                      title: gt`Clear the safety-margin override?`,
+                      message: gt`The normal safety margin applies again. New requests from this thread may wait or start on another account sooner.`,
+                      confirmText: gt`Clear`,
+                      onConfirm: () =>
+                        void run(() =>
+                          runClearMargin({
+                            environmentId,
+                            input: { sourceId: source.id, threadId: thread.id },
+                          }),
+                        ),
+                    }),
+                }
+              : undefined
+          }
         />
       ))}
       {error ? (

@@ -8172,5 +8172,22 @@
   "286cecbdc9dc25a1": "Checked for T3 Code updates",
   "55988ec28d33f469": "Tried to check for T3 Code updates",
   "fe38805c40790466": "Requested a T3 Code update",
-  "2282e9b02bec6898": "Tried to request a T3 Code update"
+  "2282e9b02bec6898": "Tried to request a T3 Code update",
+  "1effe5bfcac7ccc7": "Switching writes the whole context again on the new account, which uses much more quota.",
+  "b57e001c9eb31b6f": "The new account cannot use the previous account’s thinking, so it will be dropped.",
+  "3c1689da9e4032a1": "Compacting first runs the compaction on the warm cache, so the new account writes only the summary.",
+  "55f0e490d25a1d1a": [
+    "Switch this thread to ",
+    [
+      "account"
+    ],
+    "?"
+  ],
+  "56ba5c6f9ff00611": "Compact first",
+  "07b5a4820bbca8fb": "Switch now",
+  "25a334ecb778630f": "Clear…",
+  "f485a657057c5959": "Clear the safety-margin override?",
+  "c5abcb5a9ce2e7ef": "The normal safety margin applies again. New requests from this thread may wait or start on another account sooner.",
+  "f94519fd78d083d2": "Change…",
+  "d5e46d72d3079326": "Run now can no longer be changed for this thread."
 }
