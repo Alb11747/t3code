@@ -834,7 +834,10 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ],
           ...attachedFrom(commented, excerptChars),
           coverage,
-          omittedItems: unread.length,
+          // Keep the run ranges for deduplication, but count only rows outside the summary.
+          omittedItems: prefix
+            ? unread.filter((row) => row.ordinal > prefix.through).length
+            : unread.length,
           budget: historyBudget,
           summaryAllowance: prefix ? SUMMARY_BYTES : 0,
         });

@@ -161,10 +161,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       budget,
     });
     const includesSummary = selected.messages.some((message) => message.kind === "compaction");
-    if (
-      historyCost(selected.messages, selected.context) >
-      budget + (includesSummary ? summaryAllowance : 0)
-    ) {
+    const deliveredBytes = historyCost(selected.messages, selected.context);
+    if (deliveredBytes > budget + (includesSummary ? summaryAllowance : 0)) {
       if (input.deferInline) return NOTHING_INLINE;
       return yield* new ContextHandoffBudgetError();
     }
@@ -184,6 +182,15 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         selected.omittedItems,
         pending.some((handoff) => handoff.history?.coverage.includes(summaryGap)),
         transfer.threadId,
+        hasSummary,
+        transfer.strategy === "full_thread_summary" &&
+          // Half the normal 64 KB history budget counts as a large transfer.
+          deliveredBytes >= 32_000 &&
+          !pending.some((h) =>
+            h.history?.messages.some(
+              (m) => m.kind === "compaction" && input.alreadyDeliveredItemIds.has(m.itemId),
+            ),
+          ),
       );
     const persist = (status: "pending" | "injected" | "inline") =>
       Effect.forEach(

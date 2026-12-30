@@ -73,7 +73,12 @@ const setup = Effect.gen(function* () {
     createdBy: "user",
     creationSource: "web",
   });
-  const send = (text: string, compactFirst?: true, modelSelection?: typeof first) =>
+  const send = (
+    text: string,
+    compactFirst?: true,
+    modelSelection?: typeof first,
+    fresh?: "clear" | "side",
+  ) =>
     engine.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make("send:" + text),
@@ -82,6 +87,8 @@ const setup = Effect.gen(function* () {
       text,
       attachments: [],
       dispatchMode: { type: "queue_after_active" },
+      ...(fresh ? { freshContext: true } : {}),
+      ...(fresh === "side" ? { scheduledTaskId: ScheduledTaskId.make("side") } : {}),
       ...(compactFirst ? { compactFirst, modelSelection: first } : { modelSelection }),
       createdBy: "user",
       creationSource: "web",
@@ -637,6 +644,8 @@ it.effect.each([
   "steer",
   "send now",
   "unchanged steer",
+  "clear",
+  "side",
 ] as const)(
   "keeps compact-and-send together when the model changes before it starts (%s)",
   (scenario) =>
@@ -646,8 +655,12 @@ it.effect.each([
       const c = { ...(scenario === "same" ? next : first), model: "C" };
       const held =
         scenario === "held" || scenario === "unchanged held" || scenario === "send past hold";
+      const boundary = scenario === "clear" || scenario === "side" ? scenario : undefined;
       const restart =
-        scenario === "steer" || scenario === "send now" || scenario === "unchanged steer";
+        boundary !== undefined ||
+        scenario === "steer" ||
+        scenario === "send now" ||
+        scenario === "unchanged steer";
       const cross =
         scenario === "cross" ||
         (held && scenario !== "unchanged held") ||
@@ -655,7 +668,7 @@ it.effect.each([
       const distinct = cross || scenario === "same";
       const edited = { ...next, model: "edited" };
       yield* defer;
-      yield* send("ahead");
+      yield* send("ahead", undefined, undefined, boundary);
       if (!held && !restart) yield* send("C", undefined, c);
       yield* send("after", true);
       yield* send("sibling", true);
@@ -744,6 +757,7 @@ it.effect.each([
             completedAt: null,
           },
         });
+        const source = boundary ? switched.runs.find((r) => r.userMessageId === "start")! : target;
         yield* store.apply(
           turnItemUpdatedEvent(
             "interrupted-compaction",
@@ -752,9 +766,9 @@ it.effect.each([
                 type: "compaction",
                 driver: ProviderDriverKind.make("claudeAgent"),
                 ordinal: 8,
-                nodeId: target.rootNodeId,
-                runId: target.id,
-                providerThreadId: target.providerThreadId,
+                nodeId: source.rootNodeId,
+                runId: source.id,
+                providerThreadId: source.providerThreadId,
               }),
               "saved before interruption",
             ),
@@ -808,6 +822,13 @@ it.effect.each([
           const history = (yield* read).contextHandoffs.findLast(
             (h) => h.targetRunId === targetRunId,
           )?.history;
+          if (boundary) {
+            expect(history?.messages.some((m) => m.kind === "compaction")).toBe(false);
+            expect(history?.messages.some((m) => m.text.includes("ahead"))).toBe(true);
+            if (boundary === "clear")
+              expect(history?.messages.some((m) => m.text === "start")).toBe(false);
+            return;
+          }
           expect(history?.messages[0]?.text).toContain("saved before interruption");
           expect(history?.coverage.includes("newer Claude compaction")).toBe(
             scenario === "send now",

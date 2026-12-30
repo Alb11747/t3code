@@ -574,9 +574,9 @@ effectIt.effect(
       expect(started[0]?.providerThread.providerInstanceId).toBe(claude.instanceId);
       expect(started[0]?.message.text.split("Continue from the handoff note.")).toHaveLength(2);
       const notices = (yield* projection).turnItems.filter(
-        (entry) => entry.type === "system_notice" && entry.title === "Provider handoff",
+        (entry) => entry.type === "system_notice" && entry.title === "Conversation context",
       );
-      expect(notices).toMatchObject([{ message: expect.stringContaining("No summary included.") }]);
+      expect(notices).toEqual([]);
     }),
 );
 

@@ -182,19 +182,24 @@ export function handoffStatus(
   omitted: number,
   gap: boolean,
   threadId: string,
+  offeredSummary: boolean,
+  largeFullHistory: boolean,
 ) {
   const summary = messages.find((message) => message.kind === "compaction");
-  const shortened = summary?.text.endsWith("[Summary shortened to fit the handoff.]");
-  const state = !summary
-    ? "No summary included"
-    : shortened
-      ? "Shortened Claude summary"
-      : "Full Claude summary";
+  const shortened = summary?.text.includes("[Summary shortened to fit the handoff.]");
+  const dropped = offeredSummary && !summary;
+  const missing = !summary && !dropped && largeFullHistory;
+  if (!shortened && !gap && !omitted && !dropped && !missing) return;
+  const otherOmissions = omitted - Number(dropped);
   return [
-    state + ".",
+    ...(shortened ? ["Shortened Claude summary."] : []),
+    ...(dropped ? ["The Claude summary did not fit."] : []),
+    ...(missing ? ["Large history transferred without a summary."] : []),
     ...(gap ? [summaryGap] : []),
-    ...(omitted ? [`${omitted} history ${omitted === 1 ? "item" : "items"} omitted.`] : []),
-    ...(shortened || gap || !summary ? [messageRecovery(threadId)] : []),
+    ...(otherOmissions > 0
+      ? [`${otherOmissions} history ${otherOmissions === 1 ? "item" : "items"} omitted.`]
+      : []),
+    messageRecovery(threadId),
   ].join(" ");
 }
 
@@ -230,7 +235,8 @@ export function handoffNotice(
       completedAt: updatedAt,
       updatedAt,
       type: "system_notice",
-      title: "Provider handoff",
+      title: "Conversation context",
+      level: "info",
       message,
     },
   };

@@ -101,7 +101,7 @@ it("only uses a successful private summary and respects a prepared cut", () => {
 
 it("keeps the summary marker and the latest instruction through a second trim", () => {
   const first = summarizedHistory(
-    [withSummary(item, "界".repeat(20000))],
+    [withSummary(item, "界".repeat(20000) + "next steps")],
     "full_thread_summary",
   )!.first;
   const request = {
@@ -117,6 +117,7 @@ it("keeps the summary marker and the latest instruction through a second trim", 
     expect(historyCost(result.messages, result.context)).toBeLessThanOrEqual(budget);
     expect(result.messages[0]?.text).toContain("Claude summary");
     expect(result.messages[0]?.text).toContain("shortened");
+    expect(result.messages[0]?.text.endsWith("next steps")).toBe(true);
     expect(result.messages[1]?.text).toBe(request.text);
     messages = result.messages;
   }
@@ -195,13 +196,20 @@ it.effect(
       const marker = withSummary(item, "private context", 2);
       const handoff = yield* service.prepareProviderHandoff({
         ...input,
-        items: [message(1), message(3), marker, message(5)],
+        items: [
+          message(1),
+          { id: TurnItemId.make("covered"), unread: true, ordinal: 2, runId: item.runId },
+          message(3),
+          marker,
+          message(5),
+        ],
       });
       expect(handoff.history?.messages.map((m) => m.text)).toEqual([
         "Claude summary of earlier conversation:\nprivate context",
         "answer 3",
         "answer 5",
       ]);
+      expect(handoff.history?.omittedItems).toBe(0);
       expect(handoff.summaryText).not.toContain("private context");
       const delta = yield* service.prepareProviderHandoff({
         ...input,
@@ -241,7 +249,16 @@ it.effect(
       expect(limits(300000, "request")).toEqual({ history: 64000, total: 164000 });
       expect(limits(128000, "continue")).toEqual({ history: 64000, total: 95990 });
       expect(limits(32000, "界".repeat(6000))).toEqual({ history: 0, total: 0 });
-      for (const mode of ["full", "short", "dropped", "missing", "blank", "retry"] as const) {
+      for (const mode of [
+        "full",
+        "short",
+        "dropped",
+        "missing",
+        "blank",
+        "large",
+        "known",
+        "retry",
+      ] as const) {
         const handoff = yield* service.prepareProviderHandoff({
           threadId: item.threadId,
           targetRunId: RunId.make("next"),
@@ -253,7 +270,24 @@ it.effect(
           coveredRunOrdinals: { from: 1, to: 3 },
           createdAt: now,
           strategy: "full_thread_summary",
-          items: mode === "missing" ? [] : [withSummary(item, "界".repeat(30000))],
+          items: [
+            ...(mode === "missing" || mode === "large"
+              ? []
+              : [withSummary(item, "界".repeat(30000))]),
+            ...(mode === "large" || mode === "known"
+              ? [
+                  {
+                    ...item,
+                    type: "assistant_message" as const,
+                    ordinal: 5,
+                    id: TurnItemId.make("large"),
+                    messageId: MessageId.make("large"),
+                    streaming: false,
+                    text: "a".repeat(36000),
+                  },
+                ]
+              : []),
+          ],
         });
         const notices: string[] = [];
         const result = yield* deliverContextHandoffs({
@@ -272,7 +306,7 @@ it.effect(
               : handoff,
           ],
           providerThread,
-          alreadyDeliveredItemIds: new Set(),
+          alreadyDeliveredItemIds: new Set(mode === "known" ? [item.id] : []),
           budget:
             mode === "dropped"
               ? 1100
@@ -287,11 +321,13 @@ it.effect(
         if (mode !== "full") expect(notices).toEqual([]);
         yield* result.delivered;
         const status = {
-          full: "Full Claude summary.",
+          full: undefined,
+          known: undefined,
+          large: "Large history transferred without a summary.",
           short: "Shortened Claude summary.",
-          dropped: "No summary included. 1 history item omitted.",
-          missing: "No summary included.",
-          blank: "No summary included.",
+          dropped: "The Claude summary did not fit.",
+          missing: undefined,
+          blank: undefined,
           retry: undefined,
         }[mode];
         expect(notices.map((notice) => notice.split(" For original messages")[0])).toEqual(
@@ -301,7 +337,7 @@ it.effect(
           expect(result.context).not.toContain("Omitted item IDs");
           expect(result.context).not.toContain("Claude summary of earlier conversation");
         }
-        if (mode === "short" || mode === "missing" || mode === "dropped") {
+        if (mode === "short" || mode === "large" || mode === "dropped") {
           expect(notices[0]).toContain(
             'view:"messages",afterPosition:-1,includeOriginalMessages:true',
           );
