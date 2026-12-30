@@ -61,7 +61,7 @@ test("a server-only change runs one server shard and nothing else", () => {
 
 test("a contracts change runs dependents with today's shards, never mobile", () => {
   const result = plan(["packages/contracts/src/a.ts"]);
-  assert.deepEqual(result.serverShards, [1, 2, 3]);
+  assert.deepEqual(result.serverShards, [1, 2, 3, 4]);
   assert.deepEqual(result.webShards, [1, 2, 3, 4]);
   assert.deepEqual(result.testsChanged, [
     "@t3tools/evals",
@@ -81,7 +81,7 @@ test("a file outside the import graph runs its package in full", () => {
   const manifest = plan(["apps/server/package.json"]);
   assert.equal(manifest.serverFull, false);
   // vitest selects every test when any package.json or vite config changed.
-  assert.deepEqual(manifest.serverShards, [1, 2, 3]);
+  assert.deepEqual(manifest.serverShards, [1, 2, 3, 4]);
 });
 
 test("root and unknown paths run everything; docs and fork files do not", () => {
@@ -104,7 +104,7 @@ test("packages with no fork difference from upstream are left to upstream CI", (
   const result = plan(["packages/tailscale/src/a.ts"], ["packages/tailscale/src/a.ts"]);
   assert.deepEqual(result.testsChanged, ["@t3tools/tailscale"]);
   assert.deepEqual(plan(["packages/shared/src/a.ts"], ["apps/web/src/a.ts"]), {
-    serverShards: [1, 2, 3],
+    serverShards: [1, 2, 3, 4],
     webShards: [1, 2, 3, 4],
     serverFull: false,
     webFull: false,

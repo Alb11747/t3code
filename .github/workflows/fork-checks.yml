@@ -263,7 +263,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.server_shards || '[1, 2, 3]') }}
+        shard: ${{ fromJSON(needs.plan.outputs.server_shards || '[1, 2, 3, 4]') }}
     env:
       ARGS: ${{ needs.plan.outputs.server_args }}
       T3_SYNC_DIAGNOSTICS: ${{ github.workflow == 'Fork sync' && '1' || '0' }}

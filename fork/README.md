@@ -302,7 +302,7 @@ The steps below cover review, validation, push and release.
    to match the release commit's copy. When a change edits that workflow,
    dispatch the checks with `--ref` set to the change's branch; a run
    dispatched from the old `main` cannot be reused, and the release reruns
-   the whole suite (about 11 jobs).
+   the whole suite (about 12 jobs).
 
    For an upstream PR, prefer upstream CI over duplicate fork jobs for the
    same coverage. Confirm the run covers the current PR head (or its tested
@@ -466,7 +466,7 @@ PR checks default, and syncs) plans the run in its first job with
   every package (lockfile, `patches/`, root configs) or in `scripts/`, which
   the apps' vite configs import, runs everything; docs, `fork/` and
   workflows don't.
-- **Shards:** one server and one web shard, or today's 3 and 4 when
+- **Shards:** one server and one web shard, or four each when
   contracts, shared or provider-core changed, the package runs in full, or
   any `package.json` or vite config changed (vitest then selects every test).
   A selected server shard gets 45 minutes, in case a config dependency the
@@ -511,7 +511,7 @@ Run hosted checks on the fork's own GitHub Actions first. Keep a release
 reserve of 30 jobs free in the rolling 24-hour count from
 `fork/scripts/job-budget.sh`: a Fork release run is 8 jobs (December 2026),
 and the reserve also covers one rerun and a pending sync's promotion checks
-(about 11 jobs). Once that count plus the planned jobs would pass 120, run
+(about 12 jobs). Once that count plus the planned jobs would pass 120, run
 further checks on Labs with `-f runner=blacksmith-8vcpu-ubuntu-2404`.
 Blacksmith is the fallback because its usage is limited.
 
@@ -520,7 +520,7 @@ Agents normally use local validation; this is an optional hosted fallback,
 not a required step when the fork's budget is exhausted. By
 default Quality, Tests and Web tests run on self-hosted runners on Lazarus (label
 `lazarus-linux`; setup, security and operations are in
-`Agents/Setup/GitHubRunners/README.md` in Sync), and the three server shards
+`Agents/Setup/GitHubRunners/README.md` in Sync), and the four server shards
 on GitHub-hosted `ubuntu-24.04` runners at the same time. Lazarus takes one job
 at a time, each about as long as on a GitHub-hosted runner, so a full run takes
 about 20 minutes, longer behind other queued runs. Its `main` checks workflow installs Chromium when the checked source

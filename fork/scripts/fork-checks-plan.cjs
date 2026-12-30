@@ -33,7 +33,7 @@ const SERVER = "apps/server";
 const WEB = "apps/web";
 // Mobile tests run only on the fork/mobile branch (fork/AGENTS.md mobile rule).
 const NOT_IN_TESTS_JOB = [SERVER, WEB, "apps/mobile", "apps/mobile-nitro"];
-const FULL_SHARDS = { [SERVER]: 3, [WEB]: 4 };
+const FULL_SHARDS = { [SERVER]: 4, [WEB]: 4 };
 // Root inputs that reach tests. Root package.json always differs from upstream
 // (fork scripts, added devDependencies); a changed dependency version removes a
 // lockfile line instead, which the CLI block below checks.
