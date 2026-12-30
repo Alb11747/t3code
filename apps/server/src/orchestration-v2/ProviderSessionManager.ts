@@ -4021,6 +4021,18 @@ export const layerWithOptions = (
             if (event.providerTurn.status === "running") return { event };
             runningRetries.delete(event.providerTurn.id);
             const settled = event.providerTurn.id;
+            // Codex carries the first attempt's retry item into replacement turns.
+            // The terminal names the last turn of the same execution node.
+            for (const [id, item] of stalledRetries) {
+              if (
+                item.nodeId !== event.providerTurn.nodeId ||
+                item.providerThreadId !== event.providerTurn.providerThreadId
+              )
+                continue;
+              stalledRetries.delete(id);
+              stalledRetries.set(settled, item);
+              break;
+            }
             return stalledRetries.has(settled) &&
               (event.providerTurn.status === "interrupted" ||
                 event.providerTurn.status === "cancelled")

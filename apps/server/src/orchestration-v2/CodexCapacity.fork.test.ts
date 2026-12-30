@@ -18,7 +18,7 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import * as ServerSettings from "../serverSettings.ts";
 import * as CodexAdapter from "./Adapters/CodexAdapter.ts";
 import { CODEX_DEFAULT_INSTANCE_ID } from "./Adapters/CodexAdapterSupport.ts";
-import { makeFakeCodexClient, type FakeCodexClientOptions } from "./Adapters/CodexFakeClient.ts";
+import { makeFakeCodexClient } from "./Adapters/CodexFakeClient.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -44,14 +44,11 @@ const notice = (threadId: string, turnId: string) => ({
   additionalDetails: "Selected model is at capacity. Please try a different model.",
   codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
 });
-const interrupts: FakeCodexClientOptions = {
-  onTurnInterrupt: ({ threadId, turnId, controller }) =>
-    controller.completeTurn({ threadId, turnId, status: "interrupted" }),
-};
-
 const threadId = ThreadId.make("thread:capacity");
 it.effect.each([
   "steer",
+  "late",
+  "stuck-next",
   "no-notice",
   "quiet",
   "stuck",
@@ -65,14 +62,31 @@ it.effect.each([
     const starts: string[] = [];
     const busy = mode === "quiet" || mode === "stuck" || mode === "stop-child";
     const fake = yield* makeFakeCodexClient({
-      ...interrupts,
+      onTurnInterrupt: ({ threadId, turnId, controller }) =>
+        Effect.gen(function* () {
+          if (mode === "late") {
+            yield* Effect.sleep("30 seconds");
+            yield* controller.emitItem({
+              threadId,
+              turnId,
+              phase: "started",
+              item: {
+                type: "userMessage",
+                id: "late",
+                clientId: "Stay here",
+                content: [{ type: "text", text: "Stay here", text_elements: [] }],
+              },
+            });
+          }
+          yield* controller.completeTurn({ threadId, turnId, status: "interrupted" });
+        }),
       onTurnStart: ({ threadId, turnId, prompt, params, controller }) =>
         Effect.gen(function* () {
           starts.push(prompt);
-          if (starts.length > 1) {
+          if (starts.length > 1 && mode !== "stuck-next") {
             if (mode === "no-notice" && starts.length === 2) return;
             if (mode === "stop-next") return;
-            if (mode === "steer")
+            if (mode === "steer" || mode === "late")
               yield* controller.emitItem({
                 threadId,
                 turnId,
@@ -86,7 +100,7 @@ it.effect.each([
               });
             return yield* controller.emitTextTurn({ threadId, turnId, text: "Done" });
           }
-          if (busy || mode === "child") {
+          if (busy || mode === "child" || (mode === "stuck-next" && starts.length === 2)) {
             yield* controller.emitSubagentStarted({
               parentThreadId: threadId,
               parentTurnId: turnId,
@@ -170,7 +184,7 @@ it.effect.each([
       });
       yield* advance("5 minutes");
       const runId = (yield* projection()).runs[0]!.id;
-      if (mode === "steer") {
+      if (mode === "steer" || mode === "late") {
         for (const text of ["Stay here", "Skip B"]) {
           yield* orchestrator.dispatch({
             type: "message.dispatch",
@@ -205,12 +219,21 @@ it.effect.each([
         assert.lengthOf(starts, count);
         return;
       }
-      if (busy) {
+      if (busy || mode === "stuck-next") {
         assert.equal((yield* projection()).runs[0]?.status, "running");
-        if (mode === "stuck") {
+        if (mode === "stuck" || mode === "stuck-next") {
+          if (mode === "stuck-next") {
+            assert.lengthOf(starts, 2);
+            yield* advance("15 minutes");
+          }
           yield* advance("20 minutes");
           yield* Fiber.join(terminal);
-          assert.equal((yield* projection()).runs[0]?.status, "failed");
+          const result = yield* projection();
+          assert.equal(result.runs[0]?.status, "failed");
+          assert.match(
+            result.turnItems.findLast((i) => i.type === "error")!.failure.message,
+            /capacity/i,
+          );
           return;
         }
         yield* fake.controller.completeTurn({
@@ -225,15 +248,18 @@ it.effect.each([
         assert.equal((yield* projection()).subagents.at(-1)?.status, "failed");
         yield* advance("1 minute");
       }
-      if (mode === "steer") {
-        assert.deepEqual(starts[1]?.match(/Stay here|Skip B/g), ["Stay here", "Skip B"]);
+      if (mode === "steer" || mode === "late") {
+        assert.deepEqual(
+          starts[1]?.match(/Stay here|Skip B/g),
+          mode === "late" ? ["Skip B"] : ["Stay here", "Skip B"],
+        );
         assert.notInclude(starts[1]!, "Do the work.");
       }
       assert.lengthOf(starts, mode === "no-notice" ? 3 : 2);
       yield* Fiber.join(terminal);
       const final = yield* projection();
       assert.equal(final.runs.at(-1)?.status, "completed");
-      if (mode === "steer") {
+      if (mode === "steer" || mode === "late") {
         assert.lengthOf(final.runs, 1);
         assert.deepEqual(
           final.messages.filter((m) => m.role === "user").map((m) => m.text),

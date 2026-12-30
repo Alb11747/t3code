@@ -3540,6 +3540,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           {
             readonly nativeTurnId: string;
             readonly ended: Deferred.Deferred<void>;
+            readonly retryContext?: ActiveCodexTurnContext;
             onStart?: Effect.Effect<void>;
           }
         >();
@@ -6150,6 +6151,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           yield* Effect.forEach(updates, emitProviderEvent, { discard: true });
         });
 
+        // Codex can acknowledge a steer after we request an interrupt but before turn/completed.
+        const lateSteerContext = (threadId: string, turnId: string) => {
+          const context = orphanTurns.get(threadId)?.retryContext;
+          return context?.nativeTurnId === turnId ? context : undefined;
+        };
+
         const emitSubagentUserMessage =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (
@@ -7905,6 +7912,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("item/started", (payload) =>
           Effect.gen(function* () {
+            if (payload.item.type === "userMessage") {
+              const late = lateSteerContext(payload.threadId, payload.turnId);
+              if (late) return yield* markSteerRecorded(late, payload.item.clientId);
+            }
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return;
@@ -8130,6 +8141,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (payload.item.type === "collabAgentToolCall" && payload.item.tool !== "spawnAgent") {
               yield* updateSubagentStates({ item: payload.item });
               return;
+            }
+            if (payload.item.type === "userMessage") {
+              const late = lateSteerContext(payload.threadId, payload.turnId);
+              if (late) return yield* markSteerRecorded(late, payload.item.clientId);
             }
             const resolved = yield* resolveItemEventContext(payload.turnId);
             if (resolved === undefined) {
@@ -9310,42 +9325,40 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 };
           // Interrupt drops unread steers in Codex. Preserve their order and wait for
           // the replacement's userMessage receipt before confirming any of them.
-          const unread = Array.from(
-            hold.context.pendingSteers?.values() ?? [],
-            ({ message }) => message,
-          );
           yield* submitNativeTurn(
             turnInput,
             "turn/start",
-            Effect.forEach(unread, (message) =>
-              toCodexInput(message, turnInput.modelSelection.model),
-            ).pipe(
-              Effect.flatMap((parts) => nativeTurnStartParams(turnInput, parts.flat())),
-              Effect.flatMap(
-                Effect.fnUntraced(function* (params) {
-                  if (yield* codexPaused) return yield* pausedSubmission;
-                  const acceptance = nativeTurnAcceptances.get(nativeThreadId);
-                  if (acceptance !== undefined) acceptance.requestSent = true;
-                  const first = unread[0];
-                  if (!first) return yield* client.request("turn/start", params);
-                  const attached = buildCodexAttachedTextContext(
-                    unread.flatMap((message) => message.attachedTexts ?? []),
-                  );
-                  return yield* client.request("turn/start", {
-                    ...params,
-                    clientUserMessageId: first.messageId,
-                    ...(Object.keys(attached).length
-                      ? { additionalContext: { ...params.additionalContext, ...attached } }
-                      : {}),
-                  });
-                }),
-              ),
-              Effect.map(({ turn }) => ({
+            Effect.gen(function* () {
+              const orphan = orphanTurns.get(nativeThreadId);
+              if (orphan?.retryContext === hold.context) yield* Deferred.await(orphan.ended);
+              const unread = Array.from(
+                hold.context.pendingSteers?.values() ?? [],
+                ({ message }) => message,
+              );
+              const parts = yield* Effect.forEach(unread, (message) =>
+                toCodexInput(message, turnInput.modelSelection.model),
+              );
+              const params = yield* nativeTurnStartParams(turnInput, parts.flat());
+              if (yield* codexPaused) return yield* pausedSubmission;
+              const acceptance = nativeTurnAcceptances.get(nativeThreadId);
+              if (acceptance !== undefined) acceptance.requestSent = true;
+              const first = unread[0];
+              const attached = buildCodexAttachedTextContext(
+                unread.flatMap((message) => message.attachedTexts ?? []),
+              );
+              const { turn } = yield* client.request("turn/start", {
+                ...params,
+                ...(first ? { clientUserMessageId: first.messageId } : {}),
+                ...(Object.keys(attached).length
+                  ? { additionalContext: { ...params.additionalContext, ...attached } }
+                  : {}),
+              });
+              return {
                 id: turn.id,
                 startedAt: codexTimestamp(turn.startedAt),
                 queued: turn.startedAt === null,
-              })),
-            ),
+              };
+            }),
             { hold },
           ).pipe(
             // A running goal owns its retry separately from a public start.
@@ -9812,6 +9825,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     !(yield* Deferred.isDone(input.context.nativeStartReady));
                   orphanTurns.set(nativeThreadId, {
                     nativeTurnId: input.nativeTurnId,
+                    ...(input.stalledRetry && input.context.pendingSteers?.size
+                      ? { retryContext: input.context }
+                      : {}),
                     ended: yield* Deferred.make<void>(),
                     ...(queued ? { onStart: interrupt } : {}),
                   });
