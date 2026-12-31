@@ -34,6 +34,7 @@ import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   beginPendingThreadOrder,
+  foldLeadWorkersAtom,
   getPendingThreadOrder,
   threadDropBusyAtom,
 } from "../../state/thread-order";
@@ -890,6 +891,7 @@ export function useThreadListActions(): {
     }
     const ordered = getThreadListOrderedSection({
       threads: shells,
+      foldLeadWorkers: appAtomRegistry.get(foldLeadWorkersAtom),
       section,
       now: new Date().toISOString(),
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),

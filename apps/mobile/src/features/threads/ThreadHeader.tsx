@@ -9,6 +9,8 @@ import {
   threadTitleActions,
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
+import { threadListLeadMenu } from "@t3tools/client-runtime/state/thread-list-report-folders";
+import { useToggleThreadLead } from "./ThreadListLeads.fork";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -67,6 +69,8 @@ export function ThreadHeader(props: {
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const thread = !denied && serverConfig ? props.thread : undefined;
   const triage = useThreadListActions();
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const toggleLead = useToggleThreadLead();
   const [customFor, setCustomFor] = useState<string | null>(null);
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread ?? null));
@@ -84,6 +88,11 @@ export function ThreadHeader(props: {
         : { title: gt({ context: "verb, thread action" })`Unpin`, icon: "pin.slash" }),
       onPress: () => void triage[pin](thread),
     });
+    if (canOperate) {
+      for (const { id, title, image } of threadListLeadMenu(thread, m)) {
+        titleMenu.push({ id, title, icon: image, onPress: () => void toggleLead(thread) });
+      }
+    }
     if (snoozeKey) {
       const date = new Date(now);
       const choices = threadTitleSnoozes(date, serverConfig.settings.snoozePresets, m);
@@ -124,7 +133,6 @@ export function ThreadHeader(props: {
           : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
   }
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];

@@ -19,8 +19,7 @@ import {
   threadDragAction,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import { threadArrangementShelves } from "@t3tools/client-runtime/state/thread-list-report-folders";
 import { msg, part, plural } from "gt-i18n";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -245,13 +244,9 @@ export function ThreadArrangementSheet() {
     };
     const pinned = getThreadListOrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListOrderedSection({ ...shared, section: "active" });
-    // Unpinned members of a pinned group list under it, as in the thread list, with no place to arrange.
-    const followers = partitionThreadList({ threads, now }).pinnedThreads.filter(
-      (thread) => thread.pinnedAt == null,
-    );
-    const visible = new Set([...pinned, ...active, ...followers].map(keyOf));
-    const parked = threads.filter(
-      (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
+    const { followers, snoozed, settled } = threadArrangementShelves(
+      partitionThreadList(shared),
+      threads,
     );
     return {
       pinned: adjacentGroupMembers([...pinned, ...followers]),
@@ -262,8 +257,8 @@ export function ThreadArrangementSheet() {
         : workingShelfEnabled
           ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
           : active,
-      snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
-      settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
+      snoozed,
+      settled,
     };
   }, [threads, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
 

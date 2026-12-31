@@ -1,3 +1,4 @@
+import { threadListJumpRows } from "@t3tools/client-runtime/state/thread-list-report-folders";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   createThreadJumpHints,
@@ -14,19 +15,11 @@ import {
 } from "./hardwareKeyboardCommands";
 
 type ThreadShortcutListItem = ThreadListRowItem | { readonly type: "list-show-more" };
-type ThreadJumpListItem = Extract<ThreadShortcutListItem, { type: "list-thread" | "list-pending" }>;
 
 export const threadJumpHints = createThreadJumpHints();
 
 export function threadJumpIndex(command: HardwareKeyboardCommand) {
   return THREAD_JUMP_KEYBINDING_COMMANDS.findIndex((candidate) => candidate === command);
-}
-
-function threadJumpItems(items: ReadonlyArray<ThreadShortcutListItem>) {
-  return items.filter(
-    (item): item is ThreadJumpListItem =>
-      item.type === "list-thread" || item.type === "list-pending",
-  );
 }
 
 export function threadJumpTarget(
@@ -35,7 +28,7 @@ export function threadJumpTarget(
 ) {
   const index = threadJumpIndex(command);
   if (index < 0) return null;
-  const jumpItems = threadJumpItems(items);
+  const jumpItems = threadListJumpRows(items);
   const key = threadJumpHints.order(jumpItems.map((item) => item.key))[index];
   return jumpItems.find((item) => item.key === key) ?? null;
 }
@@ -66,7 +59,7 @@ export function useThreadJumpShortcuts(
   // A thread can cover the active list and still accept jumps. Only a visible list sets the badges.
   if (!listVisible || !hintsVisible) return null;
   return threadJumpHintLabels(
-    threadJumpHints.order(threadJumpItems(items).map((item) => item.key)),
+    threadJumpHints.order(threadListJumpRows(items).map((item) => item.key)),
     process.env.EXPO_OS === "ios" ? "ios" : "android",
   );
 }

@@ -1,6 +1,11 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { threadListLeadChange } from "@t3tools/client-runtime/state/thread-list-report-folders";
+import {
+  atomCommandFailureMessage,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -707,6 +712,18 @@ export async function renameThread(input: Thread) {
       m(msg("Could not rename thread")),
       failureText(result.cause, m(msg("The thread could not be renamed."))),
     );
+  }
+}
+
+export async function toggleThreadLead(thread: Thread) {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.updateMetadata,
+    threadListLeadChange(thread),
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    alert(m(msg("Failed to update the lead mark")), atomCommandFailureMessage(result, m));
   }
 }
 

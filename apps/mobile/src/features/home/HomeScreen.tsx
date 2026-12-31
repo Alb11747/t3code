@@ -124,6 +124,7 @@ import {
   ThreadListV2ReportChildIndent,
   ThreadListV2ReportFolderRow,
 } from "../threads/thread-list-v2-report-folder.fork";
+import { ThreadListLeadHeader } from "../threads/ThreadListLeads.fork";
 import { useThreadListV2ReportFolderPreferences } from "../threads/use-thread-list-v2-report-folders.fork";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 import {
@@ -558,6 +559,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const {
     layout: threadListLayout,
     items: threadListItems,
+    toggleLeads,
     contentOnlyThreadKeys,
     olderSettledShelf,
     olderSettledFailed,
@@ -829,6 +831,9 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
+    if (item.type === "list-lead-heading") {
+      return <ThreadListLeadHeader item={item} onToggle={toggleLeads} />;
+    }
     if (item.type === "list-report-folder") {
       return (
         <ThreadListV2ReportFolderRow
@@ -866,6 +871,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onNewThreadOnBranch={props.onNewThreadOnBranch}
         thread={thread}
         variant={item.item.variant}
+        leadRow={item.item.leadRow}
         outline={item.item.outline}
         groupEnd={item.item.groupEnd}
         groupActive={item.item.groupActive}

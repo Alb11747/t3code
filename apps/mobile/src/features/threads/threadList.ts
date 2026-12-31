@@ -20,6 +20,7 @@ export function isThreadListRowItem(value: { readonly type: string }): value is 
   return (
     value.type === "list-thread" ||
     value.type === "list-report-folder" ||
+    value.type === "list-lead-heading" ||
     value.type === "list-group" ||
     value.type === "list-pending" ||
     value.type === "list-project-folder" ||

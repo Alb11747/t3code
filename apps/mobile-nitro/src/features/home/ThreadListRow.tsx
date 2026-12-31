@@ -13,6 +13,8 @@ import {
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
+import { threadListLeadMenu } from "@t3tools/client-runtime/state/thread-list-report-folders";
+import { ReportChildIndent, ThreadListLeadContent } from "./ThreadListLeads.fork.tsx";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import type {
   EnvironmentProject,
@@ -1424,6 +1426,9 @@ function ThreadListRowView(props: ThreadRowData) {
       case "regenerate-title":
         void Actions.regenerateThreadTitle(thread);
         return;
+      case "lead":
+        void Actions.toggleThreadLead(thread);
+        return;
       case "mark-unread":
         Actions.markThreadUnread(thread);
         return;
@@ -1725,15 +1730,49 @@ function ThreadListRowView(props: ThreadRowData) {
         )
       : !inFolder);
   const selectionCheckbox = renderSelectionCheckbox(replacesProjectIcon);
+  const leadRow = item.item.leadRow;
   const cardLayout = grouped
     ? sidebarPane
       ? SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT
       : GROUP_CARD_CONTAINER_LAYOUT
-    : variant === "card"
+    : variant === "card" || leadRow
       ? sidebarPane
         ? SIDEBAR_CARD_CONTAINER_LAYOUT
         : CARD_CONTAINER_LAYOUT
       : null;
+  const leadStatus = leadRow
+    ? threadCardStatus(thread, item.item.wokeAt, context).entry
+    : undefined;
+  const leadContent = leadRow ? (
+    <ThreadListLeadContent
+      placement={leadRow}
+      thread={thread}
+      foreground={tone.foreground}
+      muted={tone.muted}
+      icon={
+        replacesProjectIcon ? (
+          selectionCheckbox
+        ) : project && showsSlimProjectIcon ? (
+          <ProjectFavicon
+            environmentId={thread.environmentId}
+            projectTitle={projectTitle}
+            workspaceRoot={project.workspaceRoot}
+            faviconPath={project.faviconPath}
+            projectIcon={project.projectIcon}
+            size={PROJECT_ICON_SIZE}
+            {...(context.projectIconFallbacks === undefined
+              ? {}
+              : { fallbackProjects: context.projectIconFallbacks })}
+          />
+        ) : null
+      }
+      status={
+        leadStatus && !(leadStatus === DONE_STATUS && thread.lead === true) ? (
+          <Icon name={leadStatus.icon} size={15} color={tone.status ?? leadStatus.color(theme)} />
+        ) : null
+      }
+    />
+  ) : null;
   const body =
     cardLayout !== null ? (
       grouped ? (
@@ -1760,6 +1799,7 @@ function ThreadListRowView(props: ThreadRowData) {
           ) : null}
         </View>
       ) : (
+        (leadContent ??
         (usesCustomLayout ? threadCardLines : defaultThreadCard)(
           {
             thread,
@@ -1774,7 +1814,7 @@ function ThreadListRowView(props: ThreadRowData) {
           },
           theme,
           m,
-        )
+        ))
       )
     ) : (
       <View
@@ -1984,7 +2024,10 @@ function ThreadListRowView(props: ThreadRowData) {
   );
 }
 
-export const ThreadListRow = memo(ThreadListRowView, threadRowsEqual);
+export const ThreadListRow = memo(function ThreadListRow(props: ThreadRowData) {
+  const row = <ThreadListRowView {...props} />;
+  return props.item.item.reportChild ? <ReportChildIndent>{row}</ReportChildIndent> : row;
+}, threadRowsEqual);
 
 const SWIPE_BUTTONS = {
   snooze: {
@@ -2123,6 +2166,7 @@ function threadRowMenu(input: {
     : [];
   const secondaryMeta: RowMenuAction[] = [
     { id: "subscriptions", title: m(msg("Subscriptions")), image: "bell.badge" },
+    ...threadListLeadMenu(thread, m),
     ...(canMarkThreadUnread(thread)
       ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
       : []),

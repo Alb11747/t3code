@@ -47,6 +47,12 @@ import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import {
+  threadListLeadMenu,
+  threadListNeedsUser,
+  type ThreadListLeadRow,
+} from "@t3tools/client-runtime/state/thread-list-report-folders";
+import { ThreadListLeadContent, useToggleThreadLead } from "./ThreadListLeads.fork";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
@@ -1491,6 +1497,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
 }, rowPropsEqual);
 
 export const ThreadListRow = memo(function ThreadListRow(props: {
+  readonly leadRow?: ThreadListLeadRow | undefined;
   readonly outline?: ThreadGroupRow | undefined;
   /** The last row under its group's heading: the connector ends here. */
   readonly groupEnd?: boolean;
@@ -1733,9 +1740,21 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             },
           )}`
         : null;
+  const leadDetail = props.leadRow?.kind === "needs-you" ? threadListNeedsUser(thread, m) : null;
+  const unreadAnswer = thread.lead === true && threadHasUnseenCompletion(thread);
   const baseAccessibilityLabel = threadListRowAccessibilityLabel(
     {
-      title: thread.title,
+      title: [
+        thread.title,
+        props.leadRow?.kind === "lead" && props.leadRow.runningCount > 0
+          ? gt`${{ count: props.leadRow.runningCount }} running`
+          : null,
+        unreadAnswer ? gt`Unread answer` : null,
+        leadDetail?.reason,
+        props.leadRow?.kind === "needs-you" ? props.leadRow.leadTitle : null,
+      ]
+        .filter(Boolean)
+        .join(", "),
       variant,
       woke: !pendingSync && showsWoke,
       statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
@@ -1753,6 +1772,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       : `${baseAccessibilityLabel}, ${hostPressure.title}`;
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  const toggleLead = useToggleThreadLead();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
   const handleAcknowledgeWoke = useCallback(() => {
@@ -2101,6 +2121,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     () => [
       { id: "context-note", title: gt`Context note…`, image: "note.text" },
       { id: "subscriptions", title: gt`Subscriptions`, image: "bell.badge" },
+      ...threadListLeadMenu(thread, m),
       ...(canMarkUnread
         ? [{ id: "mark-unread", title: gt`Mark unread`, image: "envelope.badge" }]
         : []),
@@ -2112,7 +2133,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         m,
       ),
     ],
-    [canMarkUnread, gt, m, props.titleRegenerationSupported, isRegeneratingTitle],
+    [canMarkUnread, gt, m, thread, props.titleRegenerationSupported, isRegeneratingTitle],
   );
   const menuActions = useMemo<MenuAction[]>(() => {
     const localized = (action: UnresolvedMenuAction): MenuAction => ({
@@ -2319,6 +2340,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                   : nativeEvent.event === "compact-before-expiry:on",
           },
         });
+      if (nativeEvent.event === "lead") void toggleLead(thread);
       if (nativeEvent.event === "plan-usage-only") {
         void updateMetadata({
           environmentId: thread.environmentId,
@@ -2433,6 +2455,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleSettle,
       handleSnooze,
       handleSetAutoSettle,
+      toggleLead,
       updateMetadata,
       handleUnpin,
       handleUnsettle,
@@ -2694,7 +2717,41 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     </View>
   ) : null;
 
-  const cardContent = (
+  const cardContent = props.leadRow ? (
+    <ThreadListLeadContent
+      placement={props.leadRow}
+      title={thread.title}
+      titleClass={
+        selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName
+      }
+      mutedClass={rowItemContent.tone.text}
+      icon={
+        replacesProjectIcon
+          ? selectionCheckbox
+          : rowLayout.hidden.some((token) => token.id === "projectIcon")
+            ? null
+            : threadRowItemNode(
+                { id: "projectIcon", form: null, key: "projectIcon" },
+                rowItemContent,
+                m,
+              )
+      }
+      unread={unreadAnswer}
+      detail={leadDetail}
+      status={
+        statusLabel && !(unreadAnswer && status === "ready") ? (
+          <SymbolView
+            name={statusLabel.icon}
+            size={15}
+            type="monochrome"
+            tintColorClassName={
+              selected ? selectedThreadRowColors.iconTintClassName : statusLabel.iconTintClassName
+            }
+          />
+        ) : null
+      }
+    />
+  ) : (
     <ThreadRowLines
       content={rowItemContent}
       layout={
@@ -2757,7 +2814,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   // Keep one View around ThreadRowLines so sync/busy opacity changes do not remount its subtree mid-tap.
   const dimmedCardContent = (
-    <View style={fadeCard ? FADED_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}>
+    <View
+      style={
+        !props.leadRow && fadeCard ? FADED_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined
+      }
+    >
       {cardContent}
     </View>
   );
@@ -2858,7 +2919,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     },
   });
   const rowContent = (close: () => void, accessibility?: ReturnType<typeof rowAccessibility>) =>
-    variant === "card" || props.outline ? (
+    variant === "card" || props.outline || props.leadRow ? (
       <RowPressable
         key={`${thread.environmentId}:${thread.id}`}
         interactionClassName={rowAppearance.interactionClassName}
