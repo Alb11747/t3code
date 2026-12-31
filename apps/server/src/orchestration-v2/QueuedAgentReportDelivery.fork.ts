@@ -37,6 +37,29 @@ import {
   queuedBatchDelivery,
 } from "./QueuedRunOrder.ts";
 
+// The replacement summary omits the cut prompt's notifications. Count their
+// bodies before sizing history, then admit only those runs at prompt preparation.
+export const restoredInboxText = Effect.fn("QueuedAgentReportDelivery.restoredInboxText")(
+  function* (
+    store: ProjectionStoreV2Shape,
+    threadId: OrchestrationV2Run["threadId"],
+    runIds: ReadonlyArray<OrchestrationV2Run["id"]>,
+    leadPrefix: string,
+  ) {
+    const { runs } = yield* store.getThreadRecords(threadId, ["runs"], {
+      runIds,
+      runStatuses: ["queued"],
+      inboxRuns: "pending",
+    });
+    if (runs.length === 0) return [];
+    const messages = yield* store.getMessagesById(
+      threadId,
+      runs.map((member) => member.userMessageId),
+    );
+    return [leadPrefix, ...Array.from(messages.values(), batchItemText)];
+  },
+);
+
 export function queuedRunCancellationEvents(
   projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "attempts">,
   run: OrchestrationV2Run,
@@ -108,14 +131,17 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     readonly leadPrefix: string;
     readonly includeQueuedReports: boolean;
     readonly sizedHandoff?: boolean;
+    readonly restoredInboxRunIds?: ReadonlyArray<OrchestrationV2Run["id"]>;
   }) {
-    if (input.sizedHandoff) return undefined;
+    const runIds = input.sizedHandoff ? input.restoredInboxRunIds : undefined;
+    if (input.sizedHandoff && !runIds?.length) return undefined;
     const { store, sink, ids, run, message, leadPrefix } = input;
     const { threadId, rootNodeId, providerInstanceId, activeAttemptId } = run;
     if (activeAttemptId === null || rootNodeId === null) return undefined;
     const { runs } = yield* store.getThreadRecords(threadId, ["runs"], {
       runStatuses: ["queued"],
-      ...(input.includeQueuedReports ? {} : { inboxRuns: "pending" as const }),
+      ...(runIds ? { runIds } : {}),
+      ...(input.includeQueuedReports && !runIds ? {} : { inboxRuns: "pending" as const }),
     });
     if (runs.length === 0) return undefined;
     const { messages } = yield* store.getThreadRecords(threadId, ["messages"], {

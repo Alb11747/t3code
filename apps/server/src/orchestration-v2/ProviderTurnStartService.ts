@@ -167,7 +167,10 @@ import { isRouterWorkerRun } from "./RouterWorkClass.fork.ts";
 import { idleCompactionUsageFilter } from "./IdleCompaction.ts";
 import { TurnNotices } from "./turnNotices.fork.ts";
 import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.fork.ts";
-import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.fork.ts";
+import {
+  prepareQueuedAgentReportDelivery,
+  restoredInboxText,
+} from "./QueuedAgentReportDelivery.fork.ts";
 
 const encodeDelegateRoute = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const nativeThreadRefsEqual = Schema.toEquivalence(Schema.NullOr(OrchestrationV2ProviderRef));
@@ -2702,6 +2705,7 @@ export const layer: Layer.Layer<
         return undefined;
       });
       let effectiveHandoffs = handoffs;
+      const restoredInboxRunIds: RunId[] = [];
       let resumeFellBack = false;
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
@@ -3107,10 +3111,24 @@ export const layer: Layer.Layer<
           retryAttachments?: ReadonlyArray<ChatAttachment>,
         ) {
           const attachments = promptAttachments;
+          const restoredText =
+            restoredInboxRunIds.length === 0
+              ? []
+              : yield* restoredInboxText(
+                  projectionStore,
+                  run.threadId,
+                  restoredInboxRunIds,
+                  batchLeadPrefix(restartPrompt.firstPart),
+                );
           return handoffBudgets({
             tokenCap,
             modelContextWindow,
-            userText: [turnContext, userText, ...attachedTexts.map(({ text }) => text)]
+            userText: [
+              turnContext,
+              userText,
+              ...attachedTexts.map(({ text }) => text),
+              ...restoredText,
+            ]
               .filter(Boolean)
               .join("\n\n"),
             attachments:
@@ -3418,6 +3436,10 @@ export const layer: Layer.Layer<
             run.restartContinuationOfRunId,
             "fresh-session",
           )) {
+            if (session.driver === "codex") {
+              for (const member of lead.queuedBatchMembers ?? [])
+                restoredInboxRunIds.push(member.runId);
+            }
             events.push({
               id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
               type: "run.updated",
@@ -5290,7 +5312,8 @@ export const layer: Layer.Layer<
                     const current = yield* projectionStore.getRun(run.threadId, run.id);
                     if (current === undefined) return false as const;
                     const prepared = yield* prepareQueuedAgentReportDelivery({
-                      sizedHandoff,
+                      sizedHandoff: sizedHandoff || restoredInboxRunIds.length > 0,
+                      restoredInboxRunIds,
                       store: projectionStore,
                       sink: eventSink,
                       ids: idAllocator,
