@@ -1033,8 +1033,15 @@ describe("MessagesTimeline work rows", () => {
       }),
     );
     await click(screen.button(/Retrying provider/));
-    await act(() => vi.advanceTimersByTimeAsync(100));
-    await click(screen.buttons(/Retrying provider/).at(-1)!);
+    // The group has the same label and can render before its virtualized detail button.
+    const detail = await vi.waitFor(() => {
+      const button = screen
+        .buttons(/Retrying provider/)
+        .find((row) => row.hasAttribute("aria-controls"));
+      expect(button).toBeDefined();
+      return button!;
+    });
+    await click(detail);
     expect(screen.text()).toContain("Provider unreachable.");
 
     await act(() => vi.advanceTimersByTimeAsync(20_000));
