@@ -1,7 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   createThreadUsageRequest,
-  mobileUsagePanelHeight,
+  mobileUsagePanelLayout,
   noThreadUsageAccess,
   threadUsageSections,
   type ThreadUsageRequest,
@@ -10,7 +10,8 @@ import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { ScrollView, ScrollViewContent, Text, useKeyboardInset, View } from "nitro-ui-renderer";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
+import { dismissKeyboard } from "../../ui/uikit.ts";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -22,17 +23,21 @@ import { useScreenSize } from "./embedWidth.ts";
 
 // KeyboardInset lifts the composer by the docked keyboard overlap above its
 // bottom inset. Subscribe only in the visible panels, not in the editor.
-export function useComposerPanelHeight(composerHeight: number) {
+function useComposerPanelLayout(composerHeight: number) {
   const { height } = useScreenSize();
   const { top } = useSafeArea("top");
   const keyboardHeight = useKeyboardInset();
-  return mobileUsagePanelHeight({
+  return mobileUsagePanelLayout({
     screenHeight: height,
     headerHeight: top,
     keyboardHeight,
     composerHeight,
     gap: 6,
   });
+}
+
+export function useComposerPanelHeight(composerHeight: number) {
+  return useComposerPanelLayout(composerHeight).maxHeight;
 }
 
 export function useThreadUsage(
@@ -70,7 +75,10 @@ export function ThreadUsageCard({
   const atom = allowed ? request.atom : noThreadUsageAccess;
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
-  const maxHeight = useComposerPanelHeight(composerHeight);
+  const { maxHeight, dismissKeyboard: needsRoom } = useComposerPanelLayout(composerHeight);
+  useLayoutEffect(() => {
+    if (!hidden && needsRoom) dismissKeyboard();
+  }, [hidden, needsRoom]);
   // Keep the read mounted while suggestions temporarily borrow this space.
   if (hidden) return null;
   return (

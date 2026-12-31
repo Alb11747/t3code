@@ -14,7 +14,7 @@ export const THREAD_USAGE_DESCRIPTION = msg(
 
 // Limit the entire panel, including the fixed action row. The scrollable body gives
 // up space first, so even a very short viewport keeps Refresh and Close available.
-export function mobileUsagePanelHeight(input: {
+export function mobileUsagePanelLayout(input: {
   readonly screenHeight: number;
   readonly headerHeight: number;
   readonly keyboardHeight: number;
@@ -27,7 +27,14 @@ export function mobileUsagePanelHeight(input: {
     input.keyboardHeight -
     input.composerHeight -
     2 * input.gap;
-  return Math.max(44, Math.min(Math.round(input.screenHeight * 0.4), available));
+  return {
+    maxHeight: Math.max(44, Math.min(Math.round(input.screenHeight * 0.4), available)),
+    dismissKeyboard: input.keyboardHeight > 0 && available < 44,
+  };
+}
+
+export function mobileUsagePanelHeight(input: Parameters<typeof mobileUsagePanelLayout>[0]) {
+  return mobileUsagePanelLayout(input).maxHeight;
 }
 
 // Never pass the reserved command to a provider or save it to the queue. If it shares

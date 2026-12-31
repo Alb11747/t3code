@@ -10,6 +10,7 @@ import { composerRunsDraftLocally } from "./state/composerDispatch.ts";
 import {
   createThreadUsageRequest,
   mobileUsagePanelHeight,
+  mobileUsagePanelLayout,
   threadUsageAction,
   threadUsageSections,
 } from "./threadUsage.fork.ts";
@@ -76,6 +77,15 @@ it("fits the entire report above a docked keyboard and keeps the action row when
     gap: 6,
   };
   expect(mobileUsagePanelHeight(landscape)).toBe(69);
+  expect(mobileUsagePanelLayout(landscape).dismissKeyboard).toBe(false);
+  // The queued 72 pt image and its strip padding stay in the composer after Send.
+  const retained = { ...landscape, composerHeight: landscape.composerHeight + 72 + 12 + 2 };
+  expect(threadUsageAction("/thread-usage", true, true)).toBe("preserve");
+  expect(mobileUsagePanelLayout(retained).dismissKeyboard).toBe(true);
+  expect(mobileUsagePanelLayout({ ...retained, keyboardHeight: 0 })).toEqual({
+    maxHeight: 150,
+    dismissKeyboard: false,
+  });
   expect(mobileUsagePanelHeight({ ...landscape, composerHeight: 110 })).toBe(44);
   expect(mobileUsagePanelHeight({ ...landscape, keyboardHeight: 0 })).toBe(150);
 });

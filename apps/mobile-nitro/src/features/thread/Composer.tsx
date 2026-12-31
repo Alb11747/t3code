@@ -177,7 +177,12 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
-import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
+import {
+  AttachButton,
+  AttachmentStrip,
+  attachmentStripHeight,
+  CompactAttachments,
+} from "./AttachmentStrip.tsx";
 import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
 import { openComposerSecretSheet } from "./ComposerSecretSheet.tsx";
 import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
@@ -1682,8 +1687,15 @@ export const Composer = memo(function Composer(props: {
     MAX_INPUT_HEIGHT,
     Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
   );
+  const stripPadding = { paddingTop: 12, paddingBottom: 2 };
+  const stripHeight = showAttachmentStrip
+    ? attachmentStripHeight(attachments, keptAttachments) +
+      stripPadding.paddingTop +
+      stripPadding.paddingBottom
+    : 0;
   const composerHeight =
     composerBottom +
+    stripHeight +
     Math.max(minHeight, editorHeight + 2 * rowPaddingVertical + (expanded ? BUTTON : 0));
   // A preserved command (e.g. with attachments) stays in the editor after Send.
   // Give the report priority over that stale trigger until the user edits it.
@@ -2072,14 +2084,6 @@ export const Composer = memo(function Composer(props: {
           onDismiss={() => setFreshSessionPending(composerKey, false)}
         />
       ) : null}
-      {threadUsage.request ? (
-        <ThreadUsageCard
-          request={threadUsage.request}
-          composerHeight={composerHeight}
-          hidden={menuTrigger !== null}
-          onClose={threadUsage.close}
-        />
-      ) : null}
       {usageOpenedAt === null ? null : (
         <ComposerUsageLimits
           threadRef={props.threadRef}
@@ -2110,9 +2114,18 @@ export const Composer = memo(function Composer(props: {
           {message}
         </Text>
       )}
+      {/* Notices belong above the report so only the measured composer sits below it. */}
+      {threadUsage.request ? (
+        <ThreadUsageCard
+          request={threadUsage.request}
+          composerHeight={composerHeight}
+          hidden={menuTrigger !== null}
+          onClose={threadUsage.close}
+        />
+      ) : null}
       <ComposerSurface radius={pillRadius}>
         {showAttachmentStrip ? (
-          <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 2 }}>
+          <View layout={{ paddingLeft: 14, paddingRight: 14, ...stripPadding }}>
             <AttachmentStrip
               environmentId={environmentId}
               attachments={attachments}
