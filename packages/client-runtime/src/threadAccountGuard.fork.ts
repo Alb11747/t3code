@@ -3,6 +3,8 @@ import type { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits"
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
+  threadAccountChoiceStalls,
+  type ThreadAccountChoice,
   type ThreadAccountPreview,
   type ThreadAccountRequestKind,
 } from "@t3tools/contracts/threadAccount.fork";
@@ -65,6 +67,22 @@ export function previewAccount(
   preview: ThreadAccountPreview | null | undefined,
 ): RouterAccountAlias | null {
   return preview && !preview.approximate ? preview.account : null;
+}
+
+/** An explicit switch carries the effective wait setting, even when deferred until after compaction. */
+export function holdAccountMove(
+  choice: ThreadAccountChoice | null,
+  account: RouterAccountAlias | null,
+  compactFirst: boolean,
+  now: number,
+) {
+  return {
+    account,
+    stall: account !== null && choice !== null && threadAccountChoiceStalls(choice, now),
+    ...(compactFirst && account !== null
+      ? { compactFirst: true, requireCompaction: true as const }
+      : {}),
+  };
 }
 
 /** The switch and both confirmation actions must agree after a temporary pause expires. */

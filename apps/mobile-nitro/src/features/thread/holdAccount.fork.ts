@@ -4,11 +4,11 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   accountChangeMessage,
+  holdAccountMove,
   createAccountSendGuard,
 } from "@t3tools/client-runtime/thread-account-guard";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
-  threadAccountChoiceStalls,
   type ThreadAccountChoice,
   type ThreadAccountState,
 } from "@t3tools/contracts/threadAccount.fork";
@@ -109,7 +109,11 @@ export async function chooseHoldAccount(
   const title = compact ? m(msg("Compact and switch…")) : m(msg("Switch account…"));
   const selected = choices[await chooseOption(title, choices)];
   if (!selected || selected.selected) return;
-  if (selected.alias === null) return { ...selected, stall: false };
+  const target = () => ({
+    ...selected,
+    move: holdAccountMove(choice, selected.alias, compact, Date.now()),
+  });
+  if (selected.alias === null) return target();
   const confirmed = await confirmAlert({
     title: m(msg`Switch this thread to ${{ account: selected.title }}?`),
     message: [
@@ -132,7 +136,5 @@ export async function chooseHoldAccount(
       .join(" "),
     confirmTitle: compact ? m(msg("Compact first")) : m(msg("Switch account")),
   });
-  return confirmed
-    ? { ...selected, stall: choice !== null && threadAccountChoiceStalls(choice, Date.now()) }
-    : undefined;
+  return confirmed ? target() : undefined;
 }

@@ -193,14 +193,9 @@ function HoldCard({
         environmentId,
         input: {
           threadId,
-          account: target.alias,
+          ...target.move,
           reportPinWarning: true,
           reportBackgroundWork: true,
-          ...(compact
-            ? { compactFirst: true, requireCompaction: true as const }
-            : {
-                stall: target.stall,
-              }),
         },
       },
       { reportFailure: false },

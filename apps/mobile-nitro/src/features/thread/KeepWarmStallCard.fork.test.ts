@@ -1,5 +1,5 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
-import { groupAccountHolds, releasedHoldKeys } from "@t3tools/client-runtime/state/accountHolds";
+import { holdAccountMove } from "@t3tools/client-runtime/thread-account-guard";
 import {
   activeKeepWarmHold,
   keepWarmHoldActions,
@@ -243,33 +243,24 @@ describe("#284 cache-waits", () => {
 });
 
 describe("#284 account-choice", () => {
-  it("keeps waiting pins and new holds visible across a partial account release", () => {
-    const other = { id: ThreadId.make("other"), title: "other" };
-    const held = {
-      thread: { id: threadId, title: "held" },
-      session: null,
-      account: first.routerAlias,
-      kind: "keep_warm",
-      releaseAt,
-      resetAt,
-      runNow: true,
-    } as const;
-    const waiting = {
-      ...held,
-      thread: other,
-      kind: "pin",
-      runNow: undefined,
-      accountSpent: true,
-    } as const;
-    const routing = { pins: [], held: [held, waiting] } satisfies ThreadAccountRouting;
-    const [group] = groupAccountHolds(routing.held, new Set());
-    assert.isDefined(group);
-    expect(group.runnable).toBe(1);
-    const ran = new Set(releasedHoldKeys(group.holds, { released: [threadId] }));
-    expect(groupAccountHolds(routing.held, ran)).toEqual([
-      { account: first.routerAlias, holds: [waiting], runnable: 0, atLimit: true },
-    ]);
-    expect(groupAccountHolds([{ ...held, releaseAt: resetAt }], ran)[0]?.runnable).toBe(1);
+  it("keeps waiting on a move from a pinned account, including compact and switch", () => {
+    const choice = { sourceId: accounts.sourceId, account: first.routerAlias, stall: true };
+    const move = { account: spare.routerAlias, stall: true };
+    expect(holdAccountMove(choice, spare.routerAlias, true, now)).toEqual({
+      ...move,
+      compactFirst: true,
+      requireCompaction: true,
+    });
+    expect(holdAccountMove(choice, spare.routerAlias, false, now)).toEqual(move);
+    expect(holdAccountMove(choice, null, false, now)).toEqual({ account: null, stall: false });
+    expect(
+      holdAccountMove(
+        { ...choice, stall: false, stallResumesAt: resetAt },
+        spare.routerAlias,
+        true,
+        Date.parse(resetAt),
+      ).stall,
+    ).toBe(true);
   });
 
   it("keeps an idle release visible to the thread and Usage from the same hub cache", () => {
