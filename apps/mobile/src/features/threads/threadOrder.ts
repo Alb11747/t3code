@@ -13,6 +13,7 @@ export {
   type PendingThreadOrder,
   type ThreadDragSection,
   type ThreadMoveDestination,
+  type ThreadOrderScope,
 } from "@t3tools/client-runtime/state/thread-order";
 
 export function threadDragAction(

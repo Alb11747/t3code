@@ -214,9 +214,14 @@ export function useThreadList(input: {
   );
   // Section order does not depend on reorder permissions, so host readiness updates skip re-sorting.
   const foldLeadWorkers = input.reportFolders != null;
+  const moveScope = useMemo(
+    () => ({ environmentId: input.environmentId, projectRefs: input.projectRefs }),
+    [input.environmentId, input.projectRefs],
+  );
   const orderedReorderSections = useMemo(
     () => ({
       pinned: getThreadListOrderedSection({
+        ...moveScope,
         threads,
         section: "pinned",
         foldLeadWorkers,
@@ -227,6 +232,7 @@ export function useThreadList(input: {
       active: activeReorderDisabled
         ? []
         : getThreadListOrderedSection({
+            ...moveScope,
             threads,
             section: "active",
             foldLeadWorkers,
@@ -237,6 +243,7 @@ export function useThreadList(input: {
     }),
     [
       threads,
+      moveScope,
       input.pendingOrder,
       layoutTime,
       input.queuedThreadKeys,
@@ -450,6 +457,7 @@ export function useThreadList(input: {
     olderSettledShelf,
     olderSettledFailed,
     toggleLeads,
+    moveScope,
   };
 }
 

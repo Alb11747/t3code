@@ -75,6 +75,7 @@ export function createPendingThreadOrderHold(input: {
       const nowMs = Date.now();
       const ordered = getThreadListOrderedSection({
         threads,
+        ...current.scope,
         section: current.section,
         foldLeadWorkers: input.foldLeadWorkersAtom ? registry.get(input.foldLeadWorkersAtom) : true,
         now: new Date(nowMs).toISOString(),

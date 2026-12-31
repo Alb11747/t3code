@@ -17,7 +17,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { RecentSearchList } from "./RecentSearchList";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import type { ThreadMoveDestination } from "../threads/threadOrder";
+import type { ThreadMoveDestination, ThreadOrderScope } from "../threads/threadOrder";
 import type { LegendListRef, LegendListState } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "../threads/threadListAnimations";
@@ -202,6 +202,7 @@ interface HomeScreenProps {
   readonly onMoveThread: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
+    options?: { readonly scope: ThreadOrderScope },
   ) => Promise<boolean>;
   readonly onRenameThread: (thread: EnvironmentThreadShell) => void;
   readonly onRegenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -560,6 +561,7 @@ export function HomeScreen(props: HomeScreenProps) {
     layout: threadListLayout,
     items: threadListItems,
     toggleLeads,
+    moveScope,
     contentOnlyThreadKeys,
     olderSettledShelf,
     olderSettledFailed,
@@ -832,7 +834,7 @@ export function HomeScreen(props: HomeScreenProps) {
       );
     }
     if (item.type === "list-lead-heading") {
-      return <ThreadListLeadHeader item={item} onToggle={toggleLeads} />;
+      return <ThreadListLeadHeader item={item} sidebar={sidebarSurface} onToggle={toggleLeads} />;
     }
     if (item.type === "list-report-folder") {
       return (
@@ -931,7 +933,9 @@ export function HomeScreen(props: HomeScreenProps) {
         onPinThread={handlePinThread}
         onUnpinThread={handleUnpinThread}
         onSetThreadAutoSettle={handleSetThreadAutoSettle}
-        onMoveThread={handleMoveThread}
+        onMoveThread={(thread, direction) =>
+          handleMoveThread(thread, direction, { scope: moveScope })
+        }
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}
         simultaneousSwipeGesture={homeScrollGesture}

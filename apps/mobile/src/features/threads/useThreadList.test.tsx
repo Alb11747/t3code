@@ -737,3 +737,34 @@ it("anchors a scrolled thread list only when new active chats are inserted", () 
   ).toBe(false);
   expect(isSimpleActiveInsertion(base, list([pinned, row("n1"), a2, a1, settled]))).toBe(false);
 });
+
+it("keeps a scrolled list anchored below unchanged Needs you and Leads headings", () => {
+  const env = EnvironmentId.make("environment-1");
+  const row = (id: string) =>
+    ({
+      thread: presentThreadShell(env, makeRawThreadShell({ id: ThreadId.make(id), title: id })),
+      variant: "card",
+      snoozed: false,
+      pinned: false,
+      wokeAt: null,
+      isLast: false,
+    }) as const;
+  const list = (insert: boolean, expanded: boolean) =>
+    buildThreadListRowItems({
+      leadSections: [
+        { type: "list-lead-heading", key: "list-needs-you", section: "needs-you", count: 1 },
+        {
+          ...row("question"),
+          leadRow: { kind: "needs-you", secondary: false, leadTitle: undefined },
+        },
+        { type: "list-lead-heading", key: "list-leads", section: "leads", expanded, count: 1 },
+        { ...row("lead"), leadRow: { kind: "lead", runningCount: 0 } },
+      ],
+      items: [...(insert ? [row("new")] : []), row("first"), row("second")],
+      pendingTasks: [],
+    });
+  const previous = list(false, true);
+  expect(isSimpleActiveInsertion(previous, list(true, true))).toBe(true);
+  // A selected lead can stay visible even when its disclosure changes.
+  expect(isSimpleActiveInsertion(previous, list(true, false))).toBe(false);
+});

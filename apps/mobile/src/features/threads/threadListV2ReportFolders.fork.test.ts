@@ -445,6 +445,52 @@ describe("mobile Leads and Needs you", () => {
     expect(threadArrangementShelves(partition, threads, false).settled).toEqual([settled]);
   });
 
+  it("moves a worker as an ordinary row when its lead is outside the environment filter", () => {
+    const other = EnvironmentId.make("environment-2");
+    const one = thread("one", { pinnedAt: NOW, pinOrderKey: "gn" });
+    const two = thread("two", {
+      pinnedAt: NOW,
+      pinOrderKey: "tn",
+      reportTo: { environmentId: other, threadId: lead.id },
+    });
+    const threads = [one, { ...lead, environmentId: other, pinOrderKey: "nb" }, two];
+    const section = "pinned";
+    const scope = { environmentId };
+    const layout = {
+      ...scope,
+      threads,
+      now: NOW,
+      searchQuery: "",
+      leadsExpanded: true,
+      reportFolders: { expandedOwnerKeys: new Set<string>() },
+    };
+    expect(ids(buildThreadListItems(layout).items)).toEqual(["one", "two"]);
+    expect(getThreadListOrderedSection({ threads, section, now: NOW })).toEqual([one]);
+    const ordered = getThreadListOrderedSection({ ...layout, section });
+    expect(ordered).toEqual([one, two]);
+    const input = {
+      ordered,
+      section,
+      allThreads: threads,
+      reorderableEnvironmentIds: new Set([environmentId]),
+    } as const;
+    const moves = computeThreadMoveAvailability(input);
+    expect(moves.get(key("one"))?.canMoveDown).toBe(true);
+    expect(moves.get(key("two"))?.canMoveUp).toBe(true);
+    const assignments = createThreadMovePlanner(input)(key("two"), "up");
+    if (!assignments) throw new Error("Missing filtered move");
+    expect(assignments.map(({ id }) => id)).toEqual([key("two")]);
+    const pendingOrder = createPendingThreadOrder({
+      scope,
+      section,
+      ordered,
+      movedId: key("two"),
+      direction: "up",
+      assignments,
+    });
+    expect(ids(buildThreadListItems({ ...layout, pendingOrder }).items)).toEqual(["two", "one"]);
+  });
+
   it("moves between visible pins across a lead and holds the new order until confirmed", () => {
     const one = thread("one", { pinnedAt: NOW, pinOrderKey: "gn" });
     const two = thread("two", { pinnedAt: NOW, pinOrderKey: "tn" });

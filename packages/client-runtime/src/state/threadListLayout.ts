@@ -12,7 +12,7 @@ import {
   pinnedThreadsByGroup,
   threadGroupPinTargets,
 } from "./threadGroups.ts";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import {
   type ThreadGroup,
@@ -46,6 +46,7 @@ import {
   applyPendingThreadOrder,
   reconcilePendingThreadOrder,
   type PendingThreadOrder,
+  type ThreadOrderScope,
   type ThreadMoveAvailability,
 } from "./threadOrder.ts";
 import { placedThreadKeys } from "./threadLeads.fork.ts";
@@ -446,17 +447,27 @@ let sortSectionsReusingLast:
   | ReturnType<typeof createMemoizedSectionThreadSorters<EnvironmentThreadShell>>
   | undefined;
 
-export function getThreadListOrderedSection(input: {
-  readonly threads: readonly EnvironmentThreadShell[];
-  readonly section: "pinned" | "active";
-  readonly foldLeadWorkers?: boolean;
-  readonly pendingOrder?: PendingThreadOrder | null;
-  readonly now: string;
-  readonly delegatedUnderParent?: ReadonlySet<string>;
-  readonly queuedThreadKeys?: ReadonlySet<string>;
-}): EnvironmentThreadShell[] {
+function projectKeysForScope(projectRefs: ThreadOrderScope["projectRefs"]) {
+  return projectRefs
+    ? new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
+    : null;
+}
+
+export function getThreadListOrderedSection(
+  input: Partial<ThreadOrderScope> & {
+    readonly threads: readonly EnvironmentThreadShell[];
+    readonly section: "pinned" | "active";
+    readonly foldLeadWorkers?: boolean;
+    readonly pendingOrder?: PendingThreadOrder | null;
+    readonly now: string;
+    readonly delegatedUnderParent?: ReadonlySet<string>;
+    readonly queuedThreadKeys?: ReadonlySet<string>;
+  },
+): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const visible = filterVisibleThreadListThreads(input.threads, {
+    environmentId: input.environmentId,
+    scopedProjectKeys: projectKeysForScope(input.projectRefs),
     delegatedUnderParent: input.delegatedUnderParent,
   });
   const pinned: EnvironmentThreadShell[] = [];
@@ -1328,10 +1339,7 @@ export function buildThreadListItems(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly environmentId: EnvironmentId | null;
-  readonly projectRefs?: ReadonlyArray<{
-    readonly environmentId: EnvironmentId;
-    readonly projectId: ProjectId;
-  }> | null;
+  readonly projectRefs?: ThreadOrderScope["projectRefs"];
   readonly delegatedUnderParent?: ReadonlySet<string>;
   readonly searchQuery: string;
   readonly messageMatches?: ThreadListMessageMatches;
@@ -1374,9 +1382,7 @@ export function buildThreadListItems(input: {
             pendingOrder: null,
           }),
         );
-  const scopedProjectKeys = input.projectRefs
-    ? new Set(input.projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
-    : null;
+  const scopedProjectKeys = projectKeysForScope(input.projectRefs);
   const projectFolders = input.projectFolders ?? null;
   const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
   sortSettledThreadsReusingLast ??= createMemoizedSettledThreadSorter<EnvironmentThreadShell>();

@@ -19,8 +19,20 @@ import { NeedsAttentionTimeLeft } from "./NeedsAttentionTimeLeft.fork.tsx";
 
 function UnreadAnswer() {
   const theme = useTheme();
+  const m = useMessages();
   return (
-    <View layout={{ width: 7, height: 7 }} style={{ cornerRadius: 4, background: theme.online }} />
+    <View layout={{ width: 7, height: 7 }} style={{ cornerRadius: 4, background: theme.online }}>
+      {/* Nitro View has no accessibility label. Use the same clear label as Pressable. */}
+      <Text
+        iosRenderer="label"
+        fontSize={12}
+        color="#00000000"
+        numberOfLines={1}
+        layout={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
+      >
+        {m(msg("Unread answer"))}
+      </Text>
+    </View>
   );
 }
 

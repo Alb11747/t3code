@@ -950,6 +950,10 @@ function ChatsContent() {
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
   } = listEnvironments;
+  const moveScope = useMemo(
+    () => ({ environmentId: environmentFilter === "all" ? null : environmentFilter, projectRefs }),
+    [environmentFilter, projectRefs],
+  );
   const moveAvailability = useMemo(() => {
     const sections = activeReorderDisabled
       ? (["pinned"] as const)
@@ -963,6 +967,7 @@ function ChatsContent() {
             section === "pinned" ? pinReorderEnvironmentIds : activeReorderEnvironmentIds,
           pendingOrder,
           ordered: getThreadListOrderedSection({
+            ...moveScope,
             threads,
             section,
             pendingOrder,
@@ -974,6 +979,7 @@ function ChatsContent() {
   }, [
     activeReorderDisabled,
     threads,
+    moveScope,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     pendingOrder,
@@ -1323,6 +1329,7 @@ function ChatsContent() {
           listEnvironments.autoSettleOptOutEnvironmentIds.has(environmentId),
         titleRegenerationSupported:
           listEnvironments.titleRegenerationEnvironmentIds.has(environmentId),
+        moveScope,
         reorderSupported:
           !item.item.leadRow &&
           !item.item.reportChild &&
@@ -1356,6 +1363,7 @@ function ChatsContent() {
       settlementEnvironmentIds,
       snoozeEnvironmentIds,
       pinReorderEnvironmentIds,
+      moveScope,
       activeReorderDisabled,
       activeReorderEnvironmentIds,
       layout.contentOnlyThreadKeys,
