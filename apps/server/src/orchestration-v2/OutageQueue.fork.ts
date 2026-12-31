@@ -2,6 +2,7 @@ import { EventId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchem
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Effect from "effect/Effect";
 import { isActiveRun } from "./CommandPolicy.ts";
+import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import type {
   OrchestrationV2DomainEvent,
@@ -103,7 +104,12 @@ export const normalizeOutageHolds = Effect.fnUntraced(function* (
   for (const event of batch) {
     if (event.type !== "run.updated" && event.type !== "run.created") continue;
     const run = event.payload;
-    const terminal = event.type === "run.updated" && run.status !== "queued" && !isActiveRun(run);
+    // Startup can rewind an unaccepted turn. Its cancellation supersedes nothing.
+    const terminal =
+      event.type === "run.updated" &&
+      run.status !== "queued" &&
+      !isActiveRun(run) &&
+      !cancelledBeforeStart(run);
     if (!terminal && !run.outageHeld) continue;
     let queue = queues.get(run.threadId);
     if (!queue) {

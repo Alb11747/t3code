@@ -227,7 +227,8 @@ it.effect(
       const wake = queued("wake", 3);
       const notice = makeRun(threadId, RunId.make("notice"), now, {
         ordinal: 4,
-        status: "starting",
+        status: "running",
+        startedAt: now,
       });
       yield* sink.write({
         events: [
@@ -283,5 +284,43 @@ it.effect(
         ],
       });
       assert.isFalse((yield* store.getHeldQueuedRuns(threadId)).some((r) => r.outageHeld));
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect.each(["starting", "running"] as const)(
+  "restart cancellation preserves outage holds for an unaccepted %s notice",
+  (status) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("unaccepted-notice");
+      const prompt = makeRun(threadId, RunId.make("prompt"), now, { status: "queued" });
+      const notice = makeRun(threadId, RunId.make("notice"), now, { ordinal: 2, status });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("thread", makeThread(threadId, now)),
+          runEvent("prompt", "run.created", prompt),
+          runEvent("notice", "run.created", notice),
+        ],
+      });
+      yield* sink.write({
+        events: [runEvent("hold", "run.updated", { ...prompt, queueHeld: true, outageHeld: true })],
+      });
+      // Startup rewinds a running notice if the provider never accepted it.
+      yield* sink.write({
+        events: [
+          runEvent("cancel", "run.updated", {
+            ...notice,
+            status: "cancelled",
+            startedAt: null,
+            completedAt: now,
+          }),
+        ],
+      });
+      assert.deepEqual(
+        (yield* store.getHeldQueuedRuns(threadId)).map((r) => [r.id, r.outageHeld]),
+        [[prompt.id, true]],
+      );
     }).pipe(Effect.provide(layer)),
 );
