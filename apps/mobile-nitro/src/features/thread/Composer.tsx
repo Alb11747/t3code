@@ -1,5 +1,5 @@
 import { threadUsageAction } from "@t3tools/client-runtime/thread-usage";
-import { useThreadUsage } from "./ThreadUsage.fork.tsx";
+import { ThreadUsageCard, useThreadUsage } from "./ThreadUsage.fork.tsx";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -702,11 +702,12 @@ export const Composer = memo(function Composer(props: {
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const threadUsage = useThreadUsage(
     props.threadRef.environmentId,
     props.run ? props.threadRef.threadId : null,
+    () => setUsageOpenedAt(null),
   );
-  const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
@@ -1281,6 +1282,7 @@ export const Composer = memo(function Composer(props: {
     }
     if (local.offersUsageLimits && sending.length === 0 && isUsageLimitsCommand(text)) {
       clearDraft();
+      threadUsage.close();
       setUsageOpenedAt(Date.now());
       return;
     }
@@ -1680,6 +1682,12 @@ export const Composer = memo(function Composer(props: {
     MAX_INPUT_HEIGHT,
     Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
   );
+  const composerHeight =
+    composerBottom +
+    Math.max(minHeight, editorHeight + 2 * rowPaddingVertical + (expanded ? BUTTON : 0));
+  // A preserved command (e.g. with attachments) stays in the editor after Send.
+  // Give the report priority over that stale trigger until the user edits it.
+  const menuTrigger = editable && !(threadUsage.request && reportsUsage) ? trigger : null;
   const editorScrolls = textSize.height + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
 
   // apps/mobile's onPasteText: a paste too long for the draft becomes a text attachment.
@@ -1959,7 +1967,8 @@ export const Composer = memo(function Composer(props: {
       <ComposerCommandMenu
         threadRef={props.threadRef}
         draftKey={draftKey}
-        trigger={editable ? trigger : null}
+        trigger={menuTrigger}
+        composerHeight={composerHeight}
         atPromptStart={trigger !== null && isTriggerAtPromptStart(draft, trigger)}
         expandsSkillText={trigger?.kind === "skill" && draft[trigger.rangeStart] === ":"}
         hasThread={props.run !== undefined}
@@ -2063,7 +2072,14 @@ export const Composer = memo(function Composer(props: {
           onDismiss={() => setFreshSessionPending(composerKey, false)}
         />
       ) : null}
-      {threadUsage.card}
+      {threadUsage.request ? (
+        <ThreadUsageCard
+          request={threadUsage.request}
+          composerHeight={composerHeight}
+          hidden={menuTrigger !== null}
+          onClose={threadUsage.close}
+        />
+      ) : null}
       {usageOpenedAt === null ? null : (
         <ComposerUsageLimits
           threadRef={props.threadRef}

@@ -23,15 +23,18 @@ export function useThreadUsage(environmentId: EnvironmentId, threadId: ThreadId 
   return {
     open: () =>
       setRequest(createThreadUsageRequest(serverEnvironment.threadUsage, environmentId, threadId)),
-    card: current ? <ThreadUsageCard request={request} onClose={() => setRequest(null)} /> : null,
+    request: current ? request : null,
+    close: () => setRequest(null),
   };
 }
 
-function ThreadUsageCard({
+export function ThreadUsageCard({
   request,
+  maxHeight,
   onClose,
 }: {
   request: ThreadUsageRequest;
+  maxHeight: number;
   onClose: () => void;
 }) {
   const m = useMessages();
@@ -40,9 +43,9 @@ function ThreadUsageCard({
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
   return (
-    <View className="mb-2 overflow-hidden rounded-[20px] bg-card">
-      <View className="flex-row items-center gap-3 px-4 py-2">
-        <Text className="min-w-0 flex-1 text-base font-t3-bold text-foreground">
+    <View className="overflow-hidden rounded-[20px] bg-card" style={{ maxHeight }}>
+      <View className="h-[44px] shrink-0 flex-row items-center gap-3 px-4">
+        <Text numberOfLines={1} className="min-w-0 flex-1 text-base font-t3-bold text-foreground">
           {m(msg("Thread usage"))}
         </Text>
         {allowed && request.threadId !== null ? (
@@ -75,7 +78,11 @@ function ThreadUsageCard({
           />
         </Pressable>
       </View>
-      <ScrollView style={{ maxHeight: 218 }} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        style={{ flexGrow: 0, flexShrink: 1 }}
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+      >
         {threadUsageSections(result, allowed, m).map(({ title, body }) => (
           <View key={title} className="gap-1 px-4 pb-3">
             {title ? <Text className="text-sm font-t3-bold text-foreground">{title}</Text> : null}

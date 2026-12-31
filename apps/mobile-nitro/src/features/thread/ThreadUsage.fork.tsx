@@ -1,6 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   createThreadUsageRequest,
+  mobileUsagePanelHeight,
   noThreadUsageAccess,
   threadUsageSections,
   type ThreadUsageRequest,
@@ -8,7 +9,7 @@ import {
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
-import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, Text, useKeyboardInset, View } from "nitro-ui-renderer";
 import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -16,23 +17,51 @@ import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useSafeArea } from "../../ui/safeArea.ts";
+import { useScreenSize } from "./embedWidth.ts";
 
-export function useThreadUsage(environmentId: EnvironmentId, threadId: ThreadId | null) {
+// KeyboardInset lifts the composer by the docked keyboard overlap above its
+// bottom inset. Subscribe only in the visible panels, not in the editor.
+export function useComposerPanelHeight(composerHeight: number) {
+  const { height } = useScreenSize();
+  const { top } = useSafeArea("top");
+  const keyboardHeight = useKeyboardInset();
+  return mobileUsagePanelHeight({
+    screenHeight: height,
+    headerHeight: top,
+    keyboardHeight,
+    composerHeight,
+    gap: 6,
+  });
+}
+
+export function useThreadUsage(
+  environmentId: EnvironmentId,
+  threadId: ThreadId | null,
+  onOpen: () => void,
+) {
   const [request, setRequest] = useState<ThreadUsageRequest | null>(null);
   const current = request?.environmentId === environmentId && request.threadId === threadId;
   if (request && !current) setRequest(null);
   return {
-    open: () =>
-      setRequest(createThreadUsageRequest(serverEnvironment.threadUsage, environmentId, threadId)),
-    card: current ? <ThreadUsageCard request={request} onClose={() => setRequest(null)} /> : null,
+    open: () => {
+      onOpen();
+      setRequest(createThreadUsageRequest(serverEnvironment.threadUsage, environmentId, threadId));
+    },
+    request: current ? request : null,
+    close: () => setRequest(null),
   };
 }
 
-function ThreadUsageCard({
+export function ThreadUsageCard({
   request,
+  composerHeight,
+  hidden,
   onClose,
 }: {
   request: ThreadUsageRequest;
+  composerHeight: number;
+  hidden: boolean;
   onClose: () => void;
 }) {
   const m = useMessages();
@@ -41,9 +70,12 @@ function ThreadUsageCard({
   const atom = allowed ? request.atom : noThreadUsageAccess;
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
+  const maxHeight = useComposerPanelHeight(composerHeight);
+  // Keep the read mounted while suggestions temporarily borrow this space.
+  if (hidden) return null;
   return (
     <View
-      layout={{ marginLeft: 12, marginRight: 12, overflow: "hidden" }}
+      layout={{ marginLeft: 12, marginRight: 12, overflow: "hidden", maxHeight }}
       style={{ background: theme.groupedCard, cornerRadius: 20, cornerCurve: "continuous" }}
     >
       <View
@@ -53,15 +85,14 @@ function ThreadUsageCard({
           gap: 8,
           paddingLeft: 16,
           paddingRight: 12,
-          paddingTop: 8,
-          paddingBottom: 8,
+          height: 44,
         }}
       >
         <Text
           fontSize={16}
           fontWeight="medium"
           color={theme.foreground}
-          numberOfLines={0}
+          numberOfLines={1}
           layout={{ flex: 1 }}
         >
           {m(msg("Thread usage"))}
@@ -80,7 +111,7 @@ function ThreadUsageCard({
           <Icon name="xmark" size={16} color={theme.muted} />
         </Pressable>
       </View>
-      <ScrollView layout={{ flex: undefined, maxHeight: 218 }}>
+      <ScrollView layout={{ flex: undefined, flexShrink: 1 }}>
         <ScrollViewContent
           layout={{
             flexDirection: "column",

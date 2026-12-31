@@ -1,7 +1,6 @@
 import type { MobilePromptSuggestion } from "@t3tools/client-runtime/requested-prompt-suggestion";
 import { useRequestedPromptSuggestion } from "./useRequestedPromptSuggestion.fork";
 import { threadUsageAction } from "@t3tools/client-runtime/thread-usage";
-import { useThreadUsage } from "./ThreadUsage.fork";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -240,6 +239,7 @@ export interface ThreadComposerProps {
     followUp?: ComposerSendChoice,
     stillSendable?: () => boolean,
   ) => Promise<MessageId | null>;
+  readonly onShowThreadUsage: () => void;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
   readonly onHeightChange?: (height: number) => void;
@@ -440,10 +440,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     reportFailure: false,
   });
   // Updating a queued message saves `/usage-limits` as its text.
-  const threadUsage = useThreadUsage(
-    props.environmentId,
-    props.isDraft ? null : props.selectedThread.id,
-  );
   const usageLimitsOffered =
     queuedEdit === null &&
     selectedProviderStatus !== null &&
@@ -558,7 +554,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onChangeDraftMessage: props.onChangeDraftMessage,
     onThreadUsage:
       queuedEdit === null && draftAttachments.length === 0 && draftContext === undefined
-        ? threadUsage.open
+        ? props.onShowThreadUsage
         : undefined,
     offersUsageLimits: usageLimitsOffered,
     onUsageLimits:
@@ -874,7 +870,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       inFlightThreadIdsRef.current.delete(threadKey);
       if (!stillOnSourcePage()) return;
       if (usage === "consume") onChangeDraftMessage("");
-      threadUsage.open();
+      props.onShowThreadUsage();
       return;
     }
     if (
@@ -1093,7 +1089,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         style={{ maxWidth: props.contentMaxWidth }}
       >
         {props.draftControls}
-        {threadUsage.card}
         {showsCommandMenu || showDictationLevel ? (
           <ComposerPopoverAnchor passthrough={!showsCommandMenu}>
             <Animated.View

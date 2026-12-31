@@ -12,6 +12,24 @@ export const THREAD_USAGE_DESCRIPTION = msg(
   "Show tokens, API cost and plan estimates for this thread and its subagents",
 );
 
+// Limit the entire panel, including the fixed action row. The scrollable body gives
+// up space first, so even a very short viewport keeps Refresh and Close available.
+export function mobileUsagePanelHeight(input: {
+  readonly screenHeight: number;
+  readonly headerHeight: number;
+  readonly keyboardHeight: number;
+  readonly composerHeight: number;
+  readonly gap: number;
+}) {
+  const available =
+    input.screenHeight -
+    input.headerHeight -
+    input.keyboardHeight -
+    input.composerHeight -
+    2 * input.gap;
+  return Math.max(44, Math.min(Math.round(input.screenHeight * 0.4), available));
+}
+
 // Never pass the reserved command to a provider or save it to the queue. If it shares
 // the editor with other work, keep the entire draft available when the report closes.
 export function threadUsageAction(

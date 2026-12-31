@@ -237,6 +237,8 @@ import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
+import { mobileUsagePanelHeight } from "@t3tools/client-runtime/thread-usage";
+import { ThreadUsageCard, useThreadUsage } from "./ThreadUsage.fork";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
@@ -437,7 +439,6 @@ function ColumnWidth(props: { readonly width: number | null; readonly children: 
 }
 const USAGE_LIMITS_PANEL_GAP = 12;
 const FEED_END_GAP = 12;
-const USAGE_LIMITS_PANEL_MIN_HEIGHT = 44;
 
 const USER_INPUT_TOGGLE_TIMING = {
   duration: USER_INPUT_TOGGLE_DURATION_MS,
@@ -1278,6 +1279,10 @@ function ThreadDetailBody(
       { openQuestionCount: activeUserInputRequestId === null ? 0 : 1 },
       messages,
     ) !== null;
+  const threadUsage = useThreadUsage(
+    props.environmentId,
+    props.draftMode ? null : props.selectedThread.id,
+  );
   const [usageLimitsPanel, setUsageLimitsPanel] = useState<{
     readonly key: string;
     readonly threadKey: string;
@@ -1303,7 +1308,8 @@ function ThreadDetailBody(
           props.selectedThread.modelSelection.model,
         )
       : null;
-  const showUsageLimits = (report: UsageLimitsReport | null) =>
+  const showUsageLimits = (report: UsageLimitsReport | null) => {
+    if (report) threadUsage.close();
     setUsageLimitsPanel(
       report === null
         ? null
@@ -1313,7 +1319,12 @@ function ThreadDetailBody(
             now: Date.parse(report.createdAt),
           },
     );
+  };
   const dismissUsageLimits = () => setUsageLimitsPanel(null);
+  const showThreadUsage = () => {
+    dismissUsageLimits();
+    threadUsage.open();
+  };
   // Late sends clear only their originating thread's limits panel.
   const clearUsageLimitsFor = (threadKey: string) =>
     setUsageLimitsPanel((current) =>
@@ -1418,11 +1429,13 @@ function ThreadDetailBody(
   // The usage panel stacks with the composer and any approval card, so it gets
   // whatever room they leave below the header. Measured only while it is open
   // so typing in the composer does not re-render the screen.
-  const usageLimitsOpen = usageLimitsReport !== null && activeUserInputRequestId === null;
+  const usagePanelOpen =
+    (threadUsage.request !== null || usageLimitsReport !== null) &&
+    activeUserInputRequestId === null;
   const [usageLimitsLayout, setUsageLimitsLayout] = useState({ overlay: 0, panel: 0 });
   const handleComposerOverlayLayout = (event: LayoutChangeEvent) => {
     if (!questionInFlow) scheduleOnUI(measureComposerOverlay);
-    if (!usageLimitsOpen) return;
+    if (!usagePanelOpen) return;
     const overlay = event.nativeEvent.layout.height;
     setUsageLimitsLayout((current) =>
       current.overlay === overlay ? current : { ...current, overlay },
@@ -1436,18 +1449,14 @@ function ThreadDetailBody(
     usageLimitsLayout.overlay > 0
       ? usageLimitsLayout.overlay - usageLimitsLayout.panel
       : composerOverlapHeight;
-  // The floor keeps the close row on screen when the stack below leaves no room at all.
-  const usageLimitsMaxHeight = Math.max(
-    USAGE_LIMITS_PANEL_MIN_HEIGHT,
-    Math.min(
-      Math.round(screenAreaHeight * 0.4),
-      screenAreaHeight -
-        navigationHeaderHeight -
-        reservedKeyboardHeight -
-        overlayBesideUsageLimits -
-        USAGE_LIMITS_PANEL_GAP * 2,
-    ),
-  );
+  const usageLimitsMaxHeight = mobileUsagePanelHeight({
+    screenHeight: screenAreaHeight,
+    headerHeight: navigationHeaderHeight,
+    // Let the thread report expand again when the keyboard closes, especially in landscape.
+    keyboardHeight: threadUsage.request ? liveKeyboardHeight : reservedKeyboardHeight,
+    composerHeight: overlayBesideUsageLimits,
+    gap: USAGE_LIMITS_PANEL_GAP,
+  });
   // A toggle animates the card; a new request starts expanded at once.
   const userInputMotion = !userInputToggled
     ? "fresh"
@@ -2216,7 +2225,7 @@ function ThreadDetailBody(
                         />
                       </Animated.View>
                     ) : null}
-                    {usageLimitsReport && activeUserInputRequestId === null ? (
+                    {usagePanelOpen ? (
                       <Animated.View
                         className="shrink-0 px-4"
                         style={{ paddingBottom: USAGE_LIMITS_PANEL_GAP }}
@@ -2224,12 +2233,20 @@ function ThreadDetailBody(
                         entering={FadeInDown.duration(220)}
                         exiting={FadeOut.duration(140)}
                       >
-                        <ComposerUsageLimits
-                          report={usageLimitsReport}
-                          environmentId={props.environmentId}
-                          maxHeight={usageLimitsMaxHeight}
-                          onClose={dismissUsageLimits}
-                        />
+                        {threadUsage.request ? (
+                          <ThreadUsageCard
+                            request={threadUsage.request}
+                            maxHeight={usageLimitsMaxHeight}
+                            onClose={threadUsage.close}
+                          />
+                        ) : usageLimitsReport ? (
+                          <ComposerUsageLimits
+                            report={usageLimitsReport}
+                            environmentId={props.environmentId}
+                            maxHeight={usageLimitsMaxHeight}
+                            onClose={dismissUsageLimits}
+                          />
+                        ) : null}
                       </Animated.View>
                     ) : null}
                     {props.creationState?.kind === "failed" ? (
@@ -2457,6 +2474,7 @@ function ThreadDetailBody(
                         onStopThread={props.onStopThread}
                         onResumeQueue={props.onResumeQueue}
                         onSendMessage={handleSendMessage}
+                        onShowThreadUsage={showThreadUsage}
                         onShowUsageLimits={showUsageLimits}
                         canSwitchProvider={props.canSwitchThreadProvider}
                         onHeightChange={handleComposerHeightChange}

@@ -9,6 +9,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { composerRunsDraftLocally } from "./state/composerDispatch.ts";
 import {
   createThreadUsageRequest,
+  mobileUsagePanelHeight,
   threadUsageAction,
   threadUsageSections,
 } from "./threadUsage.fork.ts";
@@ -57,6 +58,27 @@ const data: ThreadUsage = {
   remote: 2,
   truncated: true,
 };
+
+it("fits the entire report above a docked keyboard and keeps the action row when space runs out", () => {
+  const phone = {
+    screenHeight: 568,
+    headerHeight: 64,
+    keyboardHeight: 290,
+    composerHeight: 72,
+    gap: 12,
+  };
+  expect(mobileUsagePanelHeight(phone)).toBe(118);
+  const landscape = {
+    screenHeight: 375,
+    headerHeight: 44,
+    keyboardHeight: 190,
+    composerHeight: 60,
+    gap: 6,
+  };
+  expect(mobileUsagePanelHeight(landscape)).toBe(69);
+  expect(mobileUsagePanelHeight({ ...landscape, composerHeight: 110 })).toBe(44);
+  expect(mobileUsagePanelHeight({ ...landscape, keyboardHeight: 0 })).toBe(150);
+});
 
 it("reserves exactly /thread-usage, even with an attachment or while editing a queued message", () => {
   const text = "  /thread-usage\n";

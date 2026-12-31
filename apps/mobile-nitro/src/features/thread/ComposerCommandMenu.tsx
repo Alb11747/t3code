@@ -1,3 +1,4 @@
+import { useComposerPanelHeight } from "./ThreadUsage.fork.tsx";
 import { THREAD_USAGE_DESCRIPTION } from "@t3tools/client-runtime/thread-usage";
 import {
   composerSearchQuery,
@@ -791,6 +792,7 @@ function Row(props: {
 }
 
 function MenuPopover(props: {
+  readonly composerHeight: number;
   readonly threadRef: ScopedThreadRef;
   readonly draftKey: string;
   readonly trigger: ComposerTrigger;
@@ -814,6 +816,7 @@ function MenuPopover(props: {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { trigger } = props;
+  const maxHeight = useComposerPanelHeight(props.composerHeight);
   const environmentId = props.threadRef.environmentId;
   const pathQuery = trigger.kind === "path" ? composerSearchQuery(trigger) : "";
   const pathSearch = usePathSearch(
@@ -962,7 +965,8 @@ function MenuPopover(props: {
           ? m(msg("Loading…"))
           : (pullRequestSearch.error ?? m(msg("No matching pull requests.")));
   if (items.length === 0 && pullRequestNotice === null) return null;
-  const label = groupLabel(trigger.kind, items, m)?.toUpperCase() ?? null;
+  // Keep at least one tappable row when the keyboard leaves no room for a heading.
+  const label = maxHeight < 76 ? null : (groupLabel(trigger.kind, items, m)?.toUpperCase() ?? null);
   // Mentions put their chip in the text and the record it names in the draft's context.
   const attach = (record: ComposerContextRecord) => {
     if (!addComposerDraftRecord(props.draftKey, record)) {
@@ -1050,7 +1054,7 @@ function MenuPopover(props: {
           ? { background: theme.glassFallback, borderWidth: 1, borderColor: theme.border }
           : {}),
       }}
-      layout={{ overflow: "hidden" }}
+      layout={{ overflow: "hidden", maxHeight }}
     >
       {Platform.OS === "android" ? null : (
         <LiquidGlassView
@@ -1072,7 +1076,7 @@ function MenuPopover(props: {
         </Text>
       )}
       {pullRequestNotice === null ? (
-        <ScrollView layout={{ flex: undefined, maxHeight: MAX_LIST_HEIGHT }}>
+        <ScrollView layout={{ flex: undefined, flexShrink: 1, maxHeight: MAX_LIST_HEIGHT }}>
           <ScrollViewContent>
             {items.map((item, index) => (
               <View key={item.id}>
@@ -1131,6 +1135,7 @@ export function useComposerWorkspace(
  */
 export const ComposerCommandMenu = memo(
   function ComposerCommandMenu(props: {
+    readonly composerHeight: number;
     readonly threadRef: ScopedThreadRef;
     /** The composer's draft, which mention records join. */
     readonly draftKey: string;
@@ -1185,6 +1190,7 @@ export const ComposerCommandMenu = memo(
     if (props.trigger === null) return null;
     return (
       <MenuPopover
+        composerHeight={props.composerHeight}
         threadRef={props.threadRef}
         draftKey={props.draftKey}
         trigger={props.trigger}
@@ -1216,6 +1222,7 @@ export const ComposerCommandMenu = memo(
       );
     }
     return (
+      previous.composerHeight === next.composerHeight &&
       previous.trigger === next.trigger &&
       previous.atPromptStart === next.atPromptStart &&
       previous.expandsSkillText === next.expandsSkillText &&
