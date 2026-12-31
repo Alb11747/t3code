@@ -740,6 +740,7 @@ const cutBatchedPrompt = Effect.fnUntraced(function* (
   trigger: "startup" | "shutdown",
   nativeTurnRef: OrchestrationV2ProviderTurn["nativeTurnRef"] = null,
   reporter?: ThreadId,
+  body = "The build is green.",
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
@@ -779,7 +780,7 @@ const cutBatchedPrompt = Effect.fnUntraced(function* (
     commandId: CommandId.make("fyi"),
     threadId,
     messageId: MessageId.make("fyi"),
-    text: "The build is green.",
+    text: body,
     attachments: [],
     inboxOnly: true,
     dispatchMode: { type: "queue_after_active" },
@@ -815,13 +816,13 @@ const cutBatchedPrompt = Effect.fnUntraced(function* (
 });
 
 /** Which run carried the FYI, or how it waits in the queue. */
-const fyiState = Effect.fnUntraced(function* (threadId: ThreadId) {
+const fyiState = Effect.fnUntraced(function* (threadId: ThreadId, messageId = "fyi") {
   const { messages, runs } = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(
     threadId,
   );
-  const run = runs.find((candidate) => candidate.userMessageId === "fyi")!;
+  const run = runs.find((candidate) => candidate.userMessageId === messageId)!;
   if (run.status !== "queued")
-    return `delivered with ${runs.findIndex(({ id }) => id === messages.find((message) => message.id === "fyi")!.runId)}`;
+    return `delivered with ${runs.findIndex(({ id }) => id === messages.find((message) => message.id === messageId)!.runId)}`;
   return run.deliveryUncertain === true ? "unconfirmed" : "waiting";
 });
 
@@ -876,6 +877,8 @@ it.effect("holds an FYI as unconfirmed when nothing resumes the turn that got it
 // A native turn ID proves that the old session got it, which does not help the new one.
 it.effect.each([
   ["no turn ID", null],
+  ["oversized FYI", null],
+  ["later FYI", null],
   ["a confirmed turn", { driver: adapter.driver, nativeId: "turn", strength: "strong" }],
   [
     "a confirmed report",
@@ -937,12 +940,42 @@ it.effect.each([
   } as ProviderAdapter.ProviderAdapter["Service"];
   return Effect.gen(function* () {
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-    const threadId = yield* cutBatchedPrompt("startup", row[1], row[2]);
+    const oversized = row[0] === "oversized FYI";
+    const threadId = yield* cutBatchedPrompt(
+      "startup",
+      row[1],
+      row[2],
+      oversized ? "x".repeat(100_000) : undefined,
+    );
+    if (row[0] === "later FYI") {
+      yield* (yield* Orchestrator.OrchestratorV2).dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: threadId,
+        commandId: CommandId.make("late"),
+        threadId,
+        messageId: MessageId.make("late"),
+        text: "Later news",
+        attachments: [],
+        inboxOnly: true,
+        dispatchMode: { type: "queue_after_active" },
+      });
+    }
     yield* worker.runOnce();
     assert.equal(yield* fyiState(threadId), "delivered with 0");
     yield* worker.runOnce();
     const prompt = yield* Deferred.await(prompted);
-    if (row[2] !== undefined) {
+    if (row[0] === "later FYI") {
+      assert.include(prompt, "The build is green.");
+      assert.notInclude(prompt, "Later news");
+      assert.equal(yield* fyiState(threadId, "late"), "waiting");
+      // The late FYI creates its own queued run before the replacement starts.
+      assert.equal(yield* fyiState(threadId), "delivered with 3");
+    } else if (oversized) {
+      assert.notInclude(prompt, "x".repeat(100_000));
+      assert.equal(yield* fyiState(threadId), "waiting");
+    } else if (row[2] !== undefined) {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const { turnItems } = yield* orchestrator.getThreadProjection(row[2]);
       assert.equal(prompt.split("The build is green.").length - 1, row[1] === null ? 0 : 1);

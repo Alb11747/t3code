@@ -115,6 +115,7 @@ import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
   handoffBudgets,
+  handoffByteCap,
   handoffWindow,
   attachmentTokenAllowance,
   estimateTextTokens,
@@ -3111,26 +3112,11 @@ export const layer: Layer.Layer<
           retryAttachments?: ReadonlyArray<ChatAttachment>,
         ) {
           const attachments = promptAttachments;
-          const restoredText =
-            restoredInboxRunIds.length === 0
-              ? []
-              : yield* restoredInboxText(
-                  projectionStore,
-                  run.threadId,
-                  restoredInboxRunIds,
-                  batchLeadPrefix(restartPrompt.firstPart),
-                );
-          return handoffBudgets({
+          const parts = [turnContext, userText, ...attachedTexts.map(({ text }) => text)];
+          const request = {
             tokenCap,
             modelContextWindow,
-            userText: [
-              turnContext,
-              userText,
-              ...attachedTexts.map(({ text }) => text),
-              ...restoredText,
-            ]
-              .filter(Boolean)
-              .join("\n\n"),
+            userText: parts.filter(Boolean).join("\n\n"),
             attachments:
               retryAttachments === undefined
                 ? attachments
@@ -3148,7 +3134,23 @@ export const layer: Layer.Layer<
             ...(retryAttachments === undefined
               ? {}
               : { retryPromptReserve: CLAUDE_AUTO_COMPACT_RESERVE_TOKENS }),
-          });
+          };
+          if (restoredInboxRunIds.length > 0) {
+            const restoredText = yield* restoredInboxText(
+              projectionStore,
+              run.threadId,
+              restoredInboxRunIds,
+              batchLeadPrefix(restartPrompt.firstPart),
+            );
+            const withInbox = handoffBudgets({
+              ...request,
+              userText: [...parts, ...restoredText].filter(Boolean).join("\n\n"),
+            });
+            // Leave the batch queued if it would crowd history out of the replacement.
+            if (withInbox.history === handoffByteCap(tokenCap)) return withInbox;
+            restoredInboxRunIds.length = 0;
+          }
+          return handoffBudgets(request);
         });
         return {
           sameNativeThread,
@@ -5312,7 +5314,11 @@ export const layer: Layer.Layer<
                     const current = yield* projectionStore.getRun(run.threadId, run.id);
                     if (current === undefined) return false as const;
                     const prepared = yield* prepareQueuedAgentReportDelivery({
-                      sizedHandoff: sizedHandoff || restoredInboxRunIds.length > 0,
+                      sizedHandoff:
+                        sizedHandoff ||
+                        (session.driver === "codex" &&
+                          resumeFellBack &&
+                          effectiveHandoffs.length > 0),
                       restoredInboxRunIds,
                       store: projectionStore,
                       sink: eventSink,
