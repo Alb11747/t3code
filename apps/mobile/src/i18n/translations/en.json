@@ -8194,5 +8194,12 @@
   "f485a657057c5959": "Clear the safety-margin override?",
   "c5abcb5a9ce2e7ef": "The normal safety margin applies again. New requests from this thread may wait or start on another account sooner.",
   "f94519fd78d083d2": "Change…",
-  "d5e46d72d3079326": "Run now can no longer be changed for this thread."
+  "d5e46d72d3079326": "Run now can no longer be changed for this thread.",
+  "489b402f5f6e5261": "This thread is not waiting for quota anymore.",
+  "650e071e7871bf12": "Lets the router use another account until this account resets (for an hour when the reset is unknown), then the thread waits for it again. Switching accounts writes the context to a new cache.",
+  "a2bd86af1cc8b3a6": "Pinned threads",
+  "f00059cf273f525c": "Waiting for quota",
+  "cd5e45260bd1e80a": "Run now skips the router's reserves for an account's waiting threads, each until its own reset. A thread can still move to another account once this one runs out.",
+  "3c898e11ee3e846f": "Safety-margin overrides",
+  "5996997756c1dd1b": "Run now can no longer be changed for this thread."
 }
