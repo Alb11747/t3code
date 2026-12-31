@@ -3,6 +3,8 @@ import type { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits"
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
+  type ThreadAccountChoice,
+  threadAccountChoiceStalls,
   type ThreadAccountPreview,
   type ThreadAccountRequestKind,
 } from "@t3tools/contracts/threadAccount.fork";
@@ -69,15 +71,17 @@ export function previewAccount(
 
 /** The switch and both confirmation actions must agree after a temporary pause expires. */
 export function accountMovePolicy(
-  choice: { readonly stall: boolean } | null,
+  choice: ThreadAccountChoice | null,
   resumed: boolean,
+  now: () => number,
   set: (account: RouterAccountAlias | null, wait: boolean, compactFirst: boolean) => void,
 ) {
   const waits = choice !== null && (choice.stall || resumed);
   return {
     waits,
+    // A native alert retains its original callbacks even after the switch re-renders at reset.
     move: (account: RouterAccountAlias | null, compactFirst = false) =>
-      set(account, waits, compactFirst),
+      set(account, choice !== null && threadAccountChoiceStalls(choice, now()), compactFirst),
   };
 }
 

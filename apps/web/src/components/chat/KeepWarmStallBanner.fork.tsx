@@ -5,6 +5,7 @@ import { msg, useGT, T } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  compactAndSwitchInput,
   keepWarmHoldActions,
   keepWarmHoldCopy,
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
@@ -207,16 +208,11 @@ function StallActions({
   }
 
   async function compactAndSwitch(account: UsageLimitSourceAccount) {
-    if (account.routerAlias === undefined) return;
+    if (!shell || account.routerAlias === undefined) return;
     setPending(true);
     const result = await setAccount({
       environmentId,
-      input: {
-        threadId,
-        account: account.routerAlias,
-        compactFirst: true,
-        requireCompaction: true,
-      },
+      input: compactAndSwitchInput(shell, account.routerAlias, Date.now()),
     });
     setPending(false);
     if (result._tag === "Failure") {

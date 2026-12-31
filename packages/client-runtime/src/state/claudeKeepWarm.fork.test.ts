@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   accountChangeWaitCopy,
+  compactAndSwitchInput,
   heldRunIsCompaction,
   keepWarmHoldActions,
   keepWarmHoldCopy,
@@ -379,6 +380,31 @@ describe("keepWarmHoldActions", () => {
     const loading = { hold: { ...pinHold, resetUnknown: true }, model: null, now: NOW };
     expect(keepWarmHoldActions({ ...loading, accounts: undefined }).stopTurn).toBe(false);
     expect(actionsFor({ ...pinHold, resetUnknown: true }, null).stopTurn).toBe(true);
+  });
+
+  it("carries only the active provider’s effective wait into compact and switch", () => {
+    const { sourceId, instanceId, accounts } = accountState(20);
+    const id = ThreadId.make("thread");
+    const modelSelection = { instanceId, model: "claude-opus-5-5" };
+    const account = accounts[1]!.routerAlias;
+    const choice = { sourceId, instanceId, account: accounts[0]!.routerAlias, stall: true };
+    const paused = { ...choice, stall: false, stallResumesAt: pinHold.resetAt };
+    for (const [accountChoice, now, stall] of [
+      [choice, NOW, true],
+      [{ ...choice, stall: false }, NOW, false],
+      [null, NOW, false],
+      [paused, NOW, false],
+      [paused, Date.parse(pinHold.resetAt), true],
+      [{ ...choice, instanceId: ProviderInstanceId.make("other") }, NOW, false],
+    ] as const) {
+      expect(compactAndSwitchInput({ id, modelSelection, accountChoice }, account, now)).toEqual({
+        threadId: id,
+        account,
+        stall,
+        compactFirst: true,
+        requireCompaction: true,
+      });
+    }
   });
 
   it("offers compact and switch for a large warm stall, to every other account", () => {

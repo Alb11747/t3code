@@ -181,7 +181,7 @@ export function ThreadAccountSection(props: {
       byAlias(account),
     );
   };
-  const { waits, move } = accountMovePolicy(choice, stallResumed, set);
+  const { waits, move } = accountMovePolicy(choice, stallResumed, Date.now, set);
   const pick = (account: UsageLimitSourceAccount | null) => {
     const alias = account?.routerAlias ?? null;
     if (alias === (choice?.account ?? null)) return;

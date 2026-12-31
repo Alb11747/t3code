@@ -1,7 +1,8 @@
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RouterAccountAlias } from "@t3tools/contracts/providerUsageLimits";
 import type { ThreadAccountPreview } from "@t3tools/contracts/threadAccount.fork";
-import { describe, expect, it } from "vite-plus/test";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
 import {
@@ -54,15 +55,47 @@ function setup() {
   };
 }
 
+const choice = { sourceId: UsageLimitSourceId.make("hub"), account: MAX, stall: false };
+const pausedChoice = { ...choice, stallResumesAt: "2026-12-31T12:00:00.000Z" };
+
 // https://github.com/Alb11747/t3code/issues/241
 it("keeps the resumed wait for immediate and compact-first moves", () => {
   const moves: Array<[RouterAccountAlias | null, boolean, boolean]> = [];
-  const policy = accountMovePolicy({ stall: false }, true, (...args) => moves.push(args));
+  const now = () => Date.parse(pausedChoice.stallResumesAt);
+  const policy = accountMovePolicy(pausedChoice, true, now, (...args) => moves.push(args));
   expect(policy.waits).toBe(true);
   policy.move(PRO);
   policy.move(PRO, true);
   expect(moves).toEqual([
     [PRO, true, false],
+    [PRO, true, true],
+  ]);
+});
+
+it("rechecks a paused wait when a native confirmation stays open across reset", () => {
+  const reset = Date.parse(pausedChoice.stallResumesAt);
+  let time = reset - 1;
+  const now = () => time;
+  const set = vi.fn();
+  const paused = accountMovePolicy(pausedChoice, false, now, set);
+  const disabled = accountMovePolicy(choice, false, now, set);
+  const absent = accountMovePolicy(null, false, now, set);
+  const enabled = accountMovePolicy({ ...choice, stall: true }, false, now, set);
+  expect(paused.waits).toBe(false);
+  const confirm = () => paused.move(PRO, true);
+  confirm();
+  time = reset;
+  confirm();
+  paused.move(PRO);
+  disabled.move(PRO, true);
+  absent.move(PRO, true);
+  enabled.move(PRO, true);
+  expect(set.mock.calls).toEqual([
+    [PRO, false, true],
+    [PRO, true, true],
+    [PRO, true, false],
+    [PRO, false, true],
+    [PRO, false, true],
     [PRO, true, true],
   ]);
 });

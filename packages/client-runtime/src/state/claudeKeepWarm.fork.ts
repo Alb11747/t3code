@@ -21,10 +21,15 @@ import {
 import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type ThreadAccountState,
+  threadAccountChoiceFor,
+  threadAccountChoiceStalls,
   ThreadAccountWaits,
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
 } from "@t3tools/contracts/threadAccount.fork";
-import type { UsageLimitSourceAccount } from "@t3tools/contracts/providerUsageLimits";
+import type {
+  RouterAccountAlias,
+  UsageLimitSourceAccount,
+} from "@t3tools/contracts/providerUsageLimits";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -521,6 +526,22 @@ export function queuedRunStatusLine(
 export type KeepWarmRunNow =
   | { readonly kind: "override"; readonly untilReset: boolean }
   | { readonly kind: "until_reset" };
+
+/** Read the wait at selection time, since a pause may expire while the menu is open. */
+export function compactAndSwitchInput(
+  thread: Pick<OrchestrationV2ThreadShell, "id" | "modelSelection" | "accountChoice">,
+  account: RouterAccountAlias,
+  now: number,
+) {
+  const choice = threadAccountChoiceFor(thread.accountChoice, thread.modelSelection.instanceId);
+  return {
+    threadId: thread.id,
+    account,
+    stall: choice !== null && threadAccountChoiceStalls(choice, now),
+    compactFirst: true,
+    requireCompaction: true,
+  } as const;
+}
 
 /** The actions a stall banner or card offers for a live (not released) hold. */
 export interface KeepWarmHoldActions {

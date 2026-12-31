@@ -349,8 +349,7 @@ function ThreadAccountPickerChip(
   function confirmMove(compactFirst: boolean) {
     setPendingMove(null);
     if (!pendingMove?.routerAlias) return;
-    const stall = compactFirst ? (choice?.stall ?? false) : waits;
-    void apply(pendingMove.routerAlias, stall, compactFirst);
+    void apply(pendingMove.routerAlias, waits, compactFirst);
   }
 
   const isOpen = open || externallyOpen;

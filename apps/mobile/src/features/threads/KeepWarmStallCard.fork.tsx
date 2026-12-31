@@ -5,6 +5,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   accountChangeWaitCopy,
   activeKeepWarmHold,
+  compactAndSwitchInput,
   heldRunIsCompaction,
   keepWarmHoldActions,
   keepWarmHoldCopy,
@@ -161,7 +162,7 @@ export function KeepWarmStallCard({
     setError(null);
     const result = await setAccount({
       environmentId,
-      input: { threadId: thread.id, account: alias, compactFirst: true, requireCompaction: true },
+      input: compactAndSwitchInput(thread, alias, Date.now()),
     });
     setPending(false);
     if (AsyncResult.isFailure(result)) {
