@@ -75,6 +75,7 @@ import { useWorkspaceState } from "../../state/workspace";
 import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import {
   useThreadListProjectFolders,
+  useScopedThreadMove,
   useThreadList,
   useThreadListSnoozePresets,
 } from "./useThreadList";
@@ -434,6 +435,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     reportFolders,
     toggledGroupKeys,
   });
+  const moveInList = useScopedThreadMove(moveThread, moveScope);
   const visibleThreads = visibleThreadListThreads(threadListItems);
   const { selectionMode, selectedThreadKeys, startSelection, toggleSelection, selectionBar } =
     useThreadListSelection({
@@ -722,9 +724,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onPinThread={pinThread}
             onUnpinThread={unpinThread}
             onSetThreadAutoSettle={setThreadAutoSettle}
-            onMoveThread={(thread, direction) =>
-              moveThread(thread, direction, { scope: moveScope })
-            }
+            onMoveThread={moveInList}
             onSwipeableClose={handleSwipeableClose}
             onSwipeableWillOpen={handleSwipeableWillOpen}
             simultaneousSwipeGesture={sidebarScrollGesture}

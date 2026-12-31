@@ -491,6 +491,49 @@ describe("mobile Leads and Needs you", () => {
     expect(ids(buildThreadListItems({ ...layout, pendingOrder }).items)).toEqual(["two", "one"]);
   });
 
+  it("keeps an optimistic Arrange move when a narrower filter hides another participant", () => {
+    const one = thread("one", { pinnedAt: NOW, pinOrderKey: "gn" });
+    const hidden = thread("hidden", {
+      environmentId: EnvironmentId.make("other"),
+      pinnedAt: NOW,
+      pinOrderKey: "nn",
+    });
+    const two = thread("two", { pinnedAt: NOW, pinOrderKey: "tn" });
+    const threads = [one, hidden, two];
+    const section = "pinned";
+    const ordered = getThreadListOrderedSection({ threads, section, now: NOW });
+    const pendingOrder = createPendingThreadOrder({
+      section,
+      ordered,
+      movedId: key("two"),
+      direction: { targetId: key("one"), placement: "before" },
+      assignments: [{ id: key("two"), orderKey: "bn" }],
+    });
+    const visible = { threads, now: NOW, environmentId, searchQuery: "", pendingOrder };
+    expect(ids(buildThreadListItems(visible).items)).toEqual(["two", "one"]);
+    // A broader view must not push unrelated pins to the bottom either.
+    const scoped = createPendingThreadOrder({
+      scope: { environmentId },
+      section,
+      ordered: [one, two],
+      movedId: key("two"),
+      direction: "up",
+      assignments: [{ id: key("two"), orderKey: "bn" }],
+    });
+    const broad = buildThreadListItems({
+      ...visible,
+      threads: [{ ...hidden, pinOrderKey: "an" }, one, two],
+      environmentId: null,
+      pendingOrder: scoped,
+    });
+    expect(ids(broad.items)).toEqual(["hidden", "two", "one"]);
+    // A real membership change still invalidates the optimistic order.
+    expect(ids(buildThreadListItems({ ...visible, threads: [one, two] }).items)).toEqual([
+      "one",
+      "two",
+    ]);
+  });
+
   it("moves between visible pins across a lead and holds the new order until confirmed", () => {
     const one = thread("one", { pinnedAt: NOW, pinOrderKey: "gn" });
     const two = thread("two", { pinnedAt: NOW, pinOrderKey: "tn" });

@@ -1377,6 +1377,10 @@ export function buildThreadListItems(input: {
           input.pendingOrder,
           getThreadListOrderedSection({
             ...input,
+            // Reconcile the original participants. A second list or a changed
+            // filter can legitimately show fewer rows while the move is pending.
+            environmentId: input.pendingOrder.scope?.environmentId ?? null,
+            projectRefs: input.pendingOrder.scope?.projectRefs ?? null,
             section: input.pendingOrder.section,
             foldLeadWorkers: input.reportFolders != null,
             pendingOrder: null,

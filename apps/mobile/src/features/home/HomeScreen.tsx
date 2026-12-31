@@ -81,6 +81,7 @@ import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message
 import { useThreadListSearchMatches } from "../threads/useThreadListSearchMatches";
 import {
   useThreadListProjectFolders,
+  useScopedThreadMove,
   useThreadList,
   useThreadListSnoozePresets,
 } from "../threads/useThreadList";
@@ -593,6 +594,7 @@ export function HomeScreen(props: HomeScreenProps) {
     reportFolders,
     toggledGroupKeys,
   });
+  const moveInList = useScopedThreadMove(handleMoveThread, moveScope);
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread, onNewThreadInProject } = props;
@@ -933,9 +935,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onPinThread={handlePinThread}
         onUnpinThread={handleUnpinThread}
         onSetThreadAutoSettle={handleSetThreadAutoSettle}
-        onMoveThread={(thread, direction) =>
-          handleMoveThread(thread, direction, { scope: moveScope })
-        }
+        onMoveThread={moveInList}
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}
         simultaneousSwipeGesture={homeScrollGesture}

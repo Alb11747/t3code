@@ -34,7 +34,27 @@ import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { resolveThreadListSnoozePresetsByEnvironment } from "./threadList";
-import { computeThreadMoveAvailability } from "./threadOrder";
+import {
+  computeThreadMoveAvailability,
+  type ThreadMoveDestination,
+  type ThreadOrderScope,
+} from "./threadOrder";
+import { useStableCallback } from "../../lib/useStableCallback";
+
+// A retained row can outlive its original filter. Keep a single handler for each
+// list and resolve its current scope only when the row actually asks to move.
+export function useScopedThreadMove(
+  move: (
+    thread: EnvironmentThreadShell,
+    direction: ThreadMoveDestination,
+    options: { readonly scope: ThreadOrderScope },
+  ) => Promise<boolean>,
+  scope: ThreadOrderScope,
+) {
+  return useStableCallback((thread: EnvironmentThreadShell, direction: ThreadMoveDestination) =>
+    move(thread, direction, { scope }),
+  );
+}
 
 /**
  * Screens' select handlers read the content-only key set; a fresh one per list rebuild gave

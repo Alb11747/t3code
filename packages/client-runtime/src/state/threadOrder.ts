@@ -464,9 +464,12 @@ export function applyPendingThreadOrder<T extends OrderRow>(
 ): T[] {
   if (pending == null || pending.section !== section) return [...rows];
   const rank = new Map(pending.orderedIds.map((id, index) => [id, index]));
-  return [...rows].sort(
-    (left, right) => (rank.get(rowId(left)) ?? Infinity) - (rank.get(rowId(right)) ?? Infinity),
-  );
+  // A retained list may show more projects than the one that started the move.
+  // Only replace positions occupied by participants in that move.
+  const ranked = rows.filter((row) => rank.has(rowId(row)));
+  ranked.sort((left, right) => rank.get(rowId(left))! - rank.get(rowId(right))!);
+  let next = 0;
+  return rows.map((row) => (rank.has(rowId(row)) ? ranked[next++]! : row));
 }
 
 export function threadDropLifecycle(
