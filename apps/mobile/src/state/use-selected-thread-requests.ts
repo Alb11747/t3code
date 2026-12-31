@@ -1,3 +1,4 @@
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Dialog from "../components/ui/Dialog";
 import { useMessages, msg } from "gt-react-native";
 
@@ -212,7 +213,10 @@ function collectAnsweredRequestDrafts(
   );
 }
 
-export function useSelectedThreadRequests() {
+export function useSelectedThreadRequests(
+  prompt?: { ref: ScopedThreadRef; request: PendingThreadRequests["userInputs"][number] } | null,
+) {
+  const helper = prompt?.ref;
   const m = useMessages();
   const respondToApproval = useAtomCommand(
     threadEnvironment.respondToApproval,
@@ -226,8 +230,20 @@ export function useSelectedThreadRequests() {
     threadEnvironment.dismissUserInput,
     "thread user input dismissal",
   );
-  const { selectedThread: selectedThreadShell } = useThreadSelection();
-  const pendingRequests = useSelectedThreadPendingRequests();
+  const { selectedThread } = useThreadSelection();
+  const mainRequests = useSelectedThreadPendingRequests();
+  const selectedThreadShell =
+    prompt === undefined
+      ? selectedThread
+      : helper
+        ? { environmentId: helper.environmentId, id: helper.threadId, modelSelection: undefined }
+        : null;
+  const pendingRequests =
+    prompt === undefined
+      ? mainRequests
+      : prompt
+        ? { approvals: [], userInputs: [prompt.request] }
+        : EMPTY_PENDING_REQUESTS;
   const userInputDraftsByRequestKey = useAtomValue(userInputDraftsByRequestKeyAtom);
   const userInputResponsesInFlight = useRef(new Set<string>());
   const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
@@ -333,7 +349,9 @@ export function useSelectedThreadRequests() {
         Dialog.alert(m(msg("Attachments are not ready")));
         return;
       }
-      if (
+      if (helper) {
+        if (attachmentDrafts[key]) clearComposerDraft(key);
+      } else if (
         !moveQuestionAttachmentsToThread(
           key,
           scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id),
@@ -345,7 +363,7 @@ export function useSelectedThreadRequests() {
     }
     // The typed text is the user's own words: keep it in the thread's draft, not nowhere.
     const displaced = setUserInputDraftOption(requestKey, question, value);
-    if (displaced) {
+    if (displaced && !helper) {
       const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
       setComposerDraftText(
         threadKey,

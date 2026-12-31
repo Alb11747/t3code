@@ -15,6 +15,7 @@ import {
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
 import type { MobilePromptSuggestion } from "@t3tools/client-runtime/requested-prompt-suggestion";
+import { assist, PromptAssist, usePromptQuestions } from "./PromptAssist.fork.tsx";
 import { useRequestedPromptSuggestion } from "./useRequestedPromptSuggestion.fork.ts";
 import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -110,6 +111,7 @@ import {
   attachmentSendBlockReason,
   type DraftAttachment,
   draftImportsPending,
+  draftAttachmentsAtom,
   pickDraftAttachments,
   previewDraftAttachments,
   readDraftAttachments,
@@ -124,8 +126,10 @@ import {
 } from "../../state/composerAttachments.ts";
 import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
+  addComposerDraftRecord,
   clearComposerDraft,
   composerDraftContext,
+  composerDraftsAtom,
   flushComposerDrafts,
   freshSessionAtom,
   keepUnsentMessage,
@@ -159,7 +163,12 @@ import {
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
-import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
+import {
+  pendingReviewCommentsAtom,
+  readPendingReviewComments,
+  replaceReviewComments,
+  takeReviewComments,
+} from "../../state/reviewComments.ts";
 import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
@@ -676,6 +685,10 @@ export const Composer = memo(function Composer(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const editor = useRef<ComposerEditorHandle | null>(null);
   const pillRow = useRef<ViewRef | null>(null);
+  const picks = useThreadPicks(props.threadRef);
+  const questions = usePromptQuestions(props.threadRef, !!props.run?.userInput, picks.projectId);
+  const dictionary = useAtomValue(preferencesAtom, (p) => p.speechCustomWords);
+  const activeQuestion = questions.selected?.request ?? props.run?.userInput;
   const composerKey = draftKeyOf(props.threadRef);
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
   // A queued message is edited in a draft of its own, so the thread's unsent one comes back after.
@@ -718,7 +731,6 @@ export const Composer = memo(function Composer(props: {
   });
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
   // Resolved once and shared, so the command menu and its hooks don't each subscribe again.
-  const picks = useThreadPicks(props.threadRef);
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined, picks);
   const { project, cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined, picks);
   // What the draft's `$skill` and `model:` mentions chip as.
@@ -1523,6 +1535,7 @@ export const Composer = memo(function Composer(props: {
     ) {
       return;
     }
+    if (queuedEdit === null) assist.sending(props.threadRef, text);
     sendInFlightRef.current = true;
     setSendInFlight(true);
     let handOffSucceeded = false;
@@ -1954,14 +1967,69 @@ export const Composer = memo(function Composer(props: {
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
-      {props.run?.userInput ? (
+      {queuedEdit === null ? (
+        <PromptAssist
+          input={{
+            ref: props.threadRef,
+            hasThread: props.run !== undefined,
+            projectId: picks.projectId,
+            runtimeMode: picks.runtimeMode,
+            modelSelection: picks.stored ?? picks.selection,
+            dictionary,
+            available: editable && connected && canOperate && !dictating,
+            get busy() {
+              return (
+                !!activeQuestion ||
+                importsPending ||
+                sendInFlightRef.current ||
+                handingOff ||
+                latestDraftKey.current !== draftKey
+              );
+            },
+            get selection() {
+              return selection.current;
+            },
+            get draftAtoms() {
+              return [
+                Atom.map(composerDraftsAtom, (drafts) => drafts[draftKey]),
+                draftAttachmentsAtom(draftKey),
+                pendingReviewCommentsAtom(props.threadRef),
+              ];
+            },
+            read: () => {
+              const saved = readComposerDraft(draftKey);
+              return {
+                revision: saved,
+                text: saved.text,
+                records: saved.records,
+                attachmentIds: readDraftAttachments(draftKey).map((item) => item.id),
+                pending: readPendingReviewComments(props.threadRef).map((entry) => entry.record),
+              };
+            },
+            replace: (next) => {
+              Atom.batch(() => {
+                for (const record of next.records) addComposerDraftRecord(draftKey, record);
+                if (next.pending?.length) replaceReviewComments(props.threadRef, next.pending);
+                replaceDraft(next.text);
+              });
+            },
+          }}
+        />
+      ) : null}
+      {questions.header}
+      {activeQuestion ? (
         <PendingUserInputCard
-          key={props.run.userInput.requestId}
-          threadRef={props.threadRef}
-          request={props.run.userInput}
+          key={
+            (questions.selected?.ref.threadId ?? props.threadRef.threadId) +
+            ":" +
+            activeQuestion.requestId
+          }
+          threadRef={questions.selected?.ref ?? props.threadRef}
+          request={activeQuestion}
+          promptHelper={!!questions.selected}
           canOperate={canOperate}
-          onStop={onStop}
-          composerShowsStop={showStop}
+          onStop={questions.selected ? () => assist.stop(props.threadRef) : onStop}
+          composerShowsStop={!questions.selected && showStop}
         />
       ) : null}
       {queuedEdit === null ? null : (

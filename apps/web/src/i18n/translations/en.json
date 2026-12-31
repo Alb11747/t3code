@@ -13264,5 +13264,11 @@
   "91a93eccb36c1980": "You can also remove the waiting message.",
   "c7339361069e827c": "Waiting for limit",
   "aa2b423a3dc01fb8": ["Waiting for limit · ", ["time"]],
-  "41205c2f80ac7c09": "Could not resume thread"
+  "41205c2f80ac7c09": "Could not resume thread",
+  "b445667f4e955a34": "Apply suggestion",
+  "a638aa34939ce357": "Add word",
+  "97412a50dca512b0": "Use unique terms and aliases of up to 50 characters, with at most eight aliases per word.",
+  "9a62474e5cbae002": "Clear a word to remove it.",
+  "8d6fe73fd5a35d6e": "Aliases",
+  "2af93aa73a3471ff": "Separate alternate spellings with commas."
 }

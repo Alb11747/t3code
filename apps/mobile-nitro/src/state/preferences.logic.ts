@@ -1,3 +1,4 @@
+import { SpeechCustomWords } from "@t3tools/contracts/speech";
 import {
   DEFAULT_THREAD_SWIPES,
   ThreadSwipePreferences,
@@ -302,6 +303,7 @@ const Preferences = Schema.Struct({
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
   /** apps/mobile's preferred microphone priority list. */
   microphones: Schema.Array(MicrophoneEntrySchema),
+  speechCustomWords: SpeechCustomWords,
   dictationEnabled: Schema.Boolean,
   rawAudioEnabled: Schema.NullOr(Schema.Boolean),
   /** Whether iOS Live Activities / Android ongoing agent activity updates are enabled. */
@@ -370,6 +372,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   reviewPrompt: null,
   connectDevicesSeenThrough: {},
   microphones: [],
+  speechCustomWords: [],
   dictationEnabled: true,
   rawAudioEnabled: null,
   liveActivitiesEnabled: true,
@@ -624,6 +627,9 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Array.isArray(record.microphones) && record.microphones.length > 0
         ? record.microphones.filter(cachedSchemaIs(MicrophoneEntrySchema))
         : DEFAULT_PREFERENCES.microphones,
+    speechCustomWords: cachedSchemaIs(SpeechCustomWords)(record.speechCustomWords)
+      ? record.speechCustomWords
+      : [],
     dictationEnabled: boolOr(record.dictationEnabled, DEFAULT_PREFERENCES.dictationEnabled),
     rawAudioEnabled:
       record.rawAudioEnabled === null || typeof record.rawAudioEnabled === "boolean"

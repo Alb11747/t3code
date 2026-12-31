@@ -8194,5 +8194,70 @@
   "f485a657057c5959": "Clear the safety-margin override?",
   "c5abcb5a9ce2e7ef": "The normal safety margin applies again. New requests from this thread may wait or start on another account sooner.",
   "f94519fd78d083d2": "Change…",
-  "d5e46d72d3079326": "Run now can no longer be changed for this thread."
+  "d5e46d72d3079326": "Run now can no longer be changed for this thread.",
+  "bfe26ebd9eb97d4f": "Default",
+  "b0c09cacb4876e52": "Clear to use the default instructions.",
+  "59359fd7d66a5739": "Prompt cleanup",
+  "fcb9346c725e7af3": "Clean up model",
+  "31c134788ccd2414": "Clean up instructions",
+  "b4a4041a1d09797c": "Help me write instructions",
+  "2feec8e476839202": "Use recent chat",
+  "4b009765e7f19908": "Sends a short excerpt of the chat to the Clean up model's provider.",
+  "f79cda8ff3d29516": "Protect code, links and paths",
+  "abb17836b4e100dd": "Clean up leaves them exactly as you typed them.",
+  "ff316c0ae1139c98": "Prompt helper",
+  "4f73bb754f116319": "Main agent",
+  "e169b445a1824e4a": "Switch",
+  "cd841add2ef467f5": "Hide activity",
+  "6a49c22382097a03": "Show activity",
+  "c60d3bbd3488f6dd": "This draft is too long.",
+  "d715064e93103cd0": "The model changed something it has to keep, such as code or a file.",
+  "74d33670b9e73631": "The helper finished without writing a message.",
+  "9ae98d3ec6a3536e": "The helper was stopped before it finished.",
+  "d7d74ac6a9f96f6a": "Stop",
+  "bcf43ae7b6c16ae5": "Cleaning up…",
+  "3f66754e9772c16f": "Help me write",
+  "e03dd869fd19d7f0": "You edited the draft in the meantime",
+  "dde8a7d665e59257": "Replace draft",
+  "763066c8033e5cd4": "Copy result",
+  "e871a2740cf53513": "Keep my draft",
+  "901d7604c95a90ca": "Message written",
+  "bc10e129eee91ec4": "Draft cleaned up",
+  "4724af4a05d749f4": [
+    "Leaves out ",
+    [
+      "from"
+    ]
+  ],
+  "800b99e77e75ff40": [
+    "Changes a file mention: ",
+    [
+      "from"
+    ],
+    " → ",
+    [
+      "to"
+    ],
+    " (file not found)"
+  ],
+  "d1e61bee1c3bb503": [
+    "Changes a file mention: ",
+    [
+      "from"
+    ],
+    " → ",
+    [
+      "to"
+    ]
+  ],
+  "b445667f4e955a34": "Apply suggestion",
+  "81fbb3078984a73a": "Clean up",
+  "f1550e9c44c3b8bf": "Refine again",
+  "747a2a601e144c99": "Text generation model",
+  "9775b623d682b2fd": "Personal dictionary",
+  "a638aa34939ce357": "Add word",
+  "97412a50dca512b0": "Use unique terms and aliases of up to 50 characters, with at most eight aliases per word.",
+  "9a62474e5cbae002": "Clear a word to remove it.",
+  "8d6fe73fd5a35d6e": "Aliases",
+  "2af93aa73a3471ff": "Separate alternate spellings with commas."
 }

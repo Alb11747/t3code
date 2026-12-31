@@ -345,6 +345,10 @@ describe("mobile task permissions", () => {
   });
   runThreadTaskPermissionsForkSuite({
     grant: () => state.grantedEnvironments.add("secondary"),
+    showQuestion: (request) => {
+      state.pendingRequests = { approvals: [], userInputs: [request] };
+    },
+    sentAnswers: () => state.answer.mock.calls.map(([input]) => input),
     editOnConfirmation: (text) =>
       state.confirmAccount.mockImplementationOnce(async () => {
         state.draft = { ...state.draft, text };

@@ -1,3 +1,4 @@
+import { PromptCleanupSettings } from "./PromptCleanupSettings.fork.tsx";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
   T3_TOOLS_TITLE,
@@ -797,6 +798,13 @@ export function ServerSettingsScreen() {
                 />
               </GroupedSection>
             ) : null}
+            {projectSelected ? null : (
+              <PromptCleanupSettings
+                targets={displayTargets}
+                disabledFor={disabledFor}
+                write={write}
+              />
+            )}
             {autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Auto-settle"))}>
                 <ToggleRow
