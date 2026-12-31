@@ -1,30 +1,20 @@
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { msg, useMessages } from "gt-react-native";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { uuidv4 as uuid } from "../../lib/uuid";
 import { alert } from "../../components/ui/Dialog";
 import { tryCopyTextWithHaptic as copyText } from "../../lib/copyTextWithHaptic";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useState } from "react";
-import {
-  createMobilePromptAssist,
-  type MobileAssistInput,
-} from "@t3tools/client-runtime/mobile-prompt-assist";
+import { type MobileAssistInput } from "@t3tools/client-runtime/mobile-prompt-assist";
 import { chooseAsker, type QuestionAsker } from "@t3tools/client-runtime/prompt-helper";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { threadEnvironment, environmentThreadDetails } from "../../state/threads";
-import { serverEnvironment } from "../../state/server";
 
-export const assist = createMobilePromptAssist(
-  appAtomRegistry,
-  threadEnvironment,
-  environmentThreadDetails,
-  serverEnvironment,
-  uuid,
-);
-
+import { assist } from "../../state/mobilePromptAssist.fork";
+export { assist };
 export function usePromptQuestions(
   ref: ScopedThreadRef,
   main: boolean,
@@ -83,6 +73,13 @@ export function PromptAssist({ input }: { input: MobileAssistInput }) {
     if (run && (!status?.question || run.projectId !== input.projectId)) assist.settle(input, m);
   }, [input, m, run, status]);
   const { actions, lines } = assist.presentation(input, run, m, copyText, alert);
+  const commands = actions.flatMap((action) => (action.command ? [action.command] : []));
+  const navigation = useNavigation();
+  const focused = useIsFocused();
+  useHardwareKeyboardCommand(focused ? commands : [], (command) => {
+    if (!navigation.isFocused()) return false;
+    actions.find((action) => action.command === command)?.onPress();
+  });
   if (status?.steps.length) {
     lines.push(...status.steps.slice(expanded ? -5 : -1));
     if (status.steps.length > 1)
@@ -105,7 +102,13 @@ export function PromptAssist({ input }: { input: MobileAssistInput }) {
       ))}
       <View className="flex-row flex-wrap items-center">
         {actions.map((action) => (
-          <Button key={action.label} size="compact" tone="text" {...action} />
+          <Button
+            key={action.label}
+            size="compact"
+            tone="text"
+            label={action.label}
+            onPress={action.onPress}
+          />
         ))}
       </View>
     </View>

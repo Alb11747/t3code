@@ -1,30 +1,18 @@
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands.ts";
 import { Text, View } from "nitro-ui-renderer";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { msg } from "gt-i18n";
 import { useMessages } from "../../i18n/messages.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
-import { randomUUID as uuid } from "../../platform/native.ts";
 import { alert, copyText } from "../../ui/uikit.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useState } from "react";
-import {
-  createMobilePromptAssist,
-  type MobileAssistInput,
-} from "@t3tools/client-runtime/mobile-prompt-assist";
+import { type MobileAssistInput } from "@t3tools/client-runtime/mobile-prompt-assist";
 import { chooseAsker, type QuestionAsker } from "@t3tools/client-runtime/prompt-helper";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { threadEnvironment, environmentThreadDetails } from "../../state/threads.ts";
-import { serverEnvironment } from "../../state/server.ts";
 
-export const assist = createMobilePromptAssist(
-  appAtomRegistry,
-  threadEnvironment,
-  environmentThreadDetails,
-  serverEnvironment,
-  uuid,
-);
-
+import { assist } from "../../state/mobilePromptAssist.fork.ts";
+export { assist };
 export function usePromptQuestions(
   ref: ScopedThreadRef,
   main: boolean,
@@ -70,6 +58,10 @@ export function PromptAssist({ input }: { input: MobileAssistInput }) {
     if (run && (!status?.question || run.projectId !== input.projectId)) assist.settle(input, m);
   }, [input, m, run, status]);
   const { actions, lines } = assist.presentation(input, run, m, copyText, alert);
+  const commands = actions.flatMap((action) => (action.command ? [action.command] : []));
+  useHardwareKeyboardCommand(commands, (command) => {
+    actions.find((action) => action.command === command)?.onPress();
+  });
   if (status?.steps.length) {
     lines.push(...status.steps.slice(expanded ? -5 : -1));
     if (status.steps.length > 1)
@@ -93,7 +85,13 @@ export function PromptAssist({ input }: { input: MobileAssistInput }) {
       ))}
       <View layout={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap" }}>
         {actions.map((action) => (
-          <Button key={action.label} compact tone="text" {...action} />
+          <Button
+            key={action.label}
+            compact
+            tone="text"
+            label={action.label}
+            onPress={action.onPress}
+          />
         ))}
       </View>
     </View>

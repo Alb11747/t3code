@@ -140,13 +140,13 @@ function fixture(initial: MobileDraft, reply = clean, driver = "claudeAgent") {
     modelSelection: selection,
     runtimeMode: "full-access",
     hasThread: true,
-    draftAtoms: [editor, attachments, comments],
+    draftAtoms: () => [editor, attachments, comments],
     read: () => draft,
     replace: (value) => {
       draft = value;
     },
     available: true,
-    busy: false,
+    busy: () => false,
     dictionary: [{ term: "Widget", aliases: ["widge"] }],
   };
   const run = () => registry.get(assist.run(ref));
@@ -203,6 +203,28 @@ function fixture(initial: MobileDraft, reply = clean, driver = "claudeAgent") {
 }
 
 describe("prompt-cleanup on mobile", () => {
+  it("captures the flushed edit and selection and abandons actions when the page changes", async () => {
+    using f = fixture({ ...empty, text: "old" });
+    let range = { start: 0, end: 3 };
+    await f.assist.start({ ...f.input, flush: async () => false }, "helper", mSource);
+    expect(f.calls).toEqual([]);
+    await f.assist.start(
+      {
+        ...f.input,
+        selection: () => range,
+        flush: async () => {
+          f.input.replace({ ...empty, text: "keep corrected" });
+          range = { start: 5, end: 14 };
+          return true;
+        },
+      },
+      "cleanup",
+      mSource,
+    );
+    expect(f.calls).toEqual([
+      { name: "cleanup", input: expect.objectContaining({ text: "corrected" }) },
+    ]);
+  });
   it("masks objects, shows the note and suggestion, then undoes text, chips and comments together", async () => {
     using f = fixture(reviewDraft);
     await f.assist.start(f.input, "cleanup", mSource);
@@ -335,6 +357,10 @@ describe("thread-usage with prompt assistance", () => {
     using f = fixture({ ...empty, text: "please edit" });
     const actions = f.present().actions;
     expect(actions.map((action) => action.label)).toEqual(["Clean up", "Help me write"]);
+    expect(actions.map((action) => action.command)).toEqual([
+      "composer.cleanUp",
+      "composer.helpMeWrite",
+    ]);
     f.input.replace({ ...empty, text: "  /thread-usage\n" });
     expect(f.present().actions).toEqual([]);
     for (const action of actions) action.onPress();
@@ -423,7 +449,7 @@ describe("prompt-helper on mobile", () => {
     expect(f.input.read()).toBe(empty);
     f.registry.set(f.requests, { userInputs: [] });
     f.settle();
-    f.assist.settle({ ...f.input, busy: true }, mSource);
+    f.assist.settle({ ...f.input, busy: () => true }, mSource);
     expect(f.input.read()).toBe(empty);
     f.settle();
     expect(f.input.read().text).toBe("Draft one");
@@ -494,6 +520,37 @@ describe("prompt-helper on mobile", () => {
     expect(f.calls).toEqual([]);
   });
 
+  it("keeps a pending helper on navigation or cancellation and disposes only the discarded draft", async () => {
+    using f = fixture(empty);
+    await f.assist.start({ ...f.input, hasThread: false, unsentKey: "draft-a" }, "helper", mSource);
+    f.registry.set(f.requests, { userInputs: [{ requestId, responseCapability: "live" }] });
+    const helper = f.status()!.ref.threadId;
+    const unmount = f.registry.mount(f.assist.run(ref));
+    unmount();
+    const task = { environmentId: ref.environmentId, draftKey: "draft-a" };
+    f.assist.onDraftDiscardDecision(task, false);
+    f.assist.onDraftDiscardDecision({ ...task, draftKey: "draft-b" }, true);
+    expect(f.status()?.question?.requestId).toBe(requestId);
+    expect(f.calls.some((c) => c.name === "stop" || c.name === "delete")).toBe(false);
+    f.assist.onDraftDiscardDecision(task, true);
+    expect(f.run()).toBeUndefined();
+    expect(f.calls).toContainEqual({ name: "stop", input: { threadId: helper } });
+    await expect
+      .poll(() => f.calls)
+      .toContainEqual({ name: "delete", input: { threadId: helper } });
+  });
+  it("keeps undo after a failed or cancelled send and clears it on success", async () => {
+    using f = fixture(empty);
+    await f.assist.start(f.input, "helper", mSource);
+    f.finish("a useful draft");
+    f.settle();
+    f.settle();
+    f.assist.sending(ref, f.input.read().text);
+    f.settle();
+    expect(f.present().actions.map((b) => b.label)).toContain("Undo");
+    f.assist.sent(ref);
+    expect(f.run()).toBeUndefined();
+  });
   it("creates an unsent draft's own helper and interrupts only that helper", async () => {
     using f = fixture(empty);
     await f.assist.start({ ...f.input, hasThread: false }, "helper", mSource);

@@ -910,6 +910,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     if (sent.value === null) return;
+    if (queuedEdit === null)
+      assist.sent({ environmentId: props.environmentId, threadId: props.selectedThread.id });
     if (isSkillReloadCommand(draftAtSend.text) && props.projectCwd) {
       void refreshProviders({
         environmentId: props.environmentId,
@@ -1175,7 +1177,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 !isSubmissionLocked &&
                 !isEditorLocked &&
                 !showDictationLevel,
-              get busy() {
+              busy: () => {
                 return (
                   props.promptQuestionOpen ||
                   !ownsActiveDraft() ||
@@ -1187,16 +1189,37 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               dictionary: AsyncResult.isSuccess(preferences)
                 ? (preferences.value.speechCustomWords ?? [])
                 : [],
-              get selection() {
+              selection: () => {
                 return captureComposerDraftInsertion(composerDraftKey);
               },
-              get draftAtoms() {
-                return [Atom.map(composerDraftsAtom, (drafts) => drafts[composerDraftKey])];
+              unsentKey: composerDraftKey,
+              flush: async () => {
+                const generation = readResetGeneration();
+                const stillOnSourcePage = watchShownPage();
+                const flushed = await inputRef.current?.flushPendingInput();
+                return (
+                  !!flushed &&
+                  stillOnSourcePage() &&
+                  !!inputRef.current &&
+                  generation === readResetGeneration() &&
+                  voiceInput.canApplySuggestion()
+                );
+              },
+              draftAtoms: () => {
+                return [
+                  Atom.map(composerDraftsAtom, (drafts) => {
+                    const saved = drafts[composerDraftKey];
+                    return JSON.stringify([
+                      saved?.text ?? "",
+                      saved?.context?.records ?? [],
+                      saved?.attachments.map((a) => a.id) ?? [],
+                    ]);
+                  }),
+                ];
               },
               read: () => {
                 const draft = getComposerDraftSnapshot(composerDraftKey);
                 return {
-                  revision: appAtomRegistry.get(composerDraftsAtom)[composerDraftKey] ?? null,
                   text: draft.text,
                   records: draft.context?.records ?? [],
                   attachmentIds: draft.attachments.map((item) => item.id),

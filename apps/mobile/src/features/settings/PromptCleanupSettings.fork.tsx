@@ -1,3 +1,7 @@
+import { useState } from "react";
+import { TextInput, View } from "react-native";
+import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
@@ -64,14 +68,17 @@ export function PromptCleanupSettings({
     title: string,
   ) => {
     const value = uniform(key);
-    return row(
-      title,
-      value === null ? m(msg("Mixed")) : value || m(msg("Default")),
-      disabledFor(key),
-      () =>
-        ui.prompt(title, value ?? "", m(msg("Clear to use the default instructions.")), (text) =>
-          write({ [key]: text.trim() }),
-        ),
+    return (
+      <InstructionEditor
+        key={JSON.stringify([
+          key,
+          targets.map((t) => [t.environment.environmentId, t.settings[key]]),
+        ])}
+        title={title}
+        value={value}
+        disabled={disabledFor(key)}
+        save={(text) => write({ [key]: text })}
+      />
     );
   };
   const toggle = (
@@ -136,5 +143,63 @@ export function PromptCleanupSettings({
           )
         : null}
     </SettingsSection>
+  );
+}
+
+function InstructionEditor({
+  title,
+  value,
+  disabled,
+  save,
+}: {
+  readonly title: string;
+  readonly value: string | null;
+  readonly disabled: boolean;
+  readonly save: (text: string) => void;
+}) {
+  const m = useMessages();
+  const [text, setText] = useState<string | null>(null);
+  const description = value === null ? m(msg("Mixed")) : value || m(msg("Default"));
+  const open = () => setText(value ?? "");
+  const cancel = () => setText(null);
+  if (text === null)
+    return (
+      <SettingsRow
+        icon="doc.text"
+        label={title}
+        value={description}
+        disabled={disabled}
+        onPress={open}
+      />
+    );
+  const trimmed = text.trim();
+  const canSave = !disabled && !(value === null && !trimmed) && trimmed !== value;
+  const commit = () => {
+    if (!canSave) return;
+    save(trimmed);
+    cancel();
+  };
+  const hint = value === null ? m(msg("Mixed")) : m(msg("Clear to use the default instructions."));
+  return (
+    <View className="gap-2 px-4 py-3">
+      <Text className="text-sm text-foreground-muted">{title}</Text>
+      <TextInput
+        accessibilityLabel={title}
+        multiline
+        autoFocus
+        scrollEnabled
+        textAlignVertical="top"
+        readOnly={disabled}
+        value={text}
+        onChangeText={setText}
+        placeholder={hint}
+        placeholderTextColorClassName="accent-foreground-muted"
+        className="max-h-40 min-h-24 min-w-0 font-sans text-base text-foreground"
+      />
+      <View className="flex-row flex-wrap items-center">
+        <Button label={m(msg("Save"))} size="compact" disabled={!canSave} onPress={commit} />
+        <Button label={m(msg("Cancel"))} size="compact" tone="text" onPress={cancel} />
+      </View>
+    </View>
   );
 }

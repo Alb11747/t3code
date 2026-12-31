@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPendingUserInputAnswers,
+  buildSkippedHelperAnswers,
   isPendingUserInputOptionSelected,
   resolvePendingUserInputAnswer,
   setPendingUserInputCustomAnswer,
@@ -159,4 +160,20 @@ describe("buildPendingUserInputAnswers", () => {
       }),
     ).toBeNull();
   });
+});
+
+it("lets the helper guess only unanswered questions, without bypassing pending attachments", () => {
+  const questions = [
+    { id: "one", options: [] },
+    { id: "two", options: [] },
+  ];
+  const drafts = { one: { customAnswer: "Keep this" } };
+  expect(buildPendingUserInputAnswers(questions, drafts)).toBeNull();
+  expect(buildSkippedHelperAnswers(questions, drafts)).toEqual({
+    one: "Keep this",
+    two: "Skipped. Use your best guess.",
+  });
+  expect(
+    buildSkippedHelperAnswers(questions, { ...drafts, two: { attachmentsBlocked: true } }),
+  ).toBeNull();
 });

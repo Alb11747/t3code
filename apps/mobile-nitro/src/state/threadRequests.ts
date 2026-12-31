@@ -1,5 +1,6 @@
 import {
   buildPendingUserInputAnswers,
+  buildSkippedHelperAnswers,
   type PendingUserInputDraftAnswer,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
@@ -182,8 +183,14 @@ export async function declineForSend(
   return declinePendingApprovals(approvals, respond);
 }
 
-export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {
-  const answers = buildPendingUserInputAnswers(
+export function submitUserInput(
+  ref: ThreadRef,
+  request: ThreadPendingUserInput,
+  mode: "answer" | "skipHelper" = "answer",
+) {
+  const buildAnswers =
+    mode === "skipHelper" ? buildSkippedHelperAnswers : buildPendingUserInputAnswers;
+  const answers = buildAnswers(
     request.questions,
     userInputDrafts(appAtomRegistry.get(userInputDraftsAtom), ref, request),
   );

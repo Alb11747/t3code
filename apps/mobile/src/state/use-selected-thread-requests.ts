@@ -50,6 +50,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { environmentThreadDetails, threadEnvironment } from "./threads";
 import {
   buildPendingUserInputAnswers,
+  buildSkippedHelperAnswers,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
@@ -424,12 +425,16 @@ export function useSelectedThreadRequests(
     return result;
   };
 
-  const onSubmitUserInput = async () => {
+  const submitUserInput = async (skip: boolean) => {
+    const answers =
+      skip && helper && activePendingUserInput
+        ? buildSkippedHelperAnswers(activePendingUserInput.questions, activePendingUserInputDrafts)
+        : activePendingUserInputAnswers;
     if (
       !selectedThreadShell ||
       !activePendingUserInput ||
       activePendingUserInput.responseCapability === "not_resumable" ||
-      !activePendingUserInputAnswers ||
+      !answers ||
       !readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
@@ -489,7 +494,7 @@ export function useSelectedThreadRequests(
       input: {
         threadId: selectedThreadShell.id,
         requestId: activePendingUserInput.requestId,
-        answers: activePendingUserInputAnswers,
+        answers,
         ...questionAnswerModel(activePendingUserInput, selectedThreadShell.modelSelection, pick),
         ...(attachmentsByQuestionId.size > 0
           ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
@@ -544,7 +549,8 @@ export function useSelectedThreadRequests(
     onRespondToApproval,
     onSelectUserInputOption,
     onChangeUserInputCustomAnswer,
-    onSubmitUserInput,
+    onSubmitUserInput: () => submitUserInput(false),
+    onSkipHelper: () => submitUserInput(true),
     onDismissUserInput,
   };
 }

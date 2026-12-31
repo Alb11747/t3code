@@ -209,14 +209,16 @@ export interface MobileAssistInput {
   readonly hasThread: boolean;
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
+  readonly unsentKey?: string;
+  readonly flush?: () => Promise<boolean>;
   /** Per-draft subscriptions catch edits even when the store returns to the same empty value. */
-  readonly draftAtoms: ReadonlyArray<Atom.Atom<unknown>>;
+  readonly draftAtoms: () => ReadonlyArray<Atom.Atom<unknown>>;
   readonly read: () => MobileDraft;
   readonly replace: (draft: MobileDraft) => void;
-  readonly selection?: { start: number; end: number } | null;
+  readonly selection?: () => { start: number; end: number } | null | undefined;
   readonly dictionary: SpeechCustomWords;
   readonly available: boolean;
-  readonly busy: boolean;
+  readonly busy: () => boolean;
 }
 
 /** A local report neither sends a message nor supplies material for a prompt model. */
@@ -240,6 +242,9 @@ export function createMobilePromptAssist(
 ) {
   // A run outlives its composer, including a switch to another thread.
   const runs = Atom.make<ReadonlyMap<string, Run>>(new Map()).pipe(Atom.keepAlive);
+  // A new chat's temporary thread ID can change when its screen is reopened.
+  // Match a confirmed discard using the persisted draft key and the environment.
+  const unsent = new Map<string, { draftKey: string; ref: ScopedThreadRef }>();
   const current = (key: string) => registry.get(runs).get(key);
   // A draft may return to the same empty value after an edit, an attachment
   // removal or a send. Stop observing on the first mutation or terminal state.
@@ -251,16 +256,22 @@ export function createMobilePromptAssist(
   };
   function watch(key: string, input: MobileAssistInput) {
     changed(key);
+    if (!input.hasThread && input.unsentKey) {
+      unsent.set(key, { draftKey: input.unsentKey, ref: input.ref });
+    }
     watching.set(
       key,
-      input.draftAtoms.map((source) => registry.subscribe(source, () => changed(key))),
+      input.draftAtoms().map((source) => registry.subscribe(source, () => changed(key))),
     );
   }
   const write = (key: string, run: Run | null) => {
     if (!run || run.phase === "failed" || run.phase === "applied") changed(key);
     const next = new Map(registry.get(runs));
     if (run) next.set(key, run);
-    else next.delete(key);
+    else {
+      next.delete(key);
+      unsent.delete(key);
+    }
     registry.set(runs, next);
   };
   const unchanged = (key: string, a: MobileDraft, before: MobileDraft) =>
@@ -269,7 +280,23 @@ export function createMobilePromptAssist(
     if (isLocalReport(text)) return;
     const key = threadKey(ref);
     changed(key);
-    if (current(key)?.phase === "applied") stop(ref);
+    // Keep Undo through a cancelled account confirmation or failed upload.
+    // The composer clears applied results only on a successful handoff.
+  }
+  function sent(ref: ScopedThreadRef) {
+    if (current(threadKey(ref))?.phase === "applied") stop(ref);
+  }
+  function onDraftDiscardDecision(
+    {
+      environmentId,
+      draftKey,
+    }: { readonly environmentId: ScopedThreadRef["environmentId"]; readonly draftKey: string },
+    confirmed: boolean,
+  ) {
+    if (!confirmed) return;
+    for (const item of unsent.values()) {
+      if (item.ref.environmentId === environmentId && item.draftKey === draftKey) stop(item.ref);
+    }
   }
   const state = Atom.family((key: string) => Atom.map(runs, (map) => map.get(key)));
   const progress = Atom.family((key: string) =>
@@ -381,10 +408,13 @@ export function createMobilePromptAssist(
   async function start(input: MobileAssistInput, action: "cleanup" | "helper", m: Resolve) {
     const key = threadKey(input.ref);
     const old = current(key);
+    // Native autocorrection can still be ahead of the JS store on the initiating tap.
+    // Do not capture text or a selection until the same page acknowledges its edit.
+    if (input.flush && (!(await input.flush()) || current(key) !== old)) return;
     const allowed = options(input);
     if (
       !input.available ||
-      input.busy ||
+      input.busy() ||
       !allowed[action] ||
       old?.phase === "helper" ||
       old?.phase === "cleanup"
@@ -401,7 +431,7 @@ export function createMobilePromptAssist(
     if (before.text.length > PROMPT_CLEANUP_MAX_CHARS) return tooLong();
     const capture = captureDraft(
       before,
-      action === "cleanup" ? (input.selection ?? undefined) : undefined,
+      action === "cleanup" ? (input.selection?.() ?? undefined) : undefined,
       action === "cleanup" && settings?.promptCleanupProtectsCode !== false,
     );
     const objects = promptObjectLegend(capture.masked.objects);
@@ -543,7 +573,7 @@ export function createMobilePromptAssist(
       });
       return;
     }
-    if (!input.available || input.busy) return;
+    if (!input.available || input.busy()) return;
     if (run.phase === "ready" && unchanged(key, input.read(), run.before)) {
       input.replace(run.edit.after);
       write(key, { ...run, phase: "applied", edit: { ...run.edit, after: input.read() } });
@@ -568,7 +598,7 @@ export function createMobilePromptAssist(
       else stop(input.ref);
       return;
     }
-    if (!input.available || input.busy) return;
+    if (!input.available || input.busy()) return;
     const before = input.read();
     if (
       run.phase === "ready" &&
@@ -600,10 +630,12 @@ export function createMobilePromptAssist(
     show: (title: string, message: string) => void,
   ) {
     const key = threadKey(input.ref);
-    const actions: Array<{ label: string; onPress: () => void }> = [];
+    type Command = "composer.cleanUp" | "composer.helpMeWrite";
+    const actions: Array<{ label: string; onPress: () => void; command?: Command }> = [];
     const lines: string[] = [];
     if (run && run.projectId !== input.projectId) return { actions, lines };
-    const add = (label: string, onPress: () => void) => actions.push({ label, onPress });
+    const add = (label: string, onPress: () => void, command?: Command) =>
+      actions.push({ label, onPress, ...(command ? { command } : {}) });
     const stopAction = () =>
       add(m(msg("Stop")), () => {
         if (current(key) === run) stop(input.ref);
@@ -613,7 +645,7 @@ export function createMobilePromptAssist(
       stopAction();
       return { actions, lines };
     }
-    if (!input.available || input.busy) return { actions, lines };
+    if (!input.available || input.busy()) return { actions, lines };
     const dismiss = () => {
       if (run) apply(input, run, "dismiss");
     };
@@ -662,7 +694,7 @@ export function createMobilePromptAssist(
       }
       add(m(msg("Dismiss")), dismiss);
     } else if (!local && cleanup && (before.text.trim() || before.pending?.length)) {
-      add(m(msg("Clean up")), () => void start(input, "cleanup", m));
+      add(m(msg("Clean up")), () => void start(input, "cleanup", m), "composer.cleanUp");
     }
     if (
       !local &&
@@ -672,6 +704,7 @@ export function createMobilePromptAssist(
       add(
         run?.helper && before.text.trim() ? m(msg("Refine again")) : m(msg("Help me write")),
         () => void start(input, "helper", m),
+        "composer.helpMeWrite",
       );
     }
     return { actions, lines };
@@ -682,6 +715,8 @@ export function createMobilePromptAssist(
     progress: (ref: ScopedThreadRef) => progress(threadKey(ref)),
     start,
     sending,
+    sent,
+    onDraftDiscardDecision,
     stop,
     settle,
     apply,

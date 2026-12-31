@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
@@ -11,7 +12,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { prompt, alert, chooseOption } from "../../ui/uikit.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { ChoiceRow, ToggleRow } from "./controls.tsx";
+import { ActionRow, FieldRow, ChoiceRow, ToggleRow } from "./controls.tsx";
 import { type ScopedMobileSettingsTarget, uniformMobileSetting } from "./scopedServerSettings.ts";
 export function PromptCleanupSettings({
   targets,
@@ -63,14 +64,17 @@ export function PromptCleanupSettings({
     title: string,
   ) => {
     const value = uniform(key);
-    return row(
-      title,
-      value === null ? m(msg("Mixed")) : value || m(msg("Default")),
-      disabledFor(key),
-      () =>
-        ui.prompt(title, value ?? "", m(msg("Clear to use the default instructions.")), (text) =>
-          write({ [key]: text.trim() }),
-        ),
+    return (
+      <InstructionEditor
+        key={JSON.stringify([
+          key,
+          targets.map((t) => [t.environment.environmentId, t.settings[key]]),
+        ])}
+        title={title}
+        value={value}
+        disabled={disabledFor(key)}
+        save={(text) => write({ [key]: text })}
+      />
     );
   };
   const toggle = (
@@ -134,5 +138,56 @@ export function PromptCleanupSettings({
           )
         : null}
     </GroupedSection>
+  );
+}
+
+function InstructionEditor({
+  title,
+  value,
+  disabled,
+  save,
+}: {
+  readonly title: string;
+  readonly value: string | null;
+  readonly disabled: boolean;
+  readonly save: (text: string) => void;
+}) {
+  const m = useMessages();
+  const [text, setText] = useState<string | null>(null);
+  const description = value === null ? m(msg("Mixed")) : value || m(msg("Default"));
+  const open = () => setText(value ?? "");
+  const cancel = () => setText(null);
+  if (text === null)
+    return (
+      <ChoiceRow
+        title={title}
+        description={description}
+        disabled={disabled}
+        selected={false}
+        onPress={open}
+      />
+    );
+  const trimmed = text.trim();
+  const canSave = !disabled && !(value === null && !trimmed) && trimmed !== value;
+  const commit = () => {
+    if (!canSave) return;
+    save(trimmed);
+    cancel();
+  };
+  const hint = value === null ? m(msg("Mixed")) : m(msg("Clear to use the default instructions."));
+  return (
+    <>
+      <FieldRow
+        label={title}
+        placeholder={hint}
+        multiline
+        autoFocus
+        disabled={disabled}
+        defaultValue={value ?? ""}
+        onChange={setText}
+      />
+      <ActionRow icon="checkmark" title={m(msg("Save"))} disabled={!canSave} onPress={commit} />
+      <ActionRow icon="xmark" title={m(msg("Cancel"))} onPress={cancel} />
+    </>
   );
 }

@@ -571,6 +571,19 @@ export function PendingUserInputCard(props: {
         </View>
         {stop}
       </View>
+      {props.promptHelper && answers === null ? (
+        <Button
+          label={m(msg("Skip, use best guess"))}
+          tone="text"
+          fullWidth
+          disabled={
+            !props.canOperate ||
+            disabled ||
+            Object.values(drafts).some((draft) => draft.attachmentsBlocked)
+          }
+          onPress={() => void submitUserInput(props.threadRef, request, "skipHelper")}
+        />
+      ) : null}
       {request.dismissible ? (
         <Button
           label={m(msg("Dismiss without answering"))}

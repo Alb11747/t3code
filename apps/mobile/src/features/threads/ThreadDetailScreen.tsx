@@ -2336,6 +2336,7 @@ function ThreadDetailBody(
                             onSelectOption={props.onSelectUserInputOption}
                             onChangeCustomAnswer={props.onChangeUserInputCustomAnswer}
                             onSubmit={props.onSubmitUserInput}
+                            {...(question.selected ? { onSkip: helper.onSkipHelper } : {})}
                             onDismiss={props.onDismissUserInput}
                           />
                         ) : null}

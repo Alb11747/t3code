@@ -1375,6 +1375,7 @@ export const Composer = memo(function Composer(props: {
       const serverRemoved =
         appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId)) === null;
       if (failure === null || serverRemoved) {
+        assist.sent(props.threadRef);
         discardAttachmentFiles(sending);
         // A kill before the delayed save would bring the sent message back as a draft.
         void flushComposerDrafts();
@@ -1399,6 +1400,7 @@ export const Composer = memo(function Composer(props: {
       });
       if (failure === undefined) return;
       if (failure === null) {
+        assist.sent(props.threadRef);
         release();
         return true;
       }
@@ -1977,7 +1979,7 @@ export const Composer = memo(function Composer(props: {
             modelSelection: picks.stored ?? picks.selection,
             dictionary,
             available: editable && connected && canOperate && !dictating,
-            get busy() {
+            busy: () => {
               return (
                 !!activeQuestion ||
                 importsPending ||
@@ -1986,13 +1988,16 @@ export const Composer = memo(function Composer(props: {
                 latestDraftKey.current !== draftKey
               );
             },
-            get selection() {
+            selection: () => {
               return selection.current;
             },
-            get draftAtoms() {
+            unsentKey: draftKey,
+            draftAtoms: () => {
               return [
                 Atom.map(composerDraftsAtom, (drafts) => drafts[draftKey]),
-                draftAttachmentsAtom(draftKey),
+                Atom.map(draftAttachmentsAtom(draftKey), (files) =>
+                  JSON.stringify(files.map((file) => file.id)),
+                ),
                 pendingReviewCommentsAtom(props.threadRef),
               ];
             },
