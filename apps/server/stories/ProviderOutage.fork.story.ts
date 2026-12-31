@@ -26,6 +26,7 @@ const queue = [
 const drain = [Story.turnStarts(t, "human"), completed, Story.turnStarts(t, /agent/), completed];
 
 type Boundary =
+  | "lost-reaction"
   | "steer"
   | "mixed"
   | "uncertain"
@@ -50,6 +51,10 @@ function fixture(boundary: Boundary = "normal") {
       db = store;
       return {
         ...store,
+        // Startup does not replay historical terminal reactions. Hide the queue
+        // from the async reactor only, leaving the transaction's own store intact.
+        getHeldQueuedRuns:
+          boundary === "lost-reaction" ? () => Effect.succeed([]) : store.getHeldQueuedRuns,
         getThreadRecords: Effect.fnUntraced(function* (threadId, fields, filter) {
           if (reject && filter?.recentCommandRuns !== undefined) {
             reject = false;
@@ -261,14 +266,15 @@ it.effect("a completed notice still releases unattended MCP work without a held 
   );
 });
 
-it.effect.each([false, true])(
-  "an answer during an outage follows its queue (stopped=%s)",
-  (stopped) => {
-    const { story, recover } = fixture();
+it.effect.each(["outage", "stopped outage", "stopped"] as const)(
+  "an idle card answer starts without releasing the queue (%s)",
+  (mode) => {
+    const { story } = fixture();
     return story(
-      Story.runningTurn(t, "first"),
-      Story.when(Thread.queue(t, "human")),
-      ...(stopped ? [Story.when(Thread.stop(t)), Story.turnInterrupts(t), ...notice] : []),
+      ...queue,
+      ...(mode === "outage"
+        ? []
+        : [Story.when(Thread.stop(t)), Story.turnInterrupts(t), ...notice]),
       Story.emit(
         Provider.userInputRequest(t, {
           id: "question",
@@ -276,21 +282,17 @@ it.effect.each([false, true])(
           question: "Question?",
         }),
       ),
-      offline,
+      mode === "stopped" ? completed : offline,
       Story.when(Thread.respond(t, "question", { answers: { "question-1": "Blue" } })),
+      Story.turnStarts(t, /Blue/),
+      completed,
       Story.projection(t, (p) => {
         const held = p.runs.filter((r) => r.status === "queued" && r.queueHeld);
         assert.lengthOf(held, 2);
-        assert.isTrue(held.every((r) => !!r.outageHeld === !stopped));
+        assert.isTrue(held.every((r) => !!r.outageHeld === (mode === "outage")));
       }),
-      recover,
-      Story.turnStarts(t, continuation),
-      completed,
-      ...(stopped ? [Story.when(Thread.resumeQueue(t))] : []),
-      Story.turnStarts(t, "human"),
-      completed,
-      Story.turnStarts(t, /Blue/),
-      completed,
+      Story.when(Thread.resumeQueue(t)),
+      ...drain,
     );
   },
 );
@@ -344,25 +346,28 @@ it.effect("a held steer stays behind the outage continuation", () => {
   );
 });
 
-it.effect("a different failure takes over a queue already held by an outage", () => {
-  const { story, recover } = fixture();
-  return story(
-    ...queue,
-    offline,
-    ...notice,
-    Story.emit(Provider.turnFailed(t, { message: "refused", class: "provider_error" })),
-    ...notice,
-    offline,
-    recover,
-    Story.turnStarts(t, continuation),
-    completed,
-    Story.projection(t, (p) =>
-      assert.lengthOf(
-        p.runs.filter((r) => r.queueHeld && !r.outageHeld),
-        2,
+it.effect.each(["normal", "lost-reaction"] as const)(
+  "a different failure takes over a queue already held by an outage (%s)",
+  (mode) => {
+    const { story, recover } = fixture(mode);
+    return story(
+      ...queue,
+      offline,
+      ...notice,
+      Story.emit(Provider.turnFailed(t, { message: "refused", class: "provider_error" })),
+      ...notice,
+      offline,
+      recover,
+      Story.turnStarts(t, continuation),
+      completed,
+      Story.projection(t, (p) =>
+        assert.lengthOf(
+          p.runs.filter((r) => r.queueHeld && !r.outageHeld),
+          2,
+        ),
       ),
-    ),
-    Story.when(Thread.resumeQueue(t)),
-    ...drain,
-  );
-});
+      Story.when(Thread.resumeQueue(t)),
+      ...drain,
+    );
+  },
+);

@@ -6310,47 +6310,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // A hold waits for a person to review what they queued. Nobody reviews messages from agents,
   // the server or scheduled tasks, so a later completed run releases those unless it was stopped.
-  const reconcileQueueHolds = Effect.fn("Orchestrator.reconcileQueueHolds")(function* (
+  const releaseUnattendedHolds = Effect.fn("Orchestrator.releaseUnattendedHolds")(function* (
     threadId: ThreadId,
-    ended: OrchestrationV2Run,
+    completedRunId: RunId,
   ) {
     const held = (yield* projectionStore.getHeldQueuedRuns(threadId)).filter(
       (run) => run.deliveryUncertain !== true,
     );
     if (held.length === 0) return;
-    // A failure can take over an already held queue. canStartQueuedRun skips it,
-    // so no later promotion would record the change of ownership.
-    if (ended.status === "failed") {
-      const owned = held.filter((run) => run.outageHeld);
-      if (owned.length === 0) return;
-      const { runs, turnItems } = yield* projectionStore.getThreadRecords(
-        threadId,
-        ["runs", "turnItems"],
-        {
-          recentCommandRuns: { omitOlderCompletedRuns: true, keepRunIds: [ended.id] },
-          turnItemTypes: ["error"],
-          turnItemRunIds: [ended.id],
-        },
-      );
-      if (
-        latestExecutedRun(runs)?.id !== ended.id ||
-        (latestRootProviderFailure(ended, turnItems)?.class === "transport_error" &&
-          (yield* driverOf(ended.providerInstanceId)) === "claudeAgent")
-      )
-        return;
-      const now = yield* DateTime.now;
-      yield* writeSystemEvents(
-        owned.map((run) => ({
-          type: "run.updated" as const,
-          threadId,
-          runId: run.id,
-          providerInstanceId: run.providerInstanceId,
-          occurredAt: now,
-          payload: { ...run, outageHeld: undefined },
-        })),
-      );
-      return;
-    }
     const projection = yield* projectionStore.getThreadRecords(
       threadId,
       ["runs", "messages", "turnItems"],
@@ -6358,13 +6325,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageIds: held.map((run) => run.userMessageId),
         turnItemTypes: ["run_interrupt_request"],
         turnItemStatuses: ["completed"],
-        turnItemRunIds: [ended.id],
+        turnItemRunIds: [completedRunId],
       },
     );
     // Only the newest run completing shows the thread moved past the hold; a late or
     // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
     if (
-      latestExecutedRun(projection.runs)?.id !== ended.id ||
+      latestExecutedRun(projection.runs)?.id !== completedRunId ||
       projection.turnItems.length > 0 ||
       worktreeSetupPending(projection)
     )
@@ -13012,8 +12979,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       activeRun === undefined &&
       worktreeMissingRun === undefined &&
       (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
-      ((command.createdBy === "agent" && command.creationSource === "mcp") ||
-        options?.preserveQueueHold === true) &&
+      command.createdBy === "agent" &&
+      command.creationSource === "mcp" &&
       command.deliveryIntent !== "restart" &&
       // A follow-up held after its compaction ended holds only itself.
       projection.runs.some(
@@ -27047,8 +27014,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* threadDispatch
           .withLock(
             threadId,
-            (run.status === "completed" || run.status === "failed"
-              ? reconcileQueueHolds(threadId, run)
+            (run.status === "completed"
+              ? releaseUnattendedHolds(threadId, run.id)
               : Effect.void
             ).pipe(
               Effect.andThen(

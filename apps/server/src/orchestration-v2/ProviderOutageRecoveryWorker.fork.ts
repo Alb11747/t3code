@@ -90,7 +90,6 @@ const makeSweep = Effect.gen(function* () {
     if (reachable === null) current.nextAtMs = Infinity;
     else if (!reachable) current.nextAtMs = nowMs + backoff(current.attempt);
     else {
-      current.resumes += 1;
       // After a resume only a new failure makes the thread due again; a refused one retries.
       current.nextAtMs = yield* orchestrator
         .resumeAfterOutage({
@@ -99,7 +98,10 @@ const makeSweep = Effect.gen(function* () {
           messageId: MessageId.make(`${CONTINUATION_PREFIX}${thread.id}:${thread.latestRunId}`),
         })
         .pipe(
-          Effect.as(Infinity),
+          Effect.map((outcome) => {
+            if (outcome === "resumed") current.resumes += 1;
+            return Infinity;
+          }),
           Effect.catchCause((cause) =>
             Effect.logWarning("orchestration-v2.outage-recovery.resume-failed", {
               threadId: thread.id,

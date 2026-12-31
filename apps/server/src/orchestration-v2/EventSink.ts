@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import { revokeOutageHolds } from "./OutageQueue.fork.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import { receivingTurnAccepted } from "./ProviderTurnAcceptance.fork.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
@@ -773,6 +774,7 @@ const layerBase: Layer.Layer<
     ) {
       const reportFailures = [];
       const restoredInbox = [];
+      const revokedHolds = [];
       const restoredLeads = new Map<
         OrchestrationV2DomainEvent["id"],
         Extract<OrchestrationV2DomainEvent, { type: "run.updated" }>
@@ -780,6 +782,9 @@ const layerBase: Layer.Layer<
       for (const event of events) {
         if (event.type !== "run.updated") continue;
         const run = event.payload;
+        if (run.status === "failed") {
+          revokedHolds.push(...(yield* revokeOutageHolds(projectionStore, event, events)));
+        }
         const members = run.queuedReportMessageIds ?? [];
         const isBatch = members.length > 0;
         if (
@@ -875,6 +880,7 @@ const layerBase: Layer.Layer<
       return yield* Effect.forEach(
         [
           ...events.map((event) => restoredLeads.get(event.id) ?? event),
+          ...revokedHolds,
           ...restoredInbox,
           ...reportFailures,
         ],
