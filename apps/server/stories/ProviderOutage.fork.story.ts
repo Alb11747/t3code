@@ -269,7 +269,7 @@ it.effect("a completed notice still releases unattended MCP work without a held 
 it.effect.each(["outage", "stopped outage", "stopped"] as const)(
   "an idle card answer starts without releasing the queue (%s)",
   (mode) => {
-    const { story } = fixture();
+    const { story, recover } = fixture();
     return story(
       ...queue,
       ...(mode === "outage"
@@ -286,10 +286,13 @@ it.effect.each(["outage", "stopped outage", "stopped"] as const)(
       Story.when(Thread.respond(t, "question", { answers: { "question-1": "Blue" } })),
       Story.turnStarts(t, /Blue/),
       completed,
+      ...(mode === "outage"
+        ? [...notice, offline, recover, Story.turnStarts(t, continuation), completed]
+        : []),
       Story.projection(t, (p) => {
         const held = p.runs.filter((r) => r.status === "queued" && r.queueHeld);
         assert.lengthOf(held, 2);
-        assert.isTrue(held.every((r) => !!r.outageHeld === (mode === "outage")));
+        assert.isTrue(held.every((r) => !r.outageHeld));
       }),
       Story.when(Thread.resumeQueue(t)),
       ...drain,
@@ -367,6 +370,85 @@ it.effect.each(["normal", "lost-reaction"] as const)(
         ),
       ),
       Story.when(Thread.resumeQueue(t)),
+      ...drain,
+    );
+  },
+);
+
+it.effect.each(["completed", "interrupted", "queued failure", "consecutive"] as const)(
+  "limits automatic release to consecutive outages (%s)",
+  (mode) => {
+    const { story, recover } = fixture();
+    const visit = Thread.visit(t);
+    if (visit.peerId !== undefined) throw new Error("Expected local visit");
+    const rejectWake = Story.when({
+      ...visit,
+      build: Effect.fnUntraced(function* (...[ctx, id]: Parameters<typeof visit.build>) {
+        yield* ctx.sql`CREATE TEMP TRIGGER reject_wake BEFORE INSERT ON orchestration_v2_effect_outbox
+          WHEN NEW.effect_type = 'provider-turn.start'
+          BEGIN SELECT RAISE(ABORT, 'reject wake'); END`.pipe(Effect.orDie);
+        return yield* visit.build(ctx, id);
+      }),
+    });
+    const allowStart = Story.when({
+      ...visit,
+      build: Effect.fnUntraced(function* (...[ctx, id]: Parameters<typeof visit.build>) {
+        yield* ctx.sql`DROP TRIGGER reject_wake`.pipe(Effect.orDie);
+        return yield* visit.build(ctx, id);
+      }),
+    });
+    return story(
+      ...queue,
+      ...(mode === "queued failure"
+        ? [
+            Story.when(
+              Thread.queue(t, "wake", {
+                createdBy: "agent",
+                creationSource: "provider",
+                notification: {
+                  source: { kind: "background_task" },
+                  outcome: "updated",
+                  summary: "Updated",
+                },
+              }),
+            ),
+            rejectWake,
+            offline,
+            allowStart,
+            Story.projection(t, (p) =>
+              assert.lengthOf(
+                p.runs.filter((r) => r.status === "failed"),
+                2,
+              ),
+            ),
+          ]
+        : [
+            offline,
+            ...notice,
+            mode === "completed"
+              ? completed
+              : mode === "interrupted"
+                ? Story.emit(Provider.turnInterrupted(t))
+                : offline,
+          ]),
+      Story.when(Thread.send(t, "notice", server)),
+      // A failed wake can prepend context handoff text to this notice.
+      Story.turnStarts(t, /notice$/),
+      offline,
+      recover,
+      Story.turnStarts(t, continuation),
+      completed,
+      ...(mode === "consecutive"
+        ? []
+        : [
+            Story.projection(t, (p) =>
+              assert.lengthOf(
+                p.runs.filter((r) => r.status === "queued" && r.queueHeld && !r.outageHeld),
+                2,
+              ),
+            ),
+            Story.when(Thread.resumeQueue(t)),
+          ]),
       ...drain,
     );
   },

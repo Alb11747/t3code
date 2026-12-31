@@ -10,7 +10,7 @@ Passive FYIs stay in the inbox outside Queue. By default they wait indefinitely.
 
 After reconnecting, use `t3_queue` with `action: "receipt"` and the original thread and message IDs. The receipt distinguishes attachment, provider confirmation and the receiving run’s status. A later provider receipt can confirm a steer. A completed run alone proves neither delivery nor acknowledgement. A recorded conversation binding hold is historical and can exist even if the message never reached the queue. Unknown or uncertain delivery is unsafe to retry automatically.
 
-When Claude becomes reachable and the connection failure is still the latest turn, the interrupted work continues before messages waiting on that outage. An answer to an open question can start its own turn while the queue is held. That replaces automatic recovery of the earlier failure and leaves your held prompt waiting for **Resume**. Stop still holds your prompt and the MCP messages waiting with it. Use **Resume** for a prompt held before the outage or saved by an older version that did not record why it was held.
+When Claude becomes reachable and the connection failure is still the latest turn, the interrupted work continues before messages waiting on that outage. An answer to an open question can start its own turn while the queue is held. Once that turn succeeds, is cancelled, or fails for a different reason, your held prompt waits for **Resume** even if Claude goes offline again. The same applies to a server notice or a background task that cannot start. Stop still holds your prompt and the MCP messages waiting with it. Use **Resume** for a prompt held before the outage or saved by an older version that did not record why it was held.
 
 ### Thread addresses
 

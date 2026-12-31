@@ -211,3 +211,77 @@ it.effect.each(["before", "after"] as const)(
       assert.deepEqual(stored.pendingBackgroundTasks, remaining);
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "a superseding turn revokes outage ownership without replaying stale queue snapshots",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("outage");
+      const queued = (id: string, ordinal: number) =>
+        makeRun(threadId, RunId.make(id), now, { ordinal, status: "queued", queueHeld: true });
+      const old = makeRun(threadId, RunId.make("old"), now, { status: "failed" });
+      const prompt = queued("prompt", 2);
+      const wake = queued("wake", 3);
+      const notice = makeRun(threadId, RunId.make("notice"), now, {
+        ordinal: 4,
+        status: "starting",
+      });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("thread", makeThread(threadId, now)),
+          ...[old, prompt, wake, notice].map((r) =>
+            runEvent(r.id, "run.created", { ...r, queueHeld: undefined }),
+          ),
+        ],
+      });
+      const owned = { ...prompt, outageHeld: true as const };
+      const ownedWake = { ...wake, outageHeld: true as const };
+      yield* sink.write({
+        events: [
+          runEvent("hold", "run.updated", owned),
+          runEvent("hold-wake", "run.updated", ownedWake),
+        ],
+      });
+      yield* sink.write({ events: [runEvent("late", "run.updated", old)] });
+      assert.isTrue((yield* store.getHeldQueuedRuns(threadId)).every((r) => r.outageHeld));
+      yield* sink.write({
+        events: [
+          runEvent("failed", "run.updated", { ...ownedWake, status: "failed", completedAt: now }),
+          runEvent("reorder", "run.updated", { ...owned, queuePosition: 4 }),
+        ],
+      });
+      const { runs } = yield* store.getThreadRecords(threadId, ["runs"]);
+      assert.equal(runs.find((r) => r.id === wake.id)?.status, "failed");
+      assert.deepInclude(
+        runs.find((r) => r.id === prompt.id)!,
+        { queueHeld: true, queuePosition: 4 },
+      );
+      assert.isFalse(runs.some((r) => r.outageHeld));
+      yield* sink.write({
+        events: [
+          runEvent("edit", "run.updated", owned),
+          runEvent("send", "run.created", { ...queued("late-send", 5), outageHeld: true }),
+        ],
+      });
+      const held = yield* store.getHeldQueuedRuns(threadId);
+      assert.lengthOf(held, 2);
+      assert.isFalse(held.some((r) => r.outageHeld));
+      const fresh = queued("fresh", 6);
+      yield* sink.write({
+        events: [runEvent("fresh", "run.created", { ...fresh, queueHeld: undefined })],
+      });
+      yield* sink.write({
+        events: [runEvent("fresh-hold", "run.updated", { ...fresh, outageHeld: true })],
+      });
+      assert.isTrue((yield* store.getHeldQueuedRuns(threadId)).some((r) => r.outageHeld));
+      yield* sink.write({
+        events: [
+          runEvent("cancel", "run.updated", { ...notice, status: "cancelled", completedAt: now }),
+        ],
+      });
+      assert.isFalse((yield* store.getHeldQueuedRuns(threadId)).some((r) => r.outageHeld));
+    }).pipe(Effect.provide(layer)),
+);

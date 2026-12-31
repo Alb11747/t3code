@@ -1,4 +1,4 @@
-import { EventId } from "@t3tools/contracts/baseSchemas";
+import { EventId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Effect from "effect/Effect";
 import { isActiveRun } from "./CommandPolicy.ts";
@@ -57,19 +57,19 @@ export function outageReleases({
   );
 }
 
-// A server notice can supersede this failure before the async queue reactor runs,
-// and startup skips historical terminal reactions. Revoke ownership in the failure write.
-export const revokeOutageHolds = Effect.fnUntraced(function* (
+type RunUpdate = Extract<OrchestrationV2DomainEvent, { type: "run.updated" }>;
+
+// A notice can supersede a terminal event before the queue reactor sees it.
+// Only consecutive Claude transport failures keep the same recovery permission.
+const supersedesOutage = Effect.fnUntraced(function* (
   store: ProjectionStoreV2Shape,
-  event: Extract<OrchestrationV2DomainEvent, { type: "run.updated" }>,
+  run: OrchestrationV2Run,
   batch: ReadonlyArray<OrchestrationV2DomainEvent>,
 ) {
-  const run = event.payload;
-  const held = (yield* store.getHeldQueuedRuns(run.threadId)).filter((r) => r.outageHeld);
-  if (!held.length) return [];
+  const failed = run.status === "failed";
   const { runs, providerThreads, turnItems } = yield* store.getThreadRecords(
     run.threadId,
-    ["runs", "providerThreads", "turnItems"],
+    failed ? ["runs", "providerThreads", "turnItems"] : ["runs"],
     {
       runIds: [run.id],
       providerThreadIds: run.providerThreadId === null ? [] : [run.providerThreadId],
@@ -77,23 +77,79 @@ export const revokeOutageHolds = Effect.fnUntraced(function* (
       turnItemRunIds: [run.id],
     },
   );
-  // A late update to an already failed run has no claim on a newer hold.
-  if (!runs.some(isActiveRun)) return [];
+  // A failed promotion goes straight from queued to failed. Removing an inbox
+  // item or receiving a late update to a terminal run does not replace the turn.
+  const prior = runs[0];
+  if (!prior || !(isActiveRun(prior) || (failed && prior.status === "queued"))) return false;
+  if (!failed || providerThreads[0]?.driver !== "claudeAgent") return true;
   const errors = batch.flatMap((e) =>
     e.type === "turn-item.updated" && e.payload.type === "error" ? [e.payload] : [],
   );
-  if (
-    providerThreads[0]?.driver === "claudeAgent" &&
-    latestRootProviderFailure(run, [...turnItems, ...errors])?.class === "transport_error"
-  )
-    return [];
-  return held.map((queued) => ({
-    type: "run.updated" as const,
-    id: EventId.make(`${event.id}:revoke-outage:${queued.id}`),
-    threadId: run.threadId,
-    runId: queued.id,
-    providerInstanceId: queued.providerInstanceId,
-    occurredAt: event.occurredAt,
-    payload: { ...queued, outageHeld: undefined },
-  }));
+  return latestRootProviderFailure(run, [...turnItems, ...errors])?.class !== "transport_error";
+});
+
+export const normalizeOutageHolds = Effect.fnUntraced(function* (
+  store: ProjectionStoreV2Shape,
+  batch: ReadonlyArray<OrchestrationV2DomainEvent>,
+) {
+  const queues = new Map<
+    ThreadId,
+    {
+      held: Map<RunId, OrchestrationV2Run>;
+      owned: boolean;
+      superseded?: RunUpdate;
+    }
+  >();
+  for (const event of batch) {
+    if (event.type !== "run.updated" && event.type !== "run.created") continue;
+    const run = event.payload;
+    const terminal = event.type === "run.updated" && run.status !== "queued" && !isActiveRun(run);
+    if (!terminal && !run.outageHeld) continue;
+    let queue = queues.get(run.threadId);
+    if (!queue) {
+      const held = yield* store.getHeldQueuedRuns(run.threadId);
+      queue = { held: new Map(held.map((r) => [r.id, r])), owned: held.some((r) => r.outageHeld) };
+      queues.set(run.threadId, queue);
+    }
+    if (
+      terminal &&
+      queue.owned &&
+      !queue.superseded &&
+      (yield* supersedesOutage(store, run, batch))
+    ) {
+      queue.superseded = event;
+    }
+  }
+  if (!queues.size) return batch;
+  const updated = new Set<RunId>();
+  const result = batch.map((event) => {
+    if (event.type !== "run.updated" && event.type !== "run.created") return event;
+    const run = event.payload;
+    updated.add(run.id);
+    if (!run.outageHeld) return event;
+    // A send or edit planned before a terminal write must not restore ownership.
+    const { held, owned, superseded } = queues.get(run.threadId)!;
+    const stale =
+      event.type === "run.created" ? !owned : held.has(run.id) && !held.get(run.id)?.outageHeld;
+    return stale || superseded || run.status !== "queued"
+      ? { ...event, payload: { ...run, outageHeld: undefined } }
+      : event;
+  });
+  // Preserve the batch's own cancellation, promotion, position or other update.
+  for (const [threadId, { held, superseded: event }] of queues) {
+    if (!event) continue;
+    for (const queued of held.values()) {
+      if (!queued.outageHeld || updated.has(queued.id)) continue;
+      result.push({
+        type: "run.updated",
+        id: EventId.make(`${event.id}:revoke-outage:${queued.id}`),
+        threadId,
+        runId: queued.id,
+        providerInstanceId: queued.providerInstanceId,
+        occurredAt: event.occurredAt,
+        payload: { ...queued, outageHeld: undefined },
+      });
+    }
+  }
+  return result;
 });
