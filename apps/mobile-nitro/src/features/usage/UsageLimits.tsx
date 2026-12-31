@@ -46,6 +46,7 @@ import {
   resetLabels,
 } from "./limitLabels.ts";
 import { useProviderColors } from "./usageColors.ts";
+import { refreshHoldRouting, routesThreads, UsageRouting } from "./UsageRouting.fork.tsx";
 import { usageProviderKind } from "./usageProviders.ts";
 import {
   environmentIdsKey,
@@ -104,7 +105,10 @@ export function useRefreshLimits(
     refreshingRef.current = true;
     setRefreshing(true);
     await Promise.all(
-      connectedIds.map((environmentId) => refreshEnvironmentLimits(appAtomRegistry, environmentId)),
+      connectedIds.map((environmentId) => {
+        refreshHoldRouting(environmentId, routesThreads);
+        return refreshEnvironmentLimits(appAtomRegistry, environmentId);
+      }),
     ).finally(() => {
       refreshingRef.current = false;
       setRefreshing(false);
@@ -649,7 +653,16 @@ export function useUsageLimitBlocks(props: {
     const externalLinks = collectExternalUsageLinks(selected, m);
     const blocks: { readonly key: string; readonly node: ReactNode; readonly signature: string }[] =
       [];
+    const hubs = [...selected].flatMap(([environmentId, presentation]) =>
+      (presentation.serverConfig?.usageLimitSources ?? []).filter(routesThreads).map((source) => ({
+        environmentId,
+        source,
+        label:
+          selected.size > 1 ? `${presentation.entry.target.label} · ${source.label}` : source.label,
+      })),
+    );
     if (
+      hubs.length === 0 &&
       pools.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
@@ -704,6 +717,14 @@ export function useUsageLimitBlocks(props: {
         key: `limits:link:${link.driver}:${link.url}`,
         signature: JSON.stringify(link),
         node: <ExternalUsageLinkCard link={link} />,
+      });
+    }
+    for (const hub of hubs) {
+      const key = `limits:routing:${hub.environmentId}:${hub.source.id}`;
+      blocks.push({
+        key,
+        signature: JSON.stringify(hub),
+        node: <UsageRouting key={key} {...hub} />,
       });
     }
     if (notices.length > 0 || failedLabels.length > 0) {

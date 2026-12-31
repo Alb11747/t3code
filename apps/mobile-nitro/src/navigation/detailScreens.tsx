@@ -49,6 +49,7 @@ import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundW
 import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
 import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScreen.tsx";
 import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
+import { ThreadRunNowSheet } from "../features/thread/ThreadRunNowSheet.fork.tsx";
 import { ThreadSubscriptionsSheet } from "../features/thread/ThreadSubscriptionsSheet.fork.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
 import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
@@ -315,6 +316,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadHandoff"
         component={ThreadHandoffSheet}
         options={{ title: m(msg("Continue on another machine")) }}
+      />
+      <DetailStack.Screen
+        name="ThreadRunNow"
+        component={ThreadRunNowSheet}
+        options={{ title: m(msg("Run now options")) }}
       />
       <DetailStack.Screen
         name="ThreadSubscriptions"

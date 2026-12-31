@@ -226,6 +226,7 @@ import {
   TimelineEntry,
   type TimelineRow,
 } from "./Timeline.tsx";
+import { KeepWarmStallCard } from "./KeepWarmStallCard.fork.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
 import {
   syncWorktreeSetupDetails,
@@ -521,9 +522,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // This screen shows one thread of one environment for its lifetime, so the run names the target.
   const confirmedStopRunIds = useRef(new Set<RunId>());
-  const stop = async () => {
+  const stop = async (expectedRunId?: RunId) => {
     const runId = runControls.interruptibleRunId;
-    if (runId === null) return;
+    if (runId === null || (expectedRunId !== undefined && expectedRunId !== runId)) return;
     if (!confirmedStopRunIds.current.has(runId)) {
       const confirmed = await confirm({
         title: m(msg("Stop agent?")),
@@ -532,12 +533,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         destructive: true,
       });
       if (!confirmed) return;
-      // The run can end, or another start, while the alert is up.
-      const current = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
-      const runtime = current === null ? null : deriveThreadRuntime(current.projection);
-      if (!threadRuntimeHasInterruptibleRun(runtime) || runtime?.activeRunId !== runId) return;
-      confirmedStopRunIds.current.add(runId);
     }
+    // The run can end, or another start, while the alert is up.
+    const current = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
+    const runtime = current === null ? null : deriveThreadRuntime(current.projection);
+    if (!threadRuntimeHasInterruptibleRun(runtime) || runtime?.activeRunId !== runId) return;
+    confirmedStopRunIds.current.add(runId);
     void stopThread(threadRef, runId);
   };
   const missingWorkspace = useMissingWorkspace(shell);
@@ -1289,6 +1290,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     runHandlersRef.current = { stop, resume };
   });
   const stableStop = useCallback(() => runHandlersRef.current.stop(), []);
+  const stopHeldTurn = useCallback((runId: RunId) => runHandlersRef.current.stop(runId), []);
   const stableResume = useCallback(() => runHandlersRef.current.resume(), []);
   const composerApprovals =
     userInput === null ? (requests?.approvals ?? NO_APPROVALS) : NO_APPROVALS;
@@ -1353,6 +1355,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ) : null}
         {shell ? <ThreadHandoffCard thread={shell} /> : null}
         {shell ? (
+          <KeepWarmStallCard thread={shell} threadRef={threadRef} onStop={stopHeldTurn} />
+        ) : null}
+        {shell ? (
           <UsageLimitRecoveryCard
             key={shell.latestRun?.runId}
             thread={shell}
@@ -1412,6 +1417,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       runControls.queuedCount,
       shell,
       sideChatsShown,
+      stopHeldTurn,
       threadRef,
       toggleAgentsInspector,
     ],
