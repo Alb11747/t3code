@@ -8200,5 +8200,6 @@
   "a2bd86af1cc8b3a6": "Pinned threads",
   "f00059cf273f525c": "Waiting for quota",
   "cd5e45260bd1e80a": "Run now skips the router's reserves for an account's waiting threads, each until its own reset. A thread can still move to another account once this one runs out.",
-  "3c898e11ee3e846f": "Safety-margin overrides"
+  "3c898e11ee3e846f": "Safety-margin overrides",
+  "5996997756c1dd1b": "Run now can no longer be changed for this thread."
 }

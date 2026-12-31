@@ -7,7 +7,11 @@ import {
   createAccountSendGuard,
 } from "@t3tools/client-runtime/thread-account-guard";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadAccountState } from "@t3tools/contracts/threadAccount.fork";
+import {
+  threadAccountChoiceStalls,
+  type ThreadAccountChoice,
+  type ThreadAccountState,
+} from "@t3tools/contracts/threadAccount.fork";
 import type { UsageLimitSourceAccount } from "@t3tools/contracts/providerUsageLimits";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -85,8 +89,9 @@ export async function chooseHoldAccount(
   targets: readonly UsageLimitSourceAccount[],
   owner: string | null,
   compact: boolean,
-  current: string | null,
+  choice: ThreadAccountChoice | null,
 ) {
+  const current = choice?.account ?? null;
   const accounts = targets.flatMap(({ routerAlias, email }) =>
     routerAlias === undefined
       ? []
@@ -104,7 +109,7 @@ export async function chooseHoldAccount(
   const title = compact ? m(msg("Compact and switch…")) : m(msg("Switch account…"));
   const selected = choices[await chooseOption(title, choices)];
   if (!selected || selected.selected) return;
-  if (selected.alias === null) return selected;
+  if (selected.alias === null) return { ...selected, stall: false };
   const confirmed = await confirmAlert({
     title: m(msg`Switch this thread to ${{ account: selected.title }}?`),
     message: [
@@ -127,5 +132,7 @@ export async function chooseHoldAccount(
       .join(" "),
     confirmTitle: compact ? m(msg("Compact first")) : m(msg("Switch account")),
   });
-  return confirmed ? selected : undefined;
+  return confirmed
+    ? { ...selected, stall: choice !== null && threadAccountChoiceStalls(choice, Date.now()) }
+    : undefined;
 }

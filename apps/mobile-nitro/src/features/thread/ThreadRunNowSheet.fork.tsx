@@ -20,7 +20,6 @@ import { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thre
 import { formatUpcomingTime } from "@t3tools/client-runtime/state/upcomingTime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { isHoldAccount, type ClaudeKeepWarmHold } from "@t3tools/contracts/claudeKeepWarm.fork";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { useState } from "react";
@@ -47,7 +46,7 @@ export function ThreadRunNowSheet() {
   return <RunNowSheet key={`${ref.environmentId}:${ref.threadId}`} {...ref} />;
 }
 
-function RunNowSheet(ref: ScopedThreadRef) {
+function RunNowSheet({ change, ...ref }: DetailRoutes["ThreadRunNow"]) {
   const m = useMessages();
   const theme = useTheme();
   const now = useNowMinuteMs();
@@ -59,11 +58,14 @@ function RunNowSheet(ref: ScopedThreadRef) {
         deriveThreadStructureRuntime(projection)?.activeRunId ?? null,
       )
     : null;
-  const runNow =
-    !hold || hold.released || hold.activeRelease
-      ? null
-      : keepWarmHoldActions({ hold, accounts: undefined, model: null, now }).runNow;
-  const waiting = runNow?.kind === "override";
+  const actions = hold
+    ? keepWarmHoldActions({ hold, accounts: undefined, model: null, now })
+    : null;
+  const waiting =
+    hold !== null &&
+    (change
+      ? actions?.changeRunNow === true
+      : !hold.released && !hold.activeRelease && actions?.runNow?.kind === "override");
   // The server optimistically marks the hold released. Keep the draft through a router refusal.
   const [lastHold, setLastHold] = useState(waiting ? hold : null);
   if (waiting && hold !== lastHold) setLastHold(hold);
@@ -77,9 +79,13 @@ function RunNowSheet(ref: ScopedThreadRef) {
       background={theme.sheet}
     >
       {thread && shown ? (
-        <RunNowForm thread={thread} hold={shown} now={now} waiting={waiting} />
+        <RunNowForm thread={thread} hold={shown} now={now} waiting={waiting} changing={change} />
       ) : (
-        <Note>{m(msg("This thread is not waiting for quota anymore."))}</Note>
+        <Note>
+          {change
+            ? m(msg("Run now can no longer be changed for this thread."))
+            : m(msg("This thread is not waiting for quota anymore."))}
+        </Note>
       )}
     </ScrollPage>
   );
@@ -92,11 +98,13 @@ function RunNowForm({
   hold,
   now,
   waiting,
+  changing,
 }: {
   readonly thread: EnvironmentThreadShell;
   readonly hold: ClaudeKeepWarmHold;
   readonly now: number;
   readonly waiting: boolean;
+  readonly changing: boolean;
 }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -107,9 +115,9 @@ function RunNowForm({
   );
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const resetPassed = useDeadlinePassed(Date.parse(hold.resetAt));
-  const resetKnown = !hold.resetUnknown && !resetPassed;
+  const resetKnown = !changing && !hold.resetUnknown && !resetPassed;
   const [edited, setDraft] = useState<RunNowDraft>(() =>
-    initialRunNowDraft(resetKnown, Date.now()),
+    initialRunNowDraft(resetKnown, Date.now(), changing ? hold : undefined),
   );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -171,14 +179,14 @@ function RunNowForm({
     } else if (!isAtomCommandInterrupted(result)) setError(atomCommandFailureMessage(result, m));
   };
 
-  if (!waiting && !pending && !error)
-    return <Note>{m(msg("This thread is not waiting for quota anymore."))}</Note>;
+  const unavailable = changing
+    ? m(msg("Run now can no longer be changed for this thread."))
+    : m(msg("This thread is not waiting for quota anymore."));
+  if (!waiting && !pending && !error) return <Note>{unavailable}</Note>;
   return (
     <>
       {error ? <Note tone="danger">{error}</Note> : null}
-      {!waiting && !pending ? (
-        <Note>{m(msg("This thread is not waiting for quota anymore."))}</Note>
-      ) : null}
+      {!waiting && !pending ? <Note>{unavailable}</Note> : null}
       <GroupedSection
         title={m(msg("Run now until"))}
         problem={invalidTime ? m(msg("Choose a time in the next 7 days.")) : undefined}
@@ -266,7 +274,7 @@ function RunNowForm({
         fullWidth
         tone="primary"
         disabled={blocked}
-        label={m(msg("Run now"))}
+        label={changing ? m(msg("Save")) : m(msg("Run now"))}
         onPress={() => void submit(Date.now())}
       />
       <Button

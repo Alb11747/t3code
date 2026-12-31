@@ -37,6 +37,8 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { assert, describe, expect, it } from "vite-plus/test";
 
+import { mSource } from "gt-i18n";
+import { holdCardButtons } from "./holdCardButtons.fork.ts";
 import { routePresentation } from "../../navigation/routePresentations.ts";
 
 const threadId = ThreadId.make("held");
@@ -167,6 +169,54 @@ describe("#284 cache-waits", () => {
     });
   });
 
+  it("targets only the run on the hold card and blocks actions on a read-only card", () => {
+    const press: string[] = [];
+    const hold = {
+      ...pin,
+      accountSpent: true,
+      resetUnknown: true,
+      resetAt: releaseAt,
+    } satisfies ClaudeKeepWarmHold;
+    const input = {
+      hold,
+      actions: keepWarmHoldActions({ hold, accounts: null, model: null, now }),
+      activeRunId: runId,
+      canSet: false,
+      disabled: false,
+      pauseInMore: false,
+      onStop: (id: RunId) => {
+        press.push(id);
+      },
+      act: (action: string) => {
+        press.push(action);
+      },
+      options: () => {
+        press.push("options");
+      },
+      switchAccount: () => {
+        press.push("switch");
+      },
+      more: null,
+    };
+    const stop = holdCardButtons(input, mSource).find((b) => b.label === "Stop turn");
+    assert.isDefined(stop);
+    stop.onPress();
+    expect(press).toEqual([runId]);
+    const running = { ...warm, released: true, permanent: true } satisfies ClaudeKeepWarmHold;
+    const edit = { ...input, hold: running, actions: controls(running) };
+    const buttons = holdCardButtons(edit, mSource);
+    expect(buttons.map((b) => b.label)).toEqual(["Change…", "Turn off"]);
+    buttons[0]!.onPress();
+    expect(press).toEqual([runId, "options"]);
+    for (const card of [input, edit, { ...input, hold: warm, actions: controls(warm) }]) {
+      for (const button of holdCardButtons({ ...card, disabled: true }, mSource)) {
+        expect(button.disabled).toBe(true);
+        button.onPress();
+      }
+    }
+    expect(press).toEqual([runId, "options"]);
+  });
+
   it("offers the options sheet without using the router recheck as the reset", () => {
     const unknown = { ...pin, resetUnknown: true, resetAt: releaseAt };
     const { runNow, pause, snooze } = controls(unknown);
@@ -283,6 +333,7 @@ describe("#284 account-choice", () => {
         WS_METHODS.claudeKeepWarmAction,
         WS_METHODS.claudeKeepWarmAccountRelease,
         WS_METHODS.threadAccountSet,
+        WS_METHODS.threadAccountMarginClear,
       ] as const) {
         const command = createEnvironmentRpcCommand(runtime, { tag, label: tag });
         expect(registry.get(command.permissionAtom(read)), tag).toBe(false);

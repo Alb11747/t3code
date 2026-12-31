@@ -12,6 +12,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
@@ -30,7 +31,7 @@ import { useDeadlinePassed } from "../../state/threadList.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 
 export function routesThreads(source: UsageLimitSourceSnapshot) {
   return source.accounts.some(
@@ -75,7 +76,13 @@ function useRouting(
   const foreground = useAppForeground();
   // The navigation stack can keep the screen mounted while another device changes routing.
   useEffect(() => {
-    if (focused && foreground && !appAtomRegistry.get(atom).waiting) refresh();
+    if (!focused || !foreground) return;
+    const cached = appAtomRegistry.get(atom);
+    if (
+      !cached.waiting &&
+      (!AsyncResult.isSuccess(cached) || Date.now() - cached.timestamp >= 30_000)
+    )
+      refresh();
   }, [atom, focused, foreground, refresh]);
   const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canRestore = useAtomValue(
@@ -129,11 +136,27 @@ function useRouting(
 }
 
 // A release can outlive the hold and cover later turns without a hold notice.
-export function ThreadReleaseCard({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+export function ThreadReleaseCard({
+  thread,
+  threadRef,
+}: {
+  readonly thread: EnvironmentThreadShell;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const claude = useAtomValue(
+    serverEnvironment.providersValueAtom(threadRef.environmentId),
+    (providers) =>
+      providers?.some(
+        (provider) =>
+          provider.instanceId === thread.modelSelection.instanceId &&
+          provider.driver === "claudeAgent",
+      ),
+  );
   const sources = useAtomValue(
     serverEnvironment.configValueAtom(threadRef.environmentId),
     (config) => config?.usageLimitSources,
   );
+  if (!claude) return null;
   return (sources ?? []).map((source) =>
     routesClaude(source) ? (
       <ThreadRelease key={source.id} sourceId={source.id} threadRef={threadRef} />
@@ -151,7 +174,8 @@ function ThreadRelease({
   const m = useMessages();
   const { routing, restore } = useRouting(threadRef.environmentId, sourceId, "thread");
   const release = routing?.releases?.find((row) => row.thread?.id === threadRef.threadId);
-  return release ? (
+  const expired = useDeadlinePassed(release?.until ? Date.parse(release.until) : null);
+  return release && !expired ? (
     <GroupedSection>
       <ReleaseRow
         title={m(msg("Run now is on"))}
@@ -174,15 +198,29 @@ export function UsageRouting({
   const m = useMessages();
   const locale = useFormattingLocale();
   const { routing, run, disabled, restore } = useRouting(environmentId, source.id, "usage");
+  const canClear = useAtomValue(
+    serverEnvironment.clearThreadAccountMargin.permissionAtom(environmentId),
+  );
   const canSet = useAtomValue(serverEnvironment.setThreadAccount.permissionAtom(environmentId));
   const canRelease = useAtomValue(
     orchestrationEnvironment.claudeKeepWarmAccountRelease.permissionAtom(environmentId),
   );
   const [ran, setRan] = useState<ReadonlySet<string>>(new Set());
   const held = groupAccountHolds(routing?.held, ran);
+  // Each row keeps its own timer. The section disappears with its last timed release,
+  // unless at least one release is permanent.
+  const all = routing?.releases ?? [];
+  const lastExpiry = all.reduce(
+    (end, r) => (r.until ? Math.max(end, Date.parse(r.until)) : Infinity),
+    0,
+  );
+  const allExpired = useDeadlinePassed(
+    Number.isFinite(lastExpiry) && lastExpiry > 0 ? lastExpiry : null,
+  );
+  const releases = allExpired ? [] : all;
   if (
     !routing ||
-    !(routing.pins.length || held.length || routing.releases?.length || routing.margins?.length)
+    !(routing.pins.length || held.length || releases.length || routing.margins?.length)
   )
     return null;
 
@@ -309,9 +347,9 @@ export function UsageRouting({
           ))}
         </GroupedSection>
       ) : null}
-      {routing.releases?.length ? (
+      {releases.length ? (
         <GroupedSection title={m(msg("Run now is on"))} separated>
-          {routing.releases.map((release) => (
+          {releases.map((release) => (
             <ReleaseRow
               key={release.thread?.id ?? release.session}
               title={titleOf(release)}
@@ -334,6 +372,40 @@ export function UsageRouting({
                 margin.actor ? m(msg`set by ${{ actor: margin.actor }}`) : undefined,
                 until(margin.expiresAt),
               ]}
+              action={
+                margin.thread
+                  ? {
+                      label: m(msg("Clear…")),
+                      disabled: disabled || !canClear,
+                      onPress: () => {
+                        const thread = margin.thread;
+                        if (!thread || disabled || !canClear) return;
+                        void confirmAlert({
+                          title: m(msg("Clear the safety-margin override?")),
+                          message: m(
+                            msg(
+                              "The normal safety margin applies again. New requests from this thread may wait or start on another account sooner.",
+                            ),
+                          ),
+                          confirmTitle: m(msg("Clear")),
+                        }).then((confirmed) => {
+                          if (confirmed)
+                            void run(() =>
+                              runAtomCommand(
+                                appAtomRegistry,
+                                serverEnvironment.clearThreadAccountMargin,
+                                {
+                                  environmentId,
+                                  input: { sourceId: source.id, threadId: thread.id },
+                                },
+                                { reportFailure: false },
+                              ),
+                            );
+                        });
+                      },
+                    }
+                  : undefined
+              }
             />
           ))}
         </GroupedSection>

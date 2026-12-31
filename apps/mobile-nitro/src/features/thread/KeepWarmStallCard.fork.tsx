@@ -21,15 +21,13 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import { isHoldAccount, type ClaudeKeepWarmAction } from "@t3tools/contracts/claudeKeepWarm.fork";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  threadAccountChoiceFor,
-  threadAccountChoiceStalls,
-} from "@t3tools/contracts/threadAccount.fork";
+import { threadAccountChoiceFor } from "@t3tools/contracts/threadAccount.fork";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import { useState } from "react";
 
+import { holdCardButtons } from "./holdCardButtons.fork.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -55,7 +53,7 @@ function currentHold(projection: ThreadStructure | null) {
   if (activeRunId === null) return null;
   const hold = activeKeepWarmHold(projection.turnItems, activeRunId);
   return hold === null
-    ? activeRunId
+    ? null
     : {
         hold,
         activeRunId,
@@ -74,8 +72,8 @@ export function KeepWarmStallCard(props: CardProps) {
   const current = useAtomValue(
     environmentThreadDetails.structureValueAtom(props.threadRef, currentHold),
   );
-  if (current === null || typeof current === "string")
-    return <ThreadReleaseCard key={current} threadRef={props.threadRef} />;
+  if (current === null)
+    return <ThreadReleaseCard thread={props.thread} threadRef={props.threadRef} />;
   return <HoldCard key={current.activeRunId} {...props} {...current} />;
 }
 
@@ -87,7 +85,7 @@ function HoldCard({
   hold,
   contextTokens,
   heldCompaction,
-}: CardProps & Exclude<ReturnType<typeof currentHold>, RunId | null>) {
+}: CardProps & NonNullable<ReturnType<typeof currentHold>>) {
   const m = useMessages();
   const theme = useTheme();
   const now = useNowMinuteMs();
@@ -186,12 +184,7 @@ function HoldCard({
       ? actions.compactAndSwitch
       : accounts.accounts.filter((account) => !isHoldAccount(account, hold.account));
     const choice = threadAccountChoiceFor(thread.accountChoice, thread.modelSelection.instanceId);
-    const target = await chooseHoldAccount(
-      targets,
-      accounts.owner,
-      compact,
-      choice?.account ?? null,
-    );
+    const target = await chooseHoldAccount(targets, accounts.owner, compact, choice);
     if (!target) return;
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -206,10 +199,7 @@ function HoldCard({
           ...(compact
             ? { compactFirst: true, requireCompaction: true as const }
             : {
-                stall:
-                  target.alias !== null &&
-                  choice !== null &&
-                  threadAccountChoiceStalls(choice, Date.now()),
+                stall: target.stall,
               }),
         },
       },
@@ -261,18 +251,23 @@ function HoldCard({
     );
     return more[index]?.run();
   };
-  const options = () => navigation.push("ThreadRunNow", threadRef);
-  const untilReset = actions.runNow?.kind === "until_reset" || actions.runNow?.untilReset === true;
-  const button = (label: string, onPress: () => void, locked = disabled) => (
-    <Pressable
-      disabled={locked}
-      onPress={onPress}
-      layout={{ minHeight: 44, justifyContent: "center" }}
-    >
-      <Text fontSize={14} fontWeight="medium" color={locked ? theme.muted : theme.primary}>
-        {label}
-      </Text>
-    </Pressable>
+  const options = () =>
+    navigation.push("ThreadRunNow", { ...threadRef, change: actions.changeRunNow });
+  const buttons = holdCardButtons(
+    {
+      hold,
+      actions,
+      disabled,
+      canSet,
+      activeRunId,
+      pauseInMore,
+      onStop,
+      options,
+      act: (action) => void run(() => act(action)),
+      switchAccount: () => void run(() => switchAccount(false)),
+      more: more.length ? () => void run(showMore) : null,
+    },
+    m,
   );
 
   return (
@@ -296,38 +291,18 @@ function HoldCard({
         {description}
       </Text>
       <View layout={{ flexDirection: "row", flexWrap: "wrap", columnGap: 16, marginBottom: -8 }}>
-        {hold.released || hold.activeRelease ? (
-          button(m(msg("Turn off")), () => void run(() => act("restore")))
-        ) : (
-          <>
-            {untilReset ? button(m(msg("Run now")), () => void run(() => act("release"))) : null}
-            {actions.runNow?.kind === "override"
-              ? button(untilReset ? m(msg("Run now options")) : m(msg("Run now…")), options)
-              : null}
-          </>
-        )}
-        {hold.released ? null : (
-          <>
-            {actions.switchAccount
-              ? button(
-                  m(msg("Switch account…")),
-                  () => void run(() => switchAccount(false)),
-                  disabled || !canSet,
-                )
-              : null}
-            {actions.allowFallback
-              ? button(
-                  m(msg("Allow fallback until reset")),
-                  () => void run(() => act("stop_waiting")),
-                )
-              : null}
-            {actions.pause && !pauseInMore
-              ? button(m(msg("Pause until reset")), () => void run(() => act("pause")))
-              : null}
-            {actions.stopTurn ? button(m(msg("Stop turn")), () => void onStop(activeRunId)) : null}
-            {more.length ? button(m(msg("More")), () => void run(showMore)) : null}
-          </>
-        )}
+        {buttons.map(({ label, disabled: locked, onPress }) => (
+          <Pressable
+            key={label}
+            disabled={locked}
+            onPress={onPress}
+            layout={{ minHeight: 44, justifyContent: "center" }}
+          >
+            <Text fontSize={14} fontWeight="medium" color={locked ? theme.muted : theme.primary}>
+              {label}
+            </Text>
+          </Pressable>
+        ))}
       </View>
       {!hold.released && actions.allowFallback ? (
         <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
