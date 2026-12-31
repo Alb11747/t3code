@@ -1,5 +1,7 @@
 import type { MobilePromptSuggestion } from "@t3tools/client-runtime/requested-prompt-suggestion";
 import { useRequestedPromptSuggestion } from "./useRequestedPromptSuggestion.fork";
+import { threadUsageAction } from "@t3tools/client-runtime/thread-usage";
+import { useThreadUsage } from "./ThreadUsage.fork";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -132,6 +134,7 @@ import { Menu } from "../../components/ui/Menu";
 import type { ComposerSendChoice } from "../../state/use-thread-composer-state";
 import {
   composerRunsDraftLocally,
+  isThreadUsageCommand,
   type ComposerDispatchMode,
   FORK_UNAVAILABLE,
   type ForkLatest,
@@ -437,6 +440,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     reportFailure: false,
   });
   // Updating a queued message saves `/usage-limits` as its text.
+  const threadUsage = useThreadUsage(
+    props.environmentId,
+    props.isDraft ? null : props.selectedThread.id,
+  );
   const usageLimitsOffered =
     queuedEdit === null &&
     selectedProviderStatus !== null &&
@@ -446,19 +453,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       props.serverConfig?.usageLimitSources ?? [],
     );
   const handlesFork = queuedEdit === null && !props.redirectsApproval;
-  const draftRunsLocally = composerRunsDraftLocally({
-    text: draftMessage,
-    holdsOnlyText: draftAttachments.length === 0,
-    // A redirect's text answers its approval, so `/side` there is that text.
-    sideChat: !props.redirectsApproval,
-    usageLimits: usageLimitsOffered,
-    codexFeedback: selectedProviderStatus?.driver === "codex",
-    fork: handlesFork && draftContext === undefined,
-    freshSession: props.onFreshSession !== undefined && draftContext === undefined,
-  });
+  const reportsUsage = isThreadUsageCommand(draftMessage);
+  const draftRunsLocally =
+    reportsUsage ||
+    composerRunsDraftLocally({
+      text: draftMessage,
+      holdsOnlyText: draftAttachments.length === 0,
+      // A redirect's text answers its approval, so `/side` there is that text.
+      sideChat: !props.redirectsApproval,
+      usageLimits: usageLimitsOffered,
+      codexFeedback: selectedProviderStatus?.driver === "codex",
+      fork: handlesFork && draftContext === undefined,
+      freshSession: props.onFreshSession !== undefined && draftContext === undefined,
+    });
   const sendPresentation = resolveComposerSendPresentation(
     {
-      editingQueuedMessage: queuedEdit !== null,
+      editingQueuedMessage: queuedEdit !== null && !reportsUsage,
       running: props.activeThreadBusy && !draftRunsLocally,
       canSteer: props.canSteerActiveTurn,
       deferSteerForCompaction: props.deferSteerForCompaction,
@@ -546,6 +556,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     hasThread: !props.isDraft,
     hasCompactableConversation: props.hasCompactableConversation,
     onChangeDraftMessage: props.onChangeDraftMessage,
+    onThreadUsage:
+      queuedEdit === null && draftAttachments.length === 0 && draftContext === undefined
+        ? threadUsage.open
+        : undefined,
     offersUsageLimits: usageLimitsOffered,
     onUsageLimits:
       usageLimitsOffered && draftAttachments.length === 0 ? openUsageLimits : undefined,
@@ -851,6 +865,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+    const usage = threadUsageAction(
+      draftAtSend.text,
+      queuedEdit !== null,
+      draftAtSend.attachments.length > 0 || draftAtSend.context !== undefined,
+    );
+    if (usage) {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      if (!stillOnSourcePage()) return;
+      if (usage === "consume") onChangeDraftMessage("");
+      threadUsage.open();
+      return;
+    }
     if (
       handlesFork &&
       draftAtSend.attachments.length === 0 &&
@@ -1067,6 +1093,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         style={{ maxWidth: props.contentMaxWidth }}
       >
         {props.draftControls}
+        {threadUsage.card}
         {showsCommandMenu || showDictationLevel ? (
           <ComposerPopoverAnchor passthrough={!showsCommandMenu}>
             <Animated.View

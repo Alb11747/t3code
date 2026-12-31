@@ -1,3 +1,4 @@
+import { THREAD_USAGE_DESCRIPTION } from "@t3tools/client-runtime/thread-usage";
 import {
   composerSearchQuery,
   settleComposerSearch,
@@ -131,7 +132,15 @@ type CommandItem =
       readonly id: string;
       /** T3's own commands, which the composer runs rather than sends. */
       readonly type: "command";
-      readonly command: "side" | "btw" | "clear" | "fork" | "usage" | "secret" | "wrapped";
+      readonly command:
+        | "side"
+        | "btw"
+        | "clear"
+        | "fork"
+        | "usage-limits"
+        | "thread-usage"
+        | "secret"
+        | "wrapped";
       readonly label: string;
       readonly description: string;
     }
@@ -275,7 +284,9 @@ function skillItem(skill: ServerProviderSkill, label: string): CommandItem {
   };
 }
 
-type LocalCommands = ReturnType<typeof useComposerLocalCommands>;
+type LocalCommands = ReturnType<typeof useComposerLocalCommands> & {
+  readonly openThreadUsage: (() => void) | undefined;
+};
 
 const PULL_REQUEST_STATE_LABELS = {
   open: msg({ context: "pull request state" })`open`,
@@ -309,7 +320,15 @@ function slashItems(input: {
   const skills = input.provider ? resolveProviderSkillsForCwd(input.provider, input.cwd) : [];
   const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
   const local = (
-    command: "side" | "btw" | "clear" | "fork" | "usage" | "secret" | "wrapped",
+    command:
+      | "side"
+      | "btw"
+      | "clear"
+      | "fork"
+      | "usage-limits"
+      | "thread-usage"
+      | "secret"
+      | "wrapped",
     description: string,
   ) => {
     if (command.includes(query)) {
@@ -323,6 +342,7 @@ function slashItems(input: {
     }
   };
   // Like /model, /wrapped and /secret work anywhere in a message.
+  if (input.local.openThreadUsage) local("thread-usage", resolve(THREAD_USAGE_DESCRIPTION));
   local("wrapped", resolve(msg("Open your T3 Code Wrapped 2026")));
   if (input.offersSecret) local("secret", resolve(msg("Add a key or password, kept out of chat")));
   // Providers expand commands only at the start of a message, and T3's own run only there too.
@@ -344,11 +364,11 @@ function slashItems(input: {
     );
     for (const command of commands) {
       if (!foldSearchText(command.name).includes(query)) continue;
-      if (command.name.toLowerCase() === "fork") continue;
+      if (command.name.toLowerCase() === "fork" || command.name === "thread-usage") continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
-        if (input.local.offersUsageLimits) local("usage", command.description ?? "");
+        if (input.local.offersUsageLimits) local("usage-limits", command.description ?? "");
         continue;
       }
       if (command.name === "compact" && !input.local.hasCompactableConversation) continue;
@@ -986,6 +1006,18 @@ function MenuPopover(props: {
       default:
         break;
     }
+    if (item.type === "command" && item.command === "thread-usage") {
+      const { draftKey, local } = props;
+      if (
+        local.openThreadUsage &&
+        !draftImportsPending(draftKey) &&
+        readDraftAttachments(draftKey).length === 0 &&
+        composerDraftContext(draftKey, readComposerDraft(draftKey).text).length === 0 &&
+        props.onEdit(trigger, "", draftKey)
+      )
+        local.openThreadUsage();
+      return;
+    }
     if (item.type === "command" && item.command === "fork") {
       // Sending /fork refuses a draft with attachments or context; the menu matches it.
       const draftKey = props.draftKey;
@@ -1007,7 +1039,7 @@ function MenuPopover(props: {
     if (item.type === "command" && item.command === "clear") {
       setFreshSessionPending(props.draftKey, true);
     }
-    if (item.type === "command" && item.command === "usage") openAppLink({ kind: "usage" });
+    if (item.type === "command" && item.command === "usage-limits") openAppLink({ kind: "usage" });
     if (item.type === "command" && item.command === "wrapped") navigation.navigate("Wrapped");
   };
   return (

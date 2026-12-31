@@ -1,3 +1,5 @@
+import { threadUsageAction } from "@t3tools/client-runtime/thread-usage";
+import { useThreadUsage } from "./ThreadUsage.fork.tsx";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -20,6 +22,7 @@ import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-run
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
+  isThreadUsageCommand,
   FORK_UNAVAILABLE,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
@@ -699,6 +702,10 @@ export const Composer = memo(function Composer(props: {
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const threadUsage = useThreadUsage(
+    props.threadRef.environmentId,
+    props.run ? props.threadRef.threadId : null,
+  );
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -1197,18 +1204,21 @@ export const Composer = memo(function Composer(props: {
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // Local commands never queue or steer.
-  const draftRunsLocally = composerRunsDraftLocally({
-    text: draft,
-    holdsOnlyText: attachments.length === 0,
-    sideChat: props.run !== undefined && props.onSend === undefined && !redirectsApproval,
-    usageLimits: local.offersUsageLimits,
-    codexFeedback: local.codexFeedback && !redirectsApproval,
-    fork: local.handlesFork,
-    freshSession: local.offersFreshSession && !redirectsApproval,
-  });
+  const reportsUsage = isThreadUsageCommand(draft);
+  const draftRunsLocally =
+    reportsUsage ||
+    composerRunsDraftLocally({
+      text: draft,
+      holdsOnlyText: attachments.length === 0,
+      sideChat: props.run !== undefined && props.onSend === undefined && !redirectsApproval,
+      usageLimits: local.offersUsageLimits,
+      codexFeedback: local.codexFeedback && !redirectsApproval,
+      fork: local.handlesFork,
+      freshSession: local.offersFreshSession && !redirectsApproval,
+    });
   const presentation = resolveComposerSendPresentation(
     {
-      editingQueuedMessage: queuedEdit !== null,
+      editingQueuedMessage: queuedEdit !== null && !reportsUsage,
       running: controls?.busy === true && !draftRunsLocally,
       canSteer: controls?.canSteer === true,
       deferSteerForCompaction: controls?.deferSteerForCompaction === true,
@@ -1257,6 +1267,16 @@ export const Composer = memo(function Composer(props: {
         "Queued message not updated",
         "A queued message can't move to a side chat. Remove /side or /btw to save it.",
       );
+      return;
+    }
+    const usage = threadUsageAction(
+      text,
+      queuedEdit !== null,
+      sending.length > 0 || records.length > 0 || sendingReviewCommentIds.size > 0,
+    );
+    if (usage) {
+      if (usage === "consume") clearDraft();
+      threadUsage.open();
       return;
     }
     if (local.offersUsageLimits && sending.length === 0 && isUsageLimitsCommand(text)) {
@@ -1944,7 +1964,18 @@ export const Composer = memo(function Composer(props: {
         expandsSkillText={trigger?.kind === "skill" && draft[trigger.rangeStart] === ":"}
         hasThread={props.run !== undefined}
         picks={picks}
-        local={local}
+        local={{
+          ...local,
+          openThreadUsage:
+            trigger?.kind === "slash-command" &&
+            queuedEdit === null &&
+            attachments.length === 0 &&
+            reviewCommentCount === 0 &&
+            !importsPending &&
+            composerDraftContext(draftKey, draft).length === 0
+              ? threadUsage.open
+              : undefined,
+        }}
         project={project}
         cwd={cwd}
         onEdit={menuEdit}
@@ -2032,6 +2063,7 @@ export const Composer = memo(function Composer(props: {
           onDismiss={() => setFreshSessionPending(composerKey, false)}
         />
       ) : null}
+      {threadUsage.card}
       {usageOpenedAt === null ? null : (
         <ComposerUsageLimits
           threadRef={props.threadRef}
