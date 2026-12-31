@@ -84,10 +84,52 @@ it("fits the entire report above a docked keyboard and keeps the action row when
   expect(mobileUsagePanelLayout(retained).dismissKeyboard).toBe(true);
   expect(mobileUsagePanelLayout({ ...retained, keyboardHeight: 0 })).toEqual({
     maxHeight: 150,
+    fits: true,
     dismissKeyboard: false,
   });
   expect(mobileUsagePanelHeight({ ...landscape, composerHeight: 110 })).toBe(44);
   expect(mobileUsagePanelHeight({ ...landscape, keyboardHeight: 0 })).toBe(150);
+});
+
+it("only dismisses on opening and keeps the report through refocus, typing and restoring space", () => {
+  const run = vi.fn(() => Effect.succeed(data));
+  const command = { label: "usage", run };
+  const open = () =>
+    createThreadUsageRequest(command, EnvironmentId.make("local"), ThreadId.make("draft"));
+  const request = open();
+  const registry = AtomRegistry.make();
+  using _cleanup = { [Symbol.dispose]: () => registry.dispose() };
+  registry.mount(request.atom);
+  let dismissals = 0;
+  const show = (report: typeof request, keyboardHeight: number, composerHeight: number) => {
+    const layout = mobileUsagePanelLayout({
+      screenHeight: 375,
+      headerHeight: 44,
+      gap: 6,
+      keyboardHeight,
+      composerHeight,
+    });
+    report.onPanelLayout(layout.dismissKeyboard, () => {
+      dismissals++;
+    });
+    return layout.fits;
+  };
+  expect(show(request, 190, 146)).toBe(false);
+  expect(dismissals).toBe(1);
+  expect(show(request, 0, 146)).toBe(true);
+  expect(show(request, 190, 146)).toBe(false);
+  expect(show(request, 190, 160)).toBe(false);
+  expect(show(request, 0, 160)).toBe(true);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(threadUsageSections(registry.get(request.atom), true, mSource)[0]?.title).toBe(
+    "This thread",
+  );
+  const initiallyFits = open();
+  expect(show(initiallyFits, 190, 60)).toBe(true);
+  expect(show(initiallyFits, 190, 130)).toBe(false);
+  expect(dismissals).toBe(1);
+  expect(show(open(), 190, 146)).toBe(false);
+  expect(dismissals).toBe(2);
 });
 
 it("reserves exactly /thread-usage, even with an attachment or while editing a queued message", () => {

@@ -12,8 +12,8 @@ export const THREAD_USAGE_DESCRIPTION = msg(
   "Show tokens, API cost and plan estimates for this thread and its subagents",
 );
 
-// Limit the entire panel, including the fixed action row. The scrollable body gives
-// up space first, so even a very short viewport keeps Refresh and Close available.
+// Limit the entire panel, including the fixed action row. Keep the read mounted
+// but hide the report while the draft leaves too little room for Refresh and Close.
 export function mobileUsagePanelLayout(input: {
   readonly screenHeight: number;
   readonly headerHeight: number;
@@ -29,6 +29,7 @@ export function mobileUsagePanelLayout(input: {
     2 * input.gap;
   return {
     maxHeight: Math.max(44, Math.min(Math.round(input.screenHeight * 0.4), available)),
+    fits: available >= 44,
     dismissKeyboard: input.keyboardHeight > 0 && available < 44,
   };
 }
@@ -59,9 +60,17 @@ export function createThreadUsageRequest<E>(
   environmentId: EnvironmentId,
   threadId: ThreadId | null,
 ) {
+  // Only the opening may yield keyboard focus to the report. Refocusing,
+  // typing and temporarily hiding the card keep the same request and its read.
+  let opening = true;
   return {
     environmentId,
     threadId,
+    onPanelLayout(tooShortWithKeyboard: boolean, dismiss: () => void) {
+      if (!opening) return;
+      opening = false;
+      if (tooShortWithKeyboard) dismiss();
+    },
     atom: Atom.make((get) =>
       threadId === null
         ? Effect.succeed(null)

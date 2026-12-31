@@ -4,12 +4,13 @@ import {
   noThreadUsageAccess,
   threadUsageSections,
   type ThreadUsageRequest,
+  type mobileUsagePanelLayout,
 } from "@t3tools/client-runtime/thread-usage";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg, useMessages } from "gt-react-native";
-import { useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { useLayoutEffect, useState } from "react";
+import { Keyboard, Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -30,11 +31,11 @@ export function useThreadUsage(environmentId: EnvironmentId, threadId: ThreadId 
 
 export function ThreadUsageCard({
   request,
-  maxHeight,
+  layout,
   onClose,
 }: {
   request: ThreadUsageRequest;
-  maxHeight: number;
+  layout: ReturnType<typeof mobileUsagePanelLayout>;
   onClose: () => void;
 }) {
   const m = useMessages();
@@ -42,6 +43,12 @@ export function ThreadUsageCard({
   const atom = allowed ? request.atom : noThreadUsageAccess;
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
+  const { maxHeight, fits, dismissKeyboard } = layout;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native keyboard may need to close once when the report first lays out
+  useLayoutEffect(() => {
+    request.onPanelLayout(dismissKeyboard, Keyboard.dismiss);
+  }, [request, dismissKeyboard]);
+  if (!fits) return null;
   return (
     <View className="overflow-hidden rounded-[20px] bg-card" style={{ maxHeight }}>
       <View className="h-[44px] shrink-0 flex-row items-center gap-3 px-4">

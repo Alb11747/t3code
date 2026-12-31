@@ -75,12 +75,12 @@ export function ThreadUsageCard({
   const atom = allowed ? request.atom : noThreadUsageAccess;
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
-  const { maxHeight, dismissKeyboard: needsRoom } = useComposerPanelLayout(composerHeight);
+  const { maxHeight, fits, dismissKeyboard: needsRoom } = useComposerPanelLayout(composerHeight);
   useLayoutEffect(() => {
-    if (!hidden && needsRoom) dismissKeyboard();
-  }, [hidden, needsRoom]);
+    request.onPanelLayout(!hidden && needsRoom, dismissKeyboard);
+  }, [request, hidden, needsRoom]);
   // Keep the read mounted while suggestions temporarily borrow this space.
-  if (hidden) return null;
+  if (hidden || !fits) return null;
   return (
     <View
       layout={{ marginLeft: 12, marginRight: 12, overflow: "hidden", maxHeight }}

@@ -2114,6 +2114,11 @@ export const Composer = memo(function Composer(props: {
           {message}
         </Text>
       )}
+      {operateDenied ? (
+        <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 16, paddingRight: 16 }}>
+          {m(msg("This connection cannot control this task. You can still edit your draft."))}
+        </Text>
+      ) : null}
       {/* Notices belong above the report so only the measured composer sits below it. */}
       {threadUsage.request ? (
         <ThreadUsageCard
@@ -2289,11 +2294,6 @@ export const Composer = memo(function Composer(props: {
           ) : null}
         </View>
       </ComposerSurface>
-      {operateDenied ? (
-        <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 16, paddingRight: 16 }}>
-          {m(msg("This connection cannot control this task. You can still edit your draft."))}
-        </Text>
-      ) : null}
     </View>
   );
 });

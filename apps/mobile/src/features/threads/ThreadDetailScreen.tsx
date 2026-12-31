@@ -237,7 +237,7 @@ import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
-import { mobileUsagePanelHeight } from "@t3tools/client-runtime/thread-usage";
+import { mobileUsagePanelLayout } from "@t3tools/client-runtime/thread-usage";
 import { ThreadUsageCard, useThreadUsage } from "./ThreadUsage.fork";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
@@ -1449,7 +1449,7 @@ function ThreadDetailBody(
     usageLimitsLayout.overlay > 0
       ? usageLimitsLayout.overlay - usageLimitsLayout.panel
       : composerOverlapHeight;
-  const usageLimitsMaxHeight = mobileUsagePanelHeight({
+  const usagePanelLayout = mobileUsagePanelLayout({
     screenHeight: screenAreaHeight,
     headerHeight: navigationHeaderHeight,
     // Let the thread report expand again when the keyboard closes, especially in landscape.
@@ -2228,7 +2228,12 @@ function ThreadDetailBody(
                     {usagePanelOpen ? (
                       <Animated.View
                         className="shrink-0 px-4"
-                        style={{ paddingBottom: USAGE_LIMITS_PANEL_GAP }}
+                        style={{
+                          paddingBottom:
+                            threadUsage.request && !usagePanelLayout.fits
+                              ? 0
+                              : USAGE_LIMITS_PANEL_GAP,
+                        }}
                         onLayout={handleUsageLimitsLayout}
                         entering={FadeInDown.duration(220)}
                         exiting={FadeOut.duration(140)}
@@ -2236,14 +2241,14 @@ function ThreadDetailBody(
                         {threadUsage.request ? (
                           <ThreadUsageCard
                             request={threadUsage.request}
-                            maxHeight={usageLimitsMaxHeight}
+                            layout={usagePanelLayout}
                             onClose={threadUsage.close}
                           />
                         ) : usageLimitsReport ? (
                           <ComposerUsageLimits
                             report={usageLimitsReport}
                             environmentId={props.environmentId}
-                            maxHeight={usageLimitsMaxHeight}
+                            maxHeight={usagePanelLayout.maxHeight}
                             onClose={dismissUsageLimits}
                           />
                         ) : null}
