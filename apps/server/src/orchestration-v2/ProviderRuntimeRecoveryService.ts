@@ -527,6 +527,10 @@ export const make = Effect.gen(function* () {
       const resendCandidates = continueAfterRestart
         ? unstartedRuns.filter((run) => {
             if (run.status === "preparing") return false;
+            // Only the private outage dispatch can mark a continuation. The surrounding
+            // resend checks still own acceptance, Stop, restart policy and crash limits.
+            if (run.outageContinuationOfRunId !== undefined)
+              return !run.queueHeld && !run.deliveryUncertain;
             if (retryableMessageIds.has(run.userMessageId)) {
               // Only the first send, before even a speculative start that recovery rewound.
               return (
@@ -758,6 +762,12 @@ export const make = Effect.gen(function* () {
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
+      const lostOutageStart = runs.some(
+        (run) =>
+          run.status === "starting" &&
+          run.outageContinuationOfRunId !== undefined &&
+          neverStarted(run),
+      );
       const heldRuns = [
         ...retryableRuns,
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
@@ -769,7 +779,7 @@ export const make = Effect.gen(function* () {
         }
         // Nothing queued reached the provider, so it resumes on its own in order. It is held only
         // to stay behind a saved start the provider may have accepted.
-        if (retryableRuns.length === 0) continue;
+        if (retryableRuns.length === 0 && !lostOutageStart) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -781,6 +791,7 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld: true,
+            outageHeld: undefined,
             queuePosition: index + 1,
           },
         });
@@ -1105,7 +1116,10 @@ export const make = Effect.gen(function* () {
                   type: "system_notice" as const,
                   status: "completed" as const,
                   title: trigger === "startup" ? "Server restarted" : "Server shut down",
-                  message: detail,
+                  message:
+                    lostOutageStart && run.outageContinuationOfRunId !== undefined
+                      ? "The outage continuation could not restart safely. Review the queue before resuming."
+                      : detail,
                 }),
           },
         });

@@ -75,7 +75,7 @@ const epochOf = (at: DateTime.Utc | undefined) =>
   at === undefined ? undefined : DateTime.toEpochMillis(at);
 
 const withoutHold = (run: OrchestrationV2Run): OrchestrationV2Run => {
-  const { queueHeld: _held, deliveryUncertain: _uncertain, ...rest } = run;
+  const { queueHeld: _held, outageHeld: _outage, deliveryUncertain: _uncertain, ...rest } = run;
   return rest;
 };
 
@@ -156,7 +156,7 @@ const make = Effect.gen(function* () {
           providerInstanceId: current.providerInstanceId,
           occurredAt: now,
           // An explicit release, so FyiFlush rearms the deadline (see mayChangeEligibility).
-          payload: { ...withoutHold(current), queueHeld: false },
+          payload: { ...withoutHold(current), queueHeld: false, outageHeld: undefined },
         })),
       ),
     });
@@ -299,7 +299,12 @@ const make = Effect.gen(function* () {
                   ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
                   providerInstanceId: run.providerInstanceId,
                   occurredAt: now,
-                  payload: { ...run, queueHeld: true, deliveryUncertain: true },
+                  payload: {
+                    ...run,
+                    queueHeld: true,
+                    outageHeld: undefined,
+                    deliveryUncertain: true,
+                  },
                 })),
               ),
             });

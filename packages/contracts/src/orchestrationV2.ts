@@ -1120,6 +1120,10 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  /** Fork: only a hold imposed by Claude transport failure can clear with its recovery. */
+  outageHeld: Schema.optional(Schema.Literal(true)),
+  /** Fork: server-planned start, never inferred from a client-supplied message ID. */
+  outageContinuationOfRunId: Schema.optional(RunId),
   deliveryUncertain: Schema.optional(Schema.Literal(true)),
   codexUsageHold: Schema.optional(Schema.NullOr(CodexUsageHold)),
   /** Fork: counts only while the run is starting this attempt (see activeStartHold). */

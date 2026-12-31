@@ -98,6 +98,8 @@ Interrupted agents remain visible after a crash or restart. Safe work resumes au
 
 Batched FYIs and confirmed reports stay with a verified continuation of the same prompt. If a fresh session replaces the one that had them, it gets them again. Declined recovery or uncertain delivery leaves unconfirmed messages available for inspection without loss or automatic replay, except an answer to a question card. Outstanding deadlines survive restart. Only startup losses within five minutes count together. Exhausted recovery warns the thread and parent.
 
+Claude outage recovery starts the continuation and releases only confirmed undelivered messages held by that outage in one commit. A new message inherits outage recovery only if every applicable hold belongs to it. Stop revokes that permission. Earlier or ambiguous holds, including those saved before ownership was recorded, need explicit Resume or their usual release. A completed automatic turn still releases unattended MCP messages unless a person’s prompt is held. Recovery retries never duplicate a continuation. If an unstarted continuation cannot restart safely, its queue stays held with a visible reason.
+
 Transient retries preserve run ownership, session and input without replaying the prompt or duplicating active children.
 
 Windows Claude queries release their process tree before replacement.

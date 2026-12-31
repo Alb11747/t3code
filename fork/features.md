@@ -10,6 +10,8 @@ Passive FYIs stay in the inbox outside Queue. By default they wait indefinitely.
 
 After reconnecting, use `t3_queue` with `action: "receipt"` and the original thread and message IDs. The receipt distinguishes attachment, provider confirmation and the receiving run’s status. A later provider receipt can confirm a steer. A completed run alone proves neither delivery nor acknowledgement. A recorded conversation binding hold is historical and can exist even if the message never reached the queue. Unknown or uncertain delivery is unsafe to retry automatically.
 
+When Claude becomes reachable after a connection failure, the interrupted work continues before the messages waiting on that outage. Stop still holds your prompt and the MCP messages waiting with it. Use **Resume** for a prompt held before the outage or saved by an older version that did not record why it was held.
+
 ### Thread addresses
 
 Tools accept thread links, encoded IDs, short IDs and task handles. Aliases resolve to one visible target per send or scheduled occurrence.

@@ -35,6 +35,8 @@ import { clip } from "./Match.ts";
 import { StepFailed } from "./Report.ts";
 
 export interface CommandContext {
+  readonly sql: import("effect/sql/SqlClient").SqlClient;
+  readonly reconcileStartup: Effect.Effect<void>;
   readonly orchestrator: Orchestrator.OrchestratorV2["Service"];
   readonly defaultModel: ModelSelection;
   readonly defaultProjectId: ProjectId;

@@ -233,6 +233,7 @@ import {
   runLacksRunningProviderTurn,
 } from "./CommandPolicy.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
+import { providerQueueHold, inheritedQueueHold, outageReleases } from "./OutageQueue.fork.ts";
 import * as CompactionLoopRecovery from "./CompactionLoopRecovery.fork.ts";
 import { sharesNativeConversation } from "./CompletionSuccession.fork.ts";
 import {
@@ -4910,7 +4911,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runId: storedQueuedRun.id,
               providerInstanceId: storedQueuedRun.providerInstanceId,
               occurredAt: yield* DateTime.now,
-              payload: { ...storedQueuedRun, queueHeld: true },
+              payload: { ...storedQueuedRun, queueHeld: true, outageHeld: undefined },
             },
           ]);
         } else {
@@ -4952,7 +4953,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runId: wake.id,
               providerInstanceId: wake.providerInstanceId,
               occurredAt: yield* DateTime.now,
-              payload: { ...wake, queueHeld: true },
+              payload: { ...wake, queueHeld: true, outageHeld: undefined },
             },
           ]);
           // The message behind it can be the one that moves the conversation and frees this wake.
@@ -4998,7 +4999,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runId: storedQueuedRun.id,
               providerInstanceId: storedQueuedRun.providerInstanceId,
               occurredAt: yield* DateTime.now,
-              payload: { ...storedQueuedRun, queueHeld: true },
+              payload: { ...storedQueuedRun, queueHeld: true, outageHeld: undefined },
             },
           ]);
         }
@@ -5040,7 +5041,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runId: queuedRun.id,
               providerInstanceId: storedQueuedRun.providerInstanceId,
               occurredAt: yield* DateTime.now,
-              payload: { ...storedQueuedRun, queueHeld: true },
+              payload: { ...storedQueuedRun, queueHeld: true, outageHeld: undefined },
             },
           ]);
         }
@@ -5095,6 +5096,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (failureClass === "provider_error" || failureClass === "transport_error")
             ? scheduledRunTaskId(failedRun, projection.turnItems)
             : undefined;
+        const outage =
+          providerFailed &&
+          failureClass === "transport_error" &&
+          !worktreeMissing &&
+          !instanceDisabled &&
+          failedRun !== null &&
+          (yield* driverOf(failedRun.providerInstanceId)) === "claudeAgent";
         const unheld =
           worktreeMissing || instanceDisabled
             ? []
@@ -5121,7 +5129,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runId: run.id,
               providerInstanceId: run.providerInstanceId,
               occurredAt: now,
-              payload: { ...run, queueHeld: true },
+              payload: { ...run, ...providerQueueHold(run, outage) },
             })),
         );
         return unheld.length > 0;
@@ -5482,7 +5490,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runId: run.id,
               providerInstanceId: run.providerInstanceId,
               occurredAt: now,
-              payload: { ...run, queueHeld: true },
+              payload: { ...run, queueHeld: true, outageHeld: undefined },
             })),
         );
         return;
@@ -5772,6 +5780,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
+        outageHeld: undefined,
         queuePosition: null,
         startedAt: null,
         contextHandoffId: activeHandoff?.id ?? null,
@@ -6301,14 +6310,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // A hold waits for a person to review what they queued. Nobody reviews messages from agents,
   // the server or scheduled tasks, so a later completed run releases those unless it was stopped.
-  const releaseUnattendedHolds = Effect.fn("Orchestrator.releaseUnattendedHolds")(function* (
+  const reconcileQueueHolds = Effect.fn("Orchestrator.reconcileQueueHolds")(function* (
     threadId: ThreadId,
-    completedRunId: RunId,
+    ended: OrchestrationV2Run,
   ) {
     const held = (yield* projectionStore.getHeldQueuedRuns(threadId)).filter(
       (run) => run.deliveryUncertain !== true,
     );
     if (held.length === 0) return;
+    // A failure can take over an already held queue. canStartQueuedRun skips it,
+    // so no later promotion would record the change of ownership.
+    if (ended.status === "failed") {
+      const owned = held.filter((run) => run.outageHeld);
+      if (owned.length === 0) return;
+      const { runs, turnItems } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["runs", "turnItems"],
+        {
+          recentCommandRuns: { omitOlderCompletedRuns: true, keepRunIds: [ended.id] },
+          turnItemTypes: ["error"],
+          turnItemRunIds: [ended.id],
+        },
+      );
+      if (
+        latestExecutedRun(runs)?.id !== ended.id ||
+        (latestRootProviderFailure(ended, turnItems)?.class === "transport_error" &&
+          (yield* driverOf(ended.providerInstanceId)) === "claudeAgent")
+      )
+        return;
+      const now = yield* DateTime.now;
+      yield* writeSystemEvents(
+        owned.map((run) => ({
+          type: "run.updated" as const,
+          threadId,
+          runId: run.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...run, outageHeld: undefined },
+        })),
+      );
+      return;
+    }
     const projection = yield* projectionStore.getThreadRecords(
       threadId,
       ["runs", "messages", "turnItems"],
@@ -6316,13 +6358,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageIds: held.map((run) => run.userMessageId),
         turnItemTypes: ["run_interrupt_request"],
         turnItemStatuses: ["completed"],
-        turnItemRunIds: [completedRunId],
+        turnItemRunIds: [ended.id],
       },
     );
     // Only the newest run completing shows the thread moved past the hold; a late or
     // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
     if (
-      latestExecutedRun(projection.runs)?.id !== completedRunId ||
+      latestExecutedRun(projection.runs)?.id !== ended.id ||
       projection.turnItems.length > 0 ||
       worktreeSetupPending(projection)
     )
@@ -6355,7 +6397,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: { ...run, queueHeld: false },
+        payload: { ...run, queueHeld: false, outageHeld: undefined },
       })),
     );
   });
@@ -11549,6 +11591,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     options?: {
       readonly preserveQueueHold?: boolean;
+      readonly outageSource?: RunId | undefined;
       readonly workspaceBasePinned?: boolean;
       readonly askingProviderThreadId?: ProviderThreadId | undefined;
     },
@@ -11682,6 +11725,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...run,
             afterCompactionMessageId: pendingCompactionMessageId ?? command.messageId,
             queueHeld: false,
+            outageHeld: undefined,
           },
         });
         projection = applyToProjection(projection, event);
@@ -11705,7 +11749,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: run.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...run, queueHeld: false },
+            payload: { ...run, queueHeld: false, outageHeld: undefined },
           });
         }
         yield* emit(
@@ -12968,8 +13012,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       activeRun === undefined &&
       worktreeMissingRun === undefined &&
       (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
-      command.createdBy === "agent" &&
-      command.creationSource === "mcp" &&
+      ((command.createdBy === "agent" && command.creationSource === "mcp") ||
+        options?.preserveQueueHold === true) &&
       command.deliveryIntent !== "restart" &&
       // A follow-up held after its compaction ended holds only itself.
       projection.runs.some(
@@ -13056,7 +13100,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? nextQueuedRun({
             ...projection,
             runs: projection.runs.map((run) =>
-              heldRunsToRelease.includes(run) ? { ...run, queueHeld: false } : run,
+              heldRunsToRelease.includes(run)
+                ? { ...run, queueHeld: false, outageHeld: undefined }
+                : run,
             ),
           })
         : undefined;
@@ -13149,8 +13195,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : projection.thread.modelSelection;
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
+    // Outage recovery is private to this dispatch. Keep it out of the client release list:
+    // a released steer or compaction follow-up would otherwise overtake the continuation.
+    const outageSource = options?.outageSource;
+    if (
+      outageSource !== undefined &&
+      (latestRun?.id !== outageSource ||
+        latestRun.status !== "failed" ||
+        latestRootProviderFailure(latestRun, projection.turnItems)?.class !== "transport_error" ||
+        activeRun !== undefined ||
+        shouldQueue ||
+        worktreeSetupUnresolved ||
+        usageLimitHoldsQueue(projection, modelSelection.instanceId, yield* DateTime.now) ||
+        projection.runs.some((run) => run.userMessageId === command.messageId) ||
+        projection.runtimeRequests.some(isBlockingRuntimeRequest) ||
+        (yield* stopReachedRun(command, command.threadId, outageSource)))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Outage continuation no longer ready to start.",
+      });
+    }
     const releasedAt = yield* DateTime.now;
-    for (const held of heldRunsToRelease) {
+    const releases = outageSource === undefined ? heldRunsToRelease : outageReleases(projection);
+    for (const held of releases) {
       yield* emit(
         events,
         command,
@@ -13163,6 +13232,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: {
           ...held,
           queueHeld: false,
+          outageHeld: undefined,
           ...(sendsPastHeldQueue
             ? { queuePosition: (held.queuePosition ?? held.ordinal) + 2 }
             : {}),
@@ -13430,10 +13500,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
       // A follow-up held after its compaction ended holds only itself. A compaction's
       // message is held exactly when its compaction is.
-      const queueIsHeld =
+      const inheritedHolds =
         requiredCompactionRun !== undefined
-          ? requiredCompactionRun.queueHeld === true
-          : projection.runs.some(
+          ? requiredCompactionRun.queueHeld
+            ? [requiredCompactionRun]
+            : []
+          : projection.runs.filter(
               (candidate) =>
                 candidate.status === "queued" &&
                 !isPassiveInboxRun(candidate) &&
@@ -13441,6 +13513,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 candidate.deliveryUncertain !== true &&
                 candidate.afterCompactionMessageId === undefined,
             );
+      const queueIsHeld = inheritedHolds.length > 0;
       // Fork: Stop holds even a lone steer. A client send or Resume can release it
       // before the interrupt settles or a deferred start reaches latestExecutedRun.
       const stopStillHoldsSteer =
@@ -13549,20 +13622,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(worktreeMissingRun !== undefined ||
         compactionLoopRun !== undefined ||
         (steerFollowUpSource?.status === "cancelled" && !answersQuestionCard(command.messageId)) ||
-        stopStillHoldsSteer ||
-        (heldRunsToRelease.length === 0 &&
-          queueIsHeld &&
-          !skipsInheritedHold &&
-          // Fork: it would have started now, past the held queue.
-          waitsForBackgroundWork === undefined &&
-          (cutRun === undefined || queueBehindRun !== cutRun || stoppedQueueRun !== undefined) &&
-          queuedRunStop?.skipsHeldQueue !== true)
+        stopStillHoldsSteer
           ? { queueHeld: true }
-          : // Record the release even if the client send itself is the only queued run.
-            // A card answer releases nothing, so it records no release.
-            sentByUserFromClient && !options?.preserveQueueHold && !worktreeSetupUnresolved
-            ? { queueHeld: false }
-            : {}),
+          : heldRunsToRelease.length === 0 &&
+              queueIsHeld &&
+              !skipsInheritedHold &&
+              // Fork: it would have started now, past the held queue.
+              waitsForBackgroundWork === undefined &&
+              (cutRun === undefined ||
+                queueBehindRun !== cutRun ||
+                stoppedQueueRun !== undefined) &&
+              queuedRunStop?.skipsHeldQueue !== true
+            ? inheritedQueueHold(inheritedHolds, worktreeSetupUnresolved)
+            : // Record the release even if the client send itself is the only queued run.
+              // A card answer releases nothing, so it records no release.
+              sentByUserFromClient && !options?.preserveQueueHold && !worktreeSetupUnresolved
+              ? { queueHeld: false, outageHeld: undefined }
+              : {}),
         queuePosition:
           queuedRunStop !== undefined
             ? 1
@@ -13695,7 +13771,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: {
               ...queued,
-              ...(heldRunsToRelease.includes(queued) ? { queueHeld: false } : {}),
+              ...(heldRunsToRelease.includes(queued)
+                ? { queueHeld: false, outageHeld: undefined }
+                : {}),
               queuePosition: (queued.queuePosition ?? queued.ordinal) + 1,
             },
           });
@@ -14044,6 +14122,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         userMessageId: command.messageId,
         rootNodeId,
         activeAttemptId: attemptId,
+        ...(options?.outageSource === undefined
+          ? {}
+          : { outageContinuationOfRunId: options.outageSource }),
         status:
           dispatchMode.type === "defer_start"
             ? "preparing"
@@ -14943,6 +15024,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       rootNodeId,
       activeAttemptId: attemptId,
       status: queuesWithoutActiveRun ? "queued" : "starting",
+      ...(options?.outageSource === undefined
+        ? {}
+        : { outageContinuationOfRunId: options.outageSource }),
       ...(command.nowDelivery === true ? { nowDelivery: true as const } : {}),
       ...inboxRunFields(command),
       queuePosition: null,
@@ -18797,6 +18881,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             afterCompactionMessageId: undefined,
             keepFullHistory: true as const,
             queueHeld: false,
+            outageHeld: undefined,
           }
         : storedQueuedRun;
     const queuedRootNode =
@@ -20409,7 +20494,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: { ...run, queueHeld: false },
+        payload: { ...run, queueHeld: false, outageHeld: undefined },
       });
     }
   });
@@ -21089,14 +21174,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         continue;
       }
-      if (run.queueHeld === true) continue;
+      if (run.queueHeld === true && !run.outageHeld) continue;
       yield* emitEvent({
         type: "run.updated",
         threadId: thread.id,
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: input.now,
-        payload: { ...run, queueHeld: true },
+        payload: { ...run, queueHeld: true, outageHeld: undefined },
       });
     }
     const pullRequests = thread.pullRequests ?? [];
@@ -24434,6 +24519,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     cascadeIds: ReadonlyArray<ThreadId>,
     pendingRestartStop: PendingRestartStop | undefined,
     cancellingTask?: OrchestrationV2Subagent,
+    outageSource?: RunId,
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -25054,7 +25140,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cancelUnsettledEffects =
           dispatched.compactFirst === true
             ? yield* dispatchCompactFirst(dispatched, events, effects)
-            : yield* dispatchMessage(dispatched, events, effects);
+            : yield* dispatchMessage(dispatched, events, effects, { outageSource });
+        if (
+          outageSource !== undefined &&
+          !(yield* Ref.get(effects)).some((effect) => effect.request.type === "provider-turn.start")
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Outage continuation must start immediately.",
+          });
+        }
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
         yield* emitImplicitSwapNotice(command, command.threadId, events);
         break;
@@ -25486,6 +25582,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: {
               ...run,
               queueHeld: false,
+              outageHeld: undefined,
               ...(run.deliveryUncertain === true ? { deliveryUncertain: undefined } : {}),
               ...(run.id === selectedRunId ? { inboxOnly: undefined } : {}),
               ...(command.type === "queued-run.start" &&
@@ -25511,7 +25608,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerInstanceId: selectedRun.providerInstanceId,
             occurredAt: now,
             // Never an explicit false: the FYI watcher reads that as a queue release.
-            payload: { ...selectedRun, queueHeld: undefined },
+            payload: { ...selectedRun, queueHeld: undefined, outageHeld: undefined },
           });
         } else if (releasable.length === 0) {
           yield* emit(
@@ -25729,6 +25826,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     cascadeIds: ReadonlyArray<ThreadId> = [],
     cancellingTask?: OrchestrationV2Subagent,
     pendingRestartStop?: PendingRestartStop,
+    outageSource?: RunId,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     // Invalidate before planning: a turn may start while this command holds the lock.
     if (
@@ -25882,7 +25980,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const agentWork = yield* CurrentAgentWork;
-    const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop, cancellingTask).pipe(
+    const plan = yield* dispatchOnce(
+      command,
+      cascadeIds,
+      pendingRestartStop,
+      cancellingTask,
+      outageSource,
+    ).pipe(
       Effect.map((planned) => ({
         ...planned,
         events: withAgentWork(agentWork, command, planned.events),
@@ -26081,6 +26185,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cascadeIds,
         cancellingTask,
         pendingRestartStop,
+        outageSource,
       );
     }
     if (committed.receipt.status === "rejected") {
@@ -26942,8 +27047,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* threadDispatch
           .withLock(
             threadId,
-            (run.status === "completed"
-              ? releaseUnattendedHolds(threadId, run.id)
+            (run.status === "completed" || run.status === "failed"
+              ? reconcileQueueHolds(threadId, run)
               : Effect.void
             ).pipe(
               Effect.andThen(
@@ -27962,23 +28067,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ) {
             return "skipped" as const;
           }
-          // The failed turn's result contract carries over, as a linked continuation's does.
-          yield* dispatchWithReceiptEffect(
-            failed.outputSchema === undefined
-              ? continuation
-              : { ...continuation, outputSchema: failed.outputSchema },
-          );
-          // The continuation is active now, so the released queue follows it.
+          const outage = input.failureCode === undefined;
           if (
-            input.failureCode === undefined &&
-            runs.some((run) => run.status === "queued" && run.queueHeld === true)
-          ) {
-            yield* dispatchWithReceiptEffect({
-              type: "queue.resume",
-              commandId: CommandId.make(`command:${input.messageId}:queue`),
-              threadId: input.threadId,
-            });
-          }
+            outage &&
+            (runs.some((run) => run.userMessageId === input.messageId) ||
+              (yield* projectionStore
+                .getMessagesById(input.threadId, [input.messageId])
+                .pipe(mapDispatchError(continuation))).has(input.messageId))
+          )
+            return "skipped" as const;
+          // A refused attempt consumes its receipt. Only the message identity survives retries.
+          const result = yield* dispatchWithReceiptEffect(
+            {
+              ...continuation,
+              ...(outage
+                ? {
+                    commandId: yield* idAllocator.allocate
+                      .command({
+                        fixtureName: "outage-recovery",
+                        commandName: "continue",
+                      })
+                      .pipe(mapDispatchError(continuation)),
+                  }
+                : {}),
+              ...(failed.outputSchema === undefined ? {} : { outputSchema: failed.outputSchema }),
+            },
+            [],
+            undefined,
+            undefined,
+            outage ? failed.id : undefined,
+          );
+          if (outage && result.replayed) return "skipped" as const;
           return "resumed" as const;
         }),
       );

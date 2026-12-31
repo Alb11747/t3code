@@ -177,6 +177,7 @@ export const makeUncompactedMessages = Effect.fnUntraced(function* <E, W, D>({
           afterCompactionMessageId: undefined,
           keepFullHistory: true,
           queueHeld: false,
+          outageHeld: undefined,
         },
       },
       ...(compaction === undefined ? [] : [uncompactedNotice(compaction, "sent", now)]),

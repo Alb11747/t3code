@@ -20,6 +20,7 @@ import {
   ProjectId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -46,6 +47,7 @@ import {
   runOrchestratorV2Scenario,
   type OrchestratorV2ScenarioStep,
 } from "../../testkit/OrchestratorScenario.ts";
+import { makeTurnItem, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerConfig from "../config.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
@@ -621,6 +623,63 @@ describe.each(["claude", "codex"] as const)("the real %s CLI", (cli) => {
 
   // Codex has no idle compaction, and its background commands do not wake it.
   if (cli !== "claude") return;
+  test(name("sends one outage continuation before the next prompt"), () =>
+    withRealCli(cli, ({ mock, thread }) =>
+      Effect.gen(function* () {
+        yield* thread.send("before");
+        const {
+          thread: { id: threadId },
+          runs,
+        } = yield* thread.idle;
+        const run = runs[0]!;
+        const now = yield* DateTime.now;
+        // Keep a real Claude session, but inject the terminal failure so the SDK
+        // never has to exhaust its network retries against the mock.
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            turnItemUpdatedEvent(
+              "offline",
+              makeTurnItem(threadId, TurnItemId.make("offline"), now, {
+                type: "error",
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                providerThreadId: run.providerThreadId,
+                status: "failed",
+                failure: {
+                  class: "transport_error",
+                  code: "offline",
+                  message: "offline",
+                  retryable: true,
+                },
+              }),
+            ),
+            {
+              type: "run.updated",
+              id: EventId.make("failed"),
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "failed", completedAt: now },
+            },
+          ],
+        });
+        const engine = yield* Orchestrator.OrchestratorV2;
+        const resume = engine.resumeAfterOutage({
+          threadId,
+          runId: run.id,
+          messageId: MessageId.make(`outage-resume:${threadId}:${run.id}`),
+        });
+        assert.equal(yield* resume, "resumed");
+        assert.equal(yield* resume, "skipped");
+        yield* thread.send("after");
+        yield* thread.idle;
+        assert.lengthOf(mock.requests, 3);
+        assert.include(mock.requests[1]?.conversation, "Continue where you left off.");
+        assert.equal(mock.requests[2]?.prompt, "after");
+      }),
+    ),
+  );
+
   // regression: on 2026-12-24 idle compactions were refused while a command ran, and the next
   // turns wrote up to 428k tokens to the cache again.
   test(name("compacts an idle thread and still wakes it when its background command ends"), () =>

@@ -167,6 +167,8 @@ const run = Effect.fn("Story.run")(function* (
   let commandSeq = 0;
   let messageSeq = 0;
   const commandContext: CommandContext = {
+    sql,
+    reconcileStartup: recovery.reconcile("startup").pipe(Effect.asVoid, Effect.orDie),
     orchestrator,
     defaultModel: defaultModel ?? {
       instanceId: ProviderInstanceId.make(providers[0]?.[0] ?? "codex"),
