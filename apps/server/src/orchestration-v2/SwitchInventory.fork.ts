@@ -89,7 +89,7 @@ export function recoverInventory(raw: string, through: number) {
 
 export type InventoryEntry = ReturnType<typeof inventoryEntry>;
 type Entry = InventoryEntry;
-export function advanceCheckpoint(
+function advanceCheckpoint(
   previous: Checkpoint,
   page: { cursor: number; entries: ReadonlyArray<Entry> },
 ): Checkpoint {
