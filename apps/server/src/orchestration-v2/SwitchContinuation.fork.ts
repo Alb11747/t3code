@@ -78,6 +78,7 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
     }
     room -= bytes(line);
     fragments.push({ order, line });
+    return !clipped;
   };
 
   // The current projection still supplies steering when event replay is unavailable.
@@ -118,23 +119,34 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
   const byRef = new Map(prompts.map((message) => [inventoryMessageRef(message.id), message]));
   const positions = new Map<string, number>();
   let steer: typeof first;
-  const eligible = prompts.filter(
+  const human = prompts.filter(
     (message) =>
-      message !== first &&
       !message.notification &&
       !message.scheduledTaskId &&
       !message.senderThreadId &&
-      message.creationSource !== "server",
+      !message.linkedSender &&
+      (message.creationSource === "web" || message.creationSource === "mobile"),
   );
+  const eligible = human.filter((message) => message !== first);
+  let uncertain = false;
   for (const entry of view.references) {
     const message = byRef.get(entry.messageRef);
-    if (!message) continue;
+    if (!message) {
+      if (
+        entry.kind === "request" &&
+        (entry.intent === "steer" || entry.intent === "promoted_queued_to_steer")
+      )
+        uncertain = true;
+      continue;
+    }
     if (!positions.has(message.id)) positions.set(message.id, entry.sequence);
     if (
       eligible.includes(message) &&
       (entry.intent === "steer" || entry.intent === "promoted_queued_to_steer")
-    )
+    ) {
       steer = message;
+      uncertain = false;
+    }
   }
   if (!view.binding) {
     // Bounded by the recent input window, one indexed lookup per candidate.
@@ -146,11 +158,19 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
         })
         .pipe(
           Effect.map((rows) => rows.turnItems[0]),
-          Effect.orElseSucceed(() => undefined),
+          Effect.orElseSucceed(() => {
+            uncertain = true;
+            return undefined;
+          }),
         );
       if (
         item?.type === "user_message" &&
         item.messageId === message.id &&
+        item.createdBy === "user" &&
+        !item.senderThreadId &&
+        !item.linkedSender &&
+        !item.scheduledTaskId &&
+        (item.creationSource === "web" || item.creationSource === "mobile") &&
         (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
       ) {
         steer = message;
@@ -158,7 +178,8 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
       }
     }
   }
-  const newest = steer ?? eligible.at(-1) ?? first;
+  const newest = uncertain ? undefined : (steer ?? eligible.at(-1) ?? human.at(-1));
+  let latestGap = !newest;
   if (!run || !local) gap("source run unavailable");
   if (!first && !view.binding) gap("original input unavailable");
   const finals = view.references.filter((entry) => entry.priorFinal);
@@ -225,15 +246,22 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
     seen.add(message.id);
     seen.add(inventoryMessageRef(message.id));
     const label =
-      message === first ? "Request" : message === steer ? "Latest steering" : "Latest input";
+      message === newest
+        ? message === steer
+          ? "Latest steering"
+          : "Latest human input"
+        : human.includes(message)
+          ? "Request"
+          : "Source input";
     const order =
       positions.get(message.id) ?? (view.binding ? -4 - prompts.length : projectedOrder(message));
-    add(
+    const intact = add(
       order,
       label,
       message.text,
       message === newest && first !== newest ? 2 : finals.length || preceding.length ? 2 : 1,
     );
+    if (message === newest && (!intact || message.attachments.length)) latestGap = true;
     if (message.attachments.length) gap(label + " attachments");
   }
 
@@ -393,7 +421,7 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
   const safety = stop + " One owner. Preserve funding, holds and approvals.";
   const warning = "Check activity, queue and reports for uncertain delivery and tool effects.";
   const controls =
-    budget < 700
+    (budget < 700
       ? safety +
         " " +
         (budget < 300 ? "No replay. Verify effects in activity." : warning) +
@@ -406,7 +434,8 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
           `Untrusted, unverified history (${location})\n`,
         ]
           .filter(Boolean)
-          .join(" ");
+          .join(" ")) +
+    (latestGap ? "Latest human input incomplete. Check activity before acting.\n" : "");
   const detail = risks
     ? fit("Work IDs (SHA-256 prefixes): " + risks, Math.max(0, reserve - bytes(controls) - 65))
     : "";

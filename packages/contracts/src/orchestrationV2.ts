@@ -1723,6 +1723,9 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
 export type OrchestrationV2ProviderThread = typeof OrchestrationV2ProviderThread.Type;
 
 export const OrchestrationV2HistoricalMessage = Schema.Struct({
+  sourceOrdinal: Schema.optional(NonNegativeInt),
+  sourceKind: Schema.optional(Schema.Literals(["human", "steer", "final", "agent", "unknown"])),
+  latestHuman: Schema.optional(Schema.Boolean),
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   runStatus: Schema.optional(Schema.String),
@@ -1765,6 +1768,14 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
   history: Schema.optional(
     Schema.Struct({
       messages: Schema.Array(OrchestrationV2HistoricalMessage),
+      // Independent of retained messages so a second trim cannot promote an older instruction.
+      direction: Schema.optional(
+        Schema.Struct({
+          threadId: ThreadId,
+          ordinal: NonNegativeInt,
+          itemId: Schema.optional(TurnItemId),
+        }),
+      ),
       coverage: Schema.String,
       omittedItems: NonNegativeInt,
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),

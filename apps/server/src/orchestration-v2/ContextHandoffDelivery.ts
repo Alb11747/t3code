@@ -1,3 +1,4 @@
+import { reconcileHistory } from "./HandoffOrder.fork.ts";
 import { handoffStatus, summaryGap, messageRecovery } from "./CompactionSummary.fork.ts";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -99,15 +100,12 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       const strategies = Array.from(new Set(pending.map((handoff) => handoff.strategy)));
       coverage = `Context handoff (${strategies.join(", ")}). ${pending.length} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.providerThread.appThreadId ?? pending[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
     }
-    const seen = new Set(input.alreadyDeliveredItemIds);
-    const stored = pending
-      .flatMap((handoff) => handoff.history?.messages ?? [])
-      .filter((message) => {
-        if (message.kind === "compaction" && !message.text.trim()) return false;
-        if (seen.has(message.itemId)) return false;
-        seen.add(message.itemId);
-        return true;
-      });
+    const {
+      stored,
+      direction,
+      omittedItems,
+      omittedItemIds: priorIds,
+    } = reconcileHistory(pending, input.alreadyDeliveredItemIds);
     // Quoting breaks the command match, so classify first. A record stored without the flag may
     // have lost its attachments, so it keeps its place as an instruction.
     const messages = stored.map(({ attachedComments: _, attachedExcerpts: __, ...message }) => ({
@@ -159,8 +157,9 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         : {}),
       coverage: fullCoverage,
       summaryAllowance,
-      omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
-      omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
+      direction,
+      omittedItems,
+      omittedItemIds: priorIds,
       budget,
     });
     const includesSummary = selected.messages.some((message) => message.kind === "compaction");

@@ -1,3 +1,4 @@
+import { latestDirection, sourceKind } from "./HandoffOrder.fork.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -804,43 +805,55 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const summary = summarizedHistory(input.items, input.strategy);
       const coverage = handoffCoverage(input) + (summary?.gap ? "\n" + summaryGap : "");
       const commented = new Map<string, OrchestrationV2TurnItem>();
-      const select = (prefix: typeof summary) =>
-        selectHistory({
-          messages: [
-            ...(prefix ? [prefix.first] : []),
-            ...input.items.flatMap((item) => {
-              if ("skipped" in item || "unread" in item) return [];
-              if (prefix && item.threadId === prefix.threadId && item.ordinal <= prefix.through)
-                return [];
-              const message = historicalMessage(
-                limitCommandOutput(withContextSources(item, attachmentsDir)),
-              );
-              if (message === null) return [];
-              if (hasAttachedContext(item)) commented.set(item.id, item);
-              const run = item.runId === null ? undefined : runsById.get(item.runId);
-              if (!run) return [message];
-              const usageLimitResume =
-                run.usageLimitContinuationOfRunId !== undefined &&
-                item.type === "user_message" &&
-                item.messageId === run.userMessageId;
-              return [
-                {
-                  ...message,
-                  runStatus: run.status,
-                  ...(usageLimitResume ? { usageLimitResume: true } : {}),
-                },
-              ];
-            }),
-          ],
-          ...attachedFrom(commented, excerptChars),
-          coverage,
-          // Keep the run ranges for deduplication, but count only rows outside the summary.
-          omittedItems: prefix
-            ? unread.filter((row) => row.ordinal > prefix.through).length
-            : unread.length,
-          budget: historyBudget,
-          summaryAllowance: prefix ? SUMMARY_BYTES : 0,
-        });
+      const select = (prefix: typeof summary) => {
+        const messages = [
+          ...(prefix ? [prefix.first] : []),
+          ...input.items.flatMap((item) => {
+            if ("skipped" in item || "unread" in item) return [];
+            if (prefix && item.threadId === prefix.threadId && item.ordinal <= prefix.through)
+              return [];
+            const historical = historicalMessage(
+              limitCommandOutput(withContextSources(item, attachmentsDir)),
+            );
+            if (historical === null) return [];
+            const message = {
+              ...historical,
+              sourceOrdinal: item.ordinal,
+              sourceKind: sourceKind(item),
+            };
+            if (hasAttachedContext(item)) commented.set(item.id, item);
+            const run = item.runId === null ? undefined : runsById.get(item.runId);
+            if (!run) return [message];
+            const usageLimitResume =
+              run.usageLimitContinuationOfRunId !== undefined &&
+              item.type === "user_message" &&
+              item.messageId === run.userMessageId;
+            return [
+              {
+                ...message,
+                runStatus: run.status,
+                ...(usageLimitResume ? { usageLimitResume: true } : {}),
+              },
+            ];
+          }),
+        ];
+        const direction = latestDirection(messages);
+        return {
+          direction,
+          ...selectHistory({
+            messages,
+            direction,
+            ...attachedFrom(commented, excerptChars),
+            coverage,
+            // Keep the run ranges for deduplication, but count only rows outside the summary.
+            omittedItems: prefix
+              ? unread.filter((row) => row.ordinal > prefix.through).length
+              : unread.length,
+            budget: historyBudget,
+            summaryAllowance: prefix ? SUMMARY_BYTES : 0,
+          }),
+        };
+      };
       let selected = select(summary);
       if (summary && selected.messages[0]?.kind !== "compaction") selected = select(undefined);
       const visible = selected.messages.filter((message) => message.kind !== "compaction");
@@ -862,6 +875,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coverage,
           omittedItems: selected.omittedItems,
           omittedItemIds: selected.omittedItemIds,
+          direction: selected.direction,
           ...(omittedRuns.size === 0
             ? {}
             : {

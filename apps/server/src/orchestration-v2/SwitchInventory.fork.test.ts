@@ -423,6 +423,7 @@ it.effect(
       mode = "fallback";
       expect(yield* content.read(call!.sequence)).toMatchObject({ quality: "possibly shortened" });
       const partial = yield* prepare(marker, 1600);
+      expect(Redacted.value(partial.text)).toContain('Latest human input "private request"');
       expect(partial.kind).toBe("prepared");
       expect(partial.dispatch).toBe(false);
       expect(partial.shortened).toBeGreaterThan(0);
@@ -544,6 +545,14 @@ it.effect(
           ),
         ],
       });
+      yield* sink.write({
+        events: [messageUpdatedEvent("long-steer", { ...steer, text: "latest ".repeat(500) })],
+      });
+      const clipped = yield* prepare("{}", 400);
+      expect(Redacted.value(clipped.text)).toContain("Latest human input incomplete");
+      expect(clipped.bytes).toBeLessThanOrEqual(400);
+      expect(Redacted.value(clipped.lookup).length).toBeGreaterThanOrEqual(5);
+      yield* sink.write({ events: [messageUpdatedEvent("restore-steer", steer)] });
       const instruction = "Fix the token counter. Count the tokens.";
       yield* sink.write({
         events: [messageUpdatedEvent("benign", { ...message, text: instruction })],
@@ -584,6 +593,28 @@ it.effect(
         expect(body.split(statement.text)).toHaveLength(2);
         expect(body).toContain("Review the last invoice");
       }
+      yield* sink.write({
+        events: [
+          turnItemUpdatedEvent(
+            "missing-steer",
+            makeTurnItem(threadId, TurnItemId.make("missing-steer"), now, {
+              type: "user_message",
+              messageId: MessageId.make("missing-steer"),
+              ordinal: 12,
+              runId,
+              createdBy: "user",
+              creationSource: "web",
+              inputIntent: "steer",
+              text: "Verify the correction",
+              attachments: [],
+            }),
+          ),
+        ],
+      });
+      yield* scanInventory(sink, threadId, dir);
+      const absent = yield* prepare(yield* fs.readFileString(path.join(dir, "handoff.json")), 1024);
+      expect(Redacted.value(absent.text)).toContain("Latest human input incomplete");
+      expect(Redacted.value(absent.text)).not.toContain('Latest human input "');
     }).pipe(
       Effect.provide(layerTest.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
       Effect.provideService(HostProcess.Environment, enabled),
@@ -643,6 +674,7 @@ it.effect("finds work outside the event ledger and rechecks even at the same seq
         makeMessage(threadId, run.userMessageId, now, {
           runId: run.id,
           role: "user",
+          creationSource: "server",
         }),
       ),
     );
@@ -717,6 +749,8 @@ it.effect("finds work outside the event ledger and rechecks even at the same seq
       { ...store, getPendingReportToRuns: () => Effect.succeed([run]) },
     );
     const body = Redacted.value(draft.text);
+    expect(body).not.toContain('Latest human input "');
+    expect(body).toContain("Latest human input incomplete");
     for (const [label, id] of [
       ["jobs", draft.obligations.jobs[0]!.id],
       ["children", draft.obligations.children![0]!.id],

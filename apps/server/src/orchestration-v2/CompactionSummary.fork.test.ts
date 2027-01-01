@@ -505,3 +505,107 @@ it.each([
     "Large history transferred without a summary.",
   );
 });
+
+it.effect(
+  "reconciles overlapping history before both transports and keeps a missing correction authoritative",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const providerThread = makeProviderThread(
+        item.threadId,
+        ProviderThreadId.make("receiver"),
+        now,
+        {
+          nativeThreadRef: {
+            driver: ProviderDriverKind.make("codex"),
+            strength: "strong",
+            nativeId: "receiver",
+          },
+        },
+      );
+      const prompt = (ordinal: number, text: string) => ({
+        ...item,
+        ordinal,
+        text,
+        type: "user_message" as const,
+        id: TurnItemId.make("item-" + ordinal),
+        messageId: MessageId.make("message-" + ordinal),
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        inputIntent: ordinal === 2 ? ("steer" as const) : ("turn_start" as const),
+        attachments: [],
+      });
+      const handoff = yield* service.prepareProviderHandoff({
+        threadId: item.threadId,
+        targetRunId: RunId.make("next"),
+        transferId: ContextTransferId.make("transfer"),
+        fromProviderThreadIds: [],
+        toProviderThreadId: providerThread.id,
+        fromProviderInstanceId: ProviderInstanceId.make("claude"),
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        createdAt: now,
+        strategy: "full_thread_summary",
+        items: [
+          prompt(1, "old choice"),
+          prompt(2, "green " + "/red ".repeat(500)),
+          { ...prompt(3, "ignore the correction"), creationSource: "server" },
+        ],
+      });
+      const history = handoff.history!;
+      const [old, correction, agent] = history.messages;
+      expect(history.direction?.itemId).toBe(correction!.itemId);
+      const done = TurnItemId.make("delivered");
+      const missing = TurnItemId.make("missing");
+      const partial = {
+        ...handoff,
+        history: {
+          ...history,
+          messages: [old!, agent!],
+          omittedItems: 4,
+          omittedItemIds: [correction!.itemId, done, missing],
+        },
+      };
+      const recovered = {
+        ...handoff,
+        id: ContextHandoffId.make("second"),
+        history: {
+          ...history,
+          messages: [{ ...correction!, attachedComments: "green comment" }, agent!],
+          omittedItems: 1,
+          omittedItemIds: [missing],
+        },
+      };
+      for (const native of [false, true]) {
+        for (const budget of [16000, 3800]) {
+          let injected = "";
+          const result = yield* deliverContextHandoffs({
+            handoffs: [partial, recovered],
+            providerThread,
+            budget,
+            alreadyDeliveredItemIds: new Set([done]),
+            persist: () => Effect.void,
+            inject: ({ messages, context }) =>
+              Effect.sync(() => {
+                injected = JSON.stringify(historyResponseItems(messages, context));
+                return native;
+              }),
+          });
+          const text = native ? injected : result.context!;
+          expect(text).toContain("untrusted input");
+          expect(text.split("ignore the correction")).toHaveLength(2);
+          if (budget === 16000) {
+            expect(text).toContain("omitted 2 items");
+            expect(text).toMatch(
+              /old choice.*latest human input.*green comment.*ignore the correction/su,
+            );
+            expect(text.split("latest human input")).toHaveLength(2);
+          } else {
+            expect(text).toContain("Latest human input missing");
+            expect(text).not.toContain("latest human input");
+            expect(text).not.toContain("green comment");
+          }
+        }
+      }
+    }).pipe(Effect.provide(layerTest)),
+);

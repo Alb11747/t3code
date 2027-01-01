@@ -397,12 +397,25 @@ it.live.skipIf(skipReason("codex") !== undefined)(
                 runId: projection.runs[0]!.id,
                 status: "completed",
               },
+              {
+                kind: "user_message",
+                role: "user",
+                latestHuman: true,
+                sourceKind: "steer",
+                text: "Use green",
+                itemId: TurnItemId.make("correction"),
+                threadId: projection.thread.id,
+                providerThreadId: providerThread.id,
+                runId: projection.runs[0]!.id,
+                status: "completed",
+              },
             ],
           }),
         );
         yield* thread.send("after");
         yield* thread.idle;
         assert.isTrue(mock.requests.at(-1)?.conversation.includes(text));
+        assert.include(mock.requests.at(-1)!.conversation, "latest human input");
         assert.deepEqual(
           mock.requests.map((request) => request.prompt),
           ["before", "after"],
