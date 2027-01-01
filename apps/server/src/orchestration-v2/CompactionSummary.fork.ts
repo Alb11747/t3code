@@ -161,6 +161,8 @@ export function summarizedHistory(items: readonly ProviderSwitchHistoryItem[], s
       runId: item.runId,
       status: item.status,
       kind: "compaction",
+      // A delayed compaction marker may cover less than its own ordinal.
+      sourceOrdinal: through,
     };
     return { first, through, threadId: item.threadId, gap: saved.gap };
   }

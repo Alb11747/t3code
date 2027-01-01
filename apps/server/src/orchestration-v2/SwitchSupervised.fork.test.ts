@@ -699,7 +699,12 @@ it.effect.each([
             expect(Redacted.value(tight.text)).toContain("Check activity");
             expect(Redacted.value(tight.text)).toContain("uncertain delivery and tool effects");
             expect(tight.bytes).toBeLessThanOrEqual(400);
-            expect(Redacted.value(tight.text)).toContain(`Latest steering "${steering}"`);
+            if (marker === beforeCut) {
+              // The later ordinary input has no committed item to establish its intent.
+              expect(Redacted.value(tight.text)).toContain(steering);
+              expect(Redacted.value(tight.text)).toContain("Latest human input incomplete");
+              expect(Redacted.value(tight.text)).not.toContain("Latest steering");
+            } else expect(Redacted.value(tight.text)).toContain(`Latest steering "${steering}"`);
           }
           return;
         }

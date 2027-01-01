@@ -469,6 +469,8 @@ it.effect(
       expect(missing.bytes).toBeLessThanOrEqual(600);
       expect(Redacted.value(missing.text)).toContain("Preserve the draft");
       expect(Redacted.value(missing.text)).toContain("private request");
+      expect(Redacted.value(missing.text)).toContain("Latest human input incomplete");
+      expect(Redacted.value(missing.text)).not.toContain('Latest human input "');
       expect(missing.obligations.approvals).toMatchObject([{ action: "await-authorization" }]);
       const before = yield* sink.latestSequence({ threadId });
       yield* scanInventory(sink, threadId, dir);
@@ -615,6 +617,91 @@ it.effect(
       const absent = yield* prepare(yield* fs.readFileString(path.join(dir, "handoff.json")), 1024);
       expect(Redacted.value(absent.text)).toContain("Latest human input incomplete");
       expect(Redacted.value(absent.text)).not.toContain('Latest human input "');
+
+      // Queuing came first, but promotion committed after the direct correction.
+      const promoted = makeMessage(threadId, MessageId.make("promoted"), now, {
+        role: "user",
+        runId,
+        text: "Use the promoted choice",
+      });
+      const committed = (input: typeof promoted, ordinal: number) =>
+        turnItemUpdatedEvent(
+          "commit-" + ordinal,
+          makeTurnItem(threadId, TurnItemId.make("commit-" + ordinal), now, {
+            type: "user_message",
+            messageId: input.id,
+            ordinal,
+            runId,
+            createdBy: "user",
+            creationSource: "web",
+            inputIntent: input === promoted ? "promoted_queued_to_steer" : "steer",
+            text: input.text,
+            attachments: [],
+          }),
+        );
+      yield* sink.write({
+        events: [
+          messageUpdatedEvent("queued-earlier", promoted),
+          committed(steer, 13),
+          committed(promoted, 14),
+        ],
+      });
+      const fallback = Redacted.value((yield* prepare("{}", 2048)).text);
+      expect(fallback).toContain('Latest steering "Use the promoted choice"');
+      expect(fallback.indexOf(steer.text)).toBeGreaterThanOrEqual(0);
+      expect(fallback.indexOf(steer.text)).toBeLessThan(fallback.indexOf(promoted.text));
+      const cut = yield* sink.latestSequence({ threadId });
+      let reads = 0;
+      const stale = yield* prepareShadowContinuation(
+        512,
+        {
+          stream: sink.stream,
+          latestSequence: () => Effect.succeed(cut + reads++),
+        },
+        scope,
+        history,
+        "{}",
+        store,
+      );
+      expect(stale.stale).toBe(true);
+      expect(Redacted.value(stale.text)).not.toContain("Latest steering");
+      expect(Redacted.value(stale.text)).toContain("Latest human input incomplete");
+      yield* sink.write({
+        events: [
+          messageUpdatedEvent(
+            "missing-newer",
+            makeMessage(threadId, MessageId.make("later"), now, {
+              role: "user",
+              runId,
+              createdAt: DateTime.makeUnsafe(now.epochMilliseconds + 2),
+            }),
+          ),
+        ],
+      });
+      const uncertain = Redacted.value((yield* prepare("{}", 512)).text);
+      expect(uncertain).toContain("Latest human input incomplete");
+      expect(uncertain).not.toContain("Latest steering");
+      yield* sink.write({
+        events: Array.from({ length: 32 }, (_, n) =>
+          messageUpdatedEvent(
+            "agent-" + n,
+            makeMessage(threadId, MessageId.make("agent-" + n), now, {
+              role: "user",
+              runId,
+              createdBy: "agent",
+              creationSource: "mcp",
+              createdAt: DateTime.makeUnsafe(now.epochMilliseconds + 10 + n),
+            }),
+          ),
+        ),
+      });
+      yield* sink.write({
+        events: [messageUpdatedEvent("original-again", { ...message, text: "Original request" })],
+      });
+      const hidden = Redacted.value((yield* prepare("{}", 512)).text);
+      expect(hidden).toContain("Original request");
+      expect(hidden).toContain("Latest human input incomplete");
+      expect(hidden).not.toContain('Latest human input "');
     }).pipe(
       Effect.provide(layerTest.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
       Effect.provideService(HostProcess.Environment, enabled),

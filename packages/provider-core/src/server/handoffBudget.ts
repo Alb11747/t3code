@@ -328,7 +328,8 @@ const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "propos
 const REFERENCE_KINDS = new Set(["dynamic_tool", "web_search"]);
 
 export function selectHistory(input: {
-  readonly direction?: NonNullable<OrchestrationV2ContextHandoff["history"]>["direction"];
+  // null means a legacy trim may have lost human direction. Undefined means no direction.
+  readonly direction?: NonNullable<OrchestrationV2ContextHandoff["history"]>["direction"] | null;
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
   readonly coverage: string;
   readonly omittedItems?: number;
@@ -479,7 +480,8 @@ export function selectHistory(input: {
   const omittedItems = maxOmitted - selected.size;
   const context = contextFor(selected.size, omittedItems, [...priorOmittedIds, ...omittedItemIds]);
   // A warning must not turn a previously deliverable empty handoff into a refusal.
-  const compactWarning = direction && !selected.size && historyCost([], context) > input.budget;
+  const compactWarning =
+    direction !== undefined && !selected.size && historyCost([], context) > input.budget;
   return {
     messages:
       expanded.size === 0

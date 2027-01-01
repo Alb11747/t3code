@@ -128,7 +128,8 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
       (message.creationSource === "web" || message.creationSource === "mobile"),
   );
   const eligible = human.filter((message) => message !== first);
-  let uncertain = false;
+  // A full creation-time window can hide a queue promotion committed after every visible row.
+  let uncertain = local?.messages.length === 32;
   for (const entry of view.references) {
     const message = byRef.get(entry.messageRef);
     if (!message) {
@@ -145,12 +146,13 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
       (entry.intent === "steer" || entry.intent === "promoted_queued_to_steer")
     ) {
       steer = message;
+      positions.set(message.id, entry.sequence);
       uncertain = false;
     }
   }
   if (!view.binding) {
-    // Bounded by the recent input window, one indexed lookup per candidate.
-    for (const message of eligible.toReversed()) {
+    // Promotion retains the queue timestamp. Only the committed item ordinal orders it.
+    for (const message of eligible) {
       const item = yield* store
         .getThreadRecords(threadId, ["turnItems"], {
           firstUserMessageItemForMessageId: message.id,
@@ -158,28 +160,35 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
         })
         .pipe(
           Effect.map((rows) => rows.turnItems[0]),
-          Effect.orElseSucceed(() => {
-            uncertain = true;
-            return undefined;
-          }),
+          Effect.orElseSucceed(() => undefined),
         );
       if (
-        item?.type === "user_message" &&
-        item.messageId === message.id &&
-        item.createdBy === "user" &&
-        !item.senderThreadId &&
-        !item.linkedSender &&
-        !item.scheduledTaskId &&
-        (item.creationSource === "web" || item.creationSource === "mobile") &&
-        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+        item?.type !== "user_message" ||
+        item.threadId !== threadId ||
+        item.runId !== runId ||
+        item.messageId !== message.id ||
+        item.createdBy !== "user" ||
+        item.senderThreadId ||
+        item.linkedSender ||
+        item.scheduledTaskId ||
+        (item.creationSource !== "web" && item.creationSource !== "mobile")
       ) {
-        steer = message;
-        break;
+        uncertain = true;
+        continue;
       }
+      positions.set(message.id, item.ordinal);
+      if (
+        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+        (!steer || item.ordinal > positions.get(steer.id)!)
+      )
+        steer = message;
     }
   }
-  const newest = uncertain ? undefined : (steer ?? eligible.at(-1) ?? human.at(-1));
-  let latestGap = !newest;
+  const ordered = eligible.toSorted(
+    (a, b) => (positions.get(a.id) ?? -1) - (positions.get(b.id) ?? -1),
+  );
+  const newest = steer ?? ordered.at(-1) ?? human.at(-1);
+  let latestGap = uncertain || !newest;
   if (!run || !local) gap("source run unavailable");
   if (!first && !view.binding) gap("original input unavailable");
   const finals = view.references.filter((entry) => entry.priorFinal);
@@ -240,13 +249,13 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
   if (projected?.messages.length === 32) gap("older agent messages");
   if (!view.binding && preceding.length < 3) gap("prior finals incomplete");
   const projectedOrder = (message: (typeof prompts)[number]) =>
-    message === first ? -1 : message.createdAt.epochMilliseconds;
+    message === first ? -1 : (positions.get(message.id) ?? 0);
   for (const message of new Set([newest, first])) {
     if (!message) continue;
     seen.add(message.id);
     seen.add(inventoryMessageRef(message.id));
     const label =
-      message === newest
+      message === newest && !uncertain
         ? message === steer
           ? "Latest steering"
           : "Latest human input"
@@ -323,7 +332,7 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
       if (item.textOmitted || item.attachments?.length) gap(label + " partial");
       add(-2 - i, label, item.text, preceding.length - i);
     }
-    for (const message of prompts.toReversed()) {
+    for (const message of prompts.toSorted((a, b) => projectedOrder(b) - projectedOrder(a))) {
       if (!seen.has(message.id)) add(projectedOrder(message), "Earlier input", message.text);
     }
     const statements = new Map<string, { order: number; text: string }>();
@@ -349,11 +358,10 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
         continue;
       }
       if (item.textOmitted || item.attachments?.length) gap("partial agent item");
-      if (!statements.has(item.messageId))
-        statements.set(item.messageId, {
-          order: (item.startedAt ?? item.updatedAt).epochMilliseconds,
-          text: item.text,
-        });
+      statements.set(item.messageId, {
+        order: item.ordinal,
+        text: statements.get(item.messageId)?.text ?? item.text,
+      });
     }
     for (const statement of [...statements.values()].sort((a, b) => b.order - a.order))
       add(statement.order, "Agent input", statement.text);
@@ -374,6 +382,11 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
     view.through === undefined ||
     (yield* sink.latestSequence({ threadId }).pipe(Effect.orElseSucceed(() => undefined))) !==
       view.through;
+  if (stale || status === "changed") {
+    latestGap = true;
+    for (const fragment of fragments)
+      fragment.line = fragment.line.replace(/^Latest (?:steering|human input) /u, "Source input ");
+  }
   const held = current.work?.filter(
     (row) => row.held || row.start || row.usage || row.outage || row.background,
   );

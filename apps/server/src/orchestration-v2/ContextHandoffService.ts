@@ -838,17 +838,18 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           }),
         ];
         const direction = latestDirection(messages);
+        const unreadTail = prefix ? unread.filter((row) => row.ordinal > prefix.through) : unread;
         return {
           direction,
+          unreadTail,
           ...selectHistory({
             messages,
             direction,
             ...attachedFrom(commented, excerptChars),
             coverage,
             // Keep the run ranges for deduplication, but count only rows outside the summary.
-            omittedItems: prefix
-              ? unread.filter((row) => row.ordinal > prefix.through).length
-              : unread.length,
+            omittedItems: unreadTail.length,
+            omittedItemIds: unreadTail.map((row) => row.id),
             budget: historyBudget,
             summaryAllowance: prefix ? SUMMARY_BYTES : 0,
           }),
@@ -856,6 +857,13 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       };
       let selected = select(summary);
       if (summary && selected.messages[0]?.kind !== "compaction") selected = select(undefined);
+      const omitted = new Set([
+        ...selected.omittedItemIds,
+        ...selected.unreadTail.map((row) => row.id),
+      ]);
+      const omittedRows = input.items
+        .filter((row) => "ordinal" in row)
+        .filter((row) => omitted.has(row.id));
       const visible = selected.messages.filter((message) => message.kind !== "compaction");
       observe?.("handoff", input.items, visible);
       return {
@@ -874,7 +882,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           messages: selected.messages,
           coverage,
           omittedItems: selected.omittedItems,
-          omittedItemIds: selected.omittedItemIds,
+          omittedItemIds: omittedRows.map((row) => row.id),
+          omittedOrdinals: omittedRows.map((row) => row.ordinal),
           direction: selected.direction,
           ...(omittedRuns.size === 0
             ? {}

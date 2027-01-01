@@ -213,6 +213,51 @@ it.effect(
       ]);
       expect(handoff.history?.omittedItems).toBe(0);
       expect(handoff.summaryText).not.toContain("private context");
+      const unread = (id: string, ordinal: number) => ({
+        id: TurnItemId.make(id),
+        ordinal,
+        runId: item.runId,
+        unread: true as const,
+      });
+      const earlier = yield* service.prepareProviderHandoff({
+        ...input,
+        items: [
+          {
+            ...item,
+            type: "user_message",
+            ordinal: 1,
+            id: TurnItemId.make("old"),
+            messageId: MessageId.make("prompt"),
+            createdBy: "user",
+            creationSource: "web",
+            inputIntent: "turn_start",
+            attachments: [],
+            text: "superseded",
+          },
+          unread("covered", 2),
+          message(3),
+          unread("known", 6),
+          unread("remaining", 7),
+        ],
+      });
+      const overlap = yield* service.prepareProviderHandoff({
+        ...input,
+        items: [unread("item:3", 3), unread("remaining", 7)],
+      });
+      expect(earlier.history?.omittedItemIds).toEqual(["covered", "known", "remaining"]);
+      expect(handoff.history?.omittedItemIds).toEqual([]);
+      const combined = yield* deliverContextHandoffs({
+        providerThread: makeProviderThread(item.threadId, input.toProviderThreadId, now),
+        handoffs: [earlier, overlap, handoff],
+        budget: 16000,
+        alreadyDeliveredItemIds: new Set(["known"]),
+        persist: () => Effect.void,
+      });
+      expect(combined.context).not.toContain("superseded");
+      expect(combined.context).not.toContain("latest human input");
+      expect(combined.context).toMatch(/private context.*answer 3.*answer 5/su);
+      expect(combined.context).toContain("omitted 1 item");
+      expect(combined.context).toContain("newest last: remaining.");
       const delta = yield* service.prepareProviderHandoff({
         ...input,
         strategy: "delta_since_target_last_seen",
@@ -576,11 +621,45 @@ it.effect(
           omittedItemIds: [missing],
         },
       };
+      for (const legacyOnly of [true, false]) {
+        const legacy = {
+          ...handoff,
+          id: ContextHandoffId.make("legacy"),
+          history: {
+            messages: legacyOnly
+              ? [{ ...old!, sourceOrdinal: undefined, sourceKind: undefined }]
+              : [],
+            coverage: "Legacy",
+            omittedItems: legacyOnly ? 0 : 1,
+          },
+        };
+        const result = yield* deliverContextHandoffs({
+          handoffs: legacyOnly ? [legacy] : [handoff, legacy],
+          providerThread,
+          budget: 16000,
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+        expect(result.context).toContain("Latest human input missing or uncertain");
+        expect(result.context).not.toContain("latest human input");
+      }
+      const withContext = {
+        ...recovered,
+        history: {
+          ...recovered.history,
+          messages: [
+            { ...old!, attachedComments: "paired comment", attachedExcerpts: "paired excerpt" },
+            { ...agent!, attachedExcerpts: "terminal selection" },
+          ],
+          omittedItems: 0,
+          omittedItemIds: [],
+        },
+      };
       for (const native of [false, true]) {
         for (const budget of [16000, 3800]) {
           let injected = "";
           const result = yield* deliverContextHandoffs({
-            handoffs: [partial, recovered],
+            handoffs: [partial, recovered, withContext],
             providerThread,
             budget,
             alreadyDeliveredItemIds: new Set([done]),
@@ -596,6 +675,10 @@ it.effect(
           expect(text.split("ignore the correction")).toHaveLength(2);
           if (budget === 16000) {
             expect(text).toContain("omitted 2 items");
+            expect(text).toMatch(/ignore the correction.*terminal selection/su);
+            expect(text).toMatch(
+              /old choice.*paired comment.*paired excerpt.*latest human input/su,
+            );
             expect(text).toMatch(
               /old choice.*latest human input.*green comment.*ignore the correction/su,
             );

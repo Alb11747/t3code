@@ -57,50 +57,77 @@ export function reconcileHistory(
   pending: readonly OrchestrationV2ContextHandoff[],
   delivered: ReadonlySet<string>,
 ) {
+  // Match the selector's last readable summary. Its cut belongs only to its source.
+  const summaries = new Map<string, Message>();
+  for (const { history } of pending)
+    for (const message of history?.messages ?? [])
+      if (message.kind === "compaction" && message.text.trim() && !delivered.has(message.itemId))
+        summaries.set(message.itemId, message);
+  const summary = [...summaries.values()].at(-1);
+  const covered = (threadId: string, ordinal: number | undefined) =>
+    ordinal !== undefined &&
+    summary?.threadId === threadId &&
+    summary.sourceOrdinal !== undefined &&
+    ordinal <= summary.sourceOrdinal;
   const seen = new Set(delivered);
-  const omitted = new Set<NonNullable<History["omittedItemIds"]>[number]>();
-  const stored: Message[] = [];
+  const omitted = new Set<Message["itemId"]>();
+  const unique = new Map<string, Message>();
   let anonymous = 0;
-  let direction: History["direction"];
-  for (const { history } of pending) {
+  let direction: History["direction"] | null;
+  for (const { history, threadId } of pending) {
     if (!history) continue;
-    const ids = new Set(history.omittedItemIds);
-    anonymous += Math.max(0, history.omittedItems - ids.size);
-    for (const id of ids) omitted.add(id);
-    const next = history.direction;
-    // A legacy record cannot prove which user-role message was human, or what its trim lost.
-    if (
-      !next &&
-      direction &&
-      history.messages.some(
-        (m) => m.kind === "user_message" && m.sourceOrdinal === undefined && !seen.has(m.itemId),
-      )
-    ) {
-      direction = { threadId: direction.threadId, ordinal: direction.ordinal };
+    const ids = history.omittedItemIds ?? [];
+    anonymous += Math.max(0, history.omittedItems - ids.length);
+    for (const [index, id] of ids.entries()) {
+      if (covered(threadId, history.omittedOrdinals?.[index])) seen.add(id);
+      else omitted.add(id);
     }
-    if (
-      next &&
-      (!direction || next.threadId !== direction.threadId || next.ordinal >= direction.ordinal)
+    const next = history.direction;
+    if (next && !covered(next.threadId, next.ordinal)) {
+      if (!direction || next.threadId !== direction.threadId || next.ordinal >= direction.ordinal)
+        direction = next;
+    } else if (
+      !next &&
+      ((history.omittedOrdinals === undefined && history.omittedItems > 0) ||
+        history.messages.some((m) => m.kind === "user_message" && m.sourceOrdinal === undefined))
     )
-      direction = next;
+      direction = null;
     for (const message of history.messages) {
-      if (seen.has(message.itemId) || (message.kind === "compaction" && !message.text.trim()))
+      if (message.kind === "compaction") continue;
+      if (covered(message.threadId, message.sourceOrdinal)) {
+        seen.add(message.itemId);
+        unique.delete(message.itemId);
         continue;
+      }
+      if (delivered.has(message.itemId)) continue;
       seen.add(message.itemId);
-      stored.push(message);
+      const previous = unique.get(message.itemId);
+      if (!previous) unique.set(message.itemId, message);
+      // Keep an excerpt with the exact comment it illustrates, never a different revision.
+      else if (
+        previous.threadId === message.threadId &&
+        previous.text === message.text &&
+        ((previous.attachedComments === undefined && message.attachedComments !== undefined) ||
+          (previous.attachedComments === message.attachedComments &&
+            previous.attachedExcerpts === undefined &&
+            message.attachedExcerpts !== undefined))
+      )
+        unique.set(message.itemId, {
+          ...previous,
+          attachedComments: message.attachedComments,
+          attachedExcerpts: message.attachedExcerpts,
+        });
     }
   }
-  // Sort only comparable slots. Never move a row across a summary or another source's slot.
+  // The selector keeps only the last summary. Preserve all offers for the delivery notice.
+  const stored = [...summaries.values(), ...unique.values()];
+  // Keep incomparable source slots stable, including legacy rows with no position.
   const groups = new Map<string, number[]>();
-  let boundary = 0;
   for (const [index, message] of stored.entries()) {
-    if (message.kind === "compaction") boundary++;
-    else if (message.sourceOrdinal !== undefined) {
-      const key = boundary + ":" + message.threadId;
-      const indices = groups.get(key) ?? [];
-      indices.push(index);
-      groups.set(key, indices);
-    }
+    if (message.kind === "compaction" || message.sourceOrdinal === undefined) continue;
+    const indices = groups.get(message.threadId) ?? [];
+    indices.push(index);
+    groups.set(message.threadId, indices);
   }
   for (const indices of groups.values()) {
     const ordered = indices
