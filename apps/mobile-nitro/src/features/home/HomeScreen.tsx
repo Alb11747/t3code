@@ -15,6 +15,7 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingPermissions,
   threadGroupHeadingsEqual,
+  threadListRowsAreEqual,
   threadListInboxReturns,
   threadListLayoutTime,
   type ProjectFolderDot,
@@ -88,6 +89,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useReducer,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -166,6 +168,14 @@ import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
+import {
+  initialLeadDisclosure,
+  toggleLeadHeading,
+  threadListJumpRows,
+  visibleThreadListThreads,
+} from "@t3tools/client-runtime/state/thread-list-report-folders";
+import { toggleReportFolderExpanded } from "@t3tools/client-runtime/state/report-folders";
+import { ThreadListGroupingHeader } from "./ThreadListLeads.fork.tsx";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import { ThreadSearchRecents } from "./ThreadSearchRecents.tsx";
 import {
@@ -219,6 +229,7 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 // already holds the right one, so React updates it instead of rebuilding it mid-scroll.
 type Rows = {
   shelfGap: null;
+  groupingHeader: Parameters<typeof ThreadListGroupingHeader>[0];
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   group: Parameters<typeof ThreadGroupHeader>[0] & { readonly sidebarPane: boolean };
   thread: ThreadRowData;
@@ -275,6 +286,7 @@ const SHELF_PREFERENCE = {
 const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
+  groupingHeader: ({ item }) => <ThreadListGroupingHeader {...item.data} />,
   group: ({ item }) => <ThreadGroupHeader {...item.data} />,
   thread: ({ item }) => <ThreadListRow {...item.data} />,
   threadGroup: ({ item }) => <ThreadListRow {...item.data} />,
@@ -365,6 +377,7 @@ function measureChatRows(
   const renderers: ListRenderers<Rows> = {
     ...chatRenderers,
     chips: measured("chips"),
+    groupingHeader: measured("groupingHeader"),
     group: measured("group"),
     thread: measured("thread"),
     threadGroup: measured("threadGroup"),
@@ -399,6 +412,9 @@ function threadRowCellType(
 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   shelfGap: () => true,
+  groupingHeader: (left, right) =>
+    left.data.sidebarPane === right.data.sidebarPane &&
+    threadListRowsAreEqual(left.data.item, right.data.item),
   chips: (left, right) => left.key === right.key,
   group: (left, right) =>
     threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
@@ -934,6 +950,10 @@ function ChatsContent() {
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
   } = listEnvironments;
+  const moveScope = useMemo(
+    () => ({ environmentId: environmentFilter === "all" ? null : environmentFilter, projectRefs }),
+    [environmentFilter, projectRefs],
+  );
   const moveAvailability = useMemo(() => {
     const sections = activeReorderDisabled
       ? (["pinned"] as const)
@@ -947,6 +967,7 @@ function ChatsContent() {
             section === "pinned" ? pinReorderEnvironmentIds : activeReorderEnvironmentIds,
           pendingOrder,
           ordered: getThreadListOrderedSection({
+            ...moveScope,
             threads,
             section,
             pendingOrder,
@@ -958,6 +979,7 @@ function ChatsContent() {
   }, [
     activeReorderDisabled,
     threads,
+    moveScope,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     pendingOrder,
@@ -1005,9 +1027,13 @@ function ChatsContent() {
       ),
     [countUnloadedSettled, threads, olderSettledScopes],
   );
+  const [leadDisclosure, toggleLeads] = useReducer(toggleLeadHeading, initialLeadDisclosure);
+  const [openReportFolders, setOpenReportFolders] = useState<ReadonlyArray<string>>([]);
   const layout = useMemo(
     () =>
       buildThreadListItems({
+        ...leadDisclosure,
+        reportFolders: { expandedOwnerKeys: new Set(openReportFolders) },
         pendingOrder,
         threads,
         environmentId: environmentFilter === "all" ? null : environmentFilter,
@@ -1033,6 +1059,8 @@ function ChatsContent() {
         unloadedSettledCount,
       }),
     [
+      leadDisclosure,
+      openReportFolders,
       pendingOrder,
       threads,
       environmentFilter,
@@ -1078,6 +1106,7 @@ function ChatsContent() {
     () =>
       buildThreadListRowItems({
         items: layout.items,
+        leadSections: layout.leadSections,
         pendingTasks,
         projectFolders: layout.projectFolders,
         workingCount: layout.workingCount,
@@ -1105,10 +1134,7 @@ function ChatsContent() {
       m,
     ],
   );
-  const jumpRows = useMemo(
-    () => items.filter((entry) => entry.type === "list-thread" || entry.type === "list-pending"),
-    [items],
-  );
+  const jumpRows = useMemo(() => threadListJumpRows(items), [items]);
   // A new hold can freeze a different order while scrolling delays the native row update.
   const submittedJumpOrder = useRef<ReadonlyArray<string> | null>(null);
   const jumpHintsVisible = useSyncExternalStore(
@@ -1128,10 +1154,7 @@ function ChatsContent() {
     [jumpHintsVisible, focused, jumpRows],
   );
 
-  const visibleThreads = useMemo(
-    () => items.flatMap((item) => (item.type === "list-thread" ? [item.item.thread] : [])),
-    [items],
-  );
+  const visibleThreads = useMemo(() => visibleThreadListThreads(items), [items]);
   const visibleKeys = useMemo(() => visibleThreads.map(threadSelectionKey), [visibleThreads]);
   const visibleKeySet = useMemo(() => new Set(visibleKeys), [visibleKeys]);
   const visibleKeySetRef = useRef<ReadonlySet<string>>(visibleKeySet);
@@ -1306,9 +1329,13 @@ function ChatsContent() {
           listEnvironments.autoSettleOptOutEnvironmentIds.has(environmentId),
         titleRegenerationSupported:
           listEnvironments.titleRegenerationEnvironmentIds.has(environmentId),
-        reorderSupported: pinned
-          ? pinReorderEnvironmentIds.has(environmentId)
-          : !activeReorderDisabled && activeReorderEnvironmentIds.has(environmentId),
+        moveScope,
+        reorderSupported:
+          !item.item.leadRow &&
+          !item.item.reportChild &&
+          (pinned
+            ? pinReorderEnvironmentIds.has(environmentId)
+            : !activeReorderDisabled && activeReorderEnvironmentIds.has(environmentId)),
         searchMatch,
         // Only rows that show the query get it, so a new one does not render the others.
         searchQuery: searchMatch ? rowSearchQuery : "",
@@ -1336,6 +1363,7 @@ function ChatsContent() {
       settlementEnvironmentIds,
       snoozeEnvironmentIds,
       pinReorderEnvironmentIds,
+      moveScope,
       activeReorderDisabled,
       activeReorderEnvironmentIds,
       layout.contentOnlyThreadKeys,
@@ -1528,6 +1556,22 @@ function ChatsContent() {
             item: entry,
             context: contextFor(entry),
             jumpHint: jumpHintByKey?.get(entry.key),
+          },
+        });
+      } else if (entry.type === "list-lead-heading" || entry.type === "list-report-folder") {
+        listRows.push({
+          type: "groupingHeader",
+          key: entry.key,
+          data: {
+            item: entry,
+            sidebarPane: inSidebar,
+            onToggle: () => {
+              if (entry.type === "list-report-folder") {
+                setOpenReportFolders((keys) => toggleReportFolderExpanded(keys, entry.ownerKey));
+              } else {
+                toggleLeads(entry);
+              }
+            },
           },
         });
       } else if (entry.type === "list-group") {

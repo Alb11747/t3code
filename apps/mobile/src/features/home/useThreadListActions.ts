@@ -1,6 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
-import type { ThreadMoveDestination } from "../threads/threadOrder";
+import type { ThreadMoveDestination, ThreadOrderScope } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
@@ -34,6 +34,7 @@ import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   beginPendingThreadOrder,
+  foldLeadWorkersAtom,
   getPendingThreadOrder,
   threadDropBusyAtom,
 } from "../../state/thread-order";
@@ -290,7 +291,7 @@ export function useThreadListActions(): {
   readonly moveThread: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
-    options?: { readonly skipActiveReorder?: boolean },
+    options?: { readonly skipActiveReorder?: boolean; readonly scope?: ThreadOrderScope },
   ) => Promise<boolean>;
   readonly renameThread: (thread: EnvironmentThreadShell) => void;
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -833,7 +834,7 @@ export function useThreadListActions(): {
   const moveThread = async (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
-    options?: { readonly skipActiveReorder?: boolean },
+    options?: { readonly skipActiveReorder?: boolean; readonly scope?: ThreadOrderScope },
   ) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not move thread")))) return false;
     if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
@@ -889,7 +890,9 @@ export function useThreadListActions(): {
       return false;
     }
     const ordered = getThreadListOrderedSection({
+      ...options?.scope,
       threads: shells,
+      foldLeadWorkers: appAtomRegistry.get(foldLeadWorkersAtom),
       section,
       now: new Date().toISOString(),
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
@@ -921,6 +924,7 @@ export function useThreadListActions(): {
       ? null
       : beginPendingThreadOrder(
           createPendingThreadOrder({
+            scope: options?.scope,
             section,
             ordered,
             movedId: scopedThreadKey(thread.environmentId, thread.id),

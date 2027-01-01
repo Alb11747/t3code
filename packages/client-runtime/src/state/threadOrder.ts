@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -114,7 +115,13 @@ function resolveStep(
     : { movedId, destination: { targetId: rowId(ordered[last]!), placement: "after" } };
 }
 
+export interface ThreadOrderScope {
+  readonly environmentId: EnvironmentId | null;
+  readonly projectRefs?: readonly ScopedProjectRef[] | null | undefined;
+}
+
 export interface PendingThreadOrder {
+  readonly scope?: ThreadOrderScope | undefined;
   readonly section: "pinned" | "active";
   readonly orderedIds: readonly string[];
   readonly before: ReadonlyMap<string, ReturnType<typeof savedOrder>>;
@@ -401,6 +408,7 @@ export function threadArrangementPreviewTops(input: {
 }
 
 export function createPendingThreadOrder(input: {
+  readonly scope?: ThreadOrderScope | undefined;
   readonly section: PendingThreadOrder["section"];
   readonly ordered: readonly OrderRow[];
   readonly movedId: string;
@@ -414,6 +422,7 @@ export function createPendingThreadOrder(input: {
   const assignments = new Map(input.assignments.map(({ id, orderKey }) => [id, orderKey]));
   return {
     section: input.section,
+    scope: input.scope,
     orderedIds:
       input.section === "pinned"
         ? orderPinsAfterMove(input.ordered, assignments).map(rowId)
@@ -455,9 +464,12 @@ export function applyPendingThreadOrder<T extends OrderRow>(
 ): T[] {
   if (pending == null || pending.section !== section) return [...rows];
   const rank = new Map(pending.orderedIds.map((id, index) => [id, index]));
-  return [...rows].sort(
-    (left, right) => (rank.get(rowId(left)) ?? Infinity) - (rank.get(rowId(right)) ?? Infinity),
-  );
+  // A retained list may show more projects than the one that started the move.
+  // Only replace positions occupied by participants in that move.
+  const ranked = rows.filter((row) => rank.has(rowId(row)));
+  ranked.sort((left, right) => rank.get(rowId(left))! - rank.get(rowId(right))!);
+  let next = 0;
+  return rows.map((row) => (rank.has(rowId(row)) ? ranked[next++]! : row));
 }
 
 export function threadDropLifecycle(

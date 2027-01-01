@@ -211,11 +211,7 @@ interface ThreadLeadPlacement {
 
 const NO_PLACEMENT: ThreadLeadPlacement = { needsYou: [], leads: [], placedKeys: new Set() };
 
-/**
- * Places threads in Needs you and Leads. A thread keeps one row in the whole list, except that a
- * lead or its worker is drawn in both when it needs the user. Snoozed threads are not passed in.
- */
-export function placeThreadLeads(input: {
+interface ThreadLeadInput {
   /** Listed threads outside Snoozed and Settled. */
   readonly open: ReadonlyArray<Thread>;
   readonly settled: ReadonlyArray<Thread>;
@@ -223,18 +219,21 @@ export function placeThreadLeads(input: {
   readonly loaded: ReadonlyArray<Thread>;
   /** The report-folder setting; without it workers keep their own places. */
   readonly foldWorkers: boolean;
-}): ThreadLeadPlacement {
-  const listed = [...input.open, ...input.settled];
-  const leads = sortLeads(input.open.filter((thread) => thread.lead === true));
-  const needsYou = sortNeedsYou(listed.filter(threadNeedsUser));
-  if (leads.length === 0 && needsYou.length === 0) return NO_PLACEMENT;
+}
+
+// Move planning only needs membership. Skip sorting workers and computing running counts there.
+function collectThreadLeads(input: ThreadLeadInput) {
+  const listed = input.settled.length === 0 ? input.open : [...input.open, ...input.settled];
+  const leads = input.open.filter((thread) => thread.lead === true);
+  const needsYou = listed.filter(threadNeedsUser);
+  if (leads.length === 0 && needsYou.length === 0) return null;
 
   const threadByKey = new Map(input.loaded.map((thread) => [keyOf(thread), thread]));
   const workersByLeadKey = new Map<string, Thread[]>(leads.map((lead) => [keyOf(lead), []]));
   const inLeads = new Set(workersByLeadKey.keys());
-  if (input.foldWorkers) {
+  if (input.foldWorkers && leads.length > 0) {
     for (const thread of listed) {
-      if (thread.lead === true) continue;
+      if (thread.lead === true || thread.reportTo == null) continue;
       const lead = nearestLead(thread, threadByKey);
       if (lead === null || lead.foldChildren === false) continue;
       const workers = workersByLeadKey.get(keyOf(lead));
@@ -244,12 +243,34 @@ export function placeThreadLeads(input: {
     }
   }
   return {
-    needsYou: needsYou.map((thread) => ({
+    leads,
+    needsYou,
+    threadByKey,
+    workersByLeadKey,
+    inLeads,
+    placedKeys: new Set([...inLeads, ...needsYou.map(keyOf)]),
+  };
+}
+
+export function placedThreadKeys(input: ThreadLeadInput): ReadonlySet<string> {
+  return collectThreadLeads(input)?.placedKeys ?? NO_PLACEMENT.placedKeys;
+}
+
+/**
+ * Places threads in Needs you and Leads. A thread keeps one row in the whole list, except that a
+ * lead or its worker is drawn in both when it needs the user. Snoozed threads are not passed in.
+ */
+export function placeThreadLeads(input: ThreadLeadInput): ThreadLeadPlacement {
+  const groups = collectThreadLeads(input);
+  if (groups === null) return NO_PLACEMENT;
+  const { leads, needsYou, threadByKey, workersByLeadKey, inLeads, placedKeys } = groups;
+  return {
+    needsYou: sortNeedsYou(needsYou).map((thread) => ({
       thread,
       lead: thread.lead === true ? null : nearestLead(thread, threadByKey),
       inLeads: inLeads.has(keyOf(thread)),
     })),
-    leads: leads.map((lead) => {
+    leads: sortLeads(leads).map((lead) => {
       const workers = workersByLeadKey.get(keyOf(lead)) ?? [];
       const running = new Set(workers.filter(isThreadRunning));
       return {
@@ -263,6 +284,6 @@ export function placeThreadLeads(input: {
         runningCount: running.size,
       };
     }),
-    placedKeys: new Set([...inLeads, ...needsYou.map(keyOf)]),
+    placedKeys,
   };
 }

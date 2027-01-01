@@ -5,12 +5,17 @@ import {
   threadTitleActions,
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
+import { threadListLeadMenu } from "@t3tools/client-runtime/state/thread-list-report-folders";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentScopeDenied } from "../../state/server.ts";
+import {
+  serverEnvironment,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+} from "../../state/server.ts";
 import { useNowAfter, useThreadListNow } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
@@ -21,6 +26,7 @@ export function useThreadTitleMenu(
   thread: EnvironmentThreadShell | null,
 ) {
   const m = useMessages();
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const listNow = useThreadListNow(thread ? [thread] : []);
@@ -46,10 +52,12 @@ export function useThreadTitleMenu(
           : m(msg({ context: "verb, thread action" })`Settle`),
   };
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
-  const items = menu.snooze ? [pin, snooze, primary] : [pin, primary];
+  const lead = canOperate ? threadListLeadMenu(thread, m) : [];
+  const items = [pin, ...lead, ...(menu.snooze ? [snooze] : []), primary];
   return {
     items: items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
     onSelect: async (id: string) => {
+      if (id === "lead" && lead.length > 0) return void Actions.toggleThreadLead(thread);
       if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);
       if (id !== snooze.id || !menu.snooze) return;

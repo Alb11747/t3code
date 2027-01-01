@@ -25,6 +25,7 @@ export function createPendingThreadOrderHold(input: {
   readonly threadsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
   /** The environments whose server config is loaded, keyed by id. */
   readonly serverConfigsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, unknown>>;
+  readonly foldLeadWorkersAtom?: Atom.Atom<boolean>;
   readonly queuedThreadKeysAtom?: Atom.Atom<ReadonlySet<string>>;
   readonly label: string;
 }) {
@@ -74,7 +75,9 @@ export function createPendingThreadOrderHold(input: {
       const nowMs = Date.now();
       const ordered = getThreadListOrderedSection({
         threads,
+        ...current.scope,
         section: current.section,
+        foldLeadWorkers: input.foldLeadWorkersAtom ? registry.get(input.foldLeadWorkersAtom) : true,
         now: new Date(nowMs).toISOString(),
         ...(input.queuedThreadKeysAtom
           ? { queuedThreadKeys: registry.get(input.queuedThreadKeysAtom) }
@@ -95,6 +98,9 @@ export function createPendingThreadOrderHold(input: {
     unsubscribers.push(
       registry.subscribe(input.threadsAtom, refresh),
       registry.subscribe(input.serverConfigsAtom, refresh),
+      ...(input.foldLeadWorkersAtom
+        ? [registry.subscribe(input.foldLeadWorkersAtom, refresh)]
+        : []),
       ...(input.queuedThreadKeysAtom
         ? [registry.subscribe(input.queuedThreadKeysAtom, refresh)]
         : []),

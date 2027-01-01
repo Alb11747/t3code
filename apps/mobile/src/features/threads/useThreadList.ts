@@ -24,13 +24,37 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { useLocale, useMessages } from "gt-react-native";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import {
+  initialLeadDisclosure,
+  toggleLeadHeading,
+} from "@t3tools/client-runtime/state/thread-list-report-folders";
+import { useMemo, useReducer, useState, useSyncExternalStore } from "react";
 
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { resolveThreadListSnoozePresetsByEnvironment } from "./threadList";
-import { computeThreadMoveAvailability } from "./threadOrder";
+import {
+  computeThreadMoveAvailability,
+  type ThreadMoveDestination,
+  type ThreadOrderScope,
+} from "./threadOrder";
+import { useStableCallback } from "../../lib/useStableCallback";
+
+// A retained row can outlive its original filter. Keep a single handler for each
+// list and resolve its current scope only when the row actually asks to move.
+export function useScopedThreadMove(
+  move: (
+    thread: EnvironmentThreadShell,
+    direction: ThreadMoveDestination,
+    options: { readonly scope: ThreadOrderScope },
+  ) => Promise<boolean>,
+  scope: ThreadOrderScope,
+) {
+  return useStableCallback((thread: EnvironmentThreadShell, direction: ThreadMoveDestination) =>
+    move(thread, direction, { scope }),
+  );
+}
 
 /**
  * Screens' select handlers read the content-only key set; a fresh one per list rebuild gave
@@ -192,6 +216,7 @@ export function useThreadList(input: {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
   const { threads, workingShelfEnabled, projectFolders = null } = input;
+  const [leadDisclosure, toggleLeads] = useReducer(toggleLeadHeading, initialLeadDisclosure);
   const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
   const layoutTime = useMemo(
     () => threadListLayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
@@ -208,11 +233,18 @@ export function useThreadList(input: {
     [threads, workingShelfEnabled, projectFolders, inboxVersion],
   );
   // Section order does not depend on reorder permissions, so host readiness updates skip re-sorting.
+  const foldLeadWorkers = input.reportFolders != null;
+  const moveScope = useMemo(
+    () => ({ environmentId: input.environmentId, projectRefs: input.projectRefs }),
+    [input.environmentId, input.projectRefs],
+  );
   const orderedReorderSections = useMemo(
     () => ({
       pinned: getThreadListOrderedSection({
+        ...moveScope,
         threads,
         section: "pinned",
+        foldLeadWorkers,
         pendingOrder: input.pendingOrder,
         now: layoutTime,
         queuedThreadKeys: input.queuedThreadKeys,
@@ -220,14 +252,24 @@ export function useThreadList(input: {
       active: activeReorderDisabled
         ? []
         : getThreadListOrderedSection({
+            ...moveScope,
             threads,
             section: "active",
+            foldLeadWorkers,
             pendingOrder: input.pendingOrder,
             now: layoutTime,
             queuedThreadKeys: input.queuedThreadKeys,
           }),
     }),
-    [threads, input.pendingOrder, layoutTime, input.queuedThreadKeys, activeReorderDisabled],
+    [
+      threads,
+      moveScope,
+      input.pendingOrder,
+      layoutTime,
+      input.queuedThreadKeys,
+      activeReorderDisabled,
+      foldLeadWorkers,
+    ],
   );
   const pinnedReorderMask =
     input.pendingOrder != null
@@ -314,6 +356,7 @@ export function useThreadList(input: {
         selectedThreadKey: input.selectedThreadKey,
         toggledGroupKeys: input.toggledGroupKeys,
         isListedSettled: isListed,
+        ...leadDisclosure,
         reportFolders: input.reportFolders ?? null,
         unloadedSettledCount: unloadedCount(
           threads.filter(
@@ -351,6 +394,7 @@ export function useThreadList(input: {
       isListed,
       unloadedCount,
       scopes,
+      leadDisclosure,
       input.reportFolders,
     ],
   );
@@ -390,6 +434,7 @@ export function useThreadList(input: {
     );
     return buildThreadListRowItems({
       items: layout.items,
+      leadSections: layout.leadSections,
       pendingTasks,
       projectFolders: layout.projectFolders,
       workingCount: layout.workingCount,
@@ -425,7 +470,15 @@ export function useThreadList(input: {
     input.shelfPreferencesLoaded,
     messages,
   ]);
-  return { layout, items, contentOnlyThreadKeys, olderSettledShelf, olderSettledFailed };
+  return {
+    layout,
+    items,
+    contentOnlyThreadKeys,
+    olderSettledShelf,
+    olderSettledFailed,
+    toggleLeads,
+    moveScope,
+  };
 }
 
 const EMPTY_PROJECT_SCOPES: ReadonlyMap<string, HomeProjectScope> = new Map();

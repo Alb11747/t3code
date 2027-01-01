@@ -3,7 +3,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import { threadArrangementShelves } from "@t3tools/client-runtime/state/thread-list-report-folders";
 import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
 import { threadArrangementPreviewTops } from "@t3tools/client-runtime/state/thread-order";
 import {
@@ -36,13 +36,13 @@ import {
   steadyShellsHoldingAtom,
   useLiveThreadRows,
 } from "../../state/threads";
-import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
   showMoreOlderSettled,
   useOlderSettledShelf,
   useOlderSettledShelfGrowth,
 } from "../../state/olderSettledShelf";
 import {
+  foldLeadWorkersAtom,
   pendingThreadOrderAtom,
   threadDropBusyAtom,
   threadArrangementOpenAtom,
@@ -201,6 +201,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const queuedThreadKeys = useAtomValue(queuedThreadKeysAtom);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
+  const foldLeadWorkers = useAtomValue(foldLeadWorkersAtom);
   const dropBusy = useAtomValue(threadDropBusyAtom);
   // Moves plan from the server's rows, so the sheet lists them as they come.
   useLiveThreadRows();
@@ -221,17 +222,15 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       threads,
       now,
       queuedThreadKeys,
+      foldLeadWorkers,
       pendingOrder,
     };
     const pinned = getThreadListOrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListOrderedSection({ ...shared, section: "active" });
-    // Unpinned members of a pinned group list under it, as in the thread list, with no place to arrange.
-    const followers = partitionThreadList({ threads, now, queuedThreadKeys }).pinnedThreads.filter(
-      (thread) => thread.pinnedAt == null,
-    );
-    const visible = new Set([...pinned, ...active, ...followers].map(keyOf));
-    const parked = threads.filter(
-      (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
+    const { followers, snoozed, settled } = threadArrangementShelves(
+      partitionThreadList(shared),
+      threads,
+      foldLeadWorkers,
     );
     return {
       pinned: adjacentGroupMembers([...pinned, ...followers]),
@@ -242,10 +241,18 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
         : workingShelfEnabled
           ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
           : active,
-      snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
-      settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
+      snoozed,
+      settled,
     };
-  }, [threads, now, queuedThreadKeys, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
+  }, [
+    threads,
+    now,
+    queuedThreadKeys,
+    foldLeadWorkers,
+    pendingOrder,
+    workingShelfEnabled,
+    boringSidebarEnabled,
+  ]);
   const listedSettled = sections.settled.filter(olderSettledShelf.isListed);
   const olderSettledFailed = useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);
   const visibleSettled = listedSettled.slice(0, settledVisibleCount);

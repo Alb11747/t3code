@@ -1,6 +1,11 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { threadListLeadChange } from "@t3tools/client-runtime/state/thread-list-report-folders";
+import {
+  atomCommandFailureMessage,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -8,6 +13,7 @@ import {
   createThreadMovePlanner,
   threadDropLifecycle,
   type ThreadMoveDestination,
+  type ThreadOrderScope,
 } from "@t3tools/client-runtime/state/thread-order";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -710,6 +716,18 @@ export async function renameThread(input: Thread) {
   }
 }
 
+export async function toggleThreadLead(thread: Thread) {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.updateMetadata,
+    threadListLeadChange(thread),
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    alert(m(msg("Failed to update the lead mark")), atomCommandFailureMessage(result, m));
+  }
+}
+
 export function markThreadUnread(thread: Thread) {
   void runAtomCommand(
     appAtomRegistry,
@@ -755,7 +773,11 @@ export function acknowledgeWoke(thread: Thread, wokeAt: string) {
  * Moves a thread within its section or across sections (pin, unpin, wake, unsettle, settle),
  * planned against the whole section. Keeps the row in place while commands are in flight.
  */
-export async function moveThread(input: Thread, direction: ThreadMoveDestination) {
+export async function moveThread(
+  input: Thread,
+  direction: ThreadMoveDestination,
+  scope?: ThreadOrderScope,
+) {
   const thread = liveThread(input);
   const title = m(msg("Could not move thread"));
   if (!checkPermission(thread, title) || thread.archivedAt !== null) return false;
@@ -810,6 +832,7 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   const loaded = new Set(configs.keys());
   const nowIso = new Date().toISOString();
   const ordered = getThreadListOrderedSection({
+    ...scope,
     threads: appAtomRegistry.get(steadyNavigationThreadShellsAtom),
     section,
     now: nowIso,
@@ -838,6 +861,7 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     ? null
     : beginPendingThreadOrder(
         createPendingThreadOrder({
+          scope,
           section,
           ordered,
           movedId: threadKey(thread),

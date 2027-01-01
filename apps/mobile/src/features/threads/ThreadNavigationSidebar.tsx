@@ -58,6 +58,7 @@ import {
   ThreadListV2ReportChildIndent,
   ThreadListV2ReportFolderRow,
 } from "./thread-list-v2-report-folder.fork";
+import { ThreadListLeadHeader } from "./ThreadListLeads.fork";
 import { useThreadListV2ReportFolderPreferences } from "./use-thread-list-v2-report-folders.fork";
 import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
@@ -74,6 +75,7 @@ import { useWorkspaceState } from "../../state/workspace";
 import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import {
   useThreadListProjectFolders,
+  useScopedThreadMove,
   useThreadList,
   useThreadListSnoozePresets,
 } from "./useThreadList";
@@ -400,6 +402,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const {
     layout: threadListLayout,
     items: threadListItems,
+    toggleLeads,
+    moveScope,
     contentOnlyThreadKeys,
     olderSettledShelf,
     olderSettledFailed,
@@ -431,6 +435,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     reportFolders,
     toggledGroupKeys,
   });
+  const moveInList = useScopedThreadMove(moveThread, moveScope);
   const visibleThreads = visibleThreadListThreads(threadListItems);
   const { selectionMode, selectedThreadKeys, startSelection, toggleSelection, selectionBar } =
     useThreadListSelection({
@@ -659,6 +664,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onNewThreadOnBranch={props.onNewThreadOnBranch}
             thread={thread}
             variant={item.item.variant}
+            leadRow={item.item.leadRow}
             outline={item.item.outline}
             groupEnd={item.item.groupEnd}
             groupActive={item.item.groupActive}
@@ -718,7 +724,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onPinThread={pinThread}
             onUnpinThread={unpinThread}
             onSetThreadAutoSettle={setThreadAutoSettle}
-            onMoveThread={moveThread}
+            onMoveThread={moveInList}
             onSwipeableClose={handleSwipeableClose}
             onSwipeableWillOpen={handleSwipeableWillOpen}
             simultaneousSwipeGesture={sidebarScrollGesture}
@@ -730,6 +736,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           row
         );
       }
+      case "list-lead-heading":
+        return <ThreadListLeadHeader item={item} onToggle={toggleLeads} sidebar />;
       case "list-report-folder":
         return (
           <ThreadListV2ReportFolderRow

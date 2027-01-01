@@ -17,7 +17,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { RecentSearchList } from "./RecentSearchList";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import type { ThreadMoveDestination } from "../threads/threadOrder";
+import type { ThreadMoveDestination, ThreadOrderScope } from "../threads/threadOrder";
 import type { LegendListRef, LegendListState } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "../threads/threadListAnimations";
@@ -81,6 +81,7 @@ import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message
 import { useThreadListSearchMatches } from "../threads/useThreadListSearchMatches";
 import {
   useThreadListProjectFolders,
+  useScopedThreadMove,
   useThreadList,
   useThreadListSnoozePresets,
 } from "../threads/useThreadList";
@@ -124,6 +125,7 @@ import {
   ThreadListV2ReportChildIndent,
   ThreadListV2ReportFolderRow,
 } from "../threads/thread-list-v2-report-folder.fork";
+import { ThreadListLeadHeader } from "../threads/ThreadListLeads.fork";
 import { useThreadListV2ReportFolderPreferences } from "../threads/use-thread-list-v2-report-folders.fork";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 import {
@@ -201,6 +203,7 @@ interface HomeScreenProps {
   readonly onMoveThread: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
+    options?: { readonly scope: ThreadOrderScope },
   ) => Promise<boolean>;
   readonly onRenameThread: (thread: EnvironmentThreadShell) => void;
   readonly onRegenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -558,6 +561,8 @@ export function HomeScreen(props: HomeScreenProps) {
   const {
     layout: threadListLayout,
     items: threadListItems,
+    toggleLeads,
+    moveScope,
     contentOnlyThreadKeys,
     olderSettledShelf,
     olderSettledFailed,
@@ -589,6 +594,7 @@ export function HomeScreen(props: HomeScreenProps) {
     reportFolders,
     toggledGroupKeys,
   });
+  const moveInList = useScopedThreadMove(handleMoveThread, moveScope);
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread, onNewThreadInProject } = props;
@@ -829,6 +835,9 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
+    if (item.type === "list-lead-heading") {
+      return <ThreadListLeadHeader item={item} sidebar={sidebarSurface} onToggle={toggleLeads} />;
+    }
     if (item.type === "list-report-folder") {
       return (
         <ThreadListV2ReportFolderRow
@@ -866,6 +875,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onNewThreadOnBranch={props.onNewThreadOnBranch}
         thread={thread}
         variant={item.item.variant}
+        leadRow={item.item.leadRow}
         outline={item.item.outline}
         groupEnd={item.item.groupEnd}
         groupActive={item.item.groupActive}
@@ -925,7 +935,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onPinThread={handlePinThread}
         onUnpinThread={handleUnpinThread}
         onSetThreadAutoSettle={handleSetThreadAutoSettle}
-        onMoveThread={handleMoveThread}
+        onMoveThread={moveInList}
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}
         simultaneousSwipeGesture={homeScrollGesture}

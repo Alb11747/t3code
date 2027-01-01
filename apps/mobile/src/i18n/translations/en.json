@@ -8194,5 +8194,17 @@
   "f485a657057c5959": "Clear the safety-margin override?",
   "c5abcb5a9ce2e7ef": "The normal safety margin applies again. New requests from this thread may wait or start on another account sooner.",
   "f94519fd78d083d2": "Change…",
-  "d5e46d72d3079326": "Run now can no longer be changed for this thread."
+  "d5e46d72d3079326": "Run now can no longer be changed for this thread.",
+  "6c0cbb43e05b3a05": "Needs you",
+  "c5874dca363e4074": "Leads",
+  "a91cc6e129cab524": "Threads",
+  "17f925b37b929c9f": "Waits for your approval",
+  "06b6618cfc2df6a5": "Waits for your answer",
+  "1e535cef5859557a": "Waits for you to finish a step",
+  "36b20c81d3be7311": "A guest's message waits for you",
+  "6df1c22606e6f9af": "Waits for you",
+  "86fd6b7b7e08dd58": "Unmark as lead",
+  "2dbcc464c99f8c37": "Mark as lead",
+  "045076474aac3ec0": "Failed to update the lead mark",
+  "681d32011352039f": "Unread answer"
 }

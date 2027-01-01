@@ -12,14 +12,17 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { createThreadListEnvironmentsAtom } from "../../state/thread-list-environments";
 import { olderSettledThreads } from "../../state/threads";
-import { makeRawThreadShell } from "../../test-fixtures";
+import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
 import {
+  buildThreadListItems,
   buildThreadListRowItems,
+  getThreadListOrderedSection,
   threadListRowsAreEqual,
 } from "@t3tools/client-runtime/state/thread-list";
+import { createThreadMovePlanner, createPendingThreadOrder } from "./threadOrder";
 import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
-import { useThreadList, useThreadListSnoozePresets } from "./useThreadList";
+import { useScopedThreadMove, useThreadList, useThreadListSnoozePresets } from "./useThreadList";
 
 vi.mock("../../state/threads", () => ({
   olderSettledThreads: { shelfAtom: vi.fn() },
@@ -736,4 +739,102 @@ it("anchors a scrolled thread list only when new active chats are inserted", () 
     isSimpleActiveInsertion(base, list([pinned, row("p2", "card", true), a1, a2, settled])),
   ).toBe(false);
   expect(isSimpleActiveInsertion(base, list([pinned, row("n1"), a2, a1, settled]))).toBe(false);
+});
+
+it("keeps a scrolled list anchored below unchanged Needs you and Leads headings", () => {
+  const env = EnvironmentId.make("environment-1");
+  const row = (id: string) =>
+    ({
+      thread: presentThreadShell(env, makeRawThreadShell({ id: ThreadId.make(id), title: id })),
+      variant: "card",
+      snoozed: false,
+      pinned: false,
+      wokeAt: null,
+      isLast: false,
+    }) as const;
+  const list = (insert: boolean, expanded: boolean) =>
+    buildThreadListRowItems({
+      leadSections: [
+        { type: "list-lead-heading", key: "list-needs-you", section: "needs-you", count: 1 },
+        {
+          ...row("question"),
+          leadRow: { kind: "needs-you", secondary: false, leadTitle: undefined },
+        },
+        { type: "list-lead-heading", key: "list-leads", section: "leads", expanded, count: 1 },
+        { ...row("lead"), leadRow: { kind: "lead", runningCount: 0 } },
+      ],
+      items: [...(insert ? [row("new")] : []), row("first"), row("second")],
+      pendingTasks: [],
+    });
+  const previous = list(false, true);
+  expect(isSimpleActiveInsertion(previous, list(true, true))).toBe(true);
+  // A selected lead can stay visible even when its disclosure changes.
+  expect(isSimpleActiveInsertion(previous, list(true, false))).toBe(false);
+});
+
+it("moves a retained B above A on the first press after filtering X out of A, X, B", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  const here = EnvironmentId.make("home");
+  const elsewhere = EnvironmentId.make("other");
+  const now = "2026-05-03T12:00:00.000Z";
+  const pin = (id: string, key: string, environmentId = here) =>
+    makeThreadShellFixture({
+      environmentId,
+      id: ThreadId.make(id),
+      pinnedAt: now,
+      pinOrderKey: key,
+    });
+  const a = pin("A", "gn"),
+    x = pin("X", "nn", elsewhere),
+    b = pin("B", "tn");
+  const threads = [a, x, b];
+  const handlers: Array<ReturnType<typeof useScopedThreadMove>> = [];
+  function Probe({ environmentId }: { environmentId: EnvironmentId | null }) {
+    const move = useScopedThreadMove(
+      async (thread, direction, { scope }) => {
+        const rows = getThreadListOrderedSection({ threads, section: "pinned", now, ...scope });
+        const movedId = thread.environmentId + ":" + thread.id;
+        const assignments = createThreadMovePlanner({
+          ordered: rows,
+          allThreads: threads,
+          section: "pinned",
+          reorderableEnvironmentIds: new Set([here, elsewhere]),
+        })(movedId, direction);
+        if (!assignments) return false;
+        const pendingOrder = createPendingThreadOrder({
+          scope,
+          ordered: rows,
+          section: "pinned",
+          movedId,
+          direction,
+          assignments,
+        });
+        const list = buildThreadListItems({
+          threads,
+          now,
+          searchQuery: "",
+          ...scope,
+          pendingOrder,
+        });
+        return list.items[0]?.thread.id === b.id && list.items[1]?.thread.id === a.id;
+      },
+      { environmentId },
+    );
+    useLayoutEffect(() => {
+      handlers.push(move);
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(<Probe environmentId={null} />));
+    const retained = handlers[0]!;
+    expect(await retained(b, "up")).toBe(false);
+    await act(async () => root.render(<Probe environmentId={here} />));
+    expect(handlers.at(-1)).toBe(retained);
+    expect(await retained(b, "up")).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+  }
 });

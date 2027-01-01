@@ -1,4 +1,18 @@
 import { groupThreadsByReportTo, reportStaysTopLevel } from "./reportFolders.fork.ts";
+import { ownerKeyUnderSnoozedLeads } from "./threadLeads.fork.ts";
+import { buildLeadSections, type ThreadListLeadPlacement } from "./threadListLeads.fork.ts";
+export {
+  initialLeadDisclosure,
+  toggleLeadHeading,
+  threadListJumpRows,
+  threadArrangementShelves,
+  threadListHeadingLabel,
+  threadListLeadChange,
+  threadListLeadMenu,
+  threadListNeedsUser,
+  type ThreadListLeadHeading,
+  type ThreadListLeadRow,
+} from "./threadListLeads.fork.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { DerivedThreadListShelves } from "./threadList.ts";
 import type {
@@ -81,6 +95,7 @@ const threadKey = (thread: EnvironmentThreadShell) => `${thread.environmentId}:$
  */
 export function foldThreadListReports(
   input: ThreadListSections & {
+    readonly placement: ThreadListLeadPlacement;
     readonly reportFolders: { readonly expandedOwnerKeys: ReadonlySet<string> } | null | undefined;
     /** Every loaded thread, including ones outside the current project. */
     readonly threads: Threads;
@@ -90,11 +105,29 @@ export function foldThreadListReports(
     readonly wokeAt: (thread: EnvironmentThreadShell) => string | null;
   },
 ): ThreadListSections & { readonly place: (layout: ThreadListLayout) => ThreadListLayout } {
-  const { shelves } = input;
-  if (input.reportFolders == null) return { ...input, place: (layout) => layout };
+  const { shelves, placement } = input;
+  const needsOwners = placement?.needsOwners ?? [];
+  if (input.reportFolders == null)
+    return {
+      ...input,
+      place: (layout) =>
+        placement === undefined
+          ? layout
+          : {
+              ...layout,
+              leadSections: buildLeadSections(
+                placement,
+                input.selectedThreadKey,
+                undefined,
+                (row, rows) => rows.push(row),
+                input.wokeAt,
+              ),
+            },
+    };
   const shownOwners = new Set([
     ...input.pinned,
     ...input.shownActive(),
+    ...needsOwners,
     ...shelves.visibleWorkingThreads,
     ...shelves.visibleSnoozedThreads,
     ...shelves.renderedSettledThreads,
@@ -102,6 +135,7 @@ export function foldThreadListReports(
   const snoozedSet = new Set(input.snoozed);
   const { nestedKeys, folderByOwnerKey } = groupThreadsByReportTo({
     threads: [
+      ...needsOwners,
       ...input.pinned,
       ...input.active,
       ...input.working,
@@ -112,10 +146,12 @@ export function foldThreadListReports(
     isOwnerShown: (owner) => shownOwners.has(owner),
     isOwnerSnoozed: (owner) => snoozedSet.has(owner),
     staysTopLevel: reportStaysTopLevel,
+    ownerKeyOf: ownerKeyUnderSnoozedLeads({ loaded: input.threads, snoozed: input.snoozed }),
+    canNest: (_owner, child) => !placement?.needsOwners.has(child),
     expandedOwnerKeys: input.reportFolders.expandedOwnerKeys,
     keepVisibleKey: input.selectedThreadKey,
   });
-  if (folderByOwnerKey.size === 0 && nestedKeys.size === 0) {
+  if (!placement && folderByOwnerKey.size === 0 && nestedKeys.size === 0) {
     return { ...input, place: (layout) => layout };
   }
 
@@ -145,34 +181,40 @@ export function foldThreadListReports(
     };
   };
 
+  const addFolder = (row: ThreadListItem, items: ThreadListItem[]) => {
+    const folder = folderByOwnerKey.get(threadKey(row.thread));
+    if (folder === undefined) {
+      items.push(row);
+      return;
+    }
+    // An open folder lists all its children. A closed one keeps at most the selection.
+    const hidden = folder.expanded
+      ? []
+      : folder.children.filter((child) => child !== folder.visibleChildren[0]);
+    items.push({
+      ...row,
+      isLast: false,
+      reportFolder: {
+        ownerKey: folder.ownerKey,
+        count: folder.children.length,
+        expanded: folder.expanded,
+        rollup: resolveThreadListV2ReportRollup(
+          hidden.map((child) => ({
+            status: resolveThreadListRowStatus(child),
+            unread: hasUnseenCompletion(child),
+          })),
+        ),
+      },
+    });
+    items.push(...folder.visibleChildren.map(childRow));
+  };
   const place = (layout: ThreadListLayout): ThreadListLayout => {
     const items: ThreadListItem[] = [];
     // Where each row landed, so the layout's row indexes can follow it.
     const starts: number[] = [];
     for (const row of layout.items) {
       starts.push(items.length);
-      const folder = folderByOwnerKey.get(threadKey(row.thread));
-      if (folder === undefined) {
-        items.push(row);
-        continue;
-      }
-      const hidden = folder.children.filter((child) => !folder.visibleChildren.includes(child));
-      items.push({
-        ...row,
-        isLast: false,
-        reportFolder: {
-          ownerKey: folder.ownerKey,
-          count: folder.children.length,
-          expanded: folder.expanded,
-          rollup: resolveThreadListV2ReportRollup(
-            hidden.map((child) => ({
-              status: resolveThreadListRowStatus(child),
-              unread: hasUnseenCompletion(child),
-            })),
-          ),
-        },
-      });
-      items.push(...folder.visibleChildren.map(childRow));
+      addFolder(row, items);
     }
     const last = items.at(-1);
     if (last) items[items.length - 1] = { ...last, isLast: true };
@@ -180,6 +222,17 @@ export function foldThreadListReports(
     const movedHeader = (index: number | null) => (index === null ? null : moved(index));
     return {
       ...layout,
+      ...(placement
+        ? {
+            leadSections: buildLeadSections(
+              placement,
+              input.selectedThreadKey,
+              input.reportFolders?.expandedOwnerKeys,
+              addFolder,
+              input.wokeAt,
+            ),
+          }
+        : {}),
       items,
       projectFolders:
         layout.projectFolders?.map((folder) => {

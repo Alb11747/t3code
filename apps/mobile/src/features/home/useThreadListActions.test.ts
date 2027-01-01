@@ -133,7 +133,8 @@ vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => command,
 }));
 vi.mock("../../state/use-thread-outbox", () => ({ queuedThreadKeysAtom: "queued-thread-keys" }));
-vi.mock("../../state/thread-order", () => ({
+vi.mock("../../state/thread-order", async () => ({
+  foldLeadWorkersAtom: (await import("effect/reactivity/Atom")).make(true),
   threadDropBusyAtom: "thread-drop-busy",
   getPendingThreadOrder: () => state.pendingOrder,
   beginPendingThreadOrder: () => {
@@ -296,6 +297,35 @@ describe("thread list operation permissions", () => {
 });
 
 describe("pinned thread operation permissions", () => {
+  it("moves a visible worker without writing to its filtered-out lead", async () => {
+    const pinnedAt = "2026-09-02T00:00:00.000Z";
+    const lead = makeThread({
+      environmentId: otherEnvironmentId,
+      id: ThreadId.make("lead"),
+      lead: true,
+      pinnedAt,
+      pinOrderKey: "k",
+    });
+    const moved = makeThread({
+      pinnedAt,
+      pinOrderKey: "m",
+      reportTo: { environmentId: otherEnvironmentId, threadId: lead.id },
+    });
+    state.shells = [
+      lead,
+      moved,
+      makeThread({ id: ThreadId.make("neighbor"), pinnedAt, pinOrderKey: "g" }),
+    ];
+    const { moveThread } = useThreadListActions();
+    expect(await moveThread(moved, "up")).toBe(false);
+    expect(await moveThread(moved, "up", { scope: { environmentId: primaryEnvironmentId } })).toBe(
+      true,
+    );
+    expect(state.requests).toEqual([
+      expect.objectContaining({ action: "reorderPin", environmentId: primaryEnvironmentId }),
+    ]);
+  });
+
   it("moves a keyed thread past a read-only neighbor without writing that neighbor", async () => {
     const moved = makeThread({ pinnedAt: "2026-09-02T00:00:00.000Z", pinOrderKey: "m" });
     state.shells = [
