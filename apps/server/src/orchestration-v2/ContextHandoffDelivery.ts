@@ -117,8 +117,11 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         : {}),
       text: quoteSlashCommands(message.text),
     }));
-    const hasSummary = messages.some((message) => message.kind === "compaction");
-    if (hasSummary) {
+    const offeredSummaries = messages.reduce(
+      (count, message) => count + Number(message.kind === "compaction"),
+      0,
+    );
+    if (offeredSummaries > 0) {
       const recovery =
         coverage +
         "\nActivity reads cannot recover private summaries. " +
@@ -182,7 +185,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         selected.omittedItems,
         pending.some((handoff) => handoff.history?.coverage.includes(summaryGap)),
         transfer.threadId,
-        hasSummary,
+        offeredSummaries,
         transfer.strategy === "full_thread_summary" &&
           // Half the normal 64 KB history budget counts as a large transfer.
           deliveredBytes >= 32_000 &&

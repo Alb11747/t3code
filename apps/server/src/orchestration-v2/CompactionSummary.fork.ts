@@ -183,12 +183,12 @@ export function handoffStatus(
   omitted: number,
   gap: boolean,
   threadId: string,
-  offeredSummary: boolean,
+  offeredSummaries: number,
   largeFullHistory: boolean,
 ) {
   const summary = messages.find((message) => message.kind === "compaction");
   const shortened = summary?.text.includes("[Summary shortened to fit the handoff.]");
-  const dropped = offeredSummary && !summary;
+  const dropped = offeredSummaries > 0 && !summary;
   const reply = messages.findLast((message) => message.kind === "assistant_message");
   // Imported and inherited messages can lack a local run. A known failed or stopped run
   // disqualifies even text the adapter already marked complete.
@@ -198,15 +198,19 @@ export function handoffStatus(
     reply.text.split("\n", 1)[0]?.trimEnd() === HANDOFF_HEADING;
   const missing = !summary && !dropped && largeFullHistory && !prepared;
   if (!shortened && !gap && !omitted && !dropped && !missing) return;
-  const otherOmissions = omitted - Number(dropped);
+  // Combined handoffs can offer several summaries. Selection considers only the last one.
+  const retainedSummaries = Number(summary !== undefined);
+  const transferred = messages.length - retainedSummaries;
+  const skipped = omitted - (offeredSummaries - retainedSummaries);
   return [
     ...(shortened ? ["Shortened Claude summary."] : []),
-    ...(dropped ? ["The Claude summary did not fit."] : []),
+    ...(summary && offeredSummaries > 1 ? ["Only one Claude summary was transferred."] : []),
+    ...(dropped
+      ? [offeredSummaries > 1 ? "No Claude summary fit." : "The Claude summary did not fit."]
+      : []),
     ...(missing ? ["Large history transferred without a summary."] : []),
     ...(gap ? [summaryGap] : []),
-    ...(otherOmissions > 0
-      ? [`${otherOmissions} history ${otherOmissions === 1 ? "item" : "items"} omitted.`]
-      : []),
+    `Transferred ${transferred} history ${transferred === 1 ? "item" : "items"} and skipped ${skipped}.`,
     messageRecovery(threadId),
   ].join(" ");
 }

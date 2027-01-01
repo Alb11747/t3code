@@ -9,6 +9,7 @@ import { makeProviderThread } from "../../testkit/PersistenceFixtures.ts";
 import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 import { expect, it } from "@effect/vitest";
 import {
+  ContextHandoffId,
   ContextTransferId,
   MessageId,
   ProviderThreadId,
@@ -252,6 +253,7 @@ it.effect(
       expect(limits(32000, "界".repeat(6000))).toEqual({ history: 0, total: 0 });
       for (const mode of [
         "full",
+        "combined",
         "short",
         "dropped",
         "missing",
@@ -293,6 +295,25 @@ it.effect(
         const notices: string[] = [];
         const result = yield* deliverContextHandoffs({
           handoffs: [
+            ...(mode === "combined"
+              ? [
+                  {
+                    ...handoff,
+                    id: ContextHandoffId.make("earlier"),
+                    transferId: ContextTransferId.make("earlier"),
+                    history: {
+                      ...handoff.history!,
+                      messages: [
+                        {
+                          ...handoff.history!.messages[0]!,
+                          itemId: TurnItemId.make("earlier"),
+                          text: "Private earlier summary",
+                        },
+                      ],
+                    },
+                  },
+                ]
+              : []),
             mode === "blank"
               ? {
                   ...handoff,
@@ -324,9 +345,12 @@ it.effect(
         const status = {
           full: undefined,
           known: undefined,
-          large: "Large history transferred without a summary.",
-          short: "Shortened Claude summary.",
-          dropped: "The Claude summary did not fit.",
+          large:
+            "Large history transferred without a summary. Transferred 1 history item and skipped 0.",
+          combined:
+            "Only one Claude summary was transferred. Transferred 0 history items and skipped 0.",
+          short: "Shortened Claude summary. Transferred 0 history items and skipped 0.",
+          dropped: "The Claude summary did not fit. Transferred 0 history items and skipped 0.",
           missing: undefined,
           blank: undefined,
           retry: undefined,
@@ -334,6 +358,10 @@ it.effect(
         expect(notices.map((notice) => notice.split(" For original messages")[0])).toEqual(
           status ? [status] : [],
         );
+        if (mode === "combined") {
+          expect(result.context).not.toContain("Private earlier summary");
+          expect(result.context).toContain("界");
+        }
         if (mode === "dropped") {
           expect(result.context).not.toContain("Omitted item IDs");
           expect(result.context).not.toContain("Claude summary of earlier conversation");
@@ -436,7 +464,11 @@ it.effect.each(["full_thread_summary", "delta_since_target_last_seen"] as const)
         expect(result.context.includes(reply)).toBe(fits);
         expect(result.context.includes("Decisions and reasons")).toBe(fits);
         expect(notices).toHaveLength(1);
-        expect(notices[0]).toContain(fits ? "1 history item omitted" : "2 history items omitted");
+        expect(notices[0]).toContain(
+          fits
+            ? "Transferred 2 history items and skipped 1."
+            : "Transferred 1 history item and skipped 2.",
+        );
         expect(notices[0]?.includes("Large history transferred without a summary.")).toBe(
           !fits && strategy === "full_thread_summary",
         );
@@ -469,7 +501,7 @@ it.each([
           { ...reply, itemId: TurnItemId.make("later"), text: "Tests passed." },
         ]
       : [reply];
-  expect(handoffStatus(history, 0, false, item.threadId, false, true)).toContain(
+  expect(handoffStatus(history, 0, false, item.threadId, 0, true)).toContain(
     "Large history transferred without a summary.",
   );
 });
