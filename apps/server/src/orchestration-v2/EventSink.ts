@@ -58,6 +58,7 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { guardSwitchStarts, invalidateUnsentSwitch } from "./SwitchFence.fork.ts";
 import * as DelegatedProjectDeletion from "./DelegatedProjectDeletion.fork.ts";
 import { restoreBatchInbox } from "./QueuedAgentReportDelivery.fork.ts";
 
@@ -772,6 +773,7 @@ const layerBase: Layer.Layer<
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
       keepStoredContextUsage = false,
     ) {
+      yield* guardSwitchStarts(sql, projectionStore, events);
       const reportFailures = [];
       const restoredInbox = [];
       const restoredLeads = new Map<
@@ -1081,7 +1083,8 @@ const layerBase: Layer.Layer<
         if (
           position ||
           event.type === "node.updated" ||
-          event.type === "message.updated" ||
+          // An edit to pending input must invalidate its switch in the same transaction.
+          (event.type === "message.updated" && event.payload.role !== "user") ||
           event.type === "plan.updated" ||
           (event.type === "provider-turn.updated" && event.payload.tokenUsage !== undefined)
         ) {
@@ -1630,6 +1633,11 @@ const layerBase: Layer.Layer<
               ? events
               : yield* updateDelegatedCompletionOnly(events, (id) => id === runId),
           );
+          if (
+            input.commandType === "thread.stop" ||
+            input.commandType === "thread.account-choice.set"
+          )
+            yield* invalidateUnsentSwitch(sql, input.threadId);
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,
             events: normalized,

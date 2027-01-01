@@ -41,6 +41,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { hasSwitchReservation } from "./SwitchFence.fork.ts";
 import { forkParked } from "../serverActivation.ts";
 import { ReportToNotice } from "../peer/reportToNotice.fork.ts";
 import { REPORT_TO_NOTICE_MESSAGE_PREFIX } from "./ReportToDeliveryFailure.fork.ts";
@@ -53,6 +54,18 @@ export const peerReportEffectPrefix = (
   `peer-report-to:${encodeURIComponent(owner.environmentId ?? "")}:${encodeURIComponent(owner.threadId)}:${codexHold ? "" : (owner.boundAt ?? "")}:${action}:`;
 
 export const OrchestrationEffectRequestV2 = Schema.Union([
+  // Local reservation only. No worker may lease or replay this row.
+  Schema.Struct({
+    type: Schema.Literal("provider-switch.reserve"),
+    firstDeniedAt: NonNegativeInt,
+    sourceDigest: Schema.String,
+    runId: RunId,
+    queuePosition: Schema.NullOr(NonNegativeInt),
+    move: Schema.String,
+    turn: Schema.String,
+    epoch: Schema.String,
+    generation: Schema.String,
+  }),
   Schema.Struct({
     type: Schema.Literal("peer-report-to.deliver"),
     environmentId: EnvironmentId,
@@ -252,6 +265,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-turn.steer": "turns",
   "provider-runtime.continue": "turns",
   // Fork effect types.
+  "provider-switch.reserve": "turns",
   "provider-turn.admit": "turns",
   "provider-turn.background-subagents": "turns",
   // Only the peer-report worker claims these, from any lane; see `peerReportOnly`.
@@ -613,6 +627,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             : sql`candidate.available_at <= ${availableBefore}`
         }
         AND candidate.status = 'pending'
+        AND candidate.effect_type <> 'provider-switch.reserve'
         -- A slow peer must not block provider effects on the reporting thread.
         AND ${peerReportOnly ? sql`candidate.effect_type = 'peer-report-to.deliver'` : sql`candidate.effect_type <> 'peer-report-to.deliver'`}
         AND ${
@@ -664,11 +679,16 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           WHERE active.thread_id = candidate.thread_id
             AND ${peerReportOnly ? sql`active.effect_type = 'peer-report-to.deliver'` : sql`active.effect_type <> 'peer-report-to.deliver'`}
             AND active.status IN ('running', 'pending')
+            -- Reserve the turn lane only. Stop and other controls must still pass.
+            AND (active.effect_type <> 'provider-switch.reserve'
+              OR candidate.effect_type IN ${sql.in(EFFECT_TYPES_BY_LANE.turns)})
             AND (
               active.status = 'running'
               OR (
                 active.status = 'pending'
-                AND active.rowid < candidate.rowid
+                -- A switch takes ownership of an older, still-pending admission.
+                -- Keep that row in place so unsent cancellation restores it atomically.
+                AND (active.rowid < candidate.rowid OR active.effect_type = 'provider-switch.reserve')
                 AND active.effect_type <> 'provider-turn.admit'
                 -- Fork: a wait notice that is not due yet holds back no other peer report.
                 AND NOT (
@@ -834,6 +854,16 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       enqueue: Effect.fn("EffectOutbox.enqueue")(
         function* (effects) {
+          // A restart or admission writer can enqueue without any run events.
+          // Reject the whole plan before it can leave a delayed duplicate.
+          for (const effect of effects) {
+            if (
+              effect.request.type !== "provider-switch.reserve" &&
+              EFFECT_LANE_BY_TYPE[effect.request.type] === "turns" &&
+              (yield* hasSwitchReservation(sql, effect.threadId))
+            )
+              return yield* Effect.fail("provider-switch-reserved");
+          }
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           yield* Effect.forEach(
@@ -1031,6 +1061,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               last_error = ${reason}
             WHERE thread_id IN ${sql.in(targetThreadIds)}
               AND status IN ('pending', 'running')
+              AND effect_type <> 'provider-switch.reserve'
               AND effect_type IN ${sql.in(effectTypes)}
             RETURNING effect_id
           `;

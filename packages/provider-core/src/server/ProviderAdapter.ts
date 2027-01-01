@@ -945,6 +945,8 @@ export interface ProviderAdapterRollbackThreadInput {
 }
 
 export interface ProviderAdapterForkThreadInput {
+  /** The creator of the fork, independent of who sent the source or follow-up message. */
+  readonly agentInitiated?: boolean;
   readonly sourceProviderThread: OrchestrationV2ProviderThread;
   readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly providerTurnId?: ProviderTurnId;

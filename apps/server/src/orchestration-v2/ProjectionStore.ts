@@ -719,6 +719,7 @@ const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "turnItemId",
   "turnItemRequestIds",
   "turnItemStatuses",
+  "recentConversationLimit",
   "firstUserMessageItemForMessageId",
 ] as const satisfies ReadonlyArray<keyof ProjectionRecordFilter>;
 
@@ -738,6 +739,8 @@ export interface ProjectionRecordFilter {
   readonly checkpointIds?: ReadonlyArray<CheckpointId>;
   readonly messageRoles?: ReadonlyArray<OrchestrationV2ConversationMessage["role"]>;
   readonly recentMessageLimit?: number;
+  /** Fork: restrict item predicates to the newest indexed conversation rows. */
+  readonly recentConversationLimit?: number;
   readonly monitorNotificationsOnly?: boolean;
   readonly queuedQuestionTaskIds?: ReadonlyArray<NodeId>;
   /** User messages that are monitor notifications or delegated-completion wakes, through their partial index. */
@@ -6388,13 +6391,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 SELECT payload_json
                 FROM orchestration_v2_projection_turn_items
                 ${
-                  filter?.turnItemTypes === undefined &&
-                  filter?.turnItemStatuses === undefined &&
-                  filter?.turnItemRunId === undefined &&
-                  filter?.turnItemRunIds === undefined
-                    ? sql`WHERE ${turnItemMatch(threadId, filter)}`
-                    : // Matches on the type/status or run index and fetches only those payloads. Sorted, SQLite would walk the thread by ordinal instead.
-                      sql`WHERE rowid IN (
+                  filter?.recentConversationLimit !== undefined
+                    ? sql`WHERE rowid IN (
+                        SELECT rowid FROM orchestration_v2_projection_turn_items
+                        INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+                        WHERE thread_id = ${threadId}
+                          AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+                        ORDER BY ordinal DESC LIMIT ${filter.recentConversationLimit}
+                      ) ${turnItemPredicates(threadId, filter, "+type")}`
+                    : filter?.turnItemTypes === undefined &&
+                        filter?.turnItemStatuses === undefined &&
+                        filter?.turnItemRunId === undefined &&
+                        filter?.turnItemRunIds === undefined
+                      ? sql`WHERE ${turnItemMatch(threadId, filter)}`
+                      : // Matches on the type/status or run index and fetches only those payloads. Sorted, SQLite would walk the thread by ordinal instead.
+                        sql`WHERE rowid IN (
                     SELECT rowid FROM orchestration_v2_projection_turn_items
                     WHERE ${turnItemMatch(threadId, filter)}
                   )`
@@ -7812,6 +7823,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           filter?.turnItemRunId === undefined &&
           filter?.turnItemRunIds === undefined &&
           filter?.turnItemNodeIds === undefined &&
+          filter?.recentConversationLimit === undefined &&
           filter?.firstUserMessageItemForMessageId === undefined &&
           (filter?.turnItemTypes === undefined || filter.turnItemTypes.includes(type));
         if (
@@ -11096,6 +11108,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND NOT (json_extract(payload_json, '$.inboxOnly') IS 1
                   AND json_extract(payload_json, '$.deliveryUncertain') IS 1))`
             }
+            AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${threadId} AND status = 'pending'
+                AND effect_type = 'provider-switch.reserve')
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId}
                 AND status IN ('preparing', 'starting', 'running', 'waiting'))`;

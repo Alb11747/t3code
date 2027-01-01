@@ -31,7 +31,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import * as Random from "effect/Random";
@@ -4087,6 +4088,29 @@ export function runCodexCancellationForkSuite(
   layerAdapterTest: CodexAdapterTestLayer,
 ) {
   describe("CodexAdapterV2 fork cancellation and retries", () => {
+    it.effect("blocks only agent forks at the native boundary when low state is unavailable", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "codex-low-" });
+        const { harness, thread, controller } = yield* openCodexHarness({}).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.Environment, { T3_PROVIDER_LOW_V2: "1" }),
+        );
+        const fork = (agentInitiated: boolean) =>
+          harness.session.forkThread({
+            sourceProviderThread: thread.currentProviderThread(),
+            targetThreadId: ThreadId.make(agentInitiated ? "agent-fork" : "user-fork"),
+            agentInitiated,
+          });
+        const requests = () => controller.requests().filter((r) => r.method === "thread/fork");
+        const failure = yield* Effect.flip(fork(true));
+        assert.equal(failure._tag, "ProviderAdapterForkThreadError");
+        assert.lengthOf(requests(), 0);
+        yield* fork(false);
+        assert.lengthOf(requests(), 1);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+
     it.effect.each([
       { when: "before", status: "completed" },
       { when: "during", status: "completed" },

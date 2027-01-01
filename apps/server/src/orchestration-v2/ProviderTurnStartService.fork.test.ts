@@ -539,6 +539,105 @@ const claude = {
 const claudeSelection = { instanceId: claude.instanceId, model: "claude-opus-5-6" };
 
 effectIt.effect(
+  "a stale Claude worker cannot queue under the replacement attempt or settle after Stop",
+  () =>
+    Effect.gen(function* () {
+      const checking = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      let checkingOwner = false;
+      const { projection, orchestrator, threadId, startAttempt, started, sink } =
+        yield* prepareStart({
+          switchTargets: [claude],
+          check: () =>
+            Effect.gen(function* () {
+              expect(checkingOwner).toBe(true);
+              yield* Deferred.succeed(checking, undefined);
+              yield* Deferred.await(finish);
+              return { status: "limited", resetAt: "2030-01-01T00:00:00Z" } as const;
+            }),
+        });
+      const parent = (yield* projection).runs[0]!;
+      const commandId = CommandId.make("delegate-claude");
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId,
+        parentThreadId: threadId,
+        parentRunId: parent.id,
+        parentNodeId: parent.rootNodeId!,
+        task: "Review.",
+        modelSelection: claudeSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+        planUsageOnly: true,
+      });
+      const childId = IdAllocator.derive.delegatedTaskThread({ commandId });
+      const child = orchestrator.getThreadProjection(childId);
+      const initial = yield* child;
+      const run = initial.runs[0]!;
+      let released = 0;
+      yield* startAttempt({
+        threadId: childId,
+        runId: run.id,
+        attemptId: RunAttemptId.make("superseded"),
+        launchSlot: {
+          capacity: 1,
+          release: Effect.sync(() => {
+            released++;
+          }),
+        },
+      });
+      expect(released).toBe(0);
+      // Normal start effects can omit attemptId. Replace the attempt exactly
+      // when acquire releases the worker slot, before it returns a permit.
+      const attemptId = RunAttemptId.make("replacement");
+      const event = { threadId: childId, runId: run.id, occurredAt: yield* DateTime.now };
+      const restart = sink
+        .write({
+          events: [
+            {
+              ...event,
+              id: EventId.make("replacement-attempt"),
+              type: "run-attempt.updated",
+              payload: { ...initial.attempts[0]!, id: attemptId, attemptOrdinal: 2 },
+            },
+            {
+              ...event,
+              id: EventId.make("restart"),
+              type: "run.updated",
+              payload: { ...run, activeAttemptId: attemptId },
+            },
+          ],
+        })
+        .pipe(Effect.orDie);
+      yield* startAttempt({
+        threadId: childId,
+        runId: run.id,
+        launchSlot: { capacity: 1, release: restart },
+      });
+      expect((yield* child).runs[0]?.activeAttemptId).toBe(attemptId);
+      checkingOwner = true;
+      const owner = { threadId: childId, runId: run.id, attemptId };
+      const waiting = yield* startAttempt(owner).pipe(Effect.forkScoped);
+      yield* Deferred.await(checking);
+      yield* orchestrator.dispatch({
+        type: "run.interrupt",
+        threadId: childId,
+        runId: run.id,
+        commandId: CommandId.make("stop"),
+      });
+      const stopped = (yield* child).runs[0]!;
+      expect(stopped.status).not.toBe("starting");
+      yield* Deferred.succeed(finish, undefined);
+      yield* Fiber.join(waiting);
+      yield* startAttempt(owner);
+      expect((yield* child).runs[0]).toEqual(stopped);
+      expect(started).toHaveLength(0);
+    }),
+);
+
+effectIt.effect(
   "continues on Claude after Codex runs out of quota without asking Codex for a summary",
   () =>
     Effect.gen(function* () {

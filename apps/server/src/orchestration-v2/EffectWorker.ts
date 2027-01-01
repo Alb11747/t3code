@@ -151,6 +151,11 @@ export const layerExecutor: Layer.Layer<
         .start({
           threadId: effect.threadId,
           runId,
+          startLease: {
+            id: effect.id,
+            leaseOwner: effect.leaseOwner,
+            attemptCount: effect.attemptCount,
+          },
           ...((effect.request.type === "provider-turn.start" ||
             effect.request.type === "provider-turn.admit") &&
           effect.request.attemptId !== undefined
@@ -869,6 +874,8 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "provider-switch.reserve":
+            return Effect.die("A switch reservation cannot execute.");
           case "peer-report-to.deliver":
             return Effect.die("Peer reports require the peer report worker.");
           case "delegated-tasks.stop":

@@ -53,6 +53,26 @@ export type UsageVerdict = {
     }
   | {
       readonly status: "limited";
+      // Corroboration only. A blocked pick is not a typed denial of this run.
+      readonly claudeSwitchAdvisory?: {
+        readonly instanceId: ProviderInstanceId;
+        readonly model: string;
+        readonly nativeSession: string;
+        readonly sourceId: string;
+        readonly accountId: string;
+        readonly checkedAt: number;
+        readonly expiresAt: number;
+        readonly retry: number;
+        readonly coordinator: boolean;
+        readonly worker: boolean;
+      };
+      readonly switchAdvisory?: {
+        readonly checkedAt: number;
+        readonly expiresAt: number;
+        readonly retry: number;
+        readonly coordinator: boolean;
+        readonly worker: boolean;
+      };
       readonly resetAt: string | null;
       readonly evidenceExpiresAt?: string;
       readonly context?: CodexAdmissionContext | undefined;
@@ -103,6 +123,7 @@ export class ThreadUsageCheck extends Context.Reference<{
     readonly recoverAfter?: number;
     readonly after?: number | undefined;
     readonly refresh?: boolean | undefined;
+    readonly switchAdvisory?: true;
     readonly retry?: boolean | undefined;
     /** Codex: the workspace to read the launch config for. Without it the route is unknown. */
     readonly cwd?: string | undefined;
@@ -350,9 +371,38 @@ export const layer = Layer.effect(
                 ...(expiresAt === undefined ? {} : { expiresAt }),
               } as const;
             if (expiresAt === undefined) return { ...routed, status: "unknown" } as const;
+            // Only an explicit fresh check for held work asks for this. Never
+            // turn the admission expiry or a forecast into a reset time.
+            const quota = input.switchAdvisory && input.refresh ? pick?.codexQuota : undefined;
+            const resetMs = Date.parse(quota?.reset_at ?? "");
+            const validUntil = Math.min(Date.parse(expiresAt), Date.parse(quota?.expires_at ?? ""));
+            const advisory =
+              quota?.state === "limited" &&
+              quota.protected &&
+              !quota.hold_for_expectation &&
+              !quota.expected_at &&
+              pick?.blocked &&
+              !pin &&
+              !choice &&
+              planOnly &&
+              !allowCredits &&
+              hubs.length === 1 &&
+              (!pick.resetsAt || Date.parse(pick.resetsAt) === resetMs) &&
+              (!quota.account || !pick.account || quota.account === pick.account) &&
+              resetMs > now &&
+              validUntil > now
+                ? {
+                    checkedAt: now,
+                    expiresAt: validUntil,
+                    retry: resetMs,
+                    coordinator: input.coordinator === true,
+                    worker: input.worker === true,
+                  }
+                : undefined;
             return {
               ...routed,
               status: "limited",
+              ...(advisory ? { switchAdvisory: advisory } : {}),
               resetAt: expiresAt,
               evidenceExpiresAt: expiresAt,
             } as const;
@@ -396,6 +446,102 @@ export const layer = Layer.effect(
           verdict(provider, model, limits, now, after, planOnly);
         if (!hubBacked) return read((yield* getProvider)?.usageLimits);
         const routes = hubRoutes(hubs, provider.driver, model);
+        // Only an explicit shadow check previews the exact warm route. Keep this
+        // separate from ordinary admission, which may aggregate unbound accounts.
+        if (input.switchAdvisory && input.refresh) {
+          const unknown = { status: "unknown" } as const;
+          const hub = instanceAccountHub(provider, hubs);
+          if (
+            !hub ||
+            initialHubs.length !== 1 ||
+            initialHubs[0]?.id !== hub.id ||
+            hub.error ||
+            hub.unreadProviders?.length ||
+            !planOnly ||
+            input.accountChoice ||
+            !input.nativeSession ||
+            provider.auth.status !== "authenticated"
+          )
+            return unknown;
+          const config = yield* sources.hub(hub.id);
+          if (!config) return unknown;
+          const pick = yield* sources
+            .nextPick(config, {
+              provider: "claude",
+              model,
+              session: input.nativeSession,
+              keepWarm: true,
+              ...(input.worker ? { worker: true } : {}),
+              ...(input.coordinator ? { coordinator: true } : {}),
+            })
+            .pipe(
+              Effect.timeoutOption("3 seconds"),
+              Effect.map((result) => (result._tag === "None" ? null : result.value)),
+            );
+          if (
+            !pick?.blocked ||
+            pick.basis !== "earliest" ||
+            !pick.account ||
+            pick.owner ||
+            !pick.resetsAt
+          )
+            return unknown;
+          const matches = hub.accounts.filter(
+            (account) => account.driver === "claudeAgent" && account.routerAlias === pick.account,
+          );
+          const account = matches[0];
+          if (!account || matches.length !== 1 || !routes(account) || account.subscriptionLapsed)
+            return unknown;
+          const limits = account.usageLimits;
+          const checkedAt = Date.parse(limits.checkedAt);
+          const retry = Date.parse(pick.resetsAt);
+          const observed = yield* Clock.currentTimeMillis;
+          const expiresAt = Math.min(checkedAt + 60_000, retry);
+          const result = verdict(provider, model, limits, observed, startedAt, true);
+          if (
+            result.status !== "limited" ||
+            !result.resetAt ||
+            Date.parse(result.resetAt) !== retry ||
+            !(startedAt <= checkedAt && checkedAt <= observed && observed < expiresAt) ||
+            limits.spendControlReached ||
+            (account.subscriptionEndsAt && !(Date.parse(account.subscriptionEndsAt) > retry))
+          )
+            return unknown;
+          // Model-only windows can also produce a limited verdict. Require the
+          // account-wide subscription itself to explain the router's retry.
+          const plan = limits.windows.filter(
+            (window) =>
+              (window.id === "five_hour" || window.id === "seven_day") &&
+              !window.modelIds &&
+              !window.providerIds,
+          );
+          if (
+            plan.length === 0 ||
+            new Set(plan.map((window) => window.id)).size !== plan.length ||
+            !plan.some(
+              (window) =>
+                window.usedPercent === 100 &&
+                !window.overageAllowed &&
+                Date.parse(window.resetsAt ?? "") === retry,
+            )
+          )
+            return unknown;
+          return {
+            ...result,
+            claudeSwitchAdvisory: {
+              instanceId,
+              model,
+              nativeSession: input.nativeSession,
+              sourceId: hub.id,
+              accountId: account.id,
+              checkedAt,
+              expiresAt,
+              retry,
+              coordinator: input.coordinator === true,
+              worker: input.worker === true,
+            },
+          } as const;
+        }
         let bindingUnknown = false;
         const selected = (yield* Effect.forEach(
           hubs,

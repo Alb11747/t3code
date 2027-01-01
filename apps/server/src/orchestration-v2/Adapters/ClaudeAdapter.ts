@@ -1,3 +1,4 @@
+import { offerFor, refuseVariant, switchKey } from "../SwitchOffer.fork.ts";
 import * as Layer from "effect/Layer";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
@@ -227,6 +228,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { claudeLaunch, providerLow } from "../ProviderLow.fork.ts";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as McpGateway from "../../mcp/McpGateway.ts";
 import { prepareClaudeStdio } from "./ClaudeStdio.ts";
@@ -7855,6 +7857,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
   const hostHome = yield* HostProcess.HomeDirectory;
+  const lowMode = yield* providerLow(fileSystem);
   const customHome =
     adapterOptions.settings.homePath.trim().length > 0 ||
     adapterOptions.environment.CLAUDE_CONFIG_DIR !== hostEnvironment.CLAUDE_CONFIG_DIR;
@@ -17878,6 +17881,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           callbackOptions: Parameters<CanUseTool>[2],
           options?: { readonly startToolCall?: boolean; readonly untimed?: boolean },
         ) {
+          if (claudeLaunch.test(toolName)) {
+            const notice = yield* lowMode.restriction;
+            if (notice)
+              return {
+                behavior: "deny",
+                message: notice,
+                toolUseID: callbackOptions.toolUseID,
+              } satisfies PermissionResult;
+          }
           const asker = yield* askerOf(
             callbackOptions.agentID,
             toolName === "AskUserQuestion" || toolName === "ExitPlanMode" ? "turn" : "agent",
@@ -18235,8 +18247,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
         });
 
-        const canUseTool: CanUseTool = (toolName, toolInput, callbackOptions) =>
-          runPromise(canUseToolEffect(toolName, toolInput, callbackOptions));
+        const canUseTool: CanUseTool = async (toolName, toolInput, callbackOptions) => {
+          const result = await runPromise(canUseToolEffect(toolName, toolInput, callbackOptions));
+          // A permission dialog can span a low-mode transition. Preserve independent denials.
+          if (result.behavior === "allow" && lowMode.enabled && claudeLaunch.test(toolName)) {
+            const message = await runPromise(lowMode.restriction);
+            if (message) return { behavior: "deny", message, toolUseID: callbackOptions.toolUseID };
+          }
+          return result;
+        };
 
         // A call counts from its first check, and has a server once Claude runs its tool.
         const openAppToolCalls = new Set<{ server?: string }>();
@@ -19760,6 +19779,55 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (turnInput.runtimePolicy.promptHelper) {
             queryOptions = asPromptHelperQuery(queryOptions);
           }
+          if (lowMode.enabled) {
+            // Pre-approved tools can bypass canUseTool. Check nested calls here too.
+            const guard: HookCallback = async () => {
+              const notice = await runPromise(lowMode.restriction);
+              return notice
+                ? {
+                    hookSpecificOutput: {
+                      hookEventName: "PreToolUse",
+                      permissionDecision: "deny",
+                      permissionDecisionReason: notice,
+                    },
+                  }
+                : {};
+            };
+            // Warm queries reuse hooks. Read the current turn, including a detached child's
+            // batches after its parent finishes. Keep the FYI receipt callback independent.
+            const remind: HookCallback = async (event, _id, { signal }) => {
+              const live = ownedQuery;
+              if (!live || live.stopping || !live.lastTurn || signal.aborted) return {};
+              const name = event.hook_event_name;
+              if (
+                name !== "UserPromptSubmit" &&
+                name !== "PostToolBatch" &&
+                name !== "SubagentStart"
+              )
+                return {};
+              const turn = live.lastTurn;
+              const id =
+                event.agent_id === undefined
+                  ? live.nativeThreadId
+                  : live.nativeThreadId + "/" + event.agent_id;
+              const status = await runPromise(lowMode.status);
+              if (signal.aborted || live.stopping || live.lastTurn !== turn) return {};
+              const notice = lowMode.announce(id, turn.providerTurnId, status);
+              if (!notice) return {};
+              return { hookSpecificOutput: { hookEventName: name, additionalContext: notice } };
+            };
+            const hooks = queryOptions.hooks;
+            queryOptions.hooks = {
+              ...hooks,
+              PreToolUse: [
+                ...(hooks?.PreToolUse ?? []),
+                { matcher: claudeLaunch.source, hooks: [guard] },
+              ],
+              UserPromptSubmit: [...(hooks?.UserPromptSubmit ?? []), { hooks: [remind] }],
+              SubagentStart: [...(hooks?.SubagentStart ?? []), { hooks: [remind] }],
+              PostToolBatch: [...(hooks?.PostToolBatch ?? []), { hooks: [remind] }],
+            };
+          }
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
               environment: adapterOptions.environment,
@@ -20493,6 +20561,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         const startTurn = Effect.fn("ClaudeAdapter.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
+            const refused = refuseVariant(turnInput);
+            if (refused) return yield* refused;
             const turnCatalog = yield* loadModelCatalog.pipe(
               traceStartStep(turnInput, "loadModelCatalog"),
             );
@@ -20963,6 +21033,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 context.appContextOffered = claudeAppContextDigests(appContext);
               }
             };
+            const claim = offerFor(turnInput);
             const offerUserMessage =
               userMessage === null
                 ? Effect.void
@@ -20970,9 +21041,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     const prepared = yield* (turnInput.preparePrompt?.() ?? Effect.undefined).pipe(
                       traceStartStep(turnInput, "claimQueuedReports"),
                     );
-                    yield* startUserTurnForWakeReports(context.nativeThreadId).pipe(
-                      traceStartStep(turnInput, "advanceWakeReports"),
-                    );
+                    if (!claim)
+                      yield* startUserTurnForWakeReports(context.nativeThreadId).pipe(
+                        traceStartStep(turnInput, "advanceWakeReports"),
+                      );
                     let message = userMessage;
                     if (
                       prepared !== undefined &&
@@ -21030,6 +21102,38 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         Effect.onError(() => detachUnsubmittedTurn("cancelled")),
                       );
                     }
+                    if (claim) {
+                      const content = message.message.content;
+                      const extra = yield* claim(context.input, {
+                        driver: CLAUDE_PROVIDER,
+                        thread: input.threadId,
+                        transport: querySession.query.offer,
+                        session: session.id,
+                        instance: adapterOptions.instanceId,
+                        native: querySession.nativeThreadId,
+                        providerTurn: context.providerTurnId,
+                        prompt:
+                          typeof content === "string"
+                            ? content
+                            : content.length === 1 && content[0]?.type === "text"
+                              ? content[0].text
+                              : undefined,
+                        safe:
+                          !prepared &&
+                          !querySession.stopping &&
+                          querySession.lastTurn === context &&
+                          context.nativeThreadId === querySession.nativeThreadId &&
+                          querySession.queryPolicy.permissionMode === "default" &&
+                          querySession.selection.apiModelId === turnInput.modelSelection.model &&
+                          (yield* Ref.get(activeTurn)) === context,
+                      });
+                      message = withClaudeAppContext(
+                        message,
+                        [{ key: switchKey, text: extra }],
+                        pdfReservation,
+                      );
+                      yield* startUserTurnForWakeReports(context.nativeThreadId);
+                    }
                     trackSkillHooks(querySession, message);
                     yield* Effect.uninterruptibleMask((restore) =>
                       restore(querySession.query.offer(message, commitOffer)).pipe(
@@ -21040,14 +21144,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (userMessage !== null && !turnInput.resume) {
               // A report claim and local enqueue must finish before startup can be abandoned.
               const offer =
-                turnInput.preparePrompt === undefined
+                !claim && turnInput.preparePrompt === undefined
                   ? offerUserMessage
                   : Effect.uninterruptible(offerUserMessage);
               yield* turnInput.onPromptOffer ?? Effect.void;
               yield* attachTurn.pipe(
                 Effect.andThen(offer),
                 Effect.onError(() =>
-                  turnInput.preparePrompt === undefined || offerCommitted
+                  (!claim && turnInput.preparePrompt === undefined) || offerCommitted
                     ? Effect.void
                     : detachUnsubmittedTurn("failed"),
                 ),
@@ -23299,6 +23403,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 });
               }
 
+              const authorize = lowMode.forkDenial(forkInput.agentInitiated).pipe(
+                Effect.flatMap((denial) =>
+                  denial
+                    ? Effect.fail(
+                        new ProviderAdapter.ProviderAdapterProtocolError({
+                          driver: CLAUDE_PROVIDER,
+                          detail: denial,
+                        }),
+                      )
+                    : Effect.void,
+                ),
+              );
+              yield* authorize;
               const sourceNativeThreadId = yield* getNativeThreadId(forkInput.sourceProviderThread);
               yield* closeLiveQueryForNativeThread(sourceNativeThreadId);
               const recordedCursor = yield* resolveClaudeForkUpToMessageId(forkInput);
@@ -23311,6 +23428,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // Let the SDK find the session by ID within this Claude home.
               const forkOptions: ForkSessionOptions =
                 upToMessageId === undefined ? {} : { upToMessageId };
+              yield* authorize;
               const forked = yield* queryRunner.forkSession({
                 sessionId: sourceNativeThreadId,
                 options: forkOptions,

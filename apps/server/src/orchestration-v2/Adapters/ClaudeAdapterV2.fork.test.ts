@@ -18,7 +18,10 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeCompaction";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
+import { clearNotice } from "../ProviderLow.fork.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -78,6 +81,122 @@ import { runClaudeThinkingRecoverySuite } from "./ClaudeThinkingRecovery.fork.te
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof ClaudeSdk>()),
 }));
+
+const encode = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+describe("Claude low mode on a running query", () => {
+  it.effect.each(["Agent", "Task", "Workflow"] as const)(
+    "rechecks %s after approval and announces each change once per recipient",
+    (tool) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "claude-low-" });
+        const state = home + "/Local/Agents/State";
+        yield* fs.makeDirectory(state, { recursive: true });
+        const updatedAt = "1970-01-01T00:00:00Z";
+        const row = {
+          low: false,
+          since: null,
+          reason: "trial",
+          quality: "uncertain",
+          observedAt: null,
+          validUntil: null,
+        };
+        const publish = (revision: number, low: boolean) =>
+          fs.writeFileString(
+            state + "/provider-low-v2.json",
+            encode({
+              version: 2,
+              revision,
+              updatedAt,
+              nativeRestricted: low,
+              providers: {
+                codex: { ...row, low, since: low ? updatedAt : null },
+                claude: row,
+              },
+            }),
+          );
+        yield* publish(1, false);
+        const harness = yield* makeWakeHarness.pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.Environment, { T3_PROVIDER_LOW_V2: "1" }),
+        );
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-low"),
+            text: "Continue.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(wakeTurnInit);
+        const options = harness.getOpenedOptions()!;
+        const signal = yield* Effect.abortSignal;
+        const remind = options.hooks!.PostToolBatch!.at(-1)!.hooks[0]!;
+        const batch = (child = false) =>
+          Effect.promise(() =>
+            remind(
+              {
+                hook_event_name: "PostToolBatch",
+                session_id: WAKE_NATIVE_SESSION,
+                transcript_path: "",
+                cwd: "/repo",
+                tool_calls: [],
+                ...(child ? { agent_id: "child" } : {}),
+              },
+              undefined,
+              { signal },
+            ),
+          );
+        const notice = (text: string) => ({
+          hookSpecificOutput: { hookEventName: "PostToolBatch" as const, additionalContext: text },
+        });
+        assert.deepEqual(yield* batch(), {});
+        const approval = yield* Effect.promise(() =>
+          options.canUseTool!(
+            tool,
+            { prompt: "Check", description: "Check" },
+            {
+              signal,
+              toolUseID: "launch",
+              requestId: "request-launch",
+            },
+          ),
+        ).pipe(Effect.forkScoped);
+        const { runtimeRequest } = yield* Queue.take(harness.runtimeRequestReceipts);
+        assert.equal(runtimeRequest.status, "pending");
+        yield* publish(2, true);
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: runtimeRequest.id,
+          decision: "accept",
+        });
+        const decision = yield* Fiber.join(approval);
+        if (decision?.behavior !== "deny") return assert.fail("Expected a low-mode denial");
+        assert.include(decision.message, "Leads on Codex");
+        assert.deepEqual(yield* batch(), notice(decision.message));
+        assert.deepEqual(yield* batch(), {});
+        assert.deepEqual(yield* batch(true), notice(decision.message));
+        assert.deepEqual(yield* batch(true), {});
+        yield* publish(3, false);
+        assert.deepEqual(yield* batch(), notice(clearNotice));
+        assert.deepEqual(yield* batch(), {});
+        assert.deepEqual(yield* batch(true), notice(clearNotice));
+        yield* publish(4, true);
+        assert.deepEqual(yield* batch(), notice(decision.message));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+});
 
 describe("ClaudeAdapterV2 runtime query policy", () => {
   it("turns a thread's auto-compact limit into a window capped at the model's", () => {

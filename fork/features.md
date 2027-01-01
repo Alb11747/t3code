@@ -2,6 +2,18 @@
 
 Capabilities, controls and defaults across supported clients and tools. [Product rules](rules.md) cover interactions, failure cases and limits.
 
+## Provider recovery preview
+
+The server defaults to ordinary routing. Set `T3_PROVIDER_LOW_V2=1` only for an isolated trial. The server reads `provider-low-v2.json` and `provider-low-v2.restart.json` in its own `~/Local/Agents/State`. The highest valid revision wins, with primary winning ties. Expiry alone never changes the published decision. Low usage on either provider restricts new agent-native launches globally and tells affected leads to checkpoint omitted work each turn. If neither copy validates, both leads checkpoint and new native starts are temporarily restricted until a valid reading returns. Unknown usage provides no evidence for switching.
+
+T3 checks agent-created forks at dispatch and native execution. User forks and fresh durable delegation remain available under existing rules. Claude relies on permission and pre-tool hooks, with updates at prompt, child start and tool-batch boundaries. Codex requests both multi-agent flags off on load and sends changes to active turns. A busy session can retain earlier capabilities. Codex exposes no verified per-spawn veto here, and Claude enforcement depends on hook delivery. Treat native enforcement as advisory. Clearance leaves other holds in place.
+
+For a separate inventory trial, `T3_SWITCH_SHADOW_NAMESPACE` names the local environment and `T3_SWITCH_SHADOW_LEADS` lists comma-separated local thread IDs. Use a private server home outside source control and sync. The reader writes ordered opaque references and an incomplete handoff under `~/Local/Agents/State/switch-shadow`. Internal replay checks a specific source run against the committed history and input revision. A changed sequence invalidates that replay. The private preparation helper can still use authorized current prompts, steering and open work. It budgets messages and preceding finals before notes and tool evidence, labels unverified text and lists omissions for lookup. Prepared text stays in memory. Gaps do not veto transfer. Keep Stop, single ownership, approvals, strict funding and independent holds intact. Check uncertain effects before repeating the affected action.
+
+Only the local owner of the incident recipient may set both `T3_SWITCH_LOCAL_MAIN` (thread ID) and `T3_SWITCH_SOURCE_ID` (configured hub ID). This independent reader can queue a real alert even when switching is disabled. It reads the persisted debit trip via the existing next-pick response and uses an incident-specific message and command ID. It cannot reset the trip.
+
+There is no live automatic-dispatch entry point. Before integration, verify real SDK refusal identity and header persistence through retries and reused sessions, current owner eligibility, a durable local claim with Stop and standby fencing, and safe preservation of action restrictions. Prove both directions on throwaway data first. Remove the trial environment settings and restart the isolated server to disable the readers.
+
 ## Messages and threads
 
 ### FYIs, steering and Queue

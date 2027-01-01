@@ -80,6 +80,118 @@ describe("thread usage checks", () => {
   );
 });
 
+it.effect("corroborates only a fresh account-wide Claude reset on the automatic warm route", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const endpoint = "https://hub.test";
+    const alias = RouterAccountAlias.make("account-1111111111111111");
+    const provider = {
+      driver: "claudeAgent",
+      instanceId,
+      auth: { status: "authenticated", type: "customEndpoint", endpoint },
+    } as ServerProvider;
+    let windows = [window("seven_day", 100)];
+    let basis = "earliest";
+    let resetsAt = RESET;
+    let blocked = true;
+    const snapshot = (): UsageLimitSourceSnapshot => ({
+      id: UsageLimitSourceId.make("fixture"),
+      kind: "cliproxy",
+      label: "Hub",
+      origin: endpoint,
+      checkedAt: CHECKED,
+      accounts: [
+        {
+          id: "account",
+          driver: ProviderDriverKind.make("claudeAgent"),
+          routerAlias: alias,
+          usageLimits: { checkedAt: CHECKED, windows },
+        },
+      ],
+    });
+    const layer = ThreadUsage.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([provider]),
+            streamChanges: Stream.never,
+          }),
+          Layer.mock(UsageLimitSources.UsageLimitSources)({
+            current: Effect.sync(() => [snapshot()]),
+            refresh: Effect.void,
+            streamChanges: Stream.never,
+            hub: () =>
+              Effect.succeed({
+                kind: "cliproxy",
+                url: endpoint,
+                managementKey: "test",
+                enabled: true,
+              }),
+            nextPick: (_, request) => {
+              expect(request).toMatchObject({
+                session: "native",
+                keepWarm: true,
+                coordinator: true,
+              });
+              return Effect.succeed({
+                account: alias,
+                owner: null,
+                resetsAt,
+                basis,
+                current: null,
+                kind: null,
+                switchBelowContextTokens: null,
+                ...(blocked ? { blocked: true as const } : {}),
+              });
+            },
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const usage = yield* ThreadUsage.ThreadUsageCheck;
+      const input = {
+        modelSelection: { instanceId, model: "claude-opus-4" },
+        planUsageOnly: true,
+        nativeSession: "native",
+        coordinator: true,
+        refresh: true,
+        switchAdvisory: true,
+      } as const;
+      const read = usage.check(input);
+      expect(yield* read).toMatchObject({
+        status: "limited",
+        claudeSwitchAdvisory: {
+          instanceId,
+          accountId: "account",
+          nativeSession: "native",
+          coordinator: true,
+          checkedAt: NOW,
+          retry: Date.parse(RESET),
+        },
+      });
+      expect(yield* usage.check({ ...input, planUsageOnly: false })).toEqual({ status: "unknown" });
+      windows = [window("seven_day_opus", 100)];
+      expect(yield* read).toEqual({ status: "unknown" });
+      windows = [window("seven_day", 20)];
+      expect(yield* read).toEqual({ status: "unknown" });
+      windows = [window("seven_day", 100)];
+      basis = "pinned";
+      expect(yield* read).toEqual({ status: "unknown" });
+      basis = "earliest";
+      blocked = false;
+      expect(yield* read).toEqual({ status: "unknown" });
+      blocked = true;
+      resetsAt = "2026-11-30T04:00:00.000Z";
+      expect(yield* read).toEqual({ status: "unknown" });
+      resetsAt = RESET;
+      yield* TestClock.adjust(1);
+      expect(yield* read).toEqual({ status: "unknown" });
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 const codex = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId: codex, model: "gpt-5" };
 const codexProvider = (usageLimits?: ServerProvider["usageLimits"], endpoint?: string) =>

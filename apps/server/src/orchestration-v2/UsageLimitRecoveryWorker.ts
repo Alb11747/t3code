@@ -1,3 +1,4 @@
+import { startIncidentReader } from "./SwitchIncident.fork.ts";
 import { makePolicyWake, encodePolicyKey } from "./RouterPolicyWake.fork.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as Option from "effect/Option";
@@ -258,6 +259,7 @@ const makeSweep = Effect.gen(function* () {
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const sweep = yield* makeSweep;
+    yield* startIncidentReader();
     const scheduler = yield* Scheduler.Scheduler;
     yield* scheduler.register("usage-limit-recovery", sweep());
   }),

@@ -1,3 +1,4 @@
+import { bindOffer } from "./SwitchOffer.fork.ts";
 import {
   CommandId,
   RunId,
@@ -65,6 +66,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -93,6 +95,12 @@ import { AgentWorkHook, askBeforeTurn } from "../workHook/agentWork.fork.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import { isRouterDelegateRun } from "./DelegatedRunOwner.fork.ts";
 import * as EventSink from "./EventSink.ts";
+import {
+  scriptedTrial,
+  supervisedContext,
+  supervisedTrial,
+  type StartLease,
+} from "./SwitchSupervised.fork.ts";
 import { codexHoldStartEffect, type CodexAdmissionDelay } from "./EffectOutbox.ts";
 import { messageReference, isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import {
@@ -489,6 +497,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly attemptId?: OrchestrationV2RunAttempt["id"];
+    readonly startLease?: StartLease;
     readonly codexHoldToken?: string;
     readonly codexWakeRevision?: number;
     readonly willRetry?: boolean;
@@ -1073,18 +1082,23 @@ export const layer: Layer.Layer<
     // Fork name for the same write.
     const settleRunBeforeStart = writeBeforeStart;
 
+    // An old worker can outlive a restart or a change in admission owner. Check
+    // before joining the launch queue as well as after waiting for a permit.
+    type StartOwner = Parameters<ProviderTurnStartServiceV2Shape["start"]>[0];
+    const ownsStart = (input: StartOwner, run: OrchestrationV2Run) =>
+      run.status === "starting" &&
+      (input.attemptId === undefined || input.attemptId === run.activeAttemptId) &&
+      input.codexHoldToken === run.codexUsageHold?.token;
+
     /** The same write for a caller that has not read the run; nothing once the run moved on. */
-    const writeToStartingRun = Effect.fn("ProviderTurnStartService.writeToStartingRun")(function* ({
-      threadId,
-      runId,
-      ...write
-    }: Pick<Parameters<typeof writeBeforeStart>[0], "signal" | "status" | "item"> & {
-      readonly threadId: ThreadId;
-      readonly runId: RunId;
-    }) {
+    const writeToStartingRun = Effect.fn("ProviderTurnStartService.writeToStartingRun")(function* (
+      input: StartOwner,
+      write: Pick<Parameters<typeof writeBeforeStart>[0], "signal" | "status" | "item">,
+    ) {
+      const { threadId, runId } = input;
       const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
       const run = projection.runs.find((candidate) => candidate.id === runId);
-      if (run?.status !== "starting") return;
+      if (!run || !ownsStart(input, run)) return;
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       if (rootNode === undefined || attempt === undefined) {
@@ -1092,6 +1106,7 @@ export const layer: Layer.Layer<
       }
       yield* writeBeforeStart({
         ...write,
+        expectedCodexHoldToken: input.codexHoldToken ?? null,
         run,
         rootNode,
         attempt,
@@ -1104,9 +1119,9 @@ export const layer: Layer.Layer<
 
     /** Asks the owner's work hook about an agent's turn; true when it refused and the run ended. */
     const refusedByWorkHook = Effect.fn("ProviderTurnStartService.refusedByWorkHook")(function* (
-      threadId: ThreadId,
-      runId: RunId,
+      input: StartOwner,
     ) {
+      const { threadId, runId } = input;
       const verdict = yield* askBeforeTurn(
         workHook,
         projectionStore.getThreadRecords,
@@ -1114,9 +1129,7 @@ export const layer: Layer.Layer<
         runId,
       );
       if (verdict?.refusal !== undefined) {
-        yield* writeToStartingRun({
-          threadId,
-          runId,
+        yield* writeToStartingRun(input, {
           signal: "work-hook-refused",
           status: "failed",
           item: {
@@ -1133,9 +1146,7 @@ export const layer: Layer.Layer<
         return true;
       }
       if (verdict?.problem !== undefined && workHook.firstReport(verdict.problem)) {
-        yield* writeToStartingRun({
-          threadId,
-          runId,
+        yield* writeToStartingRun(input, {
           signal: "work-hook-problem",
           status: "starting",
           item: {
@@ -1425,6 +1436,7 @@ export const layer: Layer.Layer<
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly attemptId?: OrchestrationV2RunAttempt["id"];
+        readonly startLease?: StartLease;
         readonly codexHoldToken?: string;
         readonly codexWakeRevision?: number;
         readonly willRetry?: boolean;
@@ -1440,14 +1452,7 @@ export const layer: Layer.Layer<
       if (run === undefined) {
         return yield* new ProviderTurnStartError({ runId, cause: `Run ${runId} was not found.` });
       }
-      if (
-        projection.thread.deletedAt != null ||
-        run.status !== "starting" ||
-        (input.attemptId !== undefined && input.attemptId !== run.activeAttemptId) ||
-        input.codexHoldToken !== run.codexUsageHold?.token
-      ) {
-        return;
-      }
+      if (projection.thread.deletedAt != null || !ownsStart(input, run)) return;
       const resolvePolicy = runtimePolicy
         .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
         .pipe(Effect.result);
@@ -3556,6 +3561,7 @@ export const layer: Layer.Layer<
             )).messages.find((message) => message.id === sourceRun.userMessageId);
             const forked = yield* Effect.result(
               session.forkThread({
+                agentInitiated: projection.thread.createdBy === "agent",
                 sourceProviderThread,
                 sourceRunHasAssistantMessage: projectionStore
                   .getThreadRecords(nativeForkTransfer.sourceThreadId, ["messages"], {
@@ -4138,7 +4144,18 @@ export const layer: Layer.Layer<
             (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
         );
       };
+      const trial = manualResume ? yield* supervisedTrial : undefined;
+      const paired =
+        trial?.threadId === threadId &&
+        trial.target === run.id &&
+        trial.receiver === scriptedTrial(session)
+          ? trial.receiver.transport
+          : undefined;
       const carriesPendingContext =
+        (trial !== undefined &&
+          trial.threadId === threadId &&
+          trial.target === run.id &&
+          trial.receiver === scriptedTrial(session)) ||
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         pendingAttachments(retryHandoff).length > 0 ||
@@ -4504,11 +4521,78 @@ export const layer: Layer.Layer<
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
+          // A synthetic manual continuation replaces only its ordinary history.
+          // Keep the draft out of message text, native injection and durable receipts.
+          const refused = () =>
+            new ProviderAdapter.ProviderAdapterTurnStartError({
+              driver: session.driver,
+              threadId,
+              providerThreadId: targetThread.id,
+              runId,
+              refusedBeforePrompt: true,
+            });
+          const prepareAdaptive = Effect.fn("ProviderTurnStartService.prepareAdaptive")(
+            function* () {
+              if (!trial || trial.threadId !== threadId || trial.target !== run.id) return;
+              if (
+                scriptedTrial(session) !== trial.receiver ||
+                trial.attempt !== attempt.id ||
+                turnInput.runtimePolicy.allowCodexCredits ||
+                (session.driver === "codex" && turnInput.runtimePolicy.planUsageOnly !== true) ||
+                trial.source !== run.manualContinuationOfRunId ||
+                trial.instance !== session.instanceId ||
+                turnInput.runId !== run.id ||
+                turnInput.attemptId !== attempt.id ||
+                turnInput.threadId !== threadId ||
+                targetThread.appThreadId !== threadId ||
+                !turnInput.resume ||
+                compact ||
+                slashCommand ||
+                (session.injectHistory && !paired) ||
+                (paired &&
+                  (turnInput.recovery ||
+                    turnInput.restartContinuationOfRunId ||
+                    turnInput.idleCompaction ||
+                    turnInput.message.attachments.length ||
+                    turnInput.message.attachedTexts?.length ||
+                    turnInput.appContext?.length ||
+                    pendingAttachments(retryHandoff).length ||
+                    turnContext ||
+                    noteContinuation ||
+                    turnInput.runtimePolicy.interactionMode !== "default" ||
+                    turnInput.runtimePolicy.runtimeMode !== "approval-required")) ||
+                sideChatHandoffForThread(targetThread) ||
+                retryHandoff.handoffs.length ||
+                (yield* runControls.hasUnpairedRunInterruptRequest())
+              )
+                return yield* refused();
+              const limits = yield* deliveryTarget.budget;
+              const reserved =
+                Buffer.byteLength(RESUME_PROMPT) +
+                (turnInput.appContext ?? []).reduce(
+                  (sum, entry) => sum + Buffer.byteLength(entry.text),
+                  0,
+                );
+              const prepared = yield* supervisedContext(
+                trial,
+                eventSink,
+                projectionStore,
+                input.startLease,
+                limits.history - reserved,
+                turnInput.runtimePolicy.runtimeMode,
+                runControls.hasUnpairedRunInterruptRequest(),
+                turnInput,
+              ).pipe(Effect.mapError(refused));
+              if (!prepared) return yield* refused();
+              return prepared;
+            },
+          );
+          const adaptive = yield* prepareAdaptive();
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
           // Delivery is what first stores a retry handoff; every other one is already stored.
           const unstoredHandoffIds = new Set(retryHandoffIds);
           const delivery = yield* deliverContextHandoffs({
-            handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
+            handoffs: adaptive ? [] : [...effectiveHandoffs, ...retryHandoff.handoffs],
             forkTransferIds,
             deferInline: compact || slashCommand,
             providerThread: targetThread,
@@ -4574,7 +4658,7 @@ export const layer: Layer.Layer<
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
           // Like pending history, pending images need a prompt; native resume carries none.
-          const prompted = context !== "" || missedAttachments.length > 0;
+          const prompted = adaptive !== undefined || context !== "" || missedAttachments.length > 0;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           // A resume has no text of its own; any other start may have steers joined to it.
           const ownText = turnInput.resume ? userText : turnInput.message.text;
@@ -4654,7 +4738,26 @@ export const layer: Layer.Layer<
                       : { attachments: [...missedAttachments, ...turnInput.message.attachments] }),
                   },
                   ...(inlineContextLength === 0 ? {} : { inlineContextLength }),
-                  ...(delivery.inlineHandoffs.length === 0 ? {} : { onPromptOffer }),
+                  ...(adaptive && paired
+                    ? bindOffer(turnInput, paired, RESUME_PROMPT, adaptive.claim, adaptive.text)
+                    : adaptive
+                      ? {
+                          appContext: [
+                            ...(turnInput.appContext ?? []),
+                            { key: "synthetic-switch", text: Redacted.value(adaptive.text) },
+                          ],
+                          onPromptOffer: Effect.gen(function* () {
+                            yield* turnInput.onPromptOffer ?? Effect.void;
+                            if (
+                              (yield* runControls.hasUnpairedRunInterruptRequest()) ||
+                              !(yield* adaptive.offer)
+                            )
+                              return yield* refused();
+                          }),
+                        }
+                      : delivery.inlineHandoffs.length === 0
+                        ? {}
+                        : { onPromptOffer }),
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
@@ -4742,6 +4845,7 @@ export const layer: Layer.Layer<
           error: ProviderAdapter.ProviderAdapterError,
         ) {
           if (
+            paired ||
             resumeFellBack ||
             requireExistingSession ||
             !nativeSessionLoadFailed(error) ||
@@ -5313,6 +5417,8 @@ export const layer: Layer.Layer<
                       return false as const;
                     const current = yield* projectionStore.getRun(run.threadId, run.id);
                     if (current === undefined) return false as const;
+                    // A trial never takes an inbox item before its single-use claim.
+                    if (paired) return true as const;
                     const prepared = yield* prepareQueuedAgentReportDelivery({
                       sizedHandoff:
                         sizedHandoff ||
@@ -5447,6 +5553,7 @@ export const layer: Layer.Layer<
               runId: run.id,
               activeAttemptId: attemptId,
               expectedStatus: "starting",
+              expectedCodexHoldToken: run.codexUsageHold?.token ?? null,
               events: [
                 {
                   type: "run.updated",
@@ -5481,11 +5588,12 @@ export const layer: Layer.Layer<
         };
         return yield* Effect.gen(function* () {
           // Before the launch queue and the checkout lease, so a slow hook holds up nobody else.
-          if (yield* refusedByWorkHook(input.threadId, input.runId)) return;
+          if (yield* refusedByWorkHook(input)) return;
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           let { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
           let admission;
+          let owner = input;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(
               input.threadId,
@@ -5497,13 +5605,17 @@ export const layer: Layer.Layer<
               },
             );
             const run = runs[0];
+            if (run && !ownsStart(input, run)) return;
             if (
-              run?.status === "starting" &&
+              run &&
               run.activeAttemptId !== null &&
               messages.some(
                 (message) => message.id === run.userMessageId && message.createdBy === "agent",
               )
             ) {
+              // Ordinary starts may carry only a run ID. A permit acquired for
+              // this attempt cannot start its replacement after a restart.
+              owner = { ...input, attemptId: run.activeAttemptId };
               admission = yield* launches.acquire(
                 run.providerInstanceId,
                 thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
@@ -5589,7 +5701,7 @@ export const layer: Layer.Layer<
             const shared = project ? yield* sharedCheckoutRoots(project, policyPaths) : undefined;
             // Settling a turn a restart cut off, or moving to a compacted session, changes what a
             // start reads, so it starts again; each can happen once.
-            const startAttempt = start(input, captureStartingRun, admissionValid, shared?.paths);
+            const startAttempt = start(owner, captureStartingRun, admissionValid, shared?.paths);
             const startSettled = startAttempt.pipe(
               Effect.filterOrElse(
                 (started) => started !== CUT_TURN_SETTLED,

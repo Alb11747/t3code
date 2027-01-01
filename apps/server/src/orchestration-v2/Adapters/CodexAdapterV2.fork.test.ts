@@ -1,6 +1,20 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as CodexAdapterV2 from "./CodexAdapter.ts";
 describe("CodexAdapterV2 thread config", () => {
+  it("disables both native generations only under restriction", () => {
+    for (const restrictNative of [false, true]) {
+      const { config } = CodexAdapterV2.codexThreadRuntimeParams({
+        threadId: null,
+        mcpSession: undefined,
+        backgroundCompaction: false,
+        lateBackgroundCompaction: false,
+        mcpToolRefresh: false,
+        restrictNative,
+      });
+      for (const key of ["features.multi_agent", "features.multi_agent_v2"])
+        assert.equal(config[key], restrictNative ? false : undefined);
+    }
+  });
   it("uses the native context limit without speculative compaction", () => {
     const { config } = CodexAdapterV2.codexThreadRuntimeParams({
       threadId: null,

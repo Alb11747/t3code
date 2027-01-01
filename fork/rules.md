@@ -184,6 +184,10 @@ Choosing a model on another provider or account in the composer never moves a th
 
 When Claude refused to answer a background notice because of its usage limit, a later turn on that conversation in which the model answers has the notice, so the notice's own run then ends without repeating the refusal. A failed turn, a local command, `/compact`, `/clear` or a rollback proves nothing, and the run then fails visibly instead of dropping the notice.
 
+### provider-low-mode
+
+Low usage on either provider tells all agents to start no new native subagents or forks. Preserve running work. Only fresh evidence can clear a latched low reading. A forecast alone never changes providers. A recorded action with an uncertain result needs reconciliation before repetition. An incomplete handoff remains visibly incomplete. The debit incident reader can report a meter change and cannot authorize a reset.
+
 ### thread-usage
 
 Reserve `/thread-usage` for the local report. Leave `/usage` to the provider. Count stored provider turn receipts once across the selected thread and its local subagent descendants. Include retained receipts through deleted descendants without exposing their titles. Refuse a deleted root. Exclude forks, siblings, local commands and remote work. Report incomplete coverage and keep Claude native work and compaction separate. Cache tokens are part of input and reasoning is part of output. Estimate API value at standard base rates only for a single reported model. A Codex Pro weekly equivalent requires a calibrated model and matching base prices. Never assign account deltas or actual funding to a thread.

@@ -135,7 +135,9 @@ export interface ClaudeAdapterForkSuiteInput<HarnessError, CaptureError> {
     uuid: string;
   }) => SDKMessage;
   readonly makeWakeHarnessWithOptions: (options?: {
-    readonly offer?: (message: SDKUserMessage) => Effect.Effect<void>;
+    readonly offer?: (
+      message: SDKUserMessage,
+    ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
     readonly forkSession?: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["forkSession"];
     readonly endFirstProcess?: Effect.Effect<void>;
     readonly close?: (sdkMessages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
@@ -269,7 +271,65 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       assert.equal(settings.autoCompactWindow, Number(expected));
     }
   });
+  const layers = Layer.mergeAll(
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+    McpProviderSessions.layer,
+    NodeServices.layer,
+    NodeCrypto.layer,
+  );
   const makeWakeHarness = makeWakeHarnessWithOptions();
+  it.effect.each(["five_hour", "seven_day_opus"] as const)(
+    "keeps a typed %s rejection on the submitted Claude turn",
+    (rateLimitType) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const now = yield* DateTime.now;
+        const resetsAt = Math.floor(DateTime.toEpochMillis(now) / 1000) + 7200;
+        const resetAt = DateTime.formatIso(DateTime.makeUnsafe(resetsAt * 1000));
+        const info = { status: "rejected", rateLimitType, resetsAt } as const;
+        const turn = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("submitted-claude"),
+          text: "Continue.",
+          attachments: [],
+        });
+        yield* harness.runtime.startTurn(turn);
+        assert.lengthOf(harness.offeredMessages, 1);
+        yield* Queue.offerAll(harness.sdkMessages, [
+          claudeSdkFrame({
+            type: "rate_limit_event",
+            rate_limit_info: info,
+            session_id: WAKE_NATIVE_SESSION,
+            uuid: "00000000-0000-4000-8000-000000000681",
+          }),
+          makeAssistantErrorFrame({
+            uuid: "00000000-0000-4000-8000-000000000682",
+            error: "rate_limit",
+            apiErrorParams: { rate_limit_info: info },
+          }),
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000683",
+            result: "API Error",
+            terminalReason: "api_error",
+            isError: true,
+            apiErrorStatus: 429,
+          }),
+        ]);
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "usage_limit");
+        assert.equal(terminal.failure.resetAt, resetAt);
+        if (rateLimitType === "seven_day_opus")
+          assert.deepInclude(terminal.modelCooldown ?? {}, { windowId: rateLimitType, resetAt });
+        else assert.isUndefined(terminal.modelCooldown);
+        assert.lengthOf(harness.offeredMessages, 1);
+        assert.isEmpty(harness.continuationRequests);
+      }).pipe(Effect.scoped, Effect.provide(layers)),
+  );
+
   const idleCompactionSkipError =
     "Error during compaction: API Error: 400 idle_compaction_skipped: Idle compaction skipped: the warm account cannot serve before cache expiry.";
 
@@ -771,12 +831,6 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       yield* harness.runtime.startTurn(input);
       return input;
     });
-  const layers = Layer.mergeAll(
-    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
-    McpProviderSessions.layer,
-    NodeServices.layer,
-    NodeCrypto.layer,
-  );
 
   // T3 cannot tell whether Claude read it, so the person sees a notice and nothing resends it.
   it.effect.each(["with an echo", "without an echo", "while its offer fails"] as const)(
@@ -7527,7 +7581,9 @@ export const makeWakeHarnessWithOptions = (options?: {
   readonly onHandoff?: (
     handoff: NonNullable<Parameters<ClaudeAdapterV2.ClaudeAgentSdkQuerySession["offer"]>[2]>,
   ) => void;
-  readonly offer?: (message: SDKUserMessage) => Effect.Effect<void>;
+  readonly offer?: (
+    message: SDKUserMessage,
+  ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
   readonly promptSuggestions?: boolean;
   readonly routeModelCatalog?: ClaudeAdapterV2.ClaudeAdapterOptions["routeModelCatalog"];
 }) =>
@@ -7814,6 +7870,7 @@ export const makeWakeHarnessWithOptions = (options?: {
       processQueues,
       offerAndWait,
       offeredMessages,
+      offerPrompt,
       promptUuid: (index: number) => {
         const uuid = offeredMessages[index]?.uuid;
         if (uuid === undefined) throw new Error(`No prompt offered at index ${index}.`);

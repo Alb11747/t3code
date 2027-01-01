@@ -310,6 +310,7 @@ const decodeCodexAdmissionPreview = Schema.decodeUnknownOption(CodexAdmissionPre
 
 // Fork: quota-router 0.22 previews the account its next pick for a session would use.
 const NextPick = Schema.Struct({
+  strict_switch: Schema.optional(Schema.Unknown),
   blocked: Schema.optional(Schema.Boolean),
   codex_quota: Schema.optional(Schema.Unknown),
   codex_admission: Schema.optional(Schema.Unknown),
@@ -1452,6 +1453,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         : undefined;
     return {
       ...(recovered ? { recovered } : {}),
+      ...(pick.value.strict_switch === undefined ? {} : { strictSwitch: pick.value.strict_switch }),
       // Fork: no account can take the request now; `account` is where it waits.
       ...(pick.value.blocked === true ? { blocked: true as const } : {}),
       account: pick.value.account ?? null,
