@@ -1,4 +1,4 @@
-import { latestDirection, sourceKind } from "./HandoffOrder.fork.ts";
+import { humanDirection, sourceKind } from "./HandoffOrder.fork.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -806,10 +806,18 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const coverage = handoffCoverage(input) + (summary?.gap ? "\n" + summaryGap : "");
       const commented = new Map<string, OrchestrationV2TurnItem>();
       const select = (prefix: typeof summary) => {
+        let direction: ReturnType<typeof humanDirection>;
         const messages = [
           ...(prefix ? [prefix.first] : []),
           ...input.items.flatMap((item) => {
             if ("skipped" in item || "unread" in item) return [];
+            const run = item.runId === null ? undefined : runsById.get(item.runId);
+            const usageLimitResume =
+              run?.usageLimitContinuationOfRunId !== undefined &&
+              item.type === "user_message" &&
+              item.messageId === run.userMessageId;
+            // Remember identity even under the cut. Delivery may not fit the summary.
+            direction = humanDirection(item, usageLimitResume) ?? direction;
             if (prefix && item.threadId === prefix.threadId && item.ordinal <= prefix.through)
               return [];
             const historical = historicalMessage(
@@ -822,12 +830,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               sourceKind: sourceKind(item),
             };
             if (hasAttachedContext(item)) commented.set(item.id, item);
-            const run = item.runId === null ? undefined : runsById.get(item.runId);
             if (!run) return [message];
-            const usageLimitResume =
-              run.usageLimitContinuationOfRunId !== undefined &&
-              item.type === "user_message" &&
-              item.messageId === run.userMessageId;
             return [
               {
                 ...message,
@@ -837,7 +840,11 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             ];
           }),
         ];
-        const direction = latestDirection(messages);
+        const summarized =
+          prefix &&
+          direction &&
+          direction.threadId === prefix.threadId &&
+          direction.ordinal <= prefix.through;
         const unreadTail = prefix
           ? unread.filter((row) => row.threadId !== prefix.threadId || row.ordinal > prefix.through)
           : unread;
@@ -846,7 +853,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           unreadTail,
           ...selectHistory({
             messages,
-            direction,
+            direction: summarized ? undefined : direction,
             ...attachedFrom(commented, excerptChars),
             coverage,
             // Keep the run ranges for deduplication, but count only rows outside the summary.

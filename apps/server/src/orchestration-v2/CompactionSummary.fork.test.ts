@@ -294,50 +294,78 @@ it.effect(
       expect(merged.context).toContain("omitted 2 items");
       expect(merged.context).toContain("newest last: ancestor-long, ancestor-unread.");
       // The reply fits before the summary. Without the summary, the short prompt must win.
-      const notices: string[] = [];
-      const retry = yield* deliverContextHandoffs({
-        providerThread: makeProviderThread(item.threadId, input.toProviderThreadId, now),
-        handoffs: [
-          {
-            ...earlier,
-            transferId: ContextTransferId.make("short"),
-            history: {
-              ...earlier.history!,
-              coverage: "source",
-              messages: earlier.history!.messages.slice(0, 1),
-              omittedItems: 0,
-              omittedItemIds: [],
-              omittedPositions: [],
-            },
-          },
-          {
-            ...handoff,
-            history: {
-              ...handoff.history!,
-              coverage: "tail",
-              messages: [
-                handoff.history!.messages[0]!,
-                { ...handoff.history!.messages[1]!, text: "y".repeat(1400) },
+      for (const corrected of [false, true]) {
+        const tail = corrected
+          ? yield* service.prepareProviderHandoff({
+              ...input,
+              items: [
+                {
+                  ...item,
+                  type: "user_message",
+                  id: TurnItemId.make("correction"),
+                  ordinal: 2,
+                  messageId: MessageId.make("correction"),
+                  createdBy: "user",
+                  creationSource: "web",
+                  inputIntent: "steer",
+                  attachments: [],
+                  text: "private correction",
+                },
+                message(3),
+                marker,
               ],
+            })
+          : handoff;
+        const notices: string[] = [];
+        const retry = yield* deliverContextHandoffs({
+          providerThread: makeProviderThread(item.threadId, input.toProviderThreadId, now),
+          handoffs: [
+            {
+              ...earlier,
+              transferId: ContextTransferId.make("short"),
+              history: {
+                ...earlier.history!,
+                coverage: "source",
+                messages: earlier.history!.messages.slice(0, 1),
+                omittedItems: 0,
+                omittedItemIds: [],
+                omittedPositions: [],
+              },
             },
-          },
-        ],
-        budget: 2700,
-        alreadyDeliveredItemIds: new Set(),
-        persist: (_, notice) =>
-          Effect.sync(() => {
-            if (notice) notices.push(notice);
-          }),
-      });
-      yield* retry.offered;
-      yield* retry.delivered;
-      expect(retry.context).toContain("latest human input");
-      expect(retry.context).toContain("superseded");
-      expect(retry.context).not.toContain("private context");
-      expect(notices).toHaveLength(1);
-      expect(notices[0]).toContain(
-        "The Claude summary did not fit. Transferred 1 history item and skipped 1.",
-      );
+            {
+              ...tail,
+              history: {
+                ...tail.history!,
+                coverage: "tail",
+                messages: [
+                  tail.history!.messages[0]!,
+                  { ...tail.history!.messages[1]!, text: "y".repeat(1400) },
+                ],
+              },
+            },
+          ],
+          budget: 2700,
+          alreadyDeliveredItemIds: new Set(),
+          persist: (_, notice) =>
+            Effect.sync(() => {
+              if (notice) notices.push(notice);
+            }),
+        });
+        yield* retry.offered;
+        yield* retry.delivered;
+        if (corrected) {
+          expect(retry.context).not.toContain("latest human input");
+          expect(retry.context).toContain("Latest human input missing or uncertain");
+          expect(retry.context).toContain("newest last: correction");
+          expect(retry.context).not.toContain("private correction");
+        } else expect(retry.context).toContain("latest human input");
+        expect(retry.context).toContain("superseded");
+        expect(retry.context).not.toContain("private context");
+        expect(notices).toHaveLength(1);
+        expect(notices[0]).toContain(
+          `The Claude summary did not fit. Transferred 1 history item and skipped ${corrected ? 2 : 1}.`,
+        );
+      }
       const delta = yield* service.prepareProviderHandoff({
         ...input,
         strategy: "delta_since_target_last_seen",

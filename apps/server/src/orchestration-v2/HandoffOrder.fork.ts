@@ -1,7 +1,8 @@
-import type {
-  OrchestrationV2ContextHandoff,
-  OrchestrationV2HistoricalMessage,
-  OrchestrationV2TurnItem,
+import {
+  isCompactionCommandMessage,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2HistoricalMessage,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 
 type History = NonNullable<OrchestrationV2ContextHandoff["history"]>;
@@ -37,19 +38,22 @@ export function sourceKind(item: OrchestrationV2TurnItem): Message["sourceKind"]
     : "human";
 }
 
-export function latestDirection(messages: readonly Message[]) {
-  const last = messages.findLast(
-    (m) =>
-      m.kind === "user_message" &&
-      !m.usageLimitResume &&
-      !m.compactionCommand &&
-      m.sourceKind !== "agent",
-  );
-  if (!last || last.sourceOrdinal === undefined) return undefined;
+export function humanDirection(
+  item: OrchestrationV2TurnItem,
+  usageLimitResume: boolean,
+): History["direction"] {
+  if (
+    item.type !== "user_message" ||
+    usageLimitResume ||
+    (!item.attachments.length && isCompactionCommandMessage({ role: "user", text: item.text }))
+  )
+    return undefined;
+  const kind = sourceKind(item);
+  if (kind === "agent") return undefined;
   return {
-    threadId: last.threadId,
-    ordinal: last.sourceOrdinal,
-    ...(last.sourceKind === "human" || last.sourceKind === "steer" ? { itemId: last.itemId } : {}),
+    threadId: item.threadId,
+    ordinal: item.ordinal,
+    ...(kind === "human" || kind === "steer" ? { itemId: item.id } : {}),
   };
 }
 
@@ -109,6 +113,9 @@ export function reconcileHistory(
     }
     const next = history.direction;
     if (next && !covered(next.threadId, next.ordinal)) {
+      // A dropped summary can be the only copy of a correction. Count its reference
+      // once unless another history (or the receiver) still has the original.
+      if (next.itemId) omitted.add(next.itemId);
       if (!direction || next.threadId !== direction.threadId || next.ordinal >= direction.ordinal)
         direction = next;
     } else if (

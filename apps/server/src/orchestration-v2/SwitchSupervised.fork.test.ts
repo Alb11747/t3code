@@ -486,13 +486,29 @@ it.effect.each([
                 output: "Receipt 42, confirmation pend",
               }),
             ),
+            ...(block === "draft"
+              ? [
+                  messageUpdatedEvent(
+                    "inbox-before",
+                    makeMessage(threadId, MessageId.make("inbox-before"), now, {
+                      role: "user",
+                      createdBy: "agent",
+                      creationSource: "mcp",
+                      senderThreadId: ThreadId.make("peer"),
+                      runId: run.id,
+                      text: "Inbox before promotion",
+                      createdAt: DateTime.makeUnsafe(now.epochMilliseconds + 1),
+                    }),
+                  ),
+                ]
+              : []),
             messageUpdatedEvent(
               "steer",
               makeMessage(threadId, steerId, now, {
                 role: "user",
                 runId: run.id,
                 text: steering,
-                createdAt: DateTime.makeUnsafe(now.epochMilliseconds + 1),
+                createdAt: block === "draft" ? now : DateTime.makeUnsafe(now.epochMilliseconds + 1),
               }),
             ),
             turnItemUpdatedEvent(
@@ -504,7 +520,8 @@ it.effect.each([
                 messageId: steerId,
                 createdBy: "user",
                 creationSource: "web",
-                inputIntent: "steer",
+                inputIntent: block === "draft" ? "promoted_queued_to_steer" : "steer",
+                startedAt: DateTime.makeUnsafe(now.epochMilliseconds + 2),
                 text: steering,
                 attachments: [],
               }),
@@ -520,7 +537,7 @@ it.effect.each([
                   role: "user",
                   runId: run.id,
                   text: "Later ordinary input",
-                  createdAt: DateTime.makeUnsafe(now.epochMilliseconds + 2),
+                  createdAt: DateTime.makeUnsafe(now.epochMilliseconds + 3),
                 }),
               ),
               messageUpdatedEvent(
@@ -532,7 +549,7 @@ it.effect.each([
                   senderThreadId: ThreadId.make("peer"),
                   runId: run.id,
                   text: "Later inbox message",
-                  createdAt: DateTime.makeUnsafe(now.epochMilliseconds + 3),
+                  createdAt: DateTime.makeUnsafe(now.epochMilliseconds + 4),
                 }),
               ),
               messageUpdatedEvent(
@@ -542,7 +559,7 @@ it.effect.each([
                   runId: run.id,
                   text: "Synthetic resume",
                   creationSource: "server",
-                  createdAt: DateTime.makeUnsafe(now.epochMilliseconds + 4),
+                  createdAt: DateTime.makeUnsafe(now.epochMilliseconds + 5),
                 }),
               ),
             ],
@@ -668,6 +685,7 @@ it.effect.each([
             final,
             "Record the draft",
             agentNote,
+            ...(block === "draft" ? ["Inbox before promotion"] : []),
             steering,
             ...(block === "draft"
               ? ["Later ordinary input", "Later inbox message", "Synthetic resume"]
@@ -701,6 +719,7 @@ it.effect.each([
             final,
             "Record the draft",
             agentNote,
+            "Inbox before promotion",
             steering,
             "Later ordinary input",
             "Later inbox message",

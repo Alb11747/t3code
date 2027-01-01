@@ -119,6 +119,7 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
   // request. Reserve space by intent, then render in committed history order.
   const byRef = new Map(prompts.map((message) => [inventoryMessageRef(message.id), message]));
   const positions = new Map<string, number>();
+  const promotedAt = new Map<string, number>();
   let steer: typeof first;
   const human = prompts.filter(
     (message) =>
@@ -152,7 +153,7 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
     }
   }
   if (!view.binding) {
-    // Promotion retains the queue timestamp. Only the committed item ordinal orders it.
+    // The message retains queue creation time. The turn item starts when promoted.
     for (const message of eligible) {
       const item = yield* store
         .getThreadRecords(threadId, ["turnItems"], {
@@ -178,6 +179,8 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
         continue;
       }
       positions.set(message.id, item.ordinal);
+      if (item.inputIntent === "promoted_queued_to_steer" && item.startedAt)
+        promotedAt.set(message.id, item.startedAt.epochMilliseconds);
       if (
         (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
         (!steer || item.ordinal > positions.get(steer.id)!)
@@ -261,7 +264,7 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
         !message.workflowScript &&
         !message.streaming
       )
-        times.set(message.id, message.createdAt.epochMilliseconds);
+        times.set(message.id, promotedAt.get(message.id) ?? message.createdAt.epochMilliseconds);
     }
     for (const item of items) {
       if (item.threadId !== threadId || item.runId !== runId) continue;
