@@ -524,13 +524,25 @@ it.effect.each([
                 }),
               ),
               messageUpdatedEvent(
+                "inbox-after",
+                makeMessage(threadId, MessageId.make("inbox-after"), now, {
+                  role: "user",
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                  senderThreadId: ThreadId.make("peer"),
+                  runId: run.id,
+                  text: "Later inbox message",
+                  createdAt: DateTime.makeUnsafe(now.epochMilliseconds + 3),
+                }),
+              ),
+              messageUpdatedEvent(
                 "synthetic",
                 makeMessage(threadId, MessageId.make("synthetic"), now, {
                   role: "user",
                   runId: run.id,
                   text: "Synthetic resume",
                   creationSource: "server",
-                  createdAt: DateTime.makeUnsafe(now.epochMilliseconds + 3),
+                  createdAt: DateTime.makeUnsafe(now.epochMilliseconds + 4),
                 }),
               ),
             ],
@@ -657,6 +669,9 @@ it.effect.each([
             "Record the draft",
             agentNote,
             steering,
+            ...(block === "draft"
+              ? ["Later ordinary input", "Later inbox message", "Synthetic resume"]
+              : []),
           ]) {
             expect(text.split(part), text).toHaveLength(2);
             expect(text.indexOf(part), text).toBeGreaterThan(position);
@@ -688,6 +703,7 @@ it.effect.each([
             agentNote,
             steering,
             "Later ordinary input",
+            "Later inbox message",
             "Synthetic resume",
           ].map((part) => text.indexOf(part));
           expect(

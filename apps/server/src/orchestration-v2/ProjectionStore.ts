@@ -503,6 +503,7 @@ export type HandoffHistoryItem =
       readonly id: TurnItemId;
       readonly runId: RunId | null;
       readonly ordinal: number;
+      readonly threadId: ThreadId;
       readonly unread: true;
     };
 
@@ -9549,6 +9550,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       id,
                       runId: key.run_id === null ? null : RunId.make(key.run_id),
                       ordinal: key.ordinal,
+                      threadId,
                       unread: true,
                     }
                   : { id, skipped: true },

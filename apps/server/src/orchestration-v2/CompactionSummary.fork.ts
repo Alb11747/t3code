@@ -148,7 +148,10 @@ export function summarizedHistory(items: readonly ProviderSwitchHistoryItem[], s
       strategy === "delta_since_target_last_seen" &&
       !items.some(
         (candidate) =>
-          "ordinal" in candidate && candidate.ordinal <= through && candidate.id !== item.id,
+          "ordinal" in candidate &&
+          candidate.threadId === item.threadId &&
+          candidate.ordinal <= through &&
+          candidate.id !== item.id,
       )
     )
       continue;

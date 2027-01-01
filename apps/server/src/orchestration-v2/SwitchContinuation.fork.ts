@@ -1,3 +1,4 @@
+import { orderPositionedSlots } from "./HandoffOrder.fork.ts";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -248,8 +249,41 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
   if (!view.binding && !projected) gap("agent history unavailable");
   if (projected?.messages.length === 32) gap("older agent messages");
   if (!view.binding && preceding.length < 3) gap("prior finals incomplete");
-  const projectedOrder = (message: (typeof prompts)[number]) =>
-    message === first ? -1 : (positions.get(message.id) ?? 0);
+  if (!view.binding) {
+    // Keep unpositioned messages in their time slots across roles. Only committed
+    // rows can override creation order (notably an older queue entry promoted later).
+    const times = new Map<string, number>();
+    for (const message of [...(local?.messages ?? []), ...(projected?.messages ?? [])]) {
+      if (
+        message.threadId === threadId &&
+        message.runId === runId &&
+        message.id !== first?.id &&
+        !message.workflowScript &&
+        !message.streaming
+      )
+        times.set(message.id, message.createdAt.epochMilliseconds);
+    }
+    for (const item of items) {
+      if (item.threadId !== threadId || item.runId !== runId) continue;
+      if (item.streaming || item.delivery === "async") {
+        times.delete(item.messageId);
+        continue;
+      }
+      if (!times.has(item.messageId))
+        times.set(item.messageId, (item.startedAt ?? item.updatedAt).epochMilliseconds);
+      positions.set(item.messageId, item.ordinal);
+    }
+    const slots = [...times.keys()].sort((a, b) => times.get(a)! - times.get(b)!);
+    orderPositionedSlots(
+      slots,
+      (id) => positions.get(id),
+      () => threadId,
+    );
+    positions.clear();
+    for (const [index, id] of slots.entries()) positions.set(id, index);
+    if (first) positions.set(first.id, -1);
+  }
+  const projectedOrder = (message: (typeof prompts)[number]) => positions.get(message.id)!;
   for (const message of new Set([newest, first])) {
     if (!message) continue;
     seen.add(message.id);
@@ -262,8 +296,7 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
         : human.includes(message)
           ? "Request"
           : "Source input";
-    const order =
-      positions.get(message.id) ?? (view.binding ? -4 - prompts.length : projectedOrder(message));
+    const order = positions.get(message.id) ?? -4 - prompts.length;
     const intact = add(
       order,
       label,
@@ -359,7 +392,7 @@ export const prepareShadowContinuation = Effect.fnUntraced(function* (
       }
       if (item.textOmitted || item.attachments?.length) gap("partial agent item");
       statements.set(item.messageId, {
-        order: item.ordinal,
+        order: positions.get(item.messageId)!,
         text: statements.get(item.messageId)?.text ?? item.text,
       });
     }

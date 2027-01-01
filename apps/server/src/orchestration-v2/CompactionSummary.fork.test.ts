@@ -200,7 +200,13 @@ it.effect(
         ...input,
         items: [
           message(1),
-          { id: TurnItemId.make("covered"), unread: true, ordinal: 2, runId: item.runId },
+          {
+            id: TurnItemId.make("covered"),
+            threadId: item.threadId,
+            unread: true,
+            ordinal: 2,
+            runId: item.runId,
+          },
           message(3),
           marker,
           message(5),
@@ -217,6 +223,7 @@ it.effect(
         id: TurnItemId.make(id),
         ordinal,
         runId: item.runId,
+        threadId: item.threadId,
         unread: true as const,
       });
       const earlier = yield* service.prepareProviderHandoff({
@@ -258,6 +265,79 @@ it.effect(
       expect(combined.context).toMatch(/private context.*answer 3.*answer 5/su);
       expect(combined.context).toContain("omitted 1 item");
       expect(combined.context).toContain("newest last: remaining.");
+      const ancestor = ThreadId.make("ancestor");
+      const inherited = [
+        {
+          ...message(1),
+          threadId: ancestor,
+          id: TurnItemId.make("ancestor-long"),
+          text: "x".repeat(70000),
+        },
+        { ...unread("ancestor-unread", 2), threadId: ancestor },
+      ];
+      const mixed = yield* service.prepareProviderHandoff({
+        ...input,
+        items: [...inherited, unread("local-unread", 2), marker],
+      });
+      expect(mixed.history?.omittedItemIds).toEqual(["ancestor-long", "ancestor-unread"]);
+      const before = yield* service.prepareProviderHandoff({
+        ...input,
+        items: [...inherited, unread("local-unread", 2)],
+      });
+      const merged = yield* deliverContextHandoffs({
+        providerThread: makeProviderThread(item.threadId, input.toProviderThreadId, now),
+        handoffs: [before, mixed],
+        budget: 16000,
+        alreadyDeliveredItemIds: new Set(),
+        persist: () => Effect.void,
+      });
+      expect(merged.context).toContain("omitted 2 items");
+      expect(merged.context).toContain("newest last: ancestor-long, ancestor-unread.");
+      // The reply fits before the summary. Without the summary, the short prompt must win.
+      const notices: string[] = [];
+      const retry = yield* deliverContextHandoffs({
+        providerThread: makeProviderThread(item.threadId, input.toProviderThreadId, now),
+        handoffs: [
+          {
+            ...earlier,
+            transferId: ContextTransferId.make("short"),
+            history: {
+              ...earlier.history!,
+              coverage: "source",
+              messages: earlier.history!.messages.slice(0, 1),
+              omittedItems: 0,
+              omittedItemIds: [],
+              omittedPositions: [],
+            },
+          },
+          {
+            ...handoff,
+            history: {
+              ...handoff.history!,
+              coverage: "tail",
+              messages: [
+                handoff.history!.messages[0]!,
+                { ...handoff.history!.messages[1]!, text: "y".repeat(1400) },
+              ],
+            },
+          },
+        ],
+        budget: 2700,
+        alreadyDeliveredItemIds: new Set(),
+        persist: (_, notice) =>
+          Effect.sync(() => {
+            if (notice) notices.push(notice);
+          }),
+      });
+      yield* retry.offered;
+      yield* retry.delivered;
+      expect(retry.context).toContain("latest human input");
+      expect(retry.context).toContain("superseded");
+      expect(retry.context).not.toContain("private context");
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toContain(
+        "The Claude summary did not fit. Transferred 1 history item and skipped 1.",
+      );
       const delta = yield* service.prepareProviderHandoff({
         ...input,
         strategy: "delta_since_target_last_seen",
@@ -457,7 +537,13 @@ it.effect.each(["full_thread_summary", "delta_since_target_last_seen"] as const)
         createdAt: now,
         strategy,
         items: [
-          { id: TurnItemId.make("older"), unread: true, ordinal: 1, runId: item.runId },
+          {
+            id: TurnItemId.make("older"),
+            threadId: item.threadId,
+            unread: true,
+            ordinal: 1,
+            runId: item.runId,
+          },
           {
             ...item,
             id: TurnItemId.make("instruction"),

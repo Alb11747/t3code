@@ -100,22 +100,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       const strategies = Array.from(new Set(pending.map((handoff) => handoff.strategy)));
       coverage = `Context handoff (${strategies.join(", ")}). ${pending.length} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.providerThread.appThreadId ?? pending[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
     }
-    const {
-      stored,
-      direction,
-      omittedItems,
-      omittedItemIds: priorIds,
-    } = reconcileHistory(pending, input.alreadyDeliveredItemIds);
-    // Quoting breaks the command match, so classify first. A record stored without the flag may
-    // have lost its attachments, so it keeps its place as an instruction.
-    const messages = stored.map(({ attachedComments: _, attachedExcerpts: __, ...message }) => ({
-      ...message,
-      ...(isCompactionCommandMessage(message)
-        ? { compactionCommand: message.compactionCommand === true }
-        : {}),
-      text: quoteSlashCommands(message.text),
-    }));
-    const offeredSummaries = messages.reduce(
+    const prepared = reconcileHistory(pending, input.alreadyDeliveredItemIds);
+    const offeredSummaries = prepared.stored.reduce(
       (count, message) => count + Number(message.kind === "compaction"),
       0,
     );
@@ -127,17 +113,6 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       // An optional hint must not turn a tight handoff into a refused start.
       if (historyCost([], recovery) + 512 <= budget) coverage = recovery;
     }
-    const attached = (index: number) => {
-      const { attachedComments, attachedExcerpts } = stored[index]!;
-      return {
-        ...(attachedComments === undefined
-          ? {}
-          : { attachedComments: quoteSlashCommands(attachedComments) }),
-        ...(attachedExcerpts === undefined
-          ? {}
-          : { attachedExcerpts: quoteSlashCommands(attachedExcerpts) }),
-      };
-    };
     const oldContext = quoteSlashCommands(
       pending
         .filter((handoff) => handoff.history === undefined)
@@ -148,21 +123,52 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       oldContext && historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget
         ? `${coverage}\n${oldContext}`
         : coverage;
-    const selected = selectHistory({
-      messages,
-      ...(stored.some(
-        (message) => (message.attachedComments ?? message.attachedExcerpts) !== undefined,
-      )
-        ? { attached }
-        : {}),
-      coverage: fullCoverage,
-      summaryAllowance,
+    const select = ({
+      stored,
       direction,
       omittedItems,
       omittedItemIds: priorIds,
-      budget,
-    });
+    }: typeof prepared) => {
+      // Quoting breaks the command match, so classify first. A record stored without the flag may
+      // have lost its attachments, so it keeps its place as an instruction.
+      const messages = stored.map(({ attachedComments: _, attachedExcerpts: __, ...message }) => ({
+        ...message,
+        ...(isCompactionCommandMessage(message)
+          ? { compactionCommand: message.compactionCommand === true }
+          : {}),
+        text: quoteSlashCommands(message.text),
+      }));
+      const attached = (index: number) => {
+        const { attachedComments, attachedExcerpts } = stored[index]!;
+        return {
+          ...(attachedComments === undefined
+            ? {}
+            : { attachedComments: quoteSlashCommands(attachedComments) }),
+          ...(attachedExcerpts === undefined
+            ? {}
+            : { attachedExcerpts: quoteSlashCommands(attachedExcerpts) }),
+        };
+      };
+      return selectHistory({
+        messages,
+        ...(stored.some(
+          (message) => (message.attachedComments ?? message.attachedExcerpts) !== undefined,
+        )
+          ? { attached }
+          : {}),
+        coverage: fullCoverage,
+        summaryAllowance,
+        direction,
+        omittedItems,
+        omittedItemIds: priorIds,
+        budget,
+      });
+    };
+    let selected = select(prepared);
     const includesSummary = selected.messages.some((message) => message.kind === "compaction");
+    // Only a delivered summary covers earlier pending rows. Retry once without its cut.
+    if (offeredSummaries && !includesSummary)
+      selected = select(reconcileHistory(pending, input.alreadyDeliveredItemIds, false));
     const deliveredBytes = historyCost(selected.messages, selected.context);
     if (deliveredBytes > budget + (includesSummary ? summaryAllowance : 0)) {
       if (input.deferInline) return NOTHING_INLINE;
@@ -181,7 +187,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       transfer &&
       handoffStatus(
         selected.messages,
-        selected.omittedItems,
+        // handoffStatus subtracts dropped summaries. The retry never saw those offers.
+        selected.omittedItems + (includesSummary ? 0 : offeredSummaries),
         pending.some((handoff) => handoff.history?.coverage.includes(summaryGap)),
         transfer.threadId,
         offeredSummaries,

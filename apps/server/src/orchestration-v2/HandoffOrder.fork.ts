@@ -53,16 +53,40 @@ export function latestDirection(messages: readonly Message[]) {
   };
 }
 
+// Start from stable source order. Only rows with comparable committed positions exchange slots.
+export function orderPositionedSlots<T>(
+  rows: T[],
+  position: (row: T) => number | undefined,
+  source: (row: T) => string,
+) {
+  const groups = new Map<string, number[]>();
+  for (const [index, row] of rows.entries()) {
+    if (position(row) === undefined) continue;
+    const key = source(row);
+    const indices = groups.get(key) ?? [];
+    indices.push(index);
+    groups.set(key, indices);
+  }
+  for (const indices of groups.values()) {
+    const ordered = indices
+      .map((index) => rows[index]!)
+      .sort((a, b) => position(a)! - position(b)!);
+    for (const [i, index] of indices.entries()) rows[index] = ordered[i]!;
+  }
+}
+
 export function reconcileHistory(
   pending: readonly OrchestrationV2ContextHandoff[],
   delivered: ReadonlySet<string>,
+  includeSummaries = true,
 ) {
   // Match the selector's last readable summary. Its cut belongs only to its source.
   const summaries = new Map<string, Message>();
-  for (const { history } of pending)
-    for (const message of history?.messages ?? [])
-      if (message.kind === "compaction" && message.text.trim() && !delivered.has(message.itemId))
-        summaries.set(message.itemId, message);
+  if (includeSummaries)
+    for (const { history } of pending)
+      for (const message of history?.messages ?? [])
+        if (message.kind === "compaction" && message.text.trim() && !delivered.has(message.itemId))
+          summaries.set(message.itemId, message);
   const summary = [...summaries.values()].at(-1);
   const covered = (threadId: string, ordinal: number | undefined) =>
     ordinal !== undefined &&
@@ -74,12 +98,13 @@ export function reconcileHistory(
   const unique = new Map<string, Message>();
   let anonymous = 0;
   let direction: History["direction"] | null;
-  for (const { history, threadId } of pending) {
+  for (const { history } of pending) {
     if (!history) continue;
     const ids = history.omittedItemIds ?? [];
     anonymous += Math.max(0, history.omittedItems - ids.length);
     for (const [index, id] of ids.entries()) {
-      if (covered(threadId, history.omittedOrdinals?.[index])) seen.add(id);
+      const position = history.omittedPositions?.[index];
+      if (position && covered(position.threadId, position.ordinal)) seen.add(id);
       else omitted.add(id);
     }
     const next = history.direction;
@@ -88,7 +113,7 @@ export function reconcileHistory(
         direction = next;
     } else if (
       !next &&
-      ((history.omittedOrdinals === undefined && history.omittedItems > 0) ||
+      ((history.omittedPositions === undefined && history.omittedItems > 0) ||
         history.messages.some((m) => m.kind === "user_message" && m.sourceOrdinal === undefined))
     )
       direction = null;
@@ -121,20 +146,11 @@ export function reconcileHistory(
   }
   // The selector keeps only the last summary. Preserve all offers for the delivery notice.
   const stored = [...summaries.values(), ...unique.values()];
-  // Keep incomparable source slots stable, including legacy rows with no position.
-  const groups = new Map<string, number[]>();
-  for (const [index, message] of stored.entries()) {
-    if (message.kind === "compaction" || message.sourceOrdinal === undefined) continue;
-    const indices = groups.get(message.threadId) ?? [];
-    indices.push(index);
-    groups.set(message.threadId, indices);
-  }
-  for (const indices of groups.values()) {
-    const ordered = indices
-      .map((index) => stored[index]!)
-      .sort((a, b) => a.sourceOrdinal! - b.sourceOrdinal!);
-    for (const [i, index] of indices.entries()) stored[index] = ordered[i]!;
-  }
+  orderPositionedSlots(
+    stored,
+    (message) => (message.kind === "compaction" ? undefined : message.sourceOrdinal),
+    (message) => message.threadId,
+  );
   const omittedItemIds = [...omitted].filter((id) => !seen.has(id));
   return { stored, direction, omittedItemIds, omittedItems: anonymous + omittedItemIds.length };
 }

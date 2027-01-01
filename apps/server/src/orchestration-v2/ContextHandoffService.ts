@@ -838,7 +838,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           }),
         ];
         const direction = latestDirection(messages);
-        const unreadTail = prefix ? unread.filter((row) => row.ordinal > prefix.through) : unread;
+        const unreadTail = prefix
+          ? unread.filter((row) => row.threadId !== prefix.threadId || row.ordinal > prefix.through)
+          : unread;
         return {
           direction,
           unreadTail,
@@ -883,7 +885,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coverage,
           omittedItems: selected.omittedItems,
           omittedItemIds: omittedRows.map((row) => row.id),
-          omittedOrdinals: omittedRows.map((row) => row.ordinal),
+          omittedPositions: omittedRows.map(({ threadId, ordinal }) => ({ threadId, ordinal })),
           direction: selected.direction,
           ...(omittedRuns.size === 0
             ? {}

@@ -1780,7 +1780,9 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       omittedItems: NonNegativeInt,
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
       // Aligned with omittedItemIds to reconcile later summary cuts without reading bodies.
-      omittedOrdinals: Schema.optional(Schema.Array(NonNegativeInt)),
+      omittedPositions: Schema.optional(
+        Schema.Array(Schema.Struct({ threadId: ThreadId, ordinal: NonNegativeInt })),
+      ),
       /**
        * Tool items too old to fit may lack individual IDs on older records. Every item of
        * the run through this ordinal is covered. A restarted run can gain later ones.
