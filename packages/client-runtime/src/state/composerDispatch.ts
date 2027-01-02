@@ -61,6 +61,10 @@ export function compactionBlocksSteering(input: {
   );
 }
 
+export function isThreadUsageCommand(text: string): boolean {
+  return text.trim() === "/thread-usage";
+}
+
 /** The composer runs these drafts itself, so they never queue for or steer a running turn. */
 export function composerRunsDraftLocally(input: {
   readonly text: string;
@@ -78,7 +82,7 @@ export function composerRunsDraftLocally(input: {
   if (!input.holdsOnlyText) return false;
   const commandText = input.commandText ?? input.text;
   return (
-    (input.threadUsage === true && input.text.trim() === "/thread-usage") ||
+    (input.threadUsage === true && isThreadUsageCommand(input.text)) ||
     (input.usageLimits && isUsageLimitsCommand(input.text)) ||
     (input.codexFeedback && parseCodexFeedbackCommand(commandText) !== null) ||
     (input.fork && isForkComposerCommand(commandText)) ||

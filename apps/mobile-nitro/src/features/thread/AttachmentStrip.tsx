@@ -343,6 +343,17 @@ function tileLayout(attachment: ChatAttachment | DraftAttachment) {
     : { paddingRight: REMOVE + 8, height: VOICE_HEIGHT };
 }
 
+export function attachmentStripHeight(
+  attachments: ReadonlyArray<DraftAttachment>,
+  queued: ReadonlyArray<ChatAttachment>,
+) {
+  return [...queued, ...attachments].every(
+    (attachment) => voiceMessageDuration(attachment) !== null,
+  )
+    ? VOICE_HEIGHT
+    : TILE;
+}
+
 /** apps/mobile's ComposerAttachmentStrip: a horizontal row of removable tiles above the draft. */
 export function AttachmentStrip(props: {
   readonly environmentId: EnvironmentId;
@@ -356,11 +367,7 @@ export function AttachmentStrip(props: {
   readonly onPreviewQueued: (attachment: ChatAttachment) => void;
 }) {
   if (props.attachments.length === 0 && props.queued.length === 0) return null;
-  const height = [...props.queued, ...props.attachments].every(
-    (attachment) => voiceMessageDuration(attachment) !== null,
-  )
-    ? VOICE_HEIGHT
-    : TILE;
+  const height = attachmentStripHeight(props.attachments, props.queued);
   return (
     <ScrollView layout={{ flex: undefined, flexDirection: "row", height }}>
       <ScrollViewContent layout={{ flexDirection: "row", gap: 10 }}>

@@ -156,7 +156,7 @@ A completed compaction marker becomes forkable after its run settles. Automatic 
 
 ## Accounts and usage
 
-On web and desktop, choose or send `/thread-usage` alone to inspect this thread's lifetime usage on the connected machine, including nested subagents and retained usage from deleted ones. Refresh while work is running to pick up new provider reports. The command starts no turn. The separate `/usage` command goes to the selected provider, which determines whether it is supported. The report shows known tokens, estimated API-equivalent USD and the equivalent fraction of a Codex Pro week in percentage points where calibrated. These estimates do not show actual charges or account consumption. Open **Account limits** when available to see account readings.
+On web, desktop and both mobile apps, choose or send `/thread-usage` alone to inspect this thread's lifetime usage on the connected machine, including nested subagents and retained usage from deleted ones. Refresh while work is running to pick up new provider reports. The command starts no turn. The separate `/usage` command goes to the selected provider, which determines whether it is supported. The report shows known tokens, estimated API-equivalent USD and the equivalent fraction of a Codex Pro week in percentage points where calibrated. These estimates do not show actual charges or account consumption. On web and desktop, open **Account limits** when available to see account readings. In the Nitro mobile app, the menu item that opens the Usage tab is now `/usage-limits`.
 
 ### Funding and waits
 

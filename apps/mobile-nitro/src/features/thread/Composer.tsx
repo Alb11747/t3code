@@ -1,3 +1,5 @@
+import { threadUsageAction } from "@t3tools/client-runtime/thread-usage";
+import { ThreadUsageCard, useThreadUsage } from "./ThreadUsage.fork.tsx";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -20,6 +22,7 @@ import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-run
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
+  isThreadUsageCommand,
   FORK_UNAVAILABLE,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
@@ -174,7 +177,12 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
-import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
+import {
+  AttachButton,
+  AttachmentStrip,
+  attachmentStripHeight,
+  CompactAttachments,
+} from "./AttachmentStrip.tsx";
 import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
 import { openComposerSecretSheet } from "./ComposerSecretSheet.tsx";
 import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
@@ -700,6 +708,11 @@ export const Composer = memo(function Composer(props: {
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
+  const threadUsage = useThreadUsage(
+    props.threadRef.environmentId,
+    props.run ? props.threadRef.threadId : null,
+    () => setUsageOpenedAt(null),
+  );
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
@@ -1197,18 +1210,21 @@ export const Composer = memo(function Composer(props: {
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // Local commands never queue or steer.
-  const draftRunsLocally = composerRunsDraftLocally({
-    text: draft,
-    holdsOnlyText: attachments.length === 0,
-    sideChat: props.run !== undefined && props.onSend === undefined && !redirectsApproval,
-    usageLimits: local.offersUsageLimits,
-    codexFeedback: local.codexFeedback && !redirectsApproval,
-    fork: local.handlesFork,
-    freshSession: local.offersFreshSession && !redirectsApproval,
-  });
+  const reportsUsage = isThreadUsageCommand(draft);
+  const draftRunsLocally =
+    reportsUsage ||
+    composerRunsDraftLocally({
+      text: draft,
+      holdsOnlyText: attachments.length === 0,
+      sideChat: props.run !== undefined && props.onSend === undefined && !redirectsApproval,
+      usageLimits: local.offersUsageLimits,
+      codexFeedback: local.codexFeedback && !redirectsApproval,
+      fork: local.handlesFork,
+      freshSession: local.offersFreshSession && !redirectsApproval,
+    });
   const presentation = resolveComposerSendPresentation(
     {
-      editingQueuedMessage: queuedEdit !== null,
+      editingQueuedMessage: queuedEdit !== null && !reportsUsage,
       running: controls?.busy === true && !draftRunsLocally,
       canSteer: controls?.canSteer === true,
       deferSteerForCompaction: controls?.deferSteerForCompaction === true,
@@ -1259,8 +1275,19 @@ export const Composer = memo(function Composer(props: {
       );
       return;
     }
+    const usage = threadUsageAction(
+      text,
+      queuedEdit !== null,
+      sending.length > 0 || records.length > 0 || sendingReviewCommentIds.size > 0,
+    );
+    if (usage) {
+      if (usage === "consume") clearDraft();
+      threadUsage.open();
+      return;
+    }
     if (local.offersUsageLimits && sending.length === 0 && isUsageLimitsCommand(text)) {
       clearDraft();
+      threadUsage.close();
       setUsageOpenedAt(Date.now());
       return;
     }
@@ -1660,6 +1687,19 @@ export const Composer = memo(function Composer(props: {
     MAX_INPUT_HEIGHT,
     Math.max(BUTTON, textSize.height + 2 * TEXT_INSET),
   );
+  const stripPadding = { paddingTop: 12, paddingBottom: 2 };
+  const stripHeight = showAttachmentStrip
+    ? attachmentStripHeight(attachments, keptAttachments) +
+      stripPadding.paddingTop +
+      stripPadding.paddingBottom
+    : 0;
+  const composerHeight =
+    composerBottom +
+    stripHeight +
+    Math.max(minHeight, editorHeight + 2 * rowPaddingVertical + (expanded ? BUTTON : 0));
+  // A preserved command (e.g. with attachments) stays in the editor after Send.
+  // Give the report priority over that stale trigger until the user edits it.
+  const menuTrigger = editable && !(threadUsage.request && reportsUsage) ? trigger : null;
   const editorScrolls = textSize.height + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
 
   // apps/mobile's onPasteText: a paste too long for the draft becomes a text attachment.
@@ -1939,12 +1979,24 @@ export const Composer = memo(function Composer(props: {
       <ComposerCommandMenu
         threadRef={props.threadRef}
         draftKey={draftKey}
-        trigger={editable ? trigger : null}
+        trigger={menuTrigger}
+        composerHeight={composerHeight}
         atPromptStart={trigger !== null && isTriggerAtPromptStart(draft, trigger)}
         expandsSkillText={trigger?.kind === "skill" && draft[trigger.rangeStart] === ":"}
         hasThread={props.run !== undefined}
         picks={picks}
-        local={local}
+        local={{
+          ...local,
+          openThreadUsage:
+            trigger?.kind === "slash-command" &&
+            queuedEdit === null &&
+            attachments.length === 0 &&
+            reviewCommentCount === 0 &&
+            !importsPending &&
+            composerDraftContext(draftKey, draft).length === 0
+              ? threadUsage.open
+              : undefined,
+        }}
         project={project}
         cwd={cwd}
         onEdit={menuEdit}
@@ -2062,9 +2114,23 @@ export const Composer = memo(function Composer(props: {
           {message}
         </Text>
       )}
+      {operateDenied ? (
+        <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 16, paddingRight: 16 }}>
+          {m(msg("This connection cannot control this task. You can still edit your draft."))}
+        </Text>
+      ) : null}
+      {/* Notices belong above the report so only the measured composer sits below it. */}
+      {threadUsage.request ? (
+        <ThreadUsageCard
+          request={threadUsage.request}
+          composerHeight={composerHeight}
+          hidden={menuTrigger !== null}
+          onClose={threadUsage.close}
+        />
+      ) : null}
       <ComposerSurface radius={pillRadius}>
         {showAttachmentStrip ? (
-          <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 2 }}>
+          <View layout={{ paddingLeft: 14, paddingRight: 14, ...stripPadding }}>
             <AttachmentStrip
               environmentId={environmentId}
               attachments={attachments}
@@ -2228,11 +2294,6 @@ export const Composer = memo(function Composer(props: {
           ) : null}
         </View>
       </ComposerSurface>
-      {operateDenied ? (
-        <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 16, paddingRight: 16 }}>
-          {m(msg("This connection cannot control this task. You can still edit your draft."))}
-        </Text>
-      ) : null}
     </View>
   );
 });

@@ -1,3 +1,4 @@
+import { THREAD_USAGE_DESCRIPTION } from "@t3tools/client-runtime/thread-usage";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   composerSearchQuery,
@@ -152,6 +153,7 @@ export function buildComposerSlashCommandItems(
     readonly atMessageStart: boolean;
     readonly hasThread: boolean;
     readonly hasCompactableConversation?: boolean;
+    readonly offersThreadUsage?: boolean;
     readonly offersUsageLimits?: boolean;
     /** T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live. */
     readonly offersFreshSession?: boolean;
@@ -176,6 +178,15 @@ export function buildComposerSlashCommandItems(
       ]
     : [];
 
+  if (input.offersThreadUsage && "thread-usage".includes(query)) {
+    items.push({
+      id: "cmd:thread-usage",
+      type: "slash-command",
+      command: "thread-usage",
+      label: "/thread-usage",
+      description: resolve(THREAD_USAGE_DESCRIPTION),
+    });
+  }
   if (input.offersWrapped && "wrapped".includes(query)) {
     items.push({
       id: "cmd:wrapped",
@@ -233,7 +244,7 @@ export function buildComposerSlashCommandItems(
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
     if (!foldSearchText(command.name).includes(query)) continue;
-    if (command.name.toLowerCase() === "fork") continue;
+    if (command.name.toLowerCase() === "fork" || command.name === "thread-usage") continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
@@ -341,6 +352,7 @@ export function useComposerCommandMenu({
   offersUsageLimits = false,
   enabled = true,
   onChangeDraftMessage,
+  onThreadUsage,
   onUsageLimits,
   onOpenModelPicker,
   onOpenWrapped,
@@ -370,6 +382,7 @@ export function useComposerCommandMenu({
   readonly offersUsageLimits?: boolean;
   readonly enabled?: boolean;
   readonly onChangeDraftMessage: (value: string) => void;
+  readonly onThreadUsage?: (() => void) | undefined;
   readonly onUsageLimits?: () => void;
   /** `/model` opens this picker instead of inserting text. */
   readonly onOpenModelPicker: () => void;
@@ -524,6 +537,7 @@ export function useComposerCommandMenu({
           atMessageStart: isTriggerAtPromptStart(draftMessage, trigger),
           hasThread,
           hasCompactableConversation,
+          offersThreadUsage: onThreadUsage !== undefined,
           offersUsageLimits,
           offersFork: onForkLatest !== undefined,
           offersFreshSession: onFreshSession !== undefined,
@@ -780,6 +794,7 @@ export function useComposerCommandMenu({
       if (
         (item.type === "provider-slash-command" ||
           (item.type === "slash-command" &&
+            item.command !== "thread-usage" &&
             item.command !== "model" &&
             item.command !== "secret")) &&
         !isTriggerAtPromptStart(text, active)
@@ -929,6 +944,15 @@ export function useComposerCommandMenu({
     if (item.type === "slash-command" && item.command === "model") {
       clearTrigger();
       onOpenModelPicker();
+      return;
+    }
+    if (item.type === "slash-command" && item.command === "thread-usage") {
+      if (!onThreadUsage || !ownerKey || appAtomRegistry.get(composerContextImportsAtom)[ownerKey])
+        return;
+      const draft = getComposerDraftSnapshot(ownerKey);
+      if (draft.text !== text || draft.attachments.length || draft.context !== undefined) return;
+      clearTrigger();
+      onThreadUsage();
       return;
     }
     if (item.type === "slash-command" && item.command === "wrapped" && onOpenWrapped) {

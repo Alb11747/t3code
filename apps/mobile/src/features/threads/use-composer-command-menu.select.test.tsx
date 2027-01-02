@@ -66,6 +66,9 @@ import {
   setComposerContextImporting,
 } from "../../state/use-composer-drafts";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
+import { testThreadUsageMenu } from "./threadUsageMenu.fork.cases";
+
+testThreadUsageMenu();
 
 it.each([":", "$", ":range", ":timeout"])(
   "%s selects a skill without replacing a later selection",
