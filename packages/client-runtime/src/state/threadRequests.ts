@@ -522,6 +522,7 @@ export function makeThreadRequestsResolvedAnnouncer(
     runtimeRequests: ReadonlyArray<
       Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status" | "answers">
     >,
+    promptHelper = false,
   ) => {
     if (announced !== null && runtimeRequests === lastRuntimeRequests) return;
     lastRuntimeRequests = runtimeRequests;
@@ -532,9 +533,13 @@ export function makeThreadRequestsResolvedAnnouncer(
     const resolvedSome = announced === null || [...announced].some((id) => !pending.has(id));
     announced = pending;
     if (!resolvedSome) return;
-    const unansweredRequestIds = runtimeRequests.flatMap((request) =>
-      request.status !== "pending" && request.answers === undefined ? [request.id] : [],
-    );
+    // Closing a helper question discards any unsent answer. A client must
+    // never transfer the helper's private answer to a composer draft.
+    const unansweredRequestIds = promptHelper
+      ? []
+      : runtimeRequests.flatMap((request) =>
+          request.status !== "pending" && request.answers === undefined ? [request.id] : [],
+        );
     notifyThreadRequestsResolved({
       environmentId,
       threadId,

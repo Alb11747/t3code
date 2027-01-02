@@ -1,5 +1,6 @@
 import {
   buildPendingUserInputAnswers,
+  buildSkippedHelperAnswers,
   type PendingUserInputDraftAnswer,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
@@ -97,6 +98,7 @@ export function selectUserInputOption(
   request: ThreadPendingUserInput,
   question: ThreadUserInputQuestion,
   value: string,
+  promptHelper = false,
 ) {
   let displaced = "";
   updateDraft(ref, request, question, (draft) => {
@@ -105,7 +107,7 @@ export function selectUserInputOption(
     return next;
   });
   // The typed text is the user's own words: keep it in the thread's composer, not nowhere.
-  if (displaced) {
+  if (displaced && !promptHelper) {
     void waitForComposerDraftsLoaded().then(() => {
       const text = readComposerDraft(`${ref.environmentId}:${ref.threadId}`).text;
       queueComposerDraft(ref, appendUnsentAnswers(text, [displaced]), "append");
@@ -181,8 +183,14 @@ export async function declineForSend(
   return declinePendingApprovals(approvals, respond);
 }
 
-export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {
-  const answers = buildPendingUserInputAnswers(
+export function submitUserInput(
+  ref: ThreadRef,
+  request: ThreadPendingUserInput,
+  mode: "answer" | "skipHelper" = "answer",
+) {
+  const buildAnswers =
+    mode === "skipHelper" ? buildSkippedHelperAnswers : buildPendingUserInputAnswers;
+  const answers = buildAnswers(
     request.questions,
     userInputDrafts(appAtomRegistry.get(userInputDraftsAtom), ref, request),
   );

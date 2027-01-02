@@ -1,3 +1,4 @@
+import { PromptCleanupSettings } from "./PromptCleanupSettings.fork";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
@@ -446,6 +447,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
                   />
                 </SettingsSection>
+                {projectSelected ? null : (
+                  <PromptCleanupSettings
+                    targets={displayTargets}
+                    disabledFor={disabledFor}
+                    write={write}
+                  />
+                )}
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 {projectSelected ? null : (
                   <CompactionRulesSections

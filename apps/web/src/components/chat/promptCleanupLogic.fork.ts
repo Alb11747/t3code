@@ -1,20 +1,14 @@
-import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
+import {
+  type PromptSnapshot,
+  type PromptEdit,
+  restorePromptEdit,
+  snapshotPrompt,
+} from "@t3tools/client-runtime/prompt-assist";
+export { cleanupAsText, isSafeCleanup } from "@t3tools/client-runtime/prompt-assist";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { PromptCleanupResult } from "@t3tools/contracts/promptAssist.fork";
-import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
-import {
-  keepsCode,
-  keepsEveryObject,
-  linkMentionedFiles,
-  type MaskedPrompt,
-  maskPrompt,
-  type MentionChange,
-  mentionChanges,
-  namePromptObjects,
-  type PromptRecordText,
-  restorePrompt,
-} from "@t3tools/shared/promptAssist.fork";
+import type { PromptRecordText, restorePrompt } from "@t3tools/shared/promptAssist.fork";
 import { create } from "zustand";
 
 import {
@@ -32,12 +26,7 @@ export interface CleanupDraft {
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
 }
 
-/** The draft a run started from, with the part it covers. */
-export interface CleanupSnapshot {
-  readonly draft: CleanupDraft;
-  readonly masked: MaskedPrompt;
-  readonly protectCode: boolean;
-}
+export type CleanupSnapshot = PromptSnapshot<CleanupDraft>;
 
 function recordText(draft: CleanupDraft): PromptRecordText {
   return new Map<string, { quote?: string; comment?: string }>([
@@ -56,11 +45,8 @@ export const commentsById = (draft: CleanupDraft): Readonly<Record<string, strin
   );
 
 /** The whole draft with its code readable, for a helper that may rewrite any of it. */
-export const snapshotWholeDraft = (draft: CleanupDraft): CleanupSnapshot => ({
-  draft,
-  masked: maskPrompt(draft.prompt, { records: recordText(draft), protectCode: false }),
-  protectCode: false,
-});
+export const snapshotWholeDraft = (draft: CleanupDraft): CleanupSnapshot =>
+  snapshotPrompt(draft, recordText(draft), undefined, false);
 
 /** Takes the selected range, or the whole draft when nothing is selected. */
 export function snapshotDraft(
@@ -68,14 +54,8 @@ export function snapshotDraft(
   selection: { readonly start: number; readonly end: number } | undefined,
   protectCode: boolean,
 ): CleanupSnapshot | null {
-  const { prompt } = draft;
-  const selected = selection && prompt.slice(selection.start, selection.end).trim() !== "";
-  const masked = maskPrompt(prompt, {
-    records: recordText(draft),
-    protectCode,
-    ...(selected ? { range: selection } : {}),
-  });
-  return masked.text === "" ? null : { draft, masked, protectCode };
+  const snapshot = snapshotPrompt(draft, recordText(draft), selection, protectCode);
+  return snapshot.masked.text === "" ? null : snapshot;
 }
 
 /** Whether the draft still holds the text and comments the run started from. */
@@ -85,40 +65,7 @@ export function draftIsUnchanged({ draft }: CleanupSnapshot, current: CleanupDra
   return [...recordText(draft)].every(([id, { comment }]) => now.get(id)?.comment === comment);
 }
 
-/** The safe pass may not add, drop or move a protected object. */
-export const isSafeCleanup = (snapshot: CleanupSnapshot, result: PromptCleanupResult) =>
-  keepsEveryObject(snapshot.masked, result.text);
-
-/** The model's text with the objects back, in place of the range the run covered. */
-function restoreDraft(
-  { draft, masked, protectCode }: CleanupSnapshot,
-  text: string,
-  comments: PromptCleanupResult["comments"],
-  contextSource: Parameters<typeof restorePrompt>[3],
-): string {
-  const safe = comments.filter(({ n, text: comment }) => {
-    const before = masked.objects.find((object) => object.n === n)?.comment;
-    return before !== undefined && (!protectCode || keepsCode(before, comment));
-  });
-  return restoreTrailingTokenSpace(
-    draft.prompt.slice(0, masked.start) +
-      restorePrompt(masked, text.trim(), safe, contextSource) +
-      draft.prompt.slice(masked.end),
-    collectComposerPromptInlineTokens,
-  );
-}
-
-/** For copying: records keep their own comments, because an edited one exists only once applied. */
-export const cleanupAsText = (snapshot: CleanupSnapshot, result: PromptCleanupResult): string =>
-  restoreDraft(snapshot, result.text, result.comments, ({ source }) => source);
-
-export interface AppliedCleanup {
-  readonly text: string;
-  readonly note: string | null;
-  readonly suggestion: {
-    readonly text: string;
-    readonly changes: ReadonlyArray<MentionChange>;
-  } | null;
+export interface AppliedCleanup extends PromptEdit {
   /**
    * Records with an edited comment, under new ids. The draft keeps its old records until their
    * links go, so undo and redo swap them the way they do for a deleted chip.
@@ -134,8 +81,7 @@ export function applyCleanup(
   snapshot: CleanupSnapshot,
   result: PromptCleanupResult,
 ): AppliedCleanup {
-  const { draft, masked } = snapshot;
-  const { note, suggestion } = result;
+  const { draft } = snapshot;
   const reviewComments: Array<ReviewCommentContext> = [];
   const previewAnnotations: Array<{ originalId: string; annotation: PreviewAnnotationPayload }> =
     [];
@@ -164,20 +110,7 @@ export function applyCleanup(
     links.set(contextId, link);
     return link;
   };
-  const restore = (text: string) => restoreDraft(snapshot, text, result.comments, editedLink);
-  return {
-    text: restore(result.text),
-    note: note === null ? null : namePromptObjects(masked, note),
-    suggestion:
-      suggestion === null
-        ? null
-        : {
-            text: restore(linkMentionedFiles(suggestion, masked.text)),
-            changes: mentionChanges(masked, suggestion, result.missingFiles),
-          },
-    reviewComments,
-    previewAnnotations,
-  };
+  return { ...restorePromptEdit(snapshot, result, editedLink), reviewComments, previewAnnotations };
 }
 
 export type CleanupRun =

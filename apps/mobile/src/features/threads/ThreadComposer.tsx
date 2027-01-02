@@ -7,11 +7,12 @@ import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { saveMobilePreferences } from "../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
@@ -70,8 +71,10 @@ import {
   insertComposerDraftText,
   getComposerDraftSnapshot,
   rememberComposerDraftSelection,
+  setComposerDraftContext,
   setComposerDraftText,
   composerContextImportsAtom,
+  composerDraftsAtom,
   getComposerDraftAfterSelection,
   useComposerDraft,
   useComposerDraftResetGeneration,
@@ -92,6 +95,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { assist, PromptAssist } from "./PromptAssist.fork";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
 import { useSecurePastedKeys } from "./useSecurePastedKeys";
@@ -174,6 +178,7 @@ const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
+  readonly promptQuestionOpen: boolean;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
   /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
@@ -404,6 +409,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       serverConfig: props.serverConfig,
       states: uploadStates,
     });
+  const preferences = useAtomValue(mobilePreferencesAtom);
   const currentModelSelection = props.selectedThread.modelSelection;
   const workspaceConfig = serverConfigForCwd(props.serverConfig, props.projectCwd);
   const modelUnavailable =
@@ -890,6 +896,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         )
       );
     };
+    // The in-flight guard holds results while native input flushes. Classify
+    // the actual command here, since the last render can still show older text.
+    if (queuedEdit === null)
+      assist.sending(
+        { environmentId: props.environmentId, threadId: props.selectedThread.id },
+        draftAtSend.text,
+      );
     const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
     inFlightThreadIdsRef.current.delete(threadKey);
     if (AsyncResult.isFailure(sent)) {
@@ -897,6 +910,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     if (sent.value === null) return;
+    if (queuedEdit === null)
+      assist.sent({ environmentId: props.environmentId, threadId: props.selectedThread.id });
     if (isSkillReloadCommand(draftAtSend.text) && props.projectCwd) {
       void refreshProviders({
         environmentId: props.environmentId,
@@ -1146,6 +1161,80 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         ) : null}
 
+        {queuedEdit === null && !props.hidden ? (
+          <PromptAssist
+            input={{
+              ref: { environmentId: props.environmentId, threadId: props.selectedThread.id },
+              hasThread: !props.isDraft,
+              projectId: props.selectedThread.projectId,
+              branch: props.selectedThread.branch,
+              worktreePath: props.selectedThread.worktreePath,
+              runtimeMode: props.selectedThread.runtimeMode,
+              modelSelection: currentModelSelection,
+              available:
+                props.canOperateThread &&
+                props.connectionState === "connected" &&
+                !isSubmissionLocked &&
+                !isEditorLocked &&
+                !showDictationLevel,
+              busy: () => {
+                return (
+                  props.promptQuestionOpen ||
+                  !ownsActiveDraft() ||
+                  inFlightThreadIdsRef.current.has(composerOwnerKey) ||
+                  nativePasteSubmit.isPending() ||
+                  !!appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
+                );
+              },
+              dictionary: AsyncResult.isSuccess(preferences)
+                ? (preferences.value.speechCustomWords ?? [])
+                : [],
+              selection: () => {
+                return captureComposerDraftInsertion(composerDraftKey);
+              },
+              unsentKey: composerDraftKey,
+              flush: async () => {
+                const generation = readResetGeneration();
+                const stillOnSourcePage = watchShownPage();
+                const flushed = await inputRef.current?.flushPendingInput();
+                return (
+                  !!flushed &&
+                  stillOnSourcePage() &&
+                  !!inputRef.current &&
+                  generation === readResetGeneration() &&
+                  voiceInput.canApplySuggestion()
+                );
+              },
+              draftAtoms: () => {
+                return [
+                  Atom.map(composerDraftsAtom, (drafts) => {
+                    const saved = drafts[composerDraftKey];
+                    return JSON.stringify([
+                      saved?.text ?? "",
+                      saved?.context?.records ?? [],
+                      saved?.attachments.map((a) => a.id) ?? [],
+                    ]);
+                  }),
+                ];
+              },
+              read: () => {
+                const draft = getComposerDraftSnapshot(composerDraftKey);
+                return {
+                  text: draft.text,
+                  records: draft.context?.records ?? [],
+                  attachmentIds: draft.attachments.map((item) => item.id),
+                };
+              },
+              replace: (next) => {
+                setComposerDraftContext(
+                  composerDraftKey,
+                  next.records.length ? { version: 1, records: next.records } : undefined,
+                );
+                setComposerDraftText(composerDraftKey, next.text);
+              },
+            }}
+          />
+        ) : null}
         <ComposerSurface
           animateLayout={false}
           style={{

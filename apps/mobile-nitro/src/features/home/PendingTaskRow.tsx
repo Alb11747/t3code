@@ -1,3 +1,4 @@
+import { assist } from "../../state/mobilePromptAssist.fork.ts";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -37,6 +38,7 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
       confirmTitle: mNow(msg({ context: "verb, discards a draft" })`Discard`),
       destructive: true,
     });
+    assist.onDraftDiscardDecision(task, confirmed);
     if (!confirmed) return false;
     clearComposerDraft(task.draftKey);
     forgetNewChatTarget(task.draftKey);

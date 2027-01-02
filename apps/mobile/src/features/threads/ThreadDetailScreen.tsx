@@ -1,4 +1,6 @@
 import type { MobilePromptSuggestion } from "@t3tools/client-runtime/requested-prompt-suggestion";
+import { assist, usePromptQuestions } from "./PromptAssist.fork";
+import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -579,7 +581,7 @@ export function ThreadDetailScreen(props: ThreadDetailScreenProps) {
 }
 
 function ThreadDetailBody(
-  props: ThreadDetailScreenProps & {
+  main: ThreadDetailScreenProps & {
     statusRequests: Record<string, BackgroundWorkStopRequest | undefined>;
     setStatusRequests: React.Dispatch<
       React.SetStateAction<Record<string, BackgroundWorkStopRequest | undefined>>
@@ -588,6 +590,26 @@ function ThreadDetailBody(
 ) {
   const gt = useGT();
   const messages = useMessages();
+  const promptRef = { environmentId: main.environmentId, threadId: main.selectedThread.id };
+  const question = usePromptQuestions(
+    promptRef,
+    main.activePendingUserInput !== null,
+    main.selectedThread.projectId,
+  );
+  const helper = useSelectedThreadRequests(question.selected);
+  const props = question.selected
+    ? {
+        ...main,
+        activePendingUserInput: helper.activePendingUserInput,
+        activePendingUserInputAnswers: helper.activePendingUserInputAnswers,
+        activePendingUserInputDrafts: helper.activePendingUserInputDrafts,
+        respondingUserInputId: helper.respondingUserInputId,
+        onSelectUserInputOption: helper.onSelectUserInputOption,
+        onChangeUserInputCustomAnswer: helper.onChangeUserInputCustomAnswer,
+        onSubmitUserInput: helper.onSubmitUserInput,
+        onDismissUserInput: helper.onDismissUserInput,
+      }
+    : main;
   const formattingLocale = useFormattingLocale();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const deviceType = useDeviceType();
@@ -2281,17 +2303,25 @@ function ThreadDetailBody(
                             />
                           </Animated.ScrollView>
                         ) : null}
+                        {question.header}
                         {props.activePendingUserInput ? (
                           <PendingUserInputCard
+                            key={
+                              (question.selected?.ref.threadId ?? props.selectedThread.id) +
+                              ":" +
+                              props.activePendingUserInput.requestId
+                            }
                             environmentId={props.environmentId}
-                            threadId={props.selectedThread.id}
+                            threadId={question.selected?.ref.threadId ?? props.selectedThread.id}
                             workspaceRoot={props.threadCwd}
                             canOperateThread={props.canOperateThread}
                             pendingUserInput={props.activePendingUserInput}
                             maxHeight={pendingUserInputMaxHeight}
                             collapsed={userInputCollapsed}
                             onToggleCollapsed={handleToggleUserInputCollapsed}
-                            onStopThread={props.onStopThread}
+                            onStopThread={
+                              question.selected ? () => assist.stop(promptRef) : props.onStopThread
+                            }
                             cardProgress={userInputCardProgress}
                             cardCoverage={userInputCardCoverage}
                             onLayout={
@@ -2306,6 +2336,7 @@ function ThreadDetailBody(
                             onSelectOption={props.onSelectUserInputOption}
                             onChangeCustomAnswer={props.onChangeUserInputCustomAnswer}
                             onSubmit={props.onSubmitUserInput}
+                            {...(question.selected ? { onSkip: helper.onSkipHelper } : {})}
                             onDismiss={props.onDismissUserInput}
                           />
                         ) : null}
@@ -2359,6 +2390,7 @@ function ThreadDetailBody(
                   ) : (
                     <>
                       <ThreadComposer
+                        promptQuestionOpen={props.activePendingUserInput !== null}
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}

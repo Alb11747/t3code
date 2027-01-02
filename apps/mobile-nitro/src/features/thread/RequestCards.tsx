@@ -340,6 +340,7 @@ export function PendingUserInputCard(props: {
   readonly canOperate: boolean;
   readonly onStop: (() => void) | null;
   readonly composerShowsStop: boolean;
+  readonly promptHelper?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -490,7 +491,13 @@ export function PendingUserInputCard(props: {
                               onSelect={NOOP_SELECT}
                               accessibilityTitle={hint ? [selection, hint].join(". ") : selection}
                               onPress={() =>
-                                selectUserInputOption(props.threadRef, request, question, value)
+                                selectUserInputOption(
+                                  props.threadRef,
+                                  request,
+                                  question,
+                                  value,
+                                  props.promptHelper,
+                                )
                               }
                             />
                           )}
@@ -564,6 +571,19 @@ export function PendingUserInputCard(props: {
         </View>
         {stop}
       </View>
+      {props.promptHelper && answers === null ? (
+        <Button
+          label={m(msg("Skip, use best guess"))}
+          tone="text"
+          fullWidth
+          disabled={
+            !props.canOperate ||
+            disabled ||
+            Object.values(drafts).some((draft) => draft.attachmentsBlocked)
+          }
+          onPress={() => void submitUserInput(props.threadRef, request, "skipHelper")}
+        />
+      ) : null}
       {request.dismissible ? (
         <Button
           label={m(msg("Dismiss without answering"))}

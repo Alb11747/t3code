@@ -191,3 +191,18 @@ export function buildPendingUserInputAnswers(
 
   return Object.fromEntries(entries);
 }
+
+/** Only for an explicit skip in Help me write. Keep answered questions and never skip uploads. */
+export function buildSkippedHelperAnswers(
+  questions: ReadonlyArray<PendingUserInputQuestion>,
+  drafts: Record<string, PendingUserInputDraftAnswer>,
+): Record<string, PendingUserInputAnswer> | null {
+  if (questions.some(({ id }) => drafts[id]?.attachmentsBlocked)) return null;
+  return Object.fromEntries(
+    questions.map((question) => [
+      question.id,
+      resolvePendingUserInputAnswer(question, drafts[question.id]) ??
+        "Skipped. Use your best guess.",
+    ]),
+  );
+}

@@ -61,6 +61,8 @@ public final class T3HardwareKeyboardManager {
     add("files", "f", [.command, .shift], "Open Files")
     add("terminal", "t", [.command, .shift], "Open Terminal")
     add("review", "r", [.command, .shift], "Open Review")
+    add("composer.cleanUp", "k", [.command, .alternate], "Clean Up Draft")
+    add("composer.helpMeWrite", "k", [.command, .alternate, .shift], "Help Me Write")
     add("composer.suggestPrompt", "g", [.command, .alternate], "Suggest Next Prompt")
     add("copyThreadReference", "c", [.command, .shift], "Copy PR Link or Thread")
     add("toggleSidebar", "\\", .command, "Toggle Sidebar")

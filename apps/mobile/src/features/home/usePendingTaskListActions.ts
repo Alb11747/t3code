@@ -1,3 +1,4 @@
+import { assist } from "../../state/mobilePromptAssist.fork";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import { useMessages, msg } from "gt-react-native";
@@ -56,6 +57,7 @@ export function usePendingTaskListActions(
               text: m(msg({ context: "verb, discards a draft" })`Discard`),
               style: "destructive",
               onPress: () => {
+                assist.onDraftDiscardDecision(pendingTask, true);
                 void withThreadDismissal(
                   pendingTask.key,
                   async () =>

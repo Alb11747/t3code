@@ -82,6 +82,8 @@ class T3KeyboardCommandsView(
       return null
     }
     return when {
+      event.keyCode == KeyEvent.KEYCODE_K && event.isAltPressed ->
+        if (event.isShiftPressed) "composer.helpMeWrite" else "composer.cleanUp"
       event.keyCode == KeyEvent.KEYCODE_G && event.isAltPressed && !event.isShiftPressed ->
         "composer.suggestPrompt"
       event.keyCode == KeyEvent.KEYCODE_C && event.isShiftPressed && !event.isAltPressed ->

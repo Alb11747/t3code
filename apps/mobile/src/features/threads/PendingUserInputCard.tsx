@@ -73,6 +73,7 @@ export interface PendingUserInputCardProps {
     customAnswer: string,
   ) => void;
   readonly onSubmit: () => Promise<unknown>;
+  readonly onSkip?: () => Promise<unknown>;
   readonly onDismiss: () => Promise<unknown>;
 }
 
@@ -359,6 +360,8 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
               </ListSection>
               {question.allowCustomAnswer !== false ? (
                 <QuestionAttachments
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
                   key={`${props.pendingUserInput.requestId}:${question.id}`}
                   requestId={props.pendingUserInput.requestId}
                   question={question}
@@ -392,6 +395,18 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         </View>
         {stopButton(false)}
       </View>
+      {props.onSkip && props.answers === null ? (
+        <Button
+          label={gt`Skip, use best guess`}
+          tone="text"
+          disabled={
+            !props.canOperateThread ||
+            responseDisabled ||
+            Object.values(props.drafts).some((draft) => draft.attachmentsBlocked)
+          }
+          onPress={() => void props.onSkip?.()}
+        />
+      ) : null}
       {props.pendingUserInput.dismissible ? (
         <Button
           label={gt`Dismiss without answering`}

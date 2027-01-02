@@ -271,6 +271,16 @@ export function removeReviewComment(ref: ScopedThreadRef, contextId: string): vo
   setPending(key, next);
 }
 
+export function replaceReviewComments(
+  ref: ScopedThreadRef,
+  records: ReadonlyArray<ReviewCommentContextRecord>,
+): void {
+  setPending(
+    threadKey(ref),
+    records.map((record) => ({ record, reference: formatComposerContextReference(record) })),
+  );
+}
+
 export function clearReviewComments(ref: ScopedThreadRef): void {
   const key = threadKey(ref);
   inFlight.delete(key);
